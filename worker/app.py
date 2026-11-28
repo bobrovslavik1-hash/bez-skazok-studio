@@ -514,6 +514,26 @@ def make_ass(words, path):
         f.write(head + '\n'.join(ev) + '\n')
 
 
+def srt_to_ass_wide(srt, path):
+    """Субтитры длинного видео (16:9): SRT из нашей расшифровки → ASS, крупно и читаемо снизу по центру. True — если есть что показать."""
+    blocks = re.findall(r'(\d\d:\d\d:\d\d,\d\d\d)\s*-->\s*(\d\d:\d\d:\d\d,\d\d\d)\s*\n(.+?)(?:\n\n|\Z)', srt or '', re.S)
+    if not blocks:
+        return False
+    def t(x):
+        hh, mm, rest = x.split(':'); ss, ms = rest.split(',')
+        return '%d:%02d:%02d.%02d' % (int(hh), int(mm), int(ss), int(ms) // 10)
+    head = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\n\n[V4+ Styles]\n'
+            'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+            'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
+            'Style: Sub,DejaVu Sans,54,&H00FFFFFF,&H000000FF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,1,4,1,2,140,140,78,1\n\n'
+            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n')
+    ev = ['Dialogue: 0,%s,%s,Sub,,0,0,0,,%s' % (t(a), t(b), ' '.join(txt.strip().splitlines()).replace('{', '(').replace('}', ')'))
+          for a, b, txt in blocks]
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(head + '\n'.join(ev) + '\n')
+    return True
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
     raw = os.path.join(d, 'raw.mp4')
@@ -532,12 +552,19 @@ def do_render(ep, edl):
     cur, pip_on = 'base', []
     for k, it in enumerate(ins, start=1):
         at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
-        if os.path.splitext(it['path'])[1].lower() in VIDEO_EXT:
+        is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
+        if is_video:
             args += ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
         else:
             args += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
-        # вставка на весь кадр без полос: масштабируем «с запасом» и обрезаем по центру (крупнее, чем поля сбоку)
-        ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuv420p' % (k, FPS, W, H, W, H)
+        if is_video:  # видео-вставка на весь кадр без полос
+            ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (k, FPS, W, H, W, H)
+        else:  # фото на весь кадр с лёгким наездом (Ken Burns) — чтобы картинка жила, а не висела
+            ch = ("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
+                  "zoompan=z='min(1.0+0.00060*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
+                  % (k, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
+        fd = min(0.4, du / 2)  # плавный въезд/уезд (кроссфейд поверх ведущего)
+        ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1' % (fd, max(0.0, du - fd), fd)
         if it.get('badge'):  # подпись на кадре: «Иллюстрация», «Архивное фото», «Скриншот · …»
             tf = os.path.join(out, 'badge_%d.txt' % k)
             with open(tf, 'w', encoding='utf-8') as f:
@@ -549,15 +576,20 @@ def do_render(ep, edl):
         if it.get('layout', 'full_pip') != 'full':
             pip_on.append('between(t,%.3f,%.3f)' % (at, at + du))
     if pip_on:  # ведущий в углу поверх вставки
-        fl.append("[%s][pip]overlay=W-w-40:H-h-40:enable='%s'[vout]" % (cur, '+'.join(pip_on)))
+        fl.append("[%s][pip]overlay=W-w-40:H-h-40:enable='%s'[vbody]" % (cur, '+'.join(pip_on)))
     else:
-        fl += ['[%s]null[vout]' % cur, '[pip]nullsink']
+        fl += ['[%s]null[vbody]' % cur, '[pip]nullsink']
+    # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
+    subs_ass, vlast = os.path.join(out, 'subs_wide.ass'), 'vbody'
+    if srt_to_ass_wide(edl.get('srt') or '', subs_ass):
+        fl.append('[vbody]subtitles=%s[vout]' % subs_ass)
+        vlast = 'vout'
     script = os.path.join(out, 'graph.txt')
     with open(script, 'w', encoding='utf-8') as f:
         f.write(';\n'.join(fl))
     final = os.path.join(out, 'final.mp4')
     if not (edl.get('only_shorts') and os.path.isfile(final)):  # монтажный стол поправил только субтитры шортсов — выпуск не трогаем
-        sh(args + ['-filter_complex_script', script, '-map', '[vout]', '-map', '[aout]'] + ENC + [final + '.tmp.mp4'], timeout=6 * 3600)
+        sh(args + ['-filter_complex_script', script, '-map', '[%s]' % vlast, '-map', '[aout]'] + ENC + [final + '.tmp.mp4'], timeout=6 * 3600)
         os.replace(final + '.tmp.mp4', final)
     srt = os.path.join(out, 'subs.srt')
     with open(srt, 'w', encoding='utf-8') as f:
