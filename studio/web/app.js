@@ -1976,7 +1976,7 @@
     if (!isNew && !x) { view.lastElementChild.outerHTML = failBox('Нет такого направления'); return; }
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
-      pause_keep_ms: 150, cut_retakes: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2019,6 +2019,7 @@
         ${row('Паузы длиннее, мс', num('pause_cut_ms', v.pause_cut_ms, 200, 3000, 50), '700 — обычный темп; меньше — динамичнее')}
         ${row('Оставлять от паузы, мс', num('pause_keep_ms', v.pause_keep_ms, 0, 1000, 50), 'чтобы речь не слипалась')}
         ${row('Убирать дубли', sw('cut_retakes', v.cut_retakes), 'если фразу прочитал два раза — останется последняя')}
+        ${row('Ведущий в кадре', sw('host_on_camera', v.host_on_camera !== false), 'ты сам в кадре — тогда во время вставок тебя видно в уголке. Выключи для записи экрана или закадрового голоса: вставки будут на весь экран, без тебя в углу')}
       </div></div>
       <div class="card"><div class="card-h"><h2>Публикация</h2></div><div class="card-b">
         ${row('YouTube', sw('publish_youtube', v.publish_youtube), 'выпуск и шортсы')}

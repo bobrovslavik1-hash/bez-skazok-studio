@@ -70,6 +70,8 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS delivery TEXT NOT NULL DE
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS publish_slots TEXT NOT NULL DEFAULT '';
 -- бриф для вставок: «о чём эти видео и какие вставки нужны» — главная подсказка монтажу для видео без сценария (К5)
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS insert_brief TEXT NOT NULL DEFAULT '';
+-- ведущий в кадре: при записи экрана/закадре выключи — тогда монтаж не выносит ведущего пип-окном в угол поверх вставок
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS host_on_camera TEXT NOT NULL DEFAULT 'TRUE';
 -- статистика выпусков по площадкам (stats.py): просмотры/лайки/комментарии, обновляются раз в несколько часов.
 -- comments_data — место под будущий сбор комментариев (пока не используется)
 CREATE TABLE IF NOT EXISTS studio_stats (

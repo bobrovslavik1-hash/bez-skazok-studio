@@ -536,7 +536,8 @@ def do_render(ep, edl):
             args += ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
         else:
             args += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
-        ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=%s,setsar=1,format=yuv420p' % (k, FPS, W, H, W, H, bgc)
+        # вставка на весь кадр без полос: масштабируем «с запасом» и обрезаем по центру (крупнее, чем поля сбоку)
+        ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuv420p' % (k, FPS, W, H, W, H)
         if it.get('badge'):  # подпись на кадре: «Иллюстрация», «Архивное фото», «Скриншот · …»
             tf = os.path.join(out, 'badge_%d.txt' % k)
             with open(tf, 'w', encoding='utf-8') as f:
