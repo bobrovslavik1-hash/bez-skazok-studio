@@ -130,12 +130,31 @@ def safe_url(url):
     return str(url)
 
 
+BOT_UA = 'BezSkazokPipeline/1.0 (bezskazokfm@proton.me)'  # Wikimedia требует «представиться» с контактом, браузерный UA с сервера режет
+
+
+def _ua_for(url):
+    h = (urllib.parse.urlparse(url).hostname or '').lower()
+    return BOT_UA if h.endswith(('wikimedia.org', 'wikipedia.org', 'wikidata.org')) else UA
+
+
 def fetch(url, dest, max_mb=400):
-    for _ in range(6):  # редиректы проверяем сами — каждый адрес через safe_url
+    hops, waits = 0, 0
+    while hops < 6:  # редиректы проверяем сами — каждый адрес через safe_url
         safe_url(url)
-        r = requests.get(url, stream=True, timeout=60, allow_redirects=False, headers={'User-Agent': UA})
+        r = requests.get(url, stream=True, timeout=60, allow_redirects=False, headers={'User-Agent': _ua_for(url)})
         if r.status_code in (301, 302, 303, 307, 308):
             url = urllib.parse.urljoin(url, r.headers.get('location', ''))
+            hops += 1
+            continue
+        if r.status_code == 429 and waits < 2:  # сток притормаживает — подождать и повторить, а не терять вставку
+            waits += 1
+            try:
+                pause = min(8.0, float(r.headers.get('retry-after') or 0) or 2.5 * waits)
+            except ValueError:
+                pause = 2.5 * waits
+            r.close()
+            time.sleep(pause)
             continue
         r.raise_for_status()
         n = 0
@@ -607,6 +626,79 @@ def srt_to_ass_wide(srt, path):
     return True
 
 
+INTRO_S, OUTRO_ANIM_S, OUTRO_EXT_S = 1.7, 1.45, 5.0  # заставка поверх первых секунд; энд-карта — 5 с после конца (минимум под конечную заставку YouTube)
+
+
+def bumper_html(kind, brand, theme, title=''):
+    """Заставка (intro: шторка с названием канала и темой «открывается») и энд-карта (outro: шторка «закрывается»).
+    Прозрачный фон: накладывается поверх видео; оформление — тема выпуска, как у карточек."""
+    e = lambda s: html.escape(str(s or ''))  # noqa
+    bg, ac = _hex(brand.get('brand_color'), '#111111'), _hex(brand.get('accent_color'), '#E53935')
+    th = theme if theme in GFX_THEMES else 'dark'
+    T = _theme(th, bg, ac)
+    fg = '#17140f' if th == 'light' else (_ink(ac) if th == 'bold' else '#fff')
+    half = W // 2
+    css = (f"*{{box-sizing:border-box;margin:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:transparent}}"
+           f"body{{font-family:'Noto Sans','DejaVu Sans',sans-serif;color:{fg}}}"
+           f".p{{position:absolute;top:0;height:{H}px;width:{half + 2}px;background:{T['page']};background-size:{W}px {H}px}}"
+           f".l{{left:0;background-position:0 0}}.r{{left:{half - 2}px;background-position:-{half - 2}px 0}}"
+           f".bar{{width:220px;height:10px;border-radius:5px;background:{T['acc']};transform:scaleX(0)}}"
+           f"@keyframes bar{{to{{transform:scaleX(1)}}}}@keyframes up{{to{{opacity:1;transform:none}}}}@keyframes up2{{to{{opacity:.82;transform:none}}}}")
+    if kind == 'intro':
+        css += (".l{animation:oL .7s cubic-bezier(.7,0,.3,1) .95s forwards}.r{animation:oR .7s cubic-bezier(.7,0,.3,1) .95s forwards}"
+                "@keyframes oL{to{transform:translateX(-101%)}}@keyframes oR{to{transform:translateX(101%)}}"
+                ".c{position:absolute;inset:0;padding:0 170px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;"
+                "animation:cO .25s ease .78s forwards}@keyframes cO{to{opacity:0;transform:scale(.97)}}"
+                ".bar{transform-origin:center;animation:bar .45s cubic-bezier(.2,.8,.2,1) .05s forwards}"
+                ".k{font-size:92px;font-weight:900;line-height:1.05;margin-top:34px;opacity:0;transform:translateY(34px);animation:up .45s cubic-bezier(.2,.8,.2,1) .12s forwards}"
+                ".t{font-size:44px;font-weight:600;line-height:1.25;margin-top:24px;max-width:1500px;opacity:0;transform:translateY(22px);animation:up2 .45s ease .3s forwards}")
+        body = "<div class=c><div class=bar></div><div class=k>%s</div>%s</div>" % (
+            e(brand.get('channel')), ("<div class=t>%s</div>" % e(title)) if title else '')
+    else:  # outro — справа оставляем место под элементы конечной заставки YouTube
+        css += (".l{transform:translateX(-101%);animation:cl .6s cubic-bezier(.7,0,.3,1) forwards}"
+                ".r{transform:translateX(101%);animation:cl .6s cubic-bezier(.7,0,.3,1) forwards}@keyframes cl{to{transform:translateX(0)}}"
+                ".c{position:absolute;left:150px;top:0;bottom:0;width:1000px;display:flex;flex-direction:column;justify-content:center}"
+                f".e{{font-size:36px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:{T['eye']};margin-bottom:26px;opacity:0;"
+                "transform:translateY(16px);animation:up .4s ease .55s forwards}"
+                ".bar{transform-origin:left center;animation:bar .45s cubic-bezier(.2,.8,.2,1) .6s forwards}"
+                ".k{font-size:96px;font-weight:900;line-height:1.05;margin-top:30px;opacity:0;transform:translateY(34px);animation:up .45s cubic-bezier(.2,.8,.2,1) .65s forwards}"
+                ".t{font-size:46px;font-weight:600;line-height:1.25;margin-top:26px;opacity:0;transform:translateY(22px);animation:up2 .45s ease .85s forwards}")
+        body = ("<div class=c><div class=e>%s</div><div class=bar></div><div class=k>Спасибо за просмотр</div>"
+                "<div class=t>Подписывайся, чтобы не пропустить новое</div></div>") % e(brand.get('channel'))
+    return f"<html><head><meta charset=utf-8><style>{css}</style></head><body><div class='p l'></div><div class='p r'></div>{body}</body></html>"
+
+
+def render_frames(jobs):
+    """[(html, секунд, папка)] → прозрачные PNG-кадры 30 к/с. Время анимации ставим на каждый кадр сами — результат стабильный.
+    Работает в потоке рендера (без asyncio), отдельный браузер на время сборки."""
+    from playwright.sync_api import sync_playwright
+    pats = []
+    with sync_playwright() as p:
+        br = p.chromium.launch(args=['--no-sandbox', '--disable-dev-shm-usage'])
+        try:
+            for page_html, seconds, folder in jobs:
+                shutil.rmtree(folder, ignore_errors=True)
+                os.makedirs(folder, exist_ok=True)
+                pg = br.new_page(viewport={'width': W, 'height': H})
+                pg.route('**/*', lambda route: route.abort())  # оформление собирается без интернета
+                pg.set_content(page_html, wait_until='load')
+                pg.evaluate('document.body.getBoundingClientRect(); document.getAnimations().forEach(a => a.pause())')
+                for i in range(max(1, int(round(seconds * FPS)))):
+                    pg.evaluate('t => document.getAnimations().forEach(a => { a.currentTime = t; })', i * 1000.0 / FPS)
+                    pg.screenshot(path=os.path.join(folder, 'f_%04d.png' % i), omit_background=True)
+                pg.close()
+                # браузер пишет непрозрачные кадры как RGB, прозрачные — как RGBA; смену формата посреди потока ffmpeg
+                # в общем графе принимает за конец заставки. Собираем кадры в один ролик с альфой единого формата.
+                mov = folder + '.mov'
+                sh(['ffmpeg', '-y', '-v', 'error', '-framerate', str(FPS), '-i', os.path.join(folder, 'f_%04d.png'),
+                    '-vf', 'format=rgba', '-c:v', 'png', mov], timeout=600)
+                shutil.rmtree(folder, ignore_errors=True)
+                pats.append(mov)
+        finally:
+            br.close()
+    return pats
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
     raw = os.path.join(d, 'raw.mp4')
@@ -657,12 +749,42 @@ def do_render(ep, edl):
     if srt_to_ass_wide(edl.get('srt') or '', subs_ass):
         fl.append('[vbody]subtitles=%s[vout]' % subs_ass)
         vlast = 'vout'
+    # заставка и энд-карта в теме выпуска. Тайминги не сдвигаются: заставка — поверх первых секунд, энд-карта — после конца
+    alast, bump_files = 'aout', []
+    total = sum(b - a for a, b in keep)
+    if edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'):
+        try:
+            th = GFX_THEMES[sum(str(ep).encode()) % len(GFX_THEMES)]  # та же тема, что у карточек этого выпуска
+            bump_files = render_frames([
+                (bumper_html('intro', brand, th, str(brand.get('title') or '').strip()), INTRO_S, os.path.join(out, 'bump_intro')),
+                (bumper_html('outro', brand, th), OUTRO_ANIM_S, os.path.join(out, 'bump_outro'))])
+            n = len(ins) + 1
+            args += ['-i', bump_files[0], '-i', bump_files[1]]
+            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % n)
+            fl.append("[%s][bi]overlay=eof_action=pass:enable='between(t,0,%.3f)'[vbi]" % (vlast, INTRO_S))
+            # ролик продлеваем «холстом» нужной длины: сверху выпуск с удержанием последнего кадра (tpad+overlay в ffmpeg обрывает видео)
+            fl.append('color=c=black:s=%dx%d:r=%d:d=%.3f,format=yuv420p[cv]' % (W, H, FPS, total + OUTRO_EXT_S))
+            fl.append('[cv][vbi]overlay=eof_action=repeat[vx]')
+            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[bo]' % (n + 1, total))
+            fl.append("[vx][bo]overlay=eof_action=repeat:enable='gte(t,%.3f)'[vfin]" % total)
+            fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)
+            vlast, alast = 'vfin', 'afin'
+        except Exception as e:  # оформление не собралось — монтируем без него, выпуск важнее
+            print('заставки не собрались, монтирую без них:', e, flush=True)
+            bump_files = []
     script = os.path.join(out, 'graph.txt')
     with open(script, 'w', encoding='utf-8') as f:
         f.write(';\n'.join(fl))
     final = os.path.join(out, 'final.mp4')
     if not (edl.get('only_shorts') and os.path.isfile(final)):  # монтажный стол поправил только субтитры шортсов — выпуск не трогаем
-        sh(args + ['-filter_complex_script', script, '-map', '[%s]' % vlast, '-map', '[aout]'] + ENC + [final + '.tmp.mp4'], timeout=6 * 3600)
+        try:
+            sh(args + ['-filter_complex_script', script, '-map', '[%s]' % vlast, '-map', '[%s]' % alast] + ENC + [final + '.tmp.mp4'], timeout=6 * 3600)
+        finally:
+            for bf in bump_files:  # ролики заставок временные
+                try:
+                    os.remove(bf)
+                except OSError:
+                    pass
         os.replace(final + '.tmp.mp4', final)
     srt = os.path.join(out, 'subs.srt')
     with open(srt, 'w', encoding='utf-8') as f:
