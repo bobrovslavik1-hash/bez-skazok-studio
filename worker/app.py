@@ -239,51 +239,124 @@ def fit(text, big, small):
     return max(small, min(big, int(big - (n - 40) * 0.35)))
 
 
-def gfx_html(kind, d, brand):
+def _hex(c, default):
+    c = str(c or '').strip()
+    return ('#' + c.lstrip('#')) if re.fullmatch(r'#?[0-9a-fA-F]{6}', c) else default
+
+
+def _rgb(h):
+    return tuple(int(h[1 + i:3 + i], 16) for i in (0, 2, 4))
+
+
+def _shade(h, f):  # f<1 — темнее, f>1 — светлее (к белому)
+    r, g, b = _rgb(h)
+    r, g, b = (r * f, g * f, b * f) if f < 1 else (r + (255 - r) * (f - 1), g + (255 - g) * (f - 1), b + (255 - b) * (f - 1))
+    return '#%02x%02x%02x' % tuple(max(0, min(255, int(x))) for x in (r, g, b))
+
+
+def _rgba(h, a):
+    return 'rgba(%d,%d,%d,%s)' % (_rgb(h) + (a,))
+
+
+def _ink(h):  # контрастный текст (чёрный/белый) для фона h
+    r, g, b = _rgb(h)
+    return '#141414' if (0.299 * r + 0.587 * g + 0.114 * b) > 150 else '#ffffff'
+
+
+def _nums(lst):  # 'подпись: значение' → [(подпись, число, ед)] если всё числовое, иначе None
+    if not lst:
+        return None
+    out = []
+    for x in lst:
+        m = re.match(r'\s*(.+?)\s*[:—–]\s*([-+]?[\d\s.,]+?)\s*(%|[^\d\s]*)\s*$', str(x))
+        if not m:
+            return None
+        try:
+            out.append((m.group(1), float(m.group(2).replace(' ', '').replace(',', '.')), m.group(3)))
+        except ValueError:
+            return None
+    return out
+
+
+GFX_THEMES = ('dark', 'light', 'bold')  # темы оформления; каждое видео берёт свою — так ролики не похожи день ото дня
+
+
+def _theme(name, bg, ac):
+    if name == 'light':
+        return dict(page='linear-gradient(135deg,#f7f3ec 0%,#e9e2d6 100%)', acc=_shade(ac, .72), eye=_shade(ac, .72),
+                    chc='#17140f', up='', soft=_rgba(ac, .16))
+    if name == 'bold':
+        ink = _ink(ac)
+        return dict(page=ac, acc=ink, eye=_rgba(ink, .72), chc=ink, up='text-transform:uppercase;', soft=_rgba(ink, .14))
+    return dict(page=(f"radial-gradient(1300px 760px at 84% 16%, {_rgba(ac, .20)}, transparent 62%),"
+                      f"linear-gradient(135deg, {_shade(bg, 1.5)} 0%, {bg} 52%, {_shade(bg, .55)} 100%)"),
+                acc=ac, eye=ac, chc='#fff', up='', soft=_rgba(ac, .14))
+
+
+def gfx_html(kind, d, brand, theme='dark'):
     e = lambda s: html.escape(str(s or ''))  # noqa
-    bg, ac = brand.get('brand_color') or '#111111', brand.get('accent_color') or '#E53935'
-    css = ("*{box-sizing:border-box}body{margin:0;width:%dpx;height:%dpx;background:%s;color:#fff;font-family:'Noto Sans','DejaVu Sans',sans-serif;overflow:hidden}"
-           ".wrap{position:absolute;inset:0;padding:120px 170px;display:flex;flex-direction:column;justify-content:center}"
-           ".bar{position:absolute;left:0;top:0;bottom:0;width:22px;background:%s}.src{font-size:40px;color:%s;font-weight:700;margin-bottom:28px}"
-           ".big{font-weight:800;line-height:1.12}.lbl{font-size:54px;opacity:.92;margin-top:30px}.foot{position:absolute;left:170px;bottom:70px;font-size:30px;opacity:.6}"
-           ".ch{position:absolute;right:80px;bottom:70px;font-size:30px;opacity:.6}") % (W, H, bg, ac, ac)
-    if kind == 'quote':
+    bg, ac = _hex(brand.get('brand_color'), '#111111'), _hex(brand.get('accent_color'), '#E53935')
+    T = _theme(theme if theme in GFX_THEMES else 'dark', bg, ac)
+    acc, eye, soft, up = T['acc'], T['eye'], T['soft'], T['up']
+    fg = '#17140f' if theme == 'light' else (_ink(ac) if theme == 'bold' else '#fff')
+    base = (f"*{{box-sizing:border-box;margin:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden}}"
+            f"body{{font-family:'Noto Sans','DejaVu Sans',sans-serif;color:{fg};background:{T['page']}}}"
+            f".pad{{position:absolute;inset:0;padding:128px 150px;display:flex;flex-direction:column;justify-content:center}}"
+            f".eye{{font-size:38px;font-weight:800;letter-spacing:.05em;color:{eye};text-transform:uppercase;margin-bottom:30px}}"
+            f".ch{{position:absolute;right:70px;bottom:60px;font-size:30px;font-weight:700;opacity:.5;color:{T['chc']}}}"
+            f".mark{{position:absolute;left:66px;bottom:64px;width:16px;height:16px;border-radius:50%;background:{acc}}}"
+            f".foot{{position:absolute;left:150px;bottom:60px;font-size:30px;opacity:.5}}")
+    if kind == 'number':
+        num = e(d.get('number'))
+        ns = 360 if len(num) <= 4 else (260 if len(num) <= 7 else 180)
+        body = (f"<div class=eye>{e(d.get('eyebrow') or '')}</div>"
+                f"<div style='font-size:{ns}px;font-weight:900;line-height:.9;color:{acc};text-shadow:0 14px 70px rgba(0,0,0,.3)'>{num}</div>"
+                f"<div style='font-size:66px;font-weight:700;margin-top:30px;max-width:1360px;line-height:1.1;{up}'>{e(d.get('label'))}</div>")
+    elif kind == 'quote':
         q = d.get('quote') or d.get('text')
-        body = "<div class=src>%s</div><div class=big style='font-size:%dpx'>«%s»</div>" % (e(d.get('label') or d.get('source')), fit(q, 76, 46), e(q))
-    elif kind == 'number':
-        body = "<div class=big style='font-size:230px;color:%s'>%s</div><div class=lbl>%s</div>" % (ac, e(d.get('number')), e(d.get('label')))
-    elif kind == 'map':
-        body = ("<div class=src>Место события</div><div class=big style='font-size:120px;display:flex;align-items:center'>"
-                "<span style='display:inline-block;width:70px;height:70px;border-radius:50%%;background:%s;margin-right:40px'></span>%s</div>") % (ac, e(d.get('place')))
+        body = (f"<div style='font-size:280px;line-height:.5;height:150px;color:{acc};font-weight:900'>&ldquo;</div>"
+                f"<div style='font-size:{fit(q, 82, 50)}px;font-weight:800;line-height:1.18;max-width:1520px'>{e(q)}</div>"
+                f"<div style='margin-top:46px;display:flex;align-items:center;gap:24px'>"
+                f"<div style='width:72px;height:6px;background:{acc};border-radius:3px'></div>"
+                f"<div style='font-size:42px;font-weight:700;opacity:.85'>{e(d.get('label') or d.get('source'))}</div></div>")
+    elif kind == 'steps' or (kind == 'diagram' and not _nums(d.get('diagram'))):
+        items = [str(x) for x in (d.get('diagram') or d.get('steps') or [])][:6]
+        rows = ''.join(f"<div style='display:flex;align-items:center;gap:34px'>"
+                       f"<div style='min-width:88px;height:88px;border-radius:26px;background:{acc};color:{_ink(acc)};display:flex;"
+                       f"align-items:center;justify-content:center;font-size:46px;font-weight:900;box-shadow:0 10px 30px {soft}'>{i + 1}</div>"
+                       f"<div style='font-size:52px;font-weight:600'>{e(t)}</div></div>" for i, t in enumerate(items))
+        body = f"<div class=eye>{e(d.get('eyebrow') or 'По шагам')}</div><div style='display:flex;flex-direction:column;gap:26px'>{rows}</div>"
     elif kind == 'diagram':
-        rows = []
-        for x in (d.get('diagram') or [])[:7]:
-            m = re.match(r'\s*(.+?)\s*[:—–]\s*([-+]?[\d\s.,]+?)\s*(%|[^\d\s]*)\s*$', str(x))
-            try:
-                rows.append((m.group(1), float(m.group(2).replace(' ', '').replace(',', '.')), m.group(3)) if m else (str(x), None, ''))
-            except Exception:
-                rows.append((str(x), None, ''))
-        if rows and all(v is not None for _, v, _ in rows):
-            mx = max(abs(v) for _, v, _ in rows) or 1
-            body = ''.join("<div style='display:flex;align-items:center;margin:14px 0'><div style='width:520px;font-size:40px'>%s</div>"
-                           "<div style='height:56px;width:%dpx;background:%s;border-radius:8px'></div><div style='font-size:40px;margin-left:24px;font-weight:700'>%s</div></div>"
-                           % (e(l), int(900 * abs(v) / mx) + 8, ac, e(('%g' % v) + u)) for l, v, u in rows)
-        else:
-            body = ''.join("<div style='display:flex;align-items:center;margin:16px 0'><div style='min-width:84px;height:84px;border-radius:50%%;background:%s;font-size:44px;"
-                           "font-weight:800;display:flex;align-items:center;justify-content:center;margin-right:36px'>%d</div><div style='font-size:46px'>%s</div></div>"
-                           % (ac, i + 1, e(l)) for i, (l, _, _) in enumerate(rows))
-    else:  # card — карточка источника
+        parsed = _nums(d.get('diagram'))
+        mx = max(abs(v) for _, v, _ in parsed) or 1
+        bars = ''.join(f"<div style='display:flex;align-items:center;margin:18px 0;gap:26px'>"
+                       f"<div style='width:460px;font-size:42px;font-weight:600;text-align:right;opacity:.92'>{e(l)}</div>"
+                       f"<div style='height:60px;width:{int(820 * abs(v) / mx) + 10}px;background:linear-gradient(90deg,{acc},{_shade(acc, 1.3)});"
+                       f"border-radius:12px;box-shadow:0 8px 24px {soft}'></div>"
+                       f"<div style='font-size:44px;font-weight:800'>{e(('%g' % v) + u)}</div></div>" for l, v, u in parsed)
+        body = f"<div class=eye>{e(d.get('eyebrow') or 'Цифры')}</div>{bars}"
+    elif kind == 'map':
+        body = (f"<div class=eye>Место события</div><div style='display:flex;align-items:center;gap:40px'>"
+                f"<div style='width:96px;height:96px;border-radius:50% 50% 50% 4px;transform:rotate(45deg);background:{acc};box-shadow:0 12px 40px {soft}'></div>"
+                f"<div style='font-size:150px;font-weight:900'>{e(d.get('place'))}</div></div>")
+    else:  # card — заголовок-утверждение
         t = d.get('title') or d.get('text')
-        body = ("<div class=src>%s%s</div><div class=big style='font-size:%dpx'>%s</div><div class=foot>%s</div>"
-                % (e(d.get('source')), (' · ' + e(d.get('date'))) if d.get('date') else '', fit(t, 78, 46), e(t), e(domain(d.get('url')))))
-    return "<html><head><meta charset=utf-8><style>%s</style></head><body><div class=bar></div><div class=wrap>%s</div><div class=ch>%s</div></body></html>" % (css, body, e(brand.get('channel')))
+        src = e(d.get('source') or '') + ((' · ' + e(d.get('date'))) if d.get('date') else '')
+        body = (f"<div class=eye>{src}</div>"
+                f"<div style='font-size:{fit(t, 84, 50)}px;font-weight:800;line-height:1.14;max-width:1500px;{up}'>{e(t)}</div>"
+                f"<div style='width:168px;height:9px;background:{acc};border-radius:5px;margin-top:44px'></div>"
+                f"<div class=foot>{e(domain(d.get('url')))}</div>")
+    return (f"<html><head><meta charset=utf-8><style>{base}</style></head><body>"
+            f"<div class=pad>{body}</div><div class=mark></div><div class=ch>{e(brand.get('channel'))}</div></body></html>")
 
 
 @app.post('/graphic')
 async def graphic(req: Request):
     b = await req.json()
     out = os.path.join(epdir(b.get('episode_id'), 'inserts'), clean(b.get('name') or 'gfx') + '.png')
-    page_html = gfx_html(str(b.get('kind') or 'card'), b.get('data') or {}, b.get('brand') or {})
+    eid = str(b.get('episode_id') or '')
+    theme = GFX_THEMES[sum(eid.encode()) % len(GFX_THEMES)]  # тема на весь выпуск — так разные ролики выглядят по-разному
+    page_html = gfx_html(str(b.get('kind') or 'card'), b.get('data') or {}, b.get('brand') or {}, theme)
     async with SHOT:
         ctx = await (await browser()).new_context(viewport={'width': W, 'height': H})
         try:
