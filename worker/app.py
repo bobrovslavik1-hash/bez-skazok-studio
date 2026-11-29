@@ -394,7 +394,7 @@ VIDEO_EXT = ('.mp4', '.webm', '.mov', '.mkv')
 
 def to_clip(src, out, seconds):
     sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-t', '%.2f' % float(seconds or 12), '-an', '-vf',
-        'scale=%d:%d:force_original_aspect_ratio=decrease' % (W, H), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', out], timeout=900)
+        'scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2' % (W, H), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', out], timeout=900)
 
 
 def do_download(ep, name, url, max_seconds=None):
