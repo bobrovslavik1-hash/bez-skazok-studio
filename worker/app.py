@@ -717,7 +717,8 @@ def bumper_html(kind, brand, theme, title=''):
     return f"<html><head><meta charset=utf-8><style>{css}</style></head><body><div class='p l'></div><div class='p r'></div>{body}</body></html>"
 
 
-CTA_WORDS = re.compile(r'подпи[сш]|лайк|колокол|subscribe', re.I)
+# только призыв к зрителю («подпишитесь», «подписывайтесь», «ставьте лайк», «колокольчик»), а не «подписаться на группу» в рассказе
+CTA_WORDS = re.compile(r'подпиш(?:ись|итесь)|подписыва(?:йся|йтесь)|лайк|колокольчик|subscribe', re.I)
 
 
 def srt_blocks(srt):
