@@ -293,28 +293,161 @@ def card(kind, d, brand, theme_name='dark', variant=0):
     return page(T, body, channel, css, wm)
 
 
-def chapter(d, brand, seconds=2.8):
-    """Заставка главы: прозрачный фон (под ней — размытое видео), плашка цвета акцента с названием.
-    Одинаковый дизайн на всех главах — меняется только текст, как у телепередач."""
+def chapter(d, brand, seconds=3.0):
+    """Заставка главы / сюжета: прозрачный фон (под ней — размытое видео ведущего), крупный заголовок на полупрозрачной
+    полосе, над ним — «Часть 2» или «Сюжет 2». Один дизайн на все главы и сюжеты — меняется только текст.
+    Появление: полоса раскрывается слева, заголовок «проявляется» с цветным сдвигом, по полосе пробегает блик."""
     ac = hexc(brand.get('accent_color'), '#E53935')
-    title = str(d.get('label') or d.get('title') or '').strip()
+    title = re.sub(r'\s+', ' ', str(d.get('label') or d.get('title') or '')).strip()
     n = str(d.get('chapter_no') or '').strip()
-    fs = size_for(title, [(12, 150), (18, 128), (26, 108), (36, 92), (999, 78)])
-    out = max(.6, float(seconds) - .4)
+    kick = str(d.get('kicker') or 'Часть').strip()[:20]
+    # кегль под ширину: короткое название — одной строкой во всю ширину, длинное — в две строки
+    n_ch = max(1, len(title))
+    fs = int(max(84, min(220, 1660 / (.8 * n_ch)))) if n_ch <= 24 else int(max(70, min(124, 3200 / (.8 * n_ch))))
+    S = float(seconds)
+    out = max(.9, S - .42)
+    copy = lambda cls: f"<div class='t {cls}' aria-hidden=true>{e(title)}</div>"  # noqa
     css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:transparent}}"
            f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased}}" + KEYS +
-           "@keyframes out{to{opacity:0;transform:translateX(60px)}}"
-           "@keyframes band{from{transform:skewX(-10deg) scaleX(0)}to{transform:skewX(-10deg) scaleX(1)}}"
-           f".wrap{{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;"
-           f"animation:out .4s cubic-bezier(.6,0,.8,.4) {out:.2f}s forwards}}"
-           f".kick{{font-size:40px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#fff;margin-bottom:30px;"
-           f"text-shadow:0 2px 18px rgba(0,0,0,.55);{an('left', .05, .45)}}}"
-           f".kick b{{color:{ac}}}"
-           f".band{{position:relative;padding:22px 64px 30px;max-width:1720px}}"
-           f".bg{{position:absolute;inset:0;background:{ac};transform-origin:left;"
-           f"box-shadow:0 24px 70px rgba(0,0,0,.35);{an('band', 0, .45, 'cubic-bezier(.7,0,.25,1)')}}}"
-           f".t{{position:relative;font-size:{fs}px;font-weight:900;font-style:italic;text-transform:uppercase;letter-spacing:-.01em;"
-           f"line-height:1.02;color:{ink(ac)};{an('left', .18, .5)}}}")
-    kick = f"<div class=kick>Часть <b>{e(n)}</b></div>" if n else ''
-    return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body><div class=wrap>{kick}"
-            f"<div class=band><div class=bg></div><div class=t>{e(title)}</div></div></div></body></html>")
+           "@keyframes wout{to{opacity:0;transform:translateX(110px)}}"
+           "@keyframes rev{from{clip-path:inset(-20% 100% -20% 0);transform:translateX(-50px)}to{clip-path:inset(-20% -2% -20% 0);transform:none}}"
+           "@keyframes g1{0%{opacity:0;transform:translate(-26px,0)}18%{opacity:.95}70%{opacity:.5;transform:translate(7px,0)}100%{opacity:0;transform:none}}"
+           "@keyframes g2{0%{opacity:0;transform:translate(26px,0)}18%{opacity:.95}70%{opacity:.5;transform:translate(-7px,0)}100%{opacity:0;transform:none}}"
+           "@keyframes sweep{from{transform:translateX(-40%) skewX(-18deg)}to{transform:translateX(260%) skewX(-18deg)}}"
+           f".wrap{{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:stretch;"
+           f"animation:wout .42s cubic-bezier(.7,0,.84,0) {out:.2f}s forwards}}"
+           f".kick{{align-self:center;margin-bottom:30px;background:{ac};color:{ink(ac)};padding:9px 26px 10px;transform:skewX(-12deg);"
+           f"box-shadow:0 10px 30px rgba(0,0,0,.35);{an('left', .12, .45)}}}"
+           f".kick span{{display:block;transform:skewX(12deg);font-size:32px;font-weight:900;letter-spacing:.2em;text-transform:uppercase;padding-left:.2em}}"
+           f".band{{position:relative;padding:36px 110px 46px;text-align:center;overflow:hidden}}"
+           f".band .bg{{position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,0) 0%,rgba(8,10,12,.62) 15%,rgba(8,10,12,.62) 85%,rgba(0,0,0,0) 100%);"
+           f"transform-origin:left;{an('wipe', 0, .5, 'cubic-bezier(.7,0,.25,1)')}}}"
+           f".band .bg:before,.band .bg:after{{content:'';position:absolute;left:0;right:0;height:2px;"
+           f"background:linear-gradient(90deg,transparent,rgba(255,255,255,.28) 20%,rgba(255,255,255,.28) 80%,transparent)}}"
+           f".band .bg:before{{top:0}}.band .bg:after{{bottom:0}}"
+           f".band .ln{{position:absolute;left:50%;bottom:0;width:260px;height:9px;margin-left:-130px;background:{ac};transform-origin:center;"
+           f"box-shadow:0 0 26px {rgba(ac, .55)};{an('wipe', .34, .45)}}}"
+           f".band .sh{{position:absolute;top:0;bottom:0;left:0;width:22%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.10),transparent);"
+           f"animation:sweep 1.5s cubic-bezier(.4,0,.2,1) .55s both}}"
+           f".ttl{{position:relative;display:inline-block;max-width:1700px}}"
+           f".t{{font-size:{fs}px;font-weight:900;font-style:italic;text-transform:uppercase;letter-spacing:-.015em;line-height:1.0;color:#fff;"
+           f"overflow-wrap:anywhere}}"
+           f".main{{position:relative;text-shadow:.045em .045em 0 rgba(0,0,0,.55),0 14px 50px rgba(0,0,0,.45);"
+           f"animation:rev .55s cubic-bezier(.2,.8,.2,1) .1s both}}"
+           f".c1,.c2{{position:absolute;inset:0}}"
+           f".c1{{color:{rgba('#FF2D55', .8)};animation:g1 .6s cubic-bezier(.2,.8,.2,1) .1s both}}"
+           f".c2{{color:{rgba('#29E0FF', .8)};animation:g2 .6s cubic-bezier(.2,.8,.2,1) .1s both}}")
+    kick_html = f"<div class=kick><span>{e(kick)} {e(n)}</span></div>" if n else ''
+    return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body><div class=wrap>{kick_html}"
+            f"<div class=band><div class=bg></div><div class=sh></div><div class=ttl>{copy('c1')}{copy('c2')}"
+            f"<div class='t main'>{e(title)}</div></div><div class=ln></div></div></div></body></html>")
+
+
+def initials(name):
+    """Монограмма канала: первые буквы двух первых значимых слов («Автоматизация и уроки» → «АУ»)."""
+    words = re.findall(r'[0-9A-Za-zА-Яа-яЁёІіЇїЄєҐґ]+', str(name or ''))
+    big = [w for w in words if len(w) > 2 or w[0].isdigit()] or words
+    return ''.join(w[0] for w in big[:2]).upper() or 'TV'
+
+
+def subscribe(brand, seconds=5.0):
+    """Плашка «лайк и подписка» поверх видео (прозрачный фон): из кружка-монограммы справа «вырастает» карточка канала,
+    курсор ставит лайк, жмёт «Подписаться» и колокольчик, карточка сворачивается обратно в кружок.
+    Цвета — направления; одна и та же плашка во всех роликах. Иконки — Tabler (MIT)."""
+    bg, ac = hexc(brand.get('brand_color'), '#111111'), hexc(brand.get('accent_color'), '#E53935')
+    on = ink(ac)
+    S = max(4.2, float(seconds))
+    pc = lambda t: '%.2f%%' % max(0.0, min(100.0, t / S * 100))  # noqa: время → доля анимации
+    def kf(name, pts):  # [(секунда, 'css'), …] → @keyframes с долями от общей длительности
+        return '@keyframes %s{%s}' % (name, ''.join('%s{%s}' % (pc(t), v) for t, v in pts))
+    PX, PY, PW, PH = W - 64 - 440, 176, 440, 668          # карточка: справа, выше субтитров
+    BX, BY = 220, 104                                      # центр монограммы внутри карточки
+    LIKE, BELL, BTN = (PX + 156, PY + 468), (PX + 284, PY + 468), (PX + 220, PY + 588)
+    TIP = (7, 10)                                          # кончик курсора внутри иконки 58 px
+    cur = lambda xy: 'transform:translate(%dpx,%dpx)' % (xy[0] - TIP[0], xy[1] - TIP[1])  # noqa
+    start, leave = (W - 40, H - 70), (W - 50, H - 110)
+    channel = str(brand.get('channel') or '').strip()
+    nfs = 30 if len(channel) <= 18 else (26 if len(channel) <= 30 else 22)
+    def svg(name, size, color, filled=False, sw=1.8):
+        body = ICONS.get(name, '')
+        paint = f"fill='{color}' stroke='none'" if filled else (f"fill='none' stroke='{color}' stroke-width='{sw}' "
+                                                                 "stroke-linecap='round' stroke-linejoin='round'")
+        return f"<svg viewBox='0 0 24 24' width='{size}' height='{size}' {paint}>{body}</svg>"
+    noise = ("url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'>"
+             "<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/>"
+             "<feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0'/></filter>"
+             "<rect width='100%' height='100%' filter='url(%23n)'/></svg>\")")
+    clip = lambda r: f'clip-path:circle({r}px at {BX}px {BY}px)'  # noqa
+    css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:transparent}}"
+           f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased;color:#fff}}"
+           + kf('grow', [(0, clip(0)), (.18, clip(66)), (.24, clip(66)), (.72, clip(1000)), (S - .62, clip(1000)), (S - .26, clip(66)), (S - .08, clip(0)), (S, clip(0))])
+           + kf('badge', [(0, 'transform:scale(0)'), (.18, 'transform:scale(1.12)'), (.3, 'transform:scale(1)'),
+                          (S - .3, 'transform:scale(1)'), (S - .08, 'transform:scale(0)'), (S, 'transform:scale(0)')])
+           + kf('ring', [(0, 'transform:scale(.9);opacity:0'), (.2, 'transform:scale(.95);opacity:.9'), (.75, 'transform:scale(1.7);opacity:0'), (S, 'transform:scale(1.7);opacity:0')])
+           + kf('move', [(0, cur(start)), (1.0, cur(start)), (1.4, cur(LIKE)), (1.66, cur(LIKE)), (2.1, cur(BTN)), (2.36, cur(BTN)),
+                         (2.76, cur(BELL)), (3.06, cur(BELL)), (3.55, cur(leave)), (S, cur(leave))])
+           + kf('cvis', [(0, 'opacity:0'), (.98, 'opacity:0'), (1.12, 'opacity:1'), (3.3, 'opacity:1'), (3.52, 'opacity:0'), (S, 'opacity:0')])
+           + kf('click', [(0, 'transform:scale(1)'), (1.44, 'transform:scale(1)'), (1.5, 'transform:scale(.8)'), (1.6, 'transform:scale(1)'),
+                          (2.14, 'transform:scale(1)'), (2.2, 'transform:scale(.8)'), (2.3, 'transform:scale(1)'),
+                          (2.8, 'transform:scale(1)'), (2.86, 'transform:scale(.8)'), (2.96, 'transform:scale(1)'), (S, 'transform:scale(1)')])
+           + "@keyframes in{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}"
+           "@keyframes gone{to{opacity:0;transform:translateY(-8px)}}"
+           "@keyframes show{from{opacity:0;transform:scale(.6)}60%{opacity:1;transform:scale(1.14)}to{opacity:1;transform:scale(1)}}"
+           "@keyframes hide{to{opacity:0;transform:scale(.85)}}"
+           "@keyframes rip{0%{opacity:0;transform:scale(.2)}10%{opacity:.95}100%{opacity:0;transform:scale(2.6)}}"
+           "@keyframes burst{0%{opacity:0;transform:rotate(var(--a)) translateY(0) scale(1)}10%{opacity:1}100%{opacity:0;transform:rotate(var(--a)) translateY(-62px) scale(.3)}}"
+           "@keyframes swing{0%{transform:rotate(0)}15%{transform:rotate(16deg)}32%{transform:rotate(-13deg)}50%{transform:rotate(9deg)}68%{transform:rotate(-6deg)}84%{transform:rotate(3deg)}100%{transform:rotate(0)}}"
+           f".panel{{position:absolute;left:{PX}px;top:{PY}px;width:{PW}px;height:{PH}px;border-radius:36px;overflow:hidden;"
+           f"background:{noise},radial-gradient(420px 260px at 50% 0%,{rgba(ac, .34)},transparent 70%),"
+           f"linear-gradient(165deg,{mix(bg, ac, .22)} 0%,{shade(bg, .92)} 46%,{shade(bg, .58)} 100%);"
+           f"box-shadow:0 40px 100px rgba(0,0,0,.55),inset 0 0 0 1px rgba(255,255,255,.10);"
+           f"animation:grow {S}s cubic-bezier(.4,0,.2,1) 0s both}}"
+           f".badge{{position:absolute;left:{BX - 62}px;top:{BY - 62}px;width:124px;height:124px;border-radius:50%;"
+           f"background:linear-gradient(145deg,{shade(ac, 1.18)},{ac} 55%,{shade(ac, .78)});color:{on};display:flex;align-items:center;"
+           f"justify-content:center;font-size:50px;font-weight:900;letter-spacing:-.02em;box-shadow:0 14px 34px {rgba(ac, .45)};"
+           f"animation:badge {S}s cubic-bezier(.3,.7,.3,1) 0s both}}"
+           f".ring{{position:absolute;left:{PX + BX - 66}px;top:{PY + BY - 66}px;width:132px;height:132px;border-radius:50%;"
+           f"border:4px solid {ac};animation:ring {S}s ease-out 0s both}}"
+           f".el{{position:absolute;left:0;right:0;text-align:center;opacity:0}}"
+           f".nm{{top:186px;padding:0 34px;font-size:{nfs}px;font-weight:700;line-height:1.2;color:rgba(255,255,255,.92);"
+           f"display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}}"
+           f".kk{{top:272px;font-size:22px;font-weight:800;letter-spacing:.22em;text-transform:uppercase;color:{ac}}}"
+           f".hd{{top:306px;font-size:38px;font-weight:900;line-height:1.1;color:#fff}}"
+           f".ic{{top:416px;height:104px}}"
+           f".ib{{position:absolute;top:0;width:104px;height:104px;border-radius:30px;background:rgba(255,255,255,.08);"
+           f"box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center}}"
+           f".ib .on{{position:absolute;inset:0;border-radius:30px;background:{ac};display:flex;align-items:center;justify-content:center;"
+           f"box-shadow:0 10px 30px {rgba(ac, .5)};opacity:0}}"
+           f".lk{{left:104px}}.bl{{left:232px}}"
+           f".lk .on{{animation:show .38s cubic-bezier(.2,.8,.2,1) 1.5s both}}"
+           f".bl .on{{animation:show .38s cubic-bezier(.2,.8,.2,1) 2.86s both}}"
+           f".bl .on svg{{transform-origin:50% 12%;animation:swing .8s ease-in-out 2.96s both}}"
+           f".bt{{top:548px;left:36px;right:36px;height:80px}}"
+           f".bt .a,.bt .b{{position:absolute;inset:0;border-radius:40px;display:flex;align-items:center;justify-content:center;gap:12px;"
+           f"font-size:30px;font-weight:800}}"
+           f".bt .a{{background:{ac};color:{on};box-shadow:0 14px 34px {rgba(ac, .45)};animation:hide .22s ease 2.2s forwards}}"
+           f".bt .b{{background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);opacity:0;"
+           f"animation:show .34s cubic-bezier(.2,.8,.2,1) 2.24s both}}"
+           f".p{{position:absolute;left:{LIKE[0] - 6}px;top:{LIKE[1] - 6}px;width:12px;height:12px;border-radius:50%;background:{ac};"
+           f"opacity:0;animation:burst .5s cubic-bezier(.2,.8,.2,1) 1.52s both}}"
+           f".rp{{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid rgba(255,255,255,.9);opacity:0}}"
+           f".cur{{position:absolute;left:0;top:0;animation:move {S}s cubic-bezier(.45,0,.2,1) 0s both}}"
+           f".cur i{{display:block;transform-origin:{TIP[0]}px {TIP[1]}px;animation:click {S}s linear 0s both,cvis {S}s linear 0s both;"
+           f"filter:drop-shadow(0 4px 10px rgba(0,0,0,.45))}}")
+    t_in = lambda d0: f"animation:in .45s cubic-bezier(.2,.8,.2,1) {d0:.2f}s both,gone .26s ease {S - .78:.2f}s forwards"  # noqa
+    parts = ''.join(f"<div class=p style='--a:{a}deg'></div>" for a in (-75, -40, 0, 40, 75))
+    rips = ''.join(f"<div class=rp style='left:{x}px;top:{y}px;animation:rip .5s ease-out {t:.2f}s both'></div>"
+                   for (x, y), t in ((LIKE, 1.5), (BTN, 2.2), (BELL, 2.86)))
+    pointer = (f"<svg viewBox='0 0 24 24' width='58' height='58'><g fill='#ffffff' stroke='#141414' stroke-width='1.1' "
+               f"stroke-linejoin='round'>{ICONS.get('pointer-filled', '')}</g></svg>")
+    body = (f"<div class=ring></div><div class=panel><div class=badge>{e(initials(channel))}</div>"
+            f"<div class='el nm' style='{t_in(.42)}'>{e(channel)}</div>"
+            f"<div class='el kk' style='{t_in(.5)}'>Понравилось?</div>"
+            f"<div class='el hd' style='{t_in(.58)}'>Поставь лайк<br>и подпишись</div>"
+            f"<div class='el ic' style='{t_in(.66)}'>"
+            f"<div class='ib lk'>{svg('thumb-up', 54, '#ffffff')}<div class=on>{svg('thumb-up-filled', 54, on, True)}</div></div>"
+            f"<div class='ib bl'>{svg('bell', 54, '#ffffff')}<div class=on>{svg('bell-ringing-filled', 54, on, True)}</div></div></div>"
+            f"<div class='el bt' style='{t_in(.74)}'><div class=a>Подписаться</div>"
+            f"<div class=b>{svg('check', 34, '#ffffff', sw=2.6)}Вы подписаны</div></div></div>"
+            f"{parts}{rips}<div class=cur><i>{pointer}</i></div>")
+    return f"<html><head><meta charset=utf-8><style>{css}</style></head><body>{body}</body></html>"

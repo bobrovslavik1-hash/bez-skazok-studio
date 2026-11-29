@@ -410,11 +410,31 @@ def to_clip(src, out, seconds):
         'scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2' % (W, H), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', out], timeout=900)
 
 
-def do_download(ep, name, url, max_seconds=None):
+class NotMedia(Exception):
+    """По ссылке не картинка и не видео (например, страница поста)."""
+
+
+def check_image(path):
+    """Картинка должна открываться и быть похожей на фото: значок или логотип сайта вместо фото — ошибка,
+    фабрика вставок поставит вместо неё запасную карточку."""
+    try:
+        pr = probe(path)
+    except Exception:
+        os.remove(path)
+        raise ValueError('файл не открывается как картинка')
+    if max(pr['width'], pr['height']) < 480:
+        os.remove(path)
+        raise ValueError('картинка слишком маленькая (%dx%d) — похоже на значок, а не на фото' % (pr['width'], pr['height']))
+
+
+def do_download(ep, name, url, max_seconds=None, media_only=False):
     d = epdir(ep, 'inserts')
     tmp = os.path.join(d, clean(name) + '.dl')
-    ct = fetch(url, tmp)
-    ext = EXT.get(ct.split(';')[0].strip().lower()) or os.path.splitext(urllib.parse.urlparse(url).path)[1].lower() or '.bin'
+    ct = fetch(url, tmp).split(';')[0].strip().lower()
+    if media_only and not (ct.startswith('image/') or ct.startswith('video/')):
+        os.remove(tmp)
+        raise NotMedia(ct)
+    ext = EXT.get(ct) or os.path.splitext(urllib.parse.urlparse(url).path)[1].lower() or '.bin'
     if ext in VIDEO_EXT:
         out = os.path.join(d, clean(name) + '.mp4')
         to_clip(tmp, out, max_seconds or 12)
@@ -422,6 +442,7 @@ def do_download(ep, name, url, max_seconds=None):
     else:
         out = os.path.join(d, clean(name) + ext)
         os.replace(tmp, out)
+        check_image(out)
     return out
 
 
@@ -444,6 +465,10 @@ async def download(req: Request):
 def do_media(ep, name, url, max_seconds):
     if re.search(r'\.(jpe?g|png|webp|mp4|webm|mov)(\?|$)', url, re.I):
         return do_download(ep, name, url, max_seconds)
+    try:  # прямая ссылка на картинку без расширения (главное фото статьи, og:image) — качаем как файл
+        return do_download(ep, name, url, max_seconds, media_only=True)
+    except (NotMedia, requests.RequestException):
+        pass
     d = epdir(ep, 'inserts')
     base = clean(name) + '_src'
     sh(['yt-dlp', '--no-playlist', '--max-filesize', '300M', '-f', 'bv*[height<=1080]+ba/b[height<=1080]/b',
@@ -647,7 +672,8 @@ def srt_to_ass_wide(srt, path):
     return True
 
 
-INTRO_S, OUTRO_ANIM_S, OUTRO_EXT_S = 1.7, 1.45, 5.0  # заставка поверх первых секунд; энд-карта — 5 с после конца (минимум под конечную заставку YouTube)
+INTRO_S, OUTRO_ANIM_S, OUTRO_EXT_S = 3.6, 1.45, 5.0  # заставка поверх первых секунд; энд-карта — 5 с после конца (минимум под конечную заставку YouTube)
+CTA_S = 5.0  # плашка «лайк и подписка» поверх видео
 
 
 def bumper_html(kind, brand, theme, title=''):
@@ -666,14 +692,16 @@ def bumper_html(kind, brand, theme, title=''):
            f".bar{{width:220px;height:10px;border-radius:5px;background:{T['acc']};transform:scaleX(0)}}"
            f"@keyframes bar{{to{{transform:scaleX(1)}}}}@keyframes up{{to{{opacity:1;transform:none}}}}@keyframes up2{{to{{opacity:.82;transform:none}}}}")
     if kind == 'intro':
-        css += (".l{animation:oL .7s cubic-bezier(.7,0,.3,1) .95s forwards}.r{animation:oR .7s cubic-bezier(.7,0,.3,1) .95s forwards}"
+        # название держится ~2,5 с (раньше пропадало через полсекунды), потом шторки расходятся
+        css += (".l{animation:oL .7s cubic-bezier(.7,0,.3,1) 2.86s forwards}.r{animation:oR .7s cubic-bezier(.7,0,.3,1) 2.86s forwards}"
                 "@keyframes oL{to{transform:translateX(-101%)}}@keyframes oR{to{transform:translateX(101%)}}"
                 ".c{position:absolute;inset:0;padding:0 170px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;"
-                "animation:cO .25s ease .78s forwards}@keyframes cO{to{opacity:0;transform:scale(.97)}}"
+                "animation:cO .3s ease 2.62s forwards}@keyframes cO{to{opacity:0;transform:scale(.97)}}"
+                ".z{display:flex;flex-direction:column;align-items:center;animation:zz 2.9s linear 0s both}@keyframes zz{from{transform:scale(1)}to{transform:scale(1.045)}}"
                 ".bar{transform-origin:center;animation:bar .45s cubic-bezier(.2,.8,.2,1) .05s forwards}"
                 ".k{font-size:92px;font-weight:900;line-height:1.05;margin-top:34px;opacity:0;transform:translateY(34px);animation:up .45s cubic-bezier(.2,.8,.2,1) .12s forwards}"
                 ".t{font-size:44px;font-weight:600;line-height:1.25;margin-top:24px;max-width:1500px;opacity:0;transform:translateY(22px);animation:up2 .45s ease .3s forwards}")
-        body = "<div class=c><div class=bar></div><div class=k>%s</div>%s</div>" % (
+        body = "<div class=c><div class=z><div class=bar></div><div class=k>%s</div>%s</div></div>" % (
             e(brand.get('channel')), ("<div class=t>%s</div>" % e(title)) if title else '')
     else:  # outro — справа оставляем место под элементы конечной заставки YouTube
         css += (".l{transform:translateX(-101%);animation:cl .6s cubic-bezier(.7,0,.3,1) forwards}"
@@ -687,6 +715,88 @@ def bumper_html(kind, brand, theme, title=''):
         body = ("<div class=c><div class=e>%s</div><div class=bar></div><div class=k>Спасибо за просмотр</div>"
                 "<div class=t>Подписывайся, чтобы не пропустить новое</div></div>") % e(brand.get('channel'))
     return f"<html><head><meta charset=utf-8><style>{css}</style></head><body><div class='p l'></div><div class='p r'></div>{body}</body></html>"
+
+
+CTA_WORDS = re.compile(r'подпи[сш]|лайк|колокол|subscribe', re.I)
+
+
+def srt_blocks(srt):
+    """SRT → [(начало, конец, текст)] в секундах (время смонтированного ролика)."""
+    def sec(x):
+        hh, mm, rest = x.split(':')
+        ss, ms = rest.split(',')
+        return int(hh) * 3600 + int(mm) * 60 + int(ss) + int(ms) / 1000.0
+    return [(sec(a), sec(b), txt) for a, b, txt in
+            re.findall(r'(\d\d:\d\d:\d\d,\d\d\d)\s*-->\s*(\d\d:\d\d:\d\d,\d\d\d)\s*\n(.+?)(?:\n\n|\Z)', srt or '', re.S)]
+
+
+def cta_time(srt, ins, total, intro_s):
+    """Когда показать плашку «лайк и подписка»: где ведущий сам зовёт подписаться, иначе — в первую паузу между вставками
+    после вступления. Плашка ложится на ведущего, не на вставку. None — ролик слишком короткий."""
+    if total < 40:
+        return None
+    busy = [(i.get('at_ms', 0) / 1000.0 - 0.5, (i.get('at_ms', 0) + i.get('dur_ms', 0)) / 1000.0 + 0.5) for i in ins]
+    lo, hi = intro_s + 4.0, total - CTA_S - 6.0
+    free = lambda t: lo <= t <= hi and all(t + CTA_S <= a or t >= b for a, b in busy)  # noqa: E731
+    for a, _b, txt in srt_blocks(srt):
+        if CTA_WORDS.search(txt):
+            for t in (a, a + 1.0, a - 1.0, a + 2.0):
+                if free(t):
+                    return round(t, 2)
+    for start in (max(lo, min(45.0, total * 0.22)), lo):
+        t = start
+        while t <= hi:
+            if free(t):
+                return round(t, 2)
+            t += 0.5
+    return None
+
+
+CARD_R, CARD_M = 30, 64  # карточка фото/вертикального видео: радиус скругления и поле под тень (px при 1080p)
+
+
+def card_geom(w, h):
+    """Размер и место карточки: вписываем в 80% кадра с сохранением пропорций (вертикальное видео — узкая карточка по центру)."""
+    maxw, maxh = int(W * 0.80), int(H * 0.80)
+    a = (w / float(h)) if (w and h) else 16 / 9.0
+    cw, ch = (maxw, maxw / a) if a >= maxw / float(maxh) else (maxh * a, maxh)
+    cw, ch = max(64, int(cw) // 2 * 2), max(64, int(ch) // 2 * 2)
+    return cw, ch, (W - cw) // 2, (H - ch) // 2
+
+
+def card_assets(folder, k, cw, ch):
+    """Маска скругления и мягкая тень с тонкой светлой обводкой — PNG для монтажа."""
+    from PIL import Image, ImageDraw, ImageFilter
+    m = CARD_M
+    mask = Image.new('L', (cw, ch), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, cw - 1, ch - 1], radius=CARD_R, fill=255)
+    mp = os.path.join(folder, 'card_mask_%d.png' % k)
+    mask.save(mp)
+    a = Image.new('L', (cw + 2 * m, ch + 2 * m), 0)
+    ImageDraw.Draw(a).rounded_rectangle([m, m + 18, m + cw, m + ch + 18], radius=CARD_R, fill=175)
+    a = a.filter(ImageFilter.GaussianBlur(30))
+    sh_img = Image.new('RGBA', a.size, (0, 0, 0, 0))
+    sh_img.putalpha(a)
+    ring = Image.new('L', a.size, 0)
+    ImageDraw.Draw(ring).rounded_rectangle([m - 2, m - 2, m + cw + 1, m + ch + 1], radius=CARD_R + 2, outline=80, width=2)
+    sh_img.paste(Image.new('RGBA', a.size, (255, 255, 255, 255)), (0, 0), ring)
+    sp = os.path.join(folder, 'card_shadow_%d.png' % k)
+    sh_img.save(sp)
+    return mp, sp
+
+
+def card_bg(raw, rt, path, color):
+    """Фон карточки: кадр записи в этот момент, сильно размытый и притемнённый (видно, что ведущий «за» карточкой)."""
+    vf = ("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,"
+          "scale=480:270,boxblur=10:3,scale=%d:%d,eq=brightness=-0.12:saturation=0.6,vignette=PI/4.5") % (W, H, W, H, W, H)
+    try:
+        sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % max(0.0, rt), '-i', raw, '-frames:v', '1', '-vf', vf, '-q:v', '3', path], timeout=120)
+        if os.path.getsize(path) > 0:
+            return path
+    except Exception as e:
+        print('фон карточки из записи не вышел, беру цвет канала:', e, flush=True)
+    sh(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=%s:s=%dx%d' % (color, W, H), '-frames:v', '1', path])
+    return path
 
 
 def render_frames(jobs):
@@ -739,13 +849,44 @@ def do_render(ep, edl):
     bgc = '0x' + str(brand.get('brand_color') or '#111111').lstrip('#')
     keep = [(k['in_ms'] / 1000, k['out_ms'] / 1000) for k in (edl.get('keep') or [])] or [(0, probe(raw)['duration'])]
     expr = sel_expr(keep)
-    ins = [i for i in (edl.get('inserts') or []) if i.get('path') and os.path.exists(i['path'])]
+    total = sum(b - a for a, b in keep)
+    ins = [dict(i) for i in (edl.get('inserts') or []) if i.get('path') and os.path.exists(i['path'])]
+    bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
+    intro_s = INTRO_S if bumpers else 0.0
+    if intro_s:  # вставка не должна прятаться под заставкой: начало сдвигаем за неё
+        for it in ins:
+            a0 = it.get('at_ms', 0) / 1000.0
+            if str(it.get('kind') or '') != 'chapter' and a0 < intro_s + 0.2:
+                end0 = a0 + it.get('dur_ms', 6000) / 1000.0
+                it['at_ms'], it['dur_ms'] = int((intro_s + 0.2) * 1000), int(max(0.0, end0 - intro_s - 0.2) * 1000)
+        ins = [i for i in ins if i.get('dur_ms', 0) >= 1500]
+    # плашка «лайк и подписка»: по умолчанию в каждом ролике (edl.cta = False — выключить, {'at_ms': …} — своё время)
+    cta, cta_at = edl.get('cta', True), None
+    if cta and not edl.get('only_shorts'):
+        cta_at = (float(cta['at_ms']) / 1000.0) if isinstance(cta, dict) and cta.get('at_ms') is not None \
+            else cta_time(edl.get('srt') or '', ins, total, intro_s)
+    # оформление (заставка, энд-карта, плашка подписки) — прозрачные ролики из HTML, одним заходом браузера
+    th = GFX_THEMES[sum(str(ep).encode()) % len(GFX_THEMES)]  # та же тема, что у карточек этого выпуска
+    jobs = []
+    if bumpers:
+        jobs += [('intro', bumper_html('intro', brand, th, str(brand.get('title') or '').strip()), INTRO_S),
+                 ('outro', bumper_html('outro', brand, th), OUTRO_ANIM_S)]
+    if cta_at is not None:
+        jobs.append(('cta', gfx.subscribe(brand, CTA_S), CTA_S))
+    ov = {}
+    if jobs:
+        try:
+            ov = dict(zip([j[0] for j in jobs], render_frames([(h, sec, os.path.join(out, 'ov_' + n)) for n, h, sec in jobs])))
+        except Exception as e:  # оформление не собралось — монтируем без него, выпуск важнее
+            print('оформление не собралось, монтирую без него:', e, flush=True)
+            ov = {}
     args = ['ffmpeg', '-y', '-v', 'error', '-i', raw]
     fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,split=2[base][pipsrc]"
           % (FPS, expr, FPS, W, H, W, H),
           '[0:a]' + cut_audio(expr) + '[aout]',
           '[pipsrc]scale=520:-2,setsar=1[pip]']
     cur, pip_on, nin = 'base', [], 1  # nin — номер следующего входа ffmpeg (0 — исходник)
+    tmp_files = list(ov.values())
     for k, it in enumerate(ins, start=1):
         at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
         kind = str(it.get('kind') or '')
@@ -759,13 +900,66 @@ def do_render(ep, edl):
             nin += 2
             fd = min(0.3, du / 3)
             fl.append(("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,"
-                       "scale=480:270,boxblur=6:2,scale=%d:%d,eq=brightness=-0.06:saturation=0.45,"
-                       "drawbox=x=0:y=0:w=iw:h=ih:color=%s@0.5:t=fill,format=yuva420p,"
+                       "scale=480:270,boxblur=6:2,scale=%d:%d,eq=brightness=-0.10:saturation=0.40,"
+                       "drawbox=x=0:y=0:w=iw:h=ih:color=%s@0.45:t=fill,vignette=PI/4.5,format=yuva420p,"
                        "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[cb%d]")
                       % (bi, FPS, W, H, W, H, W, H, bgc, fd, max(0.0, du - fd), fd, at, k))
             fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du, k))
             fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[ct%d]' % (ti, at, k))
             fl.append("[cm%d][ct%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (k, k, at, at + du, k))
+            cur = 'v%d' % k
+            continue
+        fd = min(0.4, du / 2)  # плавный въезд/уезд (кроссфейд поверх ведущего)
+        mw, mh = (0, 0)
+        if kind not in gfx.CARD_KINDS:
+            try:
+                pr = probe(it['path'])
+                mw, mh = pr['width'], pr['height']
+            except Exception:
+                mw, mh = 0, 0
+        # фото, скрин и вертикальное/квадратное видео — карточкой со скруглением и тенью поверх размытой записи (как в новостях);
+        # горизонтальное видео — на весь кадр, своя графика — как есть
+        as_card = kind not in gfx.CARD_KINDS and (not is_video or (mw and mh and mw / float(mh) < 1.5))
+        if as_card:
+            cw, ch, cx, cy = card_geom(mw, mh)
+            nf = max(1, int(round(du * FPS)))
+            try:
+                mask_p, shadow_p = card_assets(out, k, cw, ch)
+                bg_p = card_bg(raw, out_to_raw(at, keep), os.path.join(out, 'card_bg_%d.jpg' % k), bgc)
+            except Exception as e:  # без Pillow или без кадра — обычная вставка на весь кадр
+                print('карточка не собралась, ставлю на весь кадр:', e, flush=True)
+                as_card = False
+        if as_card:
+            tmp_files += [mask_p, shadow_p, bg_p]
+            bI, sI, mI, vI = nin, nin + 1, nin + 2, nin + 3
+            nin += 4
+            args += ['-i', bg_p, '-i', shadow_p, '-i', mask_p]
+            if is_video:
+                args += ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
+                fl.append("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
+                          % (vI, FPS, cw, ch, cw, ch, k))
+            else:  # фото: внутри карточки медленный наезд
+                args += ['-i', it['path']]
+                fl.append(("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,"
+                           "zoompan=z='1+0.07*on/%d':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,format=yuva420p[km%d]")
+                          % (vI, cw * 2, ch * 2, cw * 2, ch * 2, nf, nf, cw, ch, FPS, k))
+            fl.append('[%d:v]format=gray,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[kk%d]' % (mI, nf, FPS, k))
+            fl.append('[km%d][kk%d]alphamerge[kc%d]' % (k, k, k))
+            fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[ks%d]' % (sI, nf, FPS, k))
+            lay = "[ks%d][kc%d]overlay=%d:%d:shortest=1,format=rgba" % (k, k, CARD_M, CARD_M)
+            if it.get('badge'):  # подпись — в углу карточки
+                tf = os.path.join(out, 'badge_%d.txt' % k)
+                with open(tf, 'w', encoding='utf-8') as f:  # узкая карточка (вертикальное видео) — подпись короче
+                    f.write(str(it['badge'])[:max(14, min(90, int((cw - 70) / 17)))])
+                tmp_files.append(tf)
+                lay += (',drawtext=fontfile=%s:textfile=%s:fontsize=30:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12:x=%d:y=%d-th'
+                        % (FONT, tf, CARD_M + 26, CARD_M + ch - 26))
+            fl.append(lay + '[kl%d]' % k)
+            fl.append('[%d:v]loop=loop=%d:size=1:start=0,setpts=N/%d/TB,format=yuv420p[kb%d]' % (bI, nf, FPS, k))
+            fl.append(("[kb%d][kl%d]overlay=x=%d:y='%d+30*max(0,1-t/0.45)':shortest=1,format=yuva420p,"
+                       "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[i%d]")
+                      % (k, k, cx - CARD_M, cy - CARD_M, fd, max(0.0, du - fd), fd, at, k))
+            fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + du, k))
             cur = 'v%d' % k
             continue
         ii = nin
@@ -774,15 +968,14 @@ def do_render(ep, edl):
             args += ['-t', '%.3f' % du, '-i', it['path']]
             ch = ("[%d:v]fps=%d,scale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                   % (ii, FPS, W * 2, H * 2, W, H, FPS))
-        elif is_video:  # видео-вставка на весь кадр без полос
+        elif is_video:  # горизонтальное видео — на весь кадр без полос
             args += ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
             ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, W, H, W, H)
-        else:  # фото на весь кадр с лёгким наездом (Ken Burns) — чтобы картинка жила, а не висела
+        else:  # картинка своей графики (запасной вариант без анимации) — на весь кадр с лёгким наездом
             args += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
             ch = ("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
                   "zoompan=z='min(1.0+0.00060*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                   % (ii, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
-        fd = min(0.4, du / 2)  # плавный въезд/уезд (кроссфейд поверх ведущего)
         ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1' % (fd, max(0.0, du - fd), fd)
         if it.get('badge'):  # подпись на кадре: «Иллюстрация», «Архивное фото», «Скриншот · …»
             tf = os.path.join(out, 'badge_%d.txt' % k)
@@ -798,35 +991,33 @@ def do_render(ep, edl):
         fl.append("[%s][pip]overlay=W-w-40:H-h-40:enable='%s'[vbody]" % (cur, '+'.join(pip_on)))
     else:
         fl += ['[%s]null[vbody]' % cur, '[pip]nullsink']
+    vlast = 'vbody'
+    if 'cta' in ov:  # плашка «лайк и подписка» — поверх ведущего, под субтитрами
+        args += ['-i', ov['cta']]
+        fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[cta]' % (nin, cta_at))
+        nin += 1
+        fl.append("[vbody][cta]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vcta]" % (cta_at, cta_at + CTA_S))
+        vlast = 'vcta'
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
-    subs_ass, vlast = os.path.join(out, 'subs_wide.ass'), 'vbody'
+    subs_ass = os.path.join(out, 'subs_wide.ass')
     if srt_to_ass_wide(edl.get('srt') or '', subs_ass):
-        fl.append('[vbody]subtitles=%s[vout]' % subs_ass)
+        fl.append('[%s]subtitles=%s[vout]' % (vlast, subs_ass))
         vlast = 'vout'
     # заставка и энд-карта в теме выпуска. Тайминги не сдвигаются: заставка — поверх первых секунд, энд-карта — после конца
-    alast, bump_files = 'aout', []
-    total = sum(b - a for a, b in keep)
-    if edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'):
-        try:
-            th = GFX_THEMES[sum(str(ep).encode()) % len(GFX_THEMES)]  # та же тема, что у карточек этого выпуска
-            bump_files = render_frames([
-                (bumper_html('intro', brand, th, str(brand.get('title') or '').strip()), INTRO_S, os.path.join(out, 'bump_intro')),
-                (bumper_html('outro', brand, th), OUTRO_ANIM_S, os.path.join(out, 'bump_outro'))])
-            n = nin
-            args += ['-i', bump_files[0], '-i', bump_files[1]]
-            nin += 2
-            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % n)
-            fl.append("[%s][bi]overlay=eof_action=pass:enable='between(t,0,%.3f)'[vbi]" % (vlast, INTRO_S))
-            # ролик продлеваем «холстом» нужной длины: сверху выпуск с удержанием последнего кадра (tpad+overlay в ffmpeg обрывает видео)
-            fl.append('color=c=black:s=%dx%d:r=%d:d=%.3f,format=yuv420p[cv]' % (W, H, FPS, total + OUTRO_EXT_S))
-            fl.append('[cv][vbi]overlay=eof_action=repeat[vx]')
-            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[bo]' % (n + 1, total))
-            fl.append("[vx][bo]overlay=eof_action=repeat:enable='gte(t,%.3f)'[vfin]" % total)
-            fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)
-            vlast, alast = 'vfin', 'afin'
-        except Exception as e:  # оформление не собралось — монтируем без него, выпуск важнее
-            print('заставки не собрались, монтирую без них:', e, flush=True)
-            bump_files = []
+    alast = 'aout'
+    if 'intro' in ov and 'outro' in ov:
+        n = nin
+        args += ['-i', ov['intro'], '-i', ov['outro']]
+        nin += 2
+        fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % n)
+        fl.append("[%s][bi]overlay=eof_action=pass:enable='between(t,0,%.3f)'[vbi]" % (vlast, INTRO_S))
+        # ролик продлеваем «холстом» нужной длины: сверху выпуск с удержанием последнего кадра (tpad+overlay в ffmpeg обрывает видео)
+        fl.append('color=c=black:s=%dx%d:r=%d:d=%.3f,format=yuv420p[cv]' % (W, H, FPS, total + OUTRO_EXT_S))
+        fl.append('[cv][vbi]overlay=eof_action=repeat[vx]')
+        fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[bo]' % (n + 1, total))
+        fl.append("[vx][bo]overlay=eof_action=repeat:enable='gte(t,%.3f)'[vfin]" % total)
+        fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)
+        vlast, alast = 'vfin', 'afin'
     script = os.path.join(out, 'graph.txt')
     with open(script, 'w', encoding='utf-8') as f:
         f.write(';\n'.join(fl))
@@ -835,7 +1026,7 @@ def do_render(ep, edl):
         try:
             sh(args + ['-filter_complex_script', script, '-map', '[%s]' % vlast, '-map', '[%s]' % alast] + ENC + [final + '.tmp.mp4'], timeout=6 * 3600)
         finally:
-            for bf in bump_files:  # ролики заставок временные
+            for bf in tmp_files:  # ролики оформления, маски и фоны карточек — временные
                 try:
                     os.remove(bf)
                 except OSError:
@@ -860,7 +1051,8 @@ def do_render(ep, edl):
     dur = probe(final)['duration']
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
-    return {'final_url': pub(final), 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000), 'inserts_used': len(ins)}
+    return {'final_url': pub(final), 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
+            'inserts_used': len(ins), 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
 
 
 @app.post('/render')
