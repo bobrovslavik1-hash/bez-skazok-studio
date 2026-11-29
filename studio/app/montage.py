@@ -502,6 +502,13 @@ def loop() -> None:
     time.sleep(20)
     while True:
         try:
+            from . import services  # здесь, а не наверху — стол не тянет сервисы при импорте
+            done = services.settle_redo()
+            if done:
+                log.info('пересборка завершена, старые выпуски заменены новыми: %s', ', '.join(done))
+        except Exception:
+            log.exception('пересборка: отметка «заменён новым»')
+        try:
             poll_once()
         except Exception:  # фоновая задача не должна падать навсегда
             log.exception('монтажный стол: проверка пересборок')

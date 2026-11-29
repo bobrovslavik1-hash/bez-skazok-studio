@@ -360,6 +360,22 @@ def _social(meta: dict) -> dict:
 DELETE_BUSY = ('recording', 'rendering', 'publishing', 'publish_requested', 'redo')
 
 
+def settle_redo() -> list:
+    """Пересборка закончилась, когда та же запись пришла новым выпуском: старый выпуск — «Заменён новым».
+    Без этого он навсегда оставался «Пересборкой»: считался занятым, его нельзя было удалить, а стол монтажа ждал 3 часа."""
+    if not _k_ready():
+        return []
+    rows = db.q("UPDATE k_episodes o SET status = 'superseded', updated_at = now() "
+                "WHERE o.status = 'redo' AND coalesce(o.meta->>'file_name', '') <> '' AND EXISTS ("
+                "SELECT 1 FROM k_episodes n WHERE n.id <> o.id AND n.direction_id = o.direction_id "
+                "AND n.meta->>'file_name' = o.meta->>'file_name' AND n.created_at > o.updated_at - interval '1 minute') "
+                "RETURNING o.id")
+    ids = [r['id'] for r in rows]
+    if ids:
+        db.audit('studio', 'episode_superseded', {'ids': ids})
+    return ids
+
+
 def _dir_size(p: str) -> int:
     total = 0
     for root, _, files in os.walk(p):
@@ -384,6 +400,8 @@ def delete_episode(eid: str, actor: str = 'owner') -> dict:
     r = db.q1("SELECT id, mode, status, coalesce(script->>'yt_title', script->>'title', id) AS title FROM k_episodes WHERE id = %s", (eid,))
     if not r:
         raise LookupError('Нет такого выпуска')
+    if r['status'] == 'redo' and eid in settle_redo():  # пересборка уже пришла новым выпуском — этот можно удалять
+        r['status'] = 'superseded'
     if r['status'] in DELETE_BUSY:
         raise ValueError(f"Выпуск сейчас в работе («{STATUS.get(r['status'], r['status'])}») — удалить можно, когда закончится.")
     folder = os.path.join(config.MEDIA_DIR, eid)  # Студия видит файлы только на чтение — удаляет сервер монтажа
