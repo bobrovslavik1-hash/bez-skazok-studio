@@ -277,9 +277,18 @@ async def shoot(page_html, seconds, folder, transparent=False, full=False):
                 return a.reduce((m, x) => { const t = x.effect.getComputedTiming().endTime; return isFinite(t) ? Math.max(m, t) : m; }, 0); }""")
             span = float(seconds) if full else min(float(seconds), float(end_ms) / 1000.0 + 0.1)
             n = max(1, int(round(span * FPS)))
+            # когда ни одна анимация не идёт, кадр не меняется — копируем предыдущий вместо нового снимка (в разы быстрее)
+            spans = await page.evaluate("""() => document.getAnimations().map(a => { const t = a.effect.getComputedTiming();
+                const s = t.delay || 0; return [s, isFinite(t.endTime) ? t.endTime - (t.endDelay || 0) : 1e9]; })""")
+            step, prev = 1000.0 / FPS, None
             for i in range(n):
-                await page.evaluate('t => document.getAnimations().forEach(a => { a.currentTime = t; })', i * 1000.0 / FPS)
-                await page.screenshot(path=os.path.join(folder, 'f_%04d.png' % i), omit_background=transparent)
+                t, path = i * step, os.path.join(folder, 'f_%04d.png' % i)
+                if prev and not any(a - step <= t <= b + step for a, b in spans):
+                    shutil.copyfile(prev, path)
+                else:
+                    await page.evaluate('t => document.getAnimations().forEach(a => { a.currentTime = t; })', t)
+                    await page.screenshot(path=path, omit_background=transparent)
+                prev = path
         finally:
             await ctx.close()
     return n
@@ -419,8 +428,17 @@ def do_download(ep, name, url, max_seconds=None):
 @app.post('/download')
 async def download(req: Request):
     b = await req.json()
-    out = await bg(do_download, b.get('episode_id'), b.get('name'), safe_url(b.get('url')), b.get('max_seconds'))
-    return {'path': out, 'credit': b.get('credit') or ''}
+    urls = [u for u in (b.get('url'), b.get('alt_url')) if u]   # alt_url — запасной адрес того же файла
+    if not urls:
+        raise ValueError('нет адреса')
+    for k, u in enumerate(urls):
+        try:
+            out = await bg(do_download, b.get('episode_id'), b.get('name'), safe_url(u), b.get('max_seconds'))
+            return {'path': out, 'credit': b.get('credit') or ''}
+        except Exception as e:
+            if k == len(urls) - 1:
+                raise
+            print('не скачалось, пробую запасной адрес:', u[:120], e, flush=True)
 
 
 def do_media(ep, name, url, max_seconds):
