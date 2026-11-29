@@ -344,6 +344,10 @@ async def graphic(req: Request):
     except ValueError:
         idx = 0
     th, variant = gfx.pick(theme_seed(ep), idx)
+    if str(b.get('theme') or '') in GFX_THEMES:  # оформление по порядку в ролике считает фабрика вставок
+        th = str(b['theme'])
+    if str(b.get('variant')) in ('0', '1'):
+        variant = int(b['variant'])
     page_html = gfx.card(kind, d, brand, th, variant)
     out = os.path.join(ins_dir, name + '.mp4')
     try:
