@@ -17,7 +17,7 @@ MODES = {'sources': 'Новости из источников', 'topic': 'Тем
 PRIVACY = {'private': 'Ограниченный доступ', 'unlisted': 'Доступ по ссылке', 'public': 'Открытый доступ'}
 LANGS = {'ru': 'Русский', 'uk': 'Украинский', 'en': 'Английский'}
 DELIVERY = {'opinion': 'Новости с моим мнением', 'facts': 'Только новости, без мнения'}
-STOCK = ('coverr', 'wikimedia', 'openverse', 'nasa')
+STOCK = ('pixabay', 'coverr', 'wikimedia', 'openverse', 'nasa')
 
 FLAGS = ('enabled', 'sources_on', 'ai_images', 'publish_youtube', 'publish_telegram', 'publish_tiktok', 'cut_pauses', 'cut_retakes',
          'publish_facebook', 'publish_threads', 'host_on_camera')

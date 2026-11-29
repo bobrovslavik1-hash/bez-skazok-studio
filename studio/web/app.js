@@ -1854,7 +1854,7 @@
   // ---------- Направления ----------
   // Рубрики и каналы: настройки, по которым конвейер пишет сценарий, собирает вставки, монтирует и публикует.
   // Раньше лежали в Google-таблице; процессы n8n читают их отсюда (studio/app/directions.py).
-  const STOCK_T = { coverr: 'Coverr — видео', wikimedia: 'Wikimedia', openverse: 'Openverse — фото', nasa: 'NASA' };
+  const STOCK_T = { pixabay: 'Pixabay — видео и фото', coverr: 'Coverr — видео', wikimedia: 'Wikimedia', openverse: 'Openverse — фото', nasa: 'NASA' };
   // ---------- Направления ----------
   // карточка направления: папка для видео (видит ли её монтаж и сколько видео ждут), что конвейер сделает с записью, куда публикует
   const FOLDER_WHY = {
@@ -2012,7 +2012,7 @@
       <div class="card"><div class="card-h"><h2>Вставки</h2></div><div class="card-b">
         ${row('Бриф для вставок', `<textarea class="input df-area" data-k="insert_brief" rows="4" placeholder="О чём эти видео и какие вставки нужны. Например: ролики про автоматизацию и рекламу — делай схемы воронок, скриншоты интерфейсов, графики результатов; без мемов и котиков">${esc(v.insert_brief || '')}</textarea>`, 'главная подсказка монтажу для видео без сценария: по ней он выбирает темы и типы вставок. Пусто — берёт только из твоей речи')}
         ${row('Какие можно', checks('inserts', d.kinds, v.inserts), 'скриншоты и медиа из источника бывают только в новостях')}
-        ${row('Откуда брать сток', checks('stock_sources', STOCK_T, v.stock_sources), 'ничего не выбрано — набор по умолчанию')}
+        ${row('Откуда брать сток', checks('stock_sources', STOCK_T, v.stock_sources), 'ничего не выбрано — Pixabay и Coverr')}
       </div></div>
       <div class="card"><div class="card-h"><h2>Монтаж</h2></div><div class="card-b">
         ${row('Вырезать паузы', sw('cut_pauses', v.cut_pauses))}

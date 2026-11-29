@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+import gfx
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -253,139 +254,137 @@ async def screenshot(req: Request):
             'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
 
-def fit(text, big, small):
-    n = len(str(text or ''))
-    return max(small, min(big, int(big - (n - 40) * 0.35)))
+GFX_THEMES = gfx.THEMES  # темы карточек: тёмная, цвет акцента, светлая, контрастная (чёрный с жёлтым)
 
 
-def _hex(c, default):
-    c = str(c or '').strip()
-    return ('#' + c.lstrip('#')) if re.fullmatch(r'#?[0-9a-fA-F]{6}', c) else default
+def theme_seed(ep):  # у каждого выпуска своя стартовая тема — соседние ролики начинаются по-разному
+    return sum(str(ep or '').encode()) % len(GFX_THEMES)
 
 
-def _rgb(h):
-    return tuple(int(h[1 + i:3 + i], 16) for i in (0, 2, 4))
-
-
-def _shade(h, f):  # f<1 — темнее, f>1 — светлее (к белому)
-    r, g, b = _rgb(h)
-    r, g, b = (r * f, g * f, b * f) if f < 1 else (r + (255 - r) * (f - 1), g + (255 - g) * (f - 1), b + (255 - b) * (f - 1))
-    return '#%02x%02x%02x' % tuple(max(0, min(255, int(x))) for x in (r, g, b))
-
-
-def _rgba(h, a):
-    return 'rgba(%d,%d,%d,%s)' % (_rgb(h) + (a,))
-
-
-def _ink(h):  # контрастный текст (чёрный/белый) для фона h
-    r, g, b = _rgb(h)
-    return '#141414' if (0.299 * r + 0.587 * g + 0.114 * b) > 150 else '#ffffff'
-
-
-def _nums(lst):  # 'подпись: значение' → [(подпись, число, ед)] если всё числовое, иначе None
-    if not lst:
-        return None
-    out = []
-    for x in lst:
-        m = re.match(r'\s*(.+?)\s*[:—–]\s*([-+]?[\d\s.,]+?)\s*(%|[^\d\s]*)\s*$', str(x))
-        if not m:
-            return None
-        try:
-            out.append((m.group(1), float(m.group(2).replace(' ', '').replace(',', '.')), m.group(3)))
-        except ValueError:
-            return None
-    return out
-
-
-GFX_THEMES = ('dark', 'light', 'bold')  # темы оформления; каждое видео берёт свою — так ролики не похожи день ото дня
-
-
-def _theme(name, bg, ac):
-    if name == 'light':
-        return dict(page='linear-gradient(135deg,#f7f3ec 0%,#e9e2d6 100%)', acc=_shade(ac, .72), eye=_shade(ac, .72),
-                    chc='#17140f', up='', soft=_rgba(ac, .16))
-    if name == 'bold':
-        ink = _ink(ac)
-        return dict(page=ac, acc=ink, eye=_rgba(ink, .72), chc=ink, up='text-transform:uppercase;', soft=_rgba(ink, .14))
-    return dict(page=(f"radial-gradient(1300px 760px at 84% 16%, {_rgba(ac, .20)}, transparent 62%),"
-                      f"linear-gradient(135deg, {_shade(bg, 1.5)} 0%, {bg} 52%, {_shade(bg, .55)} 100%)"),
-                acc=ac, eye=ac, chc='#fff', up='', soft=_rgba(ac, .14))
-
-
-def gfx_html(kind, d, brand, theme='dark'):
-    e = lambda s: html.escape(str(s or ''))  # noqa
-    bg, ac = _hex(brand.get('brand_color'), '#111111'), _hex(brand.get('accent_color'), '#E53935')
-    T = _theme(theme if theme in GFX_THEMES else 'dark', bg, ac)
-    acc, eye, soft, up = T['acc'], T['eye'], T['soft'], T['up']
-    fg = '#17140f' if theme == 'light' else (_ink(ac) if theme == 'bold' else '#fff')
-    base = (f"*{{box-sizing:border-box;margin:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden}}"
-            f"body{{font-family:'Noto Sans','DejaVu Sans',sans-serif;color:{fg};background:{T['page']}}}"
-            f".pad{{position:absolute;inset:0;padding:128px 150px;display:flex;flex-direction:column;justify-content:center}}"
-            f".eye{{font-size:38px;font-weight:800;letter-spacing:.05em;color:{eye};text-transform:uppercase;margin-bottom:30px}}"
-            f".ch{{position:absolute;right:70px;bottom:60px;font-size:30px;font-weight:700;opacity:.5;color:{T['chc']}}}"
-            f".mark{{position:absolute;left:66px;bottom:64px;width:16px;height:16px;border-radius:50%;background:{acc}}}"
-            f".foot{{position:absolute;left:150px;bottom:60px;font-size:30px;opacity:.5}}")
-    if kind == 'number':
-        num = e(d.get('number'))
-        ns = 360 if len(num) <= 4 else (260 if len(num) <= 7 else 180)
-        body = (f"<div class=eye>{e(d.get('eyebrow') or '')}</div>"
-                f"<div style='font-size:{ns}px;font-weight:900;line-height:.9;color:{acc};text-shadow:0 14px 70px rgba(0,0,0,.3)'>{num}</div>"
-                f"<div style='font-size:66px;font-weight:700;margin-top:30px;max-width:1360px;line-height:1.1;{up}'>{e(d.get('label'))}</div>")
-    elif kind == 'quote':
-        q = d.get('quote') or d.get('text')
-        body = (f"<div style='font-size:280px;line-height:.5;height:150px;color:{acc};font-weight:900'>&ldquo;</div>"
-                f"<div style='font-size:{fit(q, 82, 50)}px;font-weight:800;line-height:1.18;max-width:1520px'>{e(q)}</div>"
-                f"<div style='margin-top:46px;display:flex;align-items:center;gap:24px'>"
-                f"<div style='width:72px;height:6px;background:{acc};border-radius:3px'></div>"
-                f"<div style='font-size:42px;font-weight:700;opacity:.85'>{e(d.get('label') or d.get('source'))}</div></div>")
-    elif kind == 'steps' or (kind == 'diagram' and not _nums(d.get('diagram'))):
-        items = [str(x) for x in (d.get('diagram') or d.get('steps') or [])][:6]
-        rows = ''.join(f"<div style='display:flex;align-items:center;gap:34px'>"
-                       f"<div style='min-width:88px;height:88px;border-radius:26px;background:{acc};color:{_ink(acc)};display:flex;"
-                       f"align-items:center;justify-content:center;font-size:46px;font-weight:900;box-shadow:0 10px 30px {soft}'>{i + 1}</div>"
-                       f"<div style='font-size:52px;font-weight:600'>{e(t)}</div></div>" for i, t in enumerate(items))
-        body = f"<div class=eye>{e(d.get('eyebrow') or 'По шагам')}</div><div style='display:flex;flex-direction:column;gap:26px'>{rows}</div>"
-    elif kind == 'diagram':
-        parsed = _nums(d.get('diagram'))
-        mx = max(abs(v) for _, v, _ in parsed) or 1
-        bars = ''.join(f"<div style='display:flex;align-items:center;margin:18px 0;gap:26px'>"
-                       f"<div style='width:460px;font-size:42px;font-weight:600;text-align:right;opacity:.92'>{e(l)}</div>"
-                       f"<div style='height:60px;width:{int(820 * abs(v) / mx) + 10}px;background:linear-gradient(90deg,{acc},{_shade(acc, 1.3)});"
-                       f"border-radius:12px;box-shadow:0 8px 24px {soft}'></div>"
-                       f"<div style='font-size:44px;font-weight:800'>{e(('%g' % v) + u)}</div></div>" for l, v, u in parsed)
-        body = f"<div class=eye>{e(d.get('eyebrow') or 'Цифры')}</div>{bars}"
-    elif kind == 'map':
-        body = (f"<div class=eye>Место события</div><div style='display:flex;align-items:center;gap:40px'>"
-                f"<div style='width:96px;height:96px;border-radius:50% 50% 50% 4px;transform:rotate(45deg);background:{acc};box-shadow:0 12px 40px {soft}'></div>"
-                f"<div style='font-size:150px;font-weight:900'>{e(d.get('place'))}</div></div>")
-    else:  # card — заголовок-утверждение
-        t = d.get('title') or d.get('text')
-        src = e(d.get('source') or '') + ((' · ' + e(d.get('date'))) if d.get('date') else '')
-        body = (f"<div class=eye>{src}</div>"
-                f"<div style='font-size:{fit(t, 84, 50)}px;font-weight:800;line-height:1.14;max-width:1500px;{up}'>{e(t)}</div>"
-                f"<div style='width:168px;height:9px;background:{acc};border-radius:5px;margin-top:44px'></div>"
-                f"<div class=foot>{e(domain(d.get('url')))}</div>")
-    return (f"<html><head><meta charset=utf-8><style>{base}</style></head><body>"
-            f"<div class=pad>{body}</div><div class=mark></div><div class=ch>{e(brand.get('channel'))}</div></body></html>")
-
-
-@app.post('/graphic')
-async def graphic(req: Request):
-    b = await req.json()
-    out = os.path.join(epdir(b.get('episode_id'), 'inserts'), clean(b.get('name') or 'gfx') + '.png')
-    eid = str(b.get('episode_id') or '')
-    theme = GFX_THEMES[sum(eid.encode()) % len(GFX_THEMES)]  # тема на весь выпуск — так разные ролики выглядят по-разному
-    page_html = gfx_html(str(b.get('kind') or 'card'), b.get('data') or {}, b.get('brand') or {}, theme)
+async def shoot(page_html, seconds, folder, transparent=False, full=False):
+    """Кадры анимации страницы, 30 к/с. full=False — только пока идёт анимация (дальше монтаж держит последний кадр).
+    Время анимации выставляем на каждый кадр сами — результат одинаковый при любой загрузке сервера."""
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, exist_ok=True)
     async with SHOT:
         ctx = await (await browser()).new_context(viewport={'width': W, 'height': H})
         try:
             page = await ctx.new_page()
             await page.route('**/*', block_all)   # графика собирается без интернета
             await page.set_content(page_html, wait_until='load')
+            await page.evaluate('() => document.fonts ? document.fonts.ready.then(() => 1) : 1')
+            end_ms = await page.evaluate("""() => { const a = document.getAnimations(); a.forEach(x => x.pause());
+                return a.reduce((m, x) => { const t = x.effect.getComputedTiming().endTime; return isFinite(t) ? Math.max(m, t) : m; }, 0); }""")
+            span = float(seconds) if full else min(float(seconds), float(end_ms) / 1000.0 + 0.1)
+            n = max(1, int(round(span * FPS)))
+            for i in range(n):
+                await page.evaluate('t => document.getAnimations().forEach(a => { a.currentTime = t; })', i * 1000.0 / FPS)
+                await page.screenshot(path=os.path.join(folder, 'f_%04d.png' % i), omit_background=transparent)
+        finally:
+            await ctx.close()
+    return n
+
+
+async def shoot_png(page_html, out):
+    """Запасной путь: неподвижная карточка в конечном виде."""
+    async with SHOT:
+        ctx = await (await browser()).new_context(viewport={'width': W, 'height': H})
+        try:
+            page = await ctx.new_page()
+            await page.route('**/*', block_all)
+            await page.set_content(page_html, wait_until='load')
+            await page.evaluate('() => document.getAnimations().forEach(a => { a.pause(); a.currentTime = 60000; })')
             await page.screenshot(path=out)
         finally:
             await ctx.close()
-    return {'path': out, 'credit': ''}
+    return out
+
+
+def encode_frames(folder, n, seconds, out, transparent=False):
+    """Кадры → ролик нужной длины: после анимации последний кадр держится до конца."""
+    hold = max(0.0, float(seconds) - n / FPS)
+    pad = ('tpad=stop_mode=clone:stop_duration=%.3f,' % hold) if hold > 0.02 else ''
+    src = ['ffmpeg', '-y', '-v', 'error', '-framerate', str(FPS), '-i', os.path.join(folder, 'f_%04d.png')]
+    try:
+        if transparent:  # заставка главы: с прозрачностью, один формат кадров на весь ролик
+            sh(src + ['-vf', pad + 'format=rgba', '-c:v', 'png', out], timeout=300)
+        else:
+            sh(src + ['-vf', pad + 'format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-r', str(FPS), out], timeout=300)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return out
+
+
+@app.post('/graphic')
+async def graphic(req: Request):
+    """Карточка-вставка: анимированный ролик (mp4) на весь кадр. Тема и раскладка зависят от номера вставки —
+    соседние карточки разные. kind=chapter — прозрачная заставка главы (mov), монтаж кладёт её на размытое видео."""
+    b = await req.json()
+    ep, kind = str(b.get('episode_id') or ''), str(b.get('kind') or 'card')
+    d, brand = b.get('data') or {}, b.get('brand') or {}
+    name = clean(b.get('name') or 'gfx')
+    try:
+        seconds = max(2.0, min(20.0, float(b.get('seconds') or 6)))
+    except (TypeError, ValueError):
+        seconds = 6.0
+    ins_dir = epdir(ep, 'inserts')
+    folder = os.path.join(ins_dir, name + '_frames')
+    if kind == 'chapter':
+        if not str(d.get('label') or d.get('title') or '').strip():
+            return JSONResponse({'error': 'нет названия главы'}, status_code=400)
+        secs = min(seconds, 3.2)
+        out = os.path.join(ins_dir, name + '.mov')
+        n = await shoot(gfx.chapter(d, brand, secs), secs, folder, transparent=True, full=True)
+        await bg(encode_frames, folder, n, secs, out, True)
+        return {'path': out, 'credit': '', 'kind': 'chapter'}
+    if kind == 'icon' and not str(d.get('label') or '').strip():
+        return JSONResponse({'error': 'нет подписи для карточки'}, status_code=400)
+    try:
+        idx = int(re.sub(r'\D', '', str(b.get('index') or '')) or 0)
+    except ValueError:
+        idx = 0
+    th, variant = gfx.pick(theme_seed(ep), idx)
+    page_html = gfx.card(kind, d, brand, th, variant)
+    out = os.path.join(ins_dir, name + '.mp4')
+    try:
+        n = await shoot(page_html, seconds + 1, folder)
+        await bg(encode_frames, folder, n, seconds + 1, out)
+    except Exception as e:  # анимация не собралась — неподвижная карточка, монтаж «оживит» её наездом
+        print('анимация карточки не собралась, делаю картинку:', e, flush=True)
+        out = await shoot_png(page_html, os.path.join(ins_dir, name + '.png'))
+    return {'path': out, 'credit': '', 'kind': kind, 'theme': th}
+
+
+def do_thumbs(urls):
+    """Миниатюры кандидатов стока для арт-директора: 512 px, JPEG, base64. Что не скачалось — пропускаем."""
+    tmp = os.path.join(MEDIA, '_thumbs', uuid.uuid4().hex)
+    os.makedirs(tmp, exist_ok=True)
+
+    def one(i, u):
+        try:
+            src, dst = os.path.join(tmp, '%d.src' % i), os.path.join(tmp, '%d.jpg' % i)
+            fetch(u, src, max_mb=12)
+            sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-frames:v', '1', '-vf', 'scale=512:-2', '-q:v', '5', dst], timeout=60)
+            with open(dst, 'rb') as f:
+                return {'i': i, 'b64': base64.b64encode(f.read()).decode()}
+        except Exception as e:
+            print('миниатюра не скачалась:', u[:120], e, flush=True)
+            return None
+    try:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            res = list(ex.map(lambda a: one(*a), enumerate(urls)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return {'images': [r for r in res if r], 'failed': [i for i, r in enumerate(res) if not r]}
+
+
+@app.post('/thumbs')
+async def thumbs(req: Request):
+    b = await req.json()
+    urls = [str(u) for u in (b.get('urls') or []) if str(u or '').startswith('http')][:8]
+    if not urls:
+        return {'images': [], 'failed': []}
+    return await bg(do_thumbs, urls)
 
 
 # ---------- вставки: скачивание, медиа из постов, сохранение ----------
@@ -633,13 +632,13 @@ def bumper_html(kind, brand, theme, title=''):
     """Заставка (intro: шторка с названием канала и темой «открывается») и энд-карта (outro: шторка «закрывается»).
     Прозрачный фон: накладывается поверх видео; оформление — тема выпуска, как у карточек."""
     e = lambda s: html.escape(str(s or ''))  # noqa
-    bg, ac = _hex(brand.get('brand_color'), '#111111'), _hex(brand.get('accent_color'), '#E53935')
+    bg, ac = gfx.hexc(brand.get('brand_color'), '#111111'), gfx.hexc(brand.get('accent_color'), '#E53935')
     th = theme if theme in GFX_THEMES else 'dark'
-    T = _theme(th, bg, ac)
-    fg = '#17140f' if th == 'light' else (_ink(ac) if th == 'bold' else '#fff')
+    T = gfx.theme(th, bg, ac)
+    fg = T['fg']
     half = W // 2
     css = (f"*{{box-sizing:border-box;margin:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:transparent}}"
-           f"body{{font-family:'Noto Sans','DejaVu Sans',sans-serif;color:{fg}}}"
+           f"body{{font-family:{gfx.FONT};color:{fg};-webkit-font-smoothing:antialiased}}"
            f".p{{position:absolute;top:0;height:{H}px;width:{half + 2}px;background:{T['page']};background-size:{W}px {H}px}}"
            f".l{{left:0;background-position:0 0}}.r{{left:{half - 2}px;background-position:-{half - 2}px 0}}"
            f".bar{{width:220px;height:10px;border-radius:5px;background:{T['acc']};transform:scaleX(0)}}"
@@ -658,7 +657,7 @@ def bumper_html(kind, brand, theme, title=''):
         css += (".l{transform:translateX(-101%);animation:cl .6s cubic-bezier(.7,0,.3,1) forwards}"
                 ".r{transform:translateX(101%);animation:cl .6s cubic-bezier(.7,0,.3,1) forwards}@keyframes cl{to{transform:translateX(0)}}"
                 ".c{position:absolute;left:150px;top:0;bottom:0;width:1000px;display:flex;flex-direction:column;justify-content:center}"
-                f".e{{font-size:36px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:{T['eye']};margin-bottom:26px;opacity:0;"
+                f".e{{font-size:36px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:{T['acc']};margin-bottom:26px;opacity:0;"
                 "transform:translateY(16px);animation:up .4s ease .55s forwards}"
                 ".bar{transform-origin:left center;animation:bar .45s cubic-bezier(.2,.8,.2,1) .6s forwards}"
                 ".k{font-size:96px;font-weight:900;line-height:1.05;margin-top:30px;opacity:0;transform:translateY(34px);animation:up .45s cubic-bezier(.2,.8,.2,1) .65s forwards}"
@@ -699,6 +698,16 @@ def render_frames(jobs):
     return pats
 
 
+def out_to_raw(t, keep):
+    """Время в смонтированном ролике → время в исходной записи (по оставленным кускам)."""
+    acc = 0.0
+    for a, b in keep:
+        if t <= acc + (b - a):
+            return a + (t - acc)
+        acc += b - a
+    return keep[-1][1] if keep else t
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
     raw = os.path.join(d, 'raw.mp4')
@@ -714,20 +723,43 @@ def do_render(ep, edl):
           % (FPS, expr, FPS, W, H, W, H),
           '[0:a]' + cut_audio(expr) + '[aout]',
           '[pipsrc]scale=520:-2,setsar=1[pip]']
-    cur, pip_on = 'base', []
+    cur, pip_on, nin = 'base', [], 1  # nin — номер следующего входа ffmpeg (0 — исходник)
     for k, it in enumerate(ins, start=1):
         at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
+        kind = str(it.get('kind') or '')
         is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
-        if is_video:
+        if kind == 'chapter' and is_video:
+            # заставка главы: это же место записи размыто и затонировано в цвет канала, сверху — плашка с названием.
+            # Фон берём отдельным входом с исходника (а не split основного потока — тот копил бы кадры в памяти)
+            rt = out_to_raw(at, keep)
+            args += ['-ss', '%.3f' % rt, '-t', '%.3f' % (du + 0.5), '-i', raw, '-i', it['path']]
+            bi, ti = nin, nin + 1
+            nin += 2
+            fd = min(0.3, du / 3)
+            fl.append(("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,"
+                       "scale=480:270,boxblur=6:2,scale=%d:%d,eq=brightness=-0.06:saturation=0.45,"
+                       "drawbox=x=0:y=0:w=iw:h=ih:color=%s@0.5:t=fill,format=yuva420p,"
+                       "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[cb%d]")
+                      % (bi, FPS, W, H, W, H, W, H, bgc, fd, max(0.0, du - fd), fd, at, k))
+            fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du, k))
+            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[ct%d]' % (ti, at, k))
+            fl.append("[cm%d][ct%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (k, k, at, at + du, k))
+            cur = 'v%d' % k
+            continue
+        ii = nin
+        nin += 1
+        if is_video and kind in gfx.CARD_KINDS:  # анимированная карточка: появляется один раз, дальше — лёгкий наезд
+            args += ['-t', '%.3f' % du, '-i', it['path']]
+            ch = ("[%d:v]fps=%d,scale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
+                  % (ii, FPS, W * 2, H * 2, W, H, FPS))
+        elif is_video:  # видео-вставка на весь кадр без полос
             args += ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
-        else:
-            args += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
-        if is_video:  # видео-вставка на весь кадр без полос
-            ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (k, FPS, W, H, W, H)
+            ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, W, H, W, H)
         else:  # фото на весь кадр с лёгким наездом (Ken Burns) — чтобы картинка жила, а не висела
+            args += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
             ch = ("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
                   "zoompan=z='min(1.0+0.00060*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
-                  % (k, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
+                  % (ii, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
         fd = min(0.4, du / 2)  # плавный въезд/уезд (кроссфейд поверх ведущего)
         ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1' % (fd, max(0.0, du - fd), fd)
         if it.get('badge'):  # подпись на кадре: «Иллюстрация», «Архивное фото», «Скриншот · …»
@@ -758,8 +790,9 @@ def do_render(ep, edl):
             bump_files = render_frames([
                 (bumper_html('intro', brand, th, str(brand.get('title') or '').strip()), INTRO_S, os.path.join(out, 'bump_intro')),
                 (bumper_html('outro', brand, th), OUTRO_ANIM_S, os.path.join(out, 'bump_outro'))])
-            n = len(ins) + 1
+            n = nin
             args += ['-i', bump_files[0], '-i', bump_files[1]]
+            nin += 2
             fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % n)
             fl.append("[%s][bi]overlay=eof_action=pass:enable='between(t,0,%.3f)'[vbi]" % (vlast, INTRO_S))
             # ролик продлеваем «холстом» нужной длины: сверху выпуск с удержанием последнего кадра (tpad+overlay в ffmpeg обрывает видео)
