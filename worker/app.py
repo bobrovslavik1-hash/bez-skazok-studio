@@ -647,6 +647,61 @@ def ass_time(ms):
 
 SUB_FONT = 'Montserrat ExtraBold'
 
+# ---------- мат: в звуке — писк, в субтитрах — звёздочки (edl.bleep = False — не трогать) ----------
+MAT = re.compile(r'ху[йяеию]|пизд|^бля(?!ха)|^(?:за|вы|у|на|от|отъ|подъ|разъ|съ|до|пере|при|про|по|из|изъ|въ|о|об|объ|рас|раз)?еб(?:а|у|л|н|е|и|ы|о)'
+                 r'|^сук(?:а|и|е|у|ой|ам|ами|ах)?$|^суч(?:к|ар|ий|ье|ья)|^муд(?:ак|ил|оз|ач)|^пид[оа]р|^пидр|^г[ао]ндон|^залуп|^шлюх'
+                 r'|^fuck|^motherf|^shit|^bitch')
+
+
+def is_mat(word):
+    w = str(word or '').lower().replace('ё', 'е')
+    if re.search(r'[a-zа-я]\*', w):  # расшифровка сама спрятала слово звёздочками
+        return True
+    w = re.sub(r'[^a-zа-я]', '', w)
+    return bool(w) and 'страху' not in w and bool(MAT.search(w))
+
+
+def mask_mat(word):
+    """«Блядь,» → «Б****,»: первая буква остаётся, знаки препинания тоже."""
+    w = str(word)
+    if not is_mat(w):
+        return w
+    m = re.match(r'^(\W*)(\w)(\w*)(.*)$', w, re.S)
+    return (m.group(1) + m.group(2) + '*' * max(2, len(m.group(3))) + m.group(4)) if m else '***'
+
+
+def mask_text(t):
+    return re.sub(r'\S+', lambda m: mask_mat(m.group()), str(t or ''))
+
+
+def mat_spans(words, pad=40):
+    """Слова расшифровки ([[начало, конец, слово]] или {s, e, w}, мс) → отрезки для писка в секундах."""
+    sp = []
+    for w in words or []:
+        a, b, t = (w[0], w[1], w[2]) if isinstance(w, (list, tuple)) and len(w) >= 3 else \
+            ((w.get('s'), w.get('e'), w.get('w')) if isinstance(w, dict) else (None, None, None))
+        try:
+            a, b = float(a), float(b)
+        except (TypeError, ValueError):
+            continue
+        if is_mat(t):
+            a, b = max(0.0, a - pad) / 1000.0, (max(b, a + 120) + pad) / 1000.0
+            if sp and a - sp[-1][1] < .08:
+                sp[-1][1] = max(sp[-1][1], b)
+            else:
+                sp.append([a, b])
+    return sp
+
+
+def mute_expr(spans):
+    return (",volume=0:enable='%s'" % '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b in spans)) if spans else ''
+
+
+def bleep_tone(sec):
+    t = np.arange(max(1, int(sec * SR))) / SR
+    x = np.sin(2 * np.pi * 1000 * t) * np.minimum(1, np.minimum(t, sec - t) / .004).clip(0, 1)
+    return np.stack([x, x], 1).astype(np.float32)
+
 
 def ass_color(hx, default='E53935'):  # '#RRGGBB' → цвет ASS &HBBGGRR&
     h = str(hx or '').strip().lstrip('#')
@@ -662,7 +717,7 @@ def ass_txt(x):
 def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34):
     """Реплика [(начало, конец, слово)] → по строке ASS на каждое слово: оно подсвечено цветом канала и чуть «подпрыгивает»,
     цифры в остальное время — жёлтые. Длинная реплика — в две строки, перенос одинаковый для всех слов (строка не прыгает)."""
-    words = [ass_txt(w[2]).upper() if upper else ass_txt(w[2]) for w in cue]
+    words = [ass_txt(mask_mat(w[2])).upper() if upper else ass_txt(mask_mat(w[2])) for w in cue]
     txt, br = ' '.join(words), None
     if len(txt) > split_at and len(words) > 1:
         br = min(range(1, len(words)), key=lambda i: abs(len(' '.join(words[:i])) - len(txt) / 2))
@@ -745,7 +800,7 @@ def srt_to_ass_wide(srt, path):
         hh, mm, rest = x.split(':'); ss, ms = rest.split(',')
         return '%d:%02d:%02d.%02d' % (int(hh), int(mm), int(ss), int(ms) // 10)
     head = WIDE_HEAD
-    ev = ['Dialogue: 0,%s,%s,Sub,,0,0,0,,%s' % (t(a), t(b), ' '.join(txt.strip().splitlines()).replace('{', '(').replace('}', ')'))
+    ev = ['Dialogue: 0,%s,%s,Sub,,0,0,0,,%s' % (t(a), t(b), mask_text(' '.join(txt.strip().splitlines())).replace('{', '(').replace('}', ')'))
           for a, b, txt in blocks]
     with open(path, 'w', encoding='utf-8') as f:
         f.write(head + '\n'.join(ev) + '\n')
@@ -964,7 +1019,8 @@ def write_sfx(events, length, path):
     """[(секунда, звук, громкость)] → стерео WAV длиной length секунд; пишется кусками, память не растёт с длиной ролика."""
     import wave
     bank = sfx_bank()
-    ev = sorted((max(0.0, float(t)), bank[n], float(g)) for t, n, g in events if n in bank and 0 <= t < length)
+    ev = sorted(((max(0.0, float(t)), bank[n] if isinstance(n, str) else n, float(g)) for t, n, g in events
+                 if (not isinstance(n, str) or n in bank) and 0 <= t < length), key=lambda x: x[0])
     if not ev:
         return False
     total = int(length * SR)
@@ -1172,10 +1228,11 @@ def do_render(ep, edl):
             print('наезды не посчитались, монтирую без них:', e, flush=True)
             zs = []
     sfx_ev = []  # звуки монтажа: (секунда, звук, громкость)
+    bleeps = mat_spans(edl.get('words')) if edl.get('bleep', True) else []  # мат — запикать
     args = ['ffmpeg', '-y', '-v', 'error', '-i', raw]
     fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,split=2[%s][pipsrc]"
           % (FPS, expr, FPS, W, H, W, H, 'bz' if zs else 'base'),
-          '[0:a]' + cut_audio(expr) + '[aout]',
+          '[0:a]' + cut_audio(expr) + mute_expr(bleeps) + '[aout]',
           '[pipsrc]scale=520:-2,setsar=1[pip]']
     if zs:
         fl.append('[bz]%s,setsar=1,format=yuv420p[base]' % zoom_filter(zs))
@@ -1337,10 +1394,11 @@ def do_render(ep, edl):
         vlast, alast = 'vfin', 'afin'
         sfx_ev += [(INTRO_S - 1.0, 'whoosh', .13), (total - .1, 'whoosh', .12)]
     # звуки монтажа (edl.sfx = False — без них): одна дорожка, тихо, поверх речи
-    if edl.get('sfx', True) and np is not None and sfx_ev:
+    track = (sfx_ev if edl.get('sfx', True) else []) + ([(a, bleep_tone(b - a), .28) for a, b in bleeps] if np is not None else [])
+    if np is not None and track:
         try:
             sfx_p = os.path.join(out, 'sfx.wav')
-            if write_sfx(sfx_ev, total + (OUTRO_EXT_S if alast == 'afin' else 0.0), sfx_p):
+            if write_sfx(track, total + (OUTRO_EXT_S if alast == 'afin' else 0.0), sfx_p):
                 tmp_files.append(sfx_p)
                 args += ['-i', sfx_p]
                 fl.append('[%s][%d:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[amx]' % (alast, nin))
@@ -1364,7 +1422,7 @@ def do_render(ep, edl):
         os.replace(final + '.tmp.mp4', final)
     srt = os.path.join(out, 'subs.srt')
     with open(srt, 'w', encoding='utf-8') as f:
-        f.write(edl.get('srt') or '')
+        f.write(mask_text(edl.get('srt') or '') if edl.get('bleep', True) else (edl.get('srt') or ''))
     shorts = []
     for s in (edl.get('shorts') or []):  # шортсы 9:16 с крупными субтитрами
         rng = [(r['in_ms'] / 1000, r['out_ms'] / 1000) for r in (s.get('ranges') or [])]
@@ -1373,16 +1431,29 @@ def do_render(ep, edl):
         e2, name = sel_expr(rng), clean(s.get('name') or 'short')
         assf, path = os.path.join(out, name + '.ass'), os.path.join(out, name + '.mp4')
         make_ass(s.get('words') or [], assf, ass_color(brand.get('accent_color')))
-        g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p[v];[0:a]%s[a]"
-             % (FPS, e2, FPS, assf, cut_audio(e2)))
-        sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-filter_complex', g, '-map', '[v]', '-map', '[a]'] + ENC + [path + '.tmp.mp4'], timeout=3600)
+        sb = mat_spans(s.get('words')) if edl.get('bleep', True) else []
+        g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p[v];[0:a]%s%s[a]"
+             % (FPS, e2, FPS, assf, cut_audio(e2), mute_expr(sb)))
+        extra, bp = [], os.path.join(out, name + '_bleep.wav')
+        try:
+            if sb and np is not None and write_sfx([(a, bleep_tone(b - a), .28) for a, b in sb], sum(y - x for x, y in rng) + .5, bp):
+                extra = ['-i', bp]
+                g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
+        except Exception as e:
+            print('писк в шортсе не собрался:', e, flush=True)
+        sh(['ffmpeg', '-y', '-v', 'error', '-i', raw] + extra + ['-filter_complex', g, '-map', '[v]', '-map', '[a]'] + ENC + [path + '.tmp.mp4'], timeout=3600)
+        if extra:
+            try:
+                os.remove(bp)
+            except OSError:
+                pass
         os.replace(path + '.tmp.mp4', path)  # упал на середине — прежний шортс остаётся целым
         shorts.append({'name': name, 'url': pub(path)})
     dur = probe(final)['duration']
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
     return {'final_url': pub(final), 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
+            'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps), 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
 
 
 @app.post('/render')
