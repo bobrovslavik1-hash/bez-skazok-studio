@@ -74,7 +74,7 @@ def candidates(r: dict) -> list:
     sid = meta.get('script_id') or r['id']
     if not db.table_exists('k_inserts'):
         return []
-    rows = db.q("SELECT marker, kind, path FROM k_inserts WHERE episode_id = %s AND status = 'ok' AND kind = ANY(%s) AND path IS NOT NULL",
+    rows = db.q("SELECT marker, kind, path, note FROM k_inserts WHERE episode_id = %s AND status = 'ok' AND kind = ANY(%s) AND path IS NOT NULL",
                 (sid, list(PHOTO_KINDS)))
     script = _script(r)
     plan = {str(i.get('marker')): i for i in (script.get('inserts') or []) if isinstance(i, dict)}
@@ -85,9 +85,12 @@ def candidates(r: dict) -> list:
             continue
         m = str(x['marker'])
         it = plan.get(m, {})
-        story = next((str(s.get('heading') or '') for s in segs if f'[{m}]' in str(s.get('text') or '')), '')
-        out.append({'marker': m, 'kind': x['kind'], 'path': x['path'], 'story': story,
-                    'source': str(it.get('source_name') or it.get('source') or ''), 'about': str(it.get('anchor') or it.get('query') or '')[:90]})
+        seg = next((s for s in segs if f'[{m}]' in str(s.get('text') or '')), {})
+        # фраза сценария, к которой стоит снимок: по ней видно, о ком он (Claude самих фото не видит)
+        said = next((re.sub(r'\s*\[\d+\]', '', p).strip() for p in re.split(r'(?<=[.!?…])\s+', str(seg.get('text') or '')) if f'[{m}]' in p), '')
+        out.append({'marker': m, 'kind': x['kind'], 'path': x['path'], 'story': str(seg.get('heading') or ''),
+                    'source': str(it.get('source_name') or it.get('source') or ''), 'about': str(it.get('anchor') or it.get('query') or '')[:90],
+                    'said': said[:200], 'telegram': 'telesco.pe' in str(x.get('note') or '') or 't.me/' in str(it.get('source_url') or '')})
     order = {m: i for i, m in enumerate(plan)}
     out.sort(key=lambda c: (PHOTO_KINDS.index(c['kind']), order.get(c['marker'], 999)))
     return out
