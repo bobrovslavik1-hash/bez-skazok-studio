@@ -746,6 +746,9 @@ def request_publish(eid: str, ws: str = config.WORKSPACE, only: list | None = No
     if m.get('social_pending') and isinstance(m.get('social_targets'), list):
         want |= set(m['social_targets'])
     t = [k for k in SOCIAL if k in want]
+    if only is None:  # зовёт К6 после YouTube: выпуск уже там — ставим ему обложку (в фоне)
+        from . import cover
+        cover.after_youtube(eid, ws)
     if t:
         db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('social_pending', true, 'social_tries', 0, "
              "'social_requested_at', now()::text, 'social_targets', %s::jsonb) WHERE id = %s", (json.dumps(t), eid))

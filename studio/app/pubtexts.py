@@ -24,9 +24,9 @@ log = logging.getLogger('studio.pubtexts')
 
 MODEL = 'claude-sonnet-5-5'      # n8n всё равно ставит свою модель и потолок токенов — это лишь пожелание
 WEBHOOK = '/webhook/studio-claude'
-PARTS = ('youtube', 'shorts', 'facebook', 'threads', 'telegram')
+PARTS = ('youtube', 'shorts', 'facebook', 'threads', 'telegram', 'cover')
 LIM = {'yt_title': 100, 'yt_desc': 3000, 'short_title': 90, 'short_desc': 600, 'tiktok': 1500, 'fb': 3000,
-       'th_post': 500, 'th_posts': 8, 'tags': 5, 'tg': 800}   # tg — чтобы к подписи (до 1024) влезли заголовок, ссылка и хэштеги
+       'th_post': 500, 'th_posts': 8, 'tags': 5, 'tg': 800, 'cover_line': 34, 'cover_quote': 70}   # tg — чтобы к подписи (до 1024) влезли заголовок, ссылка и хэштеги
 TG_LINKS = ('auto', 'youtube', 'facebook', 'none')
 SKIP_HEADS = ('заход', 'вступление', 'итог', 'итоги')
 _locks: dict = {}
@@ -171,10 +171,16 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
         f'- threads — цепочка из {n} постов, каждый до 450 знаков. 1-й — заход: главное за день и зачем читать дальше '
         '(к нему прикрепится ссылка на видео). Дальше — по посту на сюжет: факт из выпуска и короткий вывод ведущего '
         '(«на мой взгляд…»). Последний — короткий итог и приглашение посмотреть выпуск.\n'
+        '- cover — обложка YouTube, крупный текст поверх фото: lines — 2 строки по 2–4 слова (до 26 знаков каждая): '
+        '1-я — главная тема выпуска, 2-я — вторая по силе. Цепко, как заголовок на первой полосе, но честно: только то, что есть в выпуске. '
+        'Обычным регистром, без кавычек и точки в конце (заглавными их сделает обложка). quote — короткая дословная цитата из МАТЕРИАЛОВ '
+        '(до 45 знаков, без кавычек) или "". photos — номера 1–2 снимков из списка СНИМКИ ДЛЯ ОБЛОЖКИ: первый — к 1-й строке, '
+        'второй — ко 2-й; лучше снимки людей и мест, чем скриншоты текста.\n'
         'Ответь ТОЛЬКО JSON без markdown:\n'
         '{"youtube":{"title":"","description":"","hashtags":["#…"]},'
         '"shorts":[{"name":"short_1","title":"","description":"","tiktok":"","hashtags":["#…"]}],'
-        '"facebook":{"text":""},"telegram":{"text":""},"threads":["…"]}')
+        '"facebook":{"text":""},"telegram":{"text":""},"threads":["…"],'
+        '"cover":{"lines":["",""],"quote":"","photos":["номер"]}}')
     parts = ['НАЗВАНИЕ ВЫПУСКА: ' + str(script.get('yt_title') or script.get('title') or r['id'])]
     if script.get('yt_description'):
         parts.append('ЧЕРНОВИК ОПИСАНИЯ ОТ СЦЕНАРИСТА:\n' + str(script['yt_description']))
@@ -200,6 +206,12 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
     if sh:
         parts.append('ШОРТСЫ (отдельные короткие ролики из выпуска):\n' + '\n\n'.join(
             f"{s['name']} — «{s['title']}»\n{s['text'] or '(текста нет — ориентируйся на название)'}" for s in sh))
+    from . import cover
+    cands = cover.candidates(r)[:30]
+    if cands:
+        parts.append('СНИМКИ ДЛЯ ОБЛОЖКИ (номер — что это — источник — к какой фразе стоит в выпуске — сюжет):\n' + '\n'.join(
+            f"- {c['marker']} — {'фото/видео' if c['kind'] == 'source_media' else 'скриншот статьи'} — {c['source'] or '?'} — "
+            f"«{c['about']}» — {c['story'] or '—'}" for c in cands))
     return system, '\n\n'.join(parts)
 
 
@@ -272,6 +284,10 @@ def _norm(raw: dict, sh: list) -> dict:
     out['threads'] = [p for p in posts if p][:LIM['th_posts']]
     tg = raw.get('telegram') if isinstance(raw.get('telegram'), dict) else {}
     out['telegram'] = {'text': str(tg.get('text') or '').strip()[:LIM['tg']], 'link': tg.get('link') if tg.get('link') in TG_LINKS else 'auto'}
+    cv = raw.get('cover') if isinstance(raw.get('cover'), dict) else {}
+    out['cover'] = {'lines': [x for x in (_s(v, LIM['cover_line']).strip('«»"., ') for v in (cv.get('lines') or [])[:2]) if x],
+                    'quote': _s(cv.get('quote'), LIM['cover_quote']).strip('«»" '),
+                    'photos': [str(m).strip() for m in (cv.get('photos') or []) if str(m).strip()][:2]}
     return out
 
 
@@ -304,6 +320,13 @@ def generate(eid: str, actor: str = 'owner', part: str | None = None, ws: str = 
         pub.update(generated_at=_now(), model=MODEL, generated_by=actor)
         _store(eid, pub)
         db.audit(actor, 'pub_generate', {'id': eid, 'part': part or 'all'}, ws)
+        if part in (None, 'cover') and meta.get('final_url'):  # новые строки обложки — сразу новая картинка
+            from . import cover
+            try:
+                if cover.enabled(r, ws):
+                    cover.render(eid, ws, actor)
+            except (cover.CoverError, LookupError) as e:
+                log.warning('обложка %s: %s', eid, e)
         return view(eid, ws)
     finally:
         lk.release()
@@ -315,6 +338,8 @@ def save(eid: str, data: dict, actor: str = 'owner', ws: str = config.WORKSPACE)
     sh = shorts(meta, script)
     old = meta.get('pub') if isinstance(meta.get('pub'), dict) else {}
     merged = {k: data.get(k, old.get(k)) for k in PARTS}
+    if isinstance(data.get('cover'), dict) and 'photos' not in data['cover']:
+        merged['cover'] = dict(data['cover'], photos=(old.get('cover') or {}).get('photos') or [])
     tgx = merged.get('telegram') if isinstance(merged.get('telegram'), dict) else {}
     if len(str(tgx.get('text') or '').strip()) > LIM['tg']:
         raise ValueError(f'Telegram: текст длиннее {LIM["tg"]} знаков — к нему ещё добавятся заголовок, ссылка и хэштеги')
@@ -330,6 +355,13 @@ def save(eid: str, data: dict, actor: str = 'owner', ws: str = config.WORKSPACE)
     pub.update(edited_at=_now(), edited_by=actor)
     _store(eid, pub)
     db.audit(actor, 'pub_edit', {'id': eid, 'parts': [k for k in PARTS if k in data]}, ws)
+    if pub.get('cover') != old.get('cover') and meta.get('final_url'):  # строки обложки поправили — перерисовать
+        from . import cover
+        try:
+            if cover.enabled(r, ws):
+                cover.render(eid, ws, actor)
+        except (cover.CoverError, LookupError) as e:
+            log.warning('обложка %s: %s', eid, e)
     return view(eid, ws)
 
 
@@ -349,6 +381,7 @@ def view(eid: str, ws: str = config.WORKSPACE) -> dict:
                      'links': {'youtube': bool(lk['youtube']), 'youtube_open': lk['youtube_open'], 'facebook': bool(lk['facebook'])},
                      'auto': 'youtube' if lk['youtube'] and lk['youtube_open'] else 'facebook' if lk['facebook'] else 'none'},
         'shorts': [{'name': s['name'], 'title': s['title'], 'file': s['name'] in files} for s in sh],
+        'cover': _cover_view(r, ws),
         'can_write': bool(script.get('segments') or meta.get('final_url')),
         'video_ready': bool(meta.get('final_url')),
         'published': {
@@ -361,6 +394,15 @@ def view(eid: str, ws: str = config.WORKSPACE) -> dict:
                          'shorts': {k: v.get('url') or '' for k, v in (meta.get('tg_shorts') or {}).items() if isinstance(v, dict)}},
         },
     }
+
+
+def _cover_view(r: dict, ws: str) -> dict:
+    from . import cover
+    try:
+        return cover.view(r, ws)
+    except Exception as e:  # обложка не должна ломать страницу выпуска
+        log.warning('обложка %s: %s', r.get('id'), e)
+        return {'enabled': False}
 
 
 def _privacy(r: dict, ws: str) -> str:

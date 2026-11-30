@@ -992,8 +992,24 @@
         `<option value="${k}"${(tgT.link || 'auto') === k ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>` +
       `<div class="faint pub-hint">В посте: обложка выпуска, заголовок как у YouTube, этот текст, ссылка и хэштеги: ${esc([ctags, tagStr(yt.hashtags)].filter(Boolean).join(' '))}.
         ${tgT.fallback ? 'Текст пока взят из Facebook — поправь под Telegram и сохрани.' : ''}</div>`, tgFoot);
+    const cs = p.cover || {}, cv = t.cover || {};
+    let cvCard = '';
+    if (cs.enabled) {
+      const img = cs.at && e.video && e.video.thumb_url ? e.video.thumb_url.replace(/thumb\.jpg(\?.*)?$/, 'cover.jpg') + '?v=' + encodeURIComponent(cs.at) : '';
+      const ytc = cs.yt || {};
+      let cvFoot = p.video_ready ? `<button class="btn" data-cover="render">${I.refresh}Пересобрать</button>`
+        + (cs.candidates > 2 ? `<button class="btn" data-cover="photos">Другие фото</button>` : '') : `<span class="faint">Обложка появится после монтажа</span>`;
+      if (pd.youtube && pd.youtube.id && cs.at) cvFoot += ytc.ok && ytc.cover_at === cs.at ? `<span class="dot ok"></span><span>Стоит на YouTube</span>`
+        : `<button class="btn primary" data-cover="youtube">Поставить на YouTube</button>` + (ytc.error ? `<span class="pub-err">${esc(ytc.error)}</span>` : '');
+      else if (cs.at) cvFoot += `<span class="faint">на YouTube встанет сама после загрузки выпуска</span>`;
+      cvCard = card('cover', 'Обложка YouTube', (img ? `<img class="pub-cover" src="${esc(img)}" alt="Обложка выпуска" loading="lazy">` : '')
+        + pubFld('cover.line1', 'Строка на красной ленте', (cv.lines || [])[0], { lim: L.cover_line })
+        + pubFld('cover.line2', 'Вторая строка', (cv.lines || [])[1], { lim: L.cover_line })
+        + pubFld('cover.quote', 'Цитата сверху — можно пусто', cv.quote, { lim: L.cover_quote })
+        + `<div class="faint pub-hint">Заглавными обложка сделает сама. Сохранишь правки — обложка перерисуется.</div>`, cvFoot);
+    }
     const who = [t.generated_at ? `написал Claude ${dt(t.generated_at)}` : '', t.edited_at ? `правил ${esc(t.edited_by || '')} ${dt(t.edited_at)}` : ''].filter(Boolean).join(' · ');
-    return head + `<div class="pub" data-pub>${ytCard}${shCard}${fbCard}${thCard}${tgCard}
+    return head + `<div class="pub" data-pub>${cvCard}${ytCard}${shCard}${fbCard}${thCard}${tgCard}
       <div class="pub-save"><button class="btn primary" data-pubsave disabled>Сохранить правки</button>
         <button class="btn" data-pubgen>Переписать всё</button><span class="faint">${who}</span></div></div>`;
   }
@@ -1030,7 +1046,11 @@
       const out = { youtube: {}, shorts: {}, facebook: {}, threads: [], telegram: {} };
       root.querySelectorAll('[data-f]').forEach(el => {
         const [a, b, c] = el.dataset.f.split('.');
-        if (a === 'threads') { if (el.value.trim()) out.threads.push(el.value); }
+        if (a === 'cover') {
+          out.cover = out.cover || { lines: ['', ''], quote: '' };
+          if (b === 'quote') out.cover.quote = el.value; else out.cover.lines[b === 'line2' ? 1 : 0] = el.value;
+        }
+        else if (a === 'threads') { if (el.value.trim()) out.threads.push(el.value); }
         else if (a === 'shorts') (out.shorts[b] = out.shorts[b] || {})[c] = el.value;
         else out[a][b] = el.value;
       });
@@ -1046,6 +1066,18 @@
       b.disabled = true; b.textContent = 'пишет…';
       try { await api(base + '/pub/generate', { body: { part: b.dataset.regen } }); toast('Переписано'); openEpisode(id); }
       catch (err) { toast(err.message, true); b.disabled = false; b.innerHTML = I.refresh + 'Переписать'; }
+    }));
+    root.querySelectorAll('[data-cover]').forEach(b => b.addEventListener('click', async () => {
+      const act = b.dataset.cover;
+      if (act === 'youtube' && !confirm('Поставить эту обложку выпуску на YouTube? Её сразу увидят все.')) return;
+      const was = b.innerHTML;
+      b.disabled = true; b.textContent = act === 'youtube' ? 'ставлю…' : 'рисую…';
+      try {
+        if (root.dataset.dirty) await save();
+        await api(base + '/cover', { body: { action: act } });
+        toast(act === 'youtube' ? 'Обложка отправлена на YouTube' : 'Обложка готова');
+        openEpisode(id);
+      } catch (err) { toast(err.message, true); b.disabled = false; b.innerHTML = was; }
     }));
     root.querySelectorAll('[data-copytt]').forEach(b => b.addEventListener('click', () => {
       const n = b.dataset.copytt;
@@ -1979,7 +2011,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2033,6 +2065,7 @@
       </div></div>
       <div class="card"><div class="card-h"><h2>Публикация</h2></div><div class="card-b">
         ${row('YouTube', sw('publish_youtube', v.publish_youtube), 'выпуск и шортсы')}
+        ${row('Обложка выпуска', sw('fx_cover', v.fx_cover !== false), 'после монтажа Студия рисует обложку: фото из источников и две строки крупного текста; на YouTube ставится сама. Выключи — YouTube возьмёт свой кадр')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}
         ${row('Хэштеги канала', txt('hashtags', v.hashtags || '', '#БезСказок #новости'), 'добавляются ко всем публикациям; ещё 2–3 по темам выпуска пишет Claude')}
         ${row('Окна публикации', txt('publish_slots', (v.publish_slots || []).join(', '), 'например 19:00 или 9:30, 19:00'),

@@ -596,6 +596,7 @@ details.conn-more[open] summary { margin-bottom: 8px; }
 /* ---------- публикация: тексты для площадок на странице выпуска ---------- */
 .pub { display: grid; gap: 12px; }
 .pub-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--panel); display: grid; gap: 10px; }
+.pub-cover { display: block; width: 100%; max-width: 560px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: calc(var(--radius) - 2px); border: 1px solid var(--line); background: #0d0d0d; }
 .pub-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .pub-h b { font-weight: 600; }
 .pub-btns { display: flex; gap: 6px; flex-wrap: wrap; }

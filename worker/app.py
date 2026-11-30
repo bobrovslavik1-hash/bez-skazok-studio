@@ -1,7 +1,7 @@
 """«Без сказок» — сервер монтажа (worker) для конвейера n8n.
 Контракт API — в README конвейера. Тяжёлое (скачивание записи, рендер, доработка) выполняется строго по одному.
 Доступ: заголовок X-Worker-Key. Внешние адреса: только http(s), внутренние/частные сети запрещены (защита от SSRF)."""
-import os, re, json, time, uuid, html, shutil, socket, base64, asyncio, datetime, threading, ipaddress, subprocess, urllib.parse
+import io, os, re, json, time, uuid, html, shutil, socket, base64, asyncio, datetime, threading, ipaddress, subprocess, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from fastapi import FastAPI, Request
@@ -530,6 +530,132 @@ async def thumbs(req: Request):
     if not urls:
         return {'images': [], 'failed': []}
     return await bg(do_thumbs, urls)
+
+
+# ---------- обложка выпуска для YouTube (1280×720 JPEG) ----------
+def salient(im):
+    """Где на фото самое интересное (доли 0..1): резкие перепады яркости и насыщенный цвет — лица, огонь, люди.
+    Нужно, чтобы обложка обрезала фото вокруг главного, а не по центру (огонь внизу кадра не уйдёт под текст)."""
+    import numpy as np
+    sm = im.copy()
+    sm.thumbnail((96, 96))
+    a = np.asarray(sm, dtype=np.float32) / 255.0
+    g = a.mean(axis=2)
+    gy, gx = np.gradient(g)
+    sc = np.hypot(gx, gy)
+    sc = sc / (sc.max() or 1) * .6 + (a.max(axis=2) - a.min(axis=2)) * .4
+    h, w = sc.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    sc = sc * (1 - .35 * np.hypot((xx / max(1, w - 1) - .5) * 2, (yy / max(1, h - 1) - .5) * 2) / 1.42)   # чуть ближе к центру
+    thr = np.quantile(sc, .92)
+    m = sc >= thr
+    wsum = float(sc[m].sum()) or 1.0
+    return round(float((xx[m] * sc[m]).sum() / wsum / max(1, w - 1)), 3), round(float((yy[m] * sc[m]).sum() / wsum / max(1, h - 1)), 3)
+
+
+FACE_MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models', 'face_yunet.onnx')
+
+
+def face_point(im):
+    """Где лицо (доли 0..1, чуть выше центра — на уровне глаз) самого крупного человека на фото, или None.
+    Детектор YuNet (OpenCV, MIT) находит и мелкие лица, и в профиль; людей в новостях обложка режет по лицу."""
+    try:
+        import cv2
+        import numpy as np
+        a = np.ascontiguousarray(np.asarray(im.convert('RGB'))[:, :, ::-1])
+        h, w = a.shape[:2]
+        k = min(1.0, 640.0 / max(w, h))
+        if k < 1:
+            a = cv2.resize(a, (max(1, int(w * k)), max(1, int(h * k))))
+            h, w = a.shape[:2]
+        det = cv2.FaceDetectorYN.create(FACE_MODEL, '', (w, h), 0.72, 0.3, 50)
+        _, f = det.detect(a)
+        if f is None or not len(f):
+            return None
+        x, y, fw, fh = max(f, key=lambda r: r[2] * r[3])[:4]
+        if fw * fh < 0.0015 * w * h:   # лицо-крошка в толпе — пусть решает общий «интерес» кадра
+            return None
+        return round(float((x + fw / 2) / w), 3), round(float((y + fh * .42) / h), 3)
+    except Exception as e:
+        print('лица на фото не искались:', e, flush=True)
+        return None
+
+
+def cover_images(paths, ep):
+    """Фото для обложки → data: URI. Берём только файлы с общего тома выпусков; видео — кадр на 1-й секунде.
+    Значки и аватарки (меньше 480 px по ширине) пропускаем. Нет ни одного фото — кадр самого выпуска (out/thumb.jpg)."""
+    from PIL import Image, ImageOps
+    root = os.path.realpath(MEDIA)
+    out, tmp = [], []
+    cand = [p for p in (paths or []) if isinstance(p, str)][:3]
+    thumb = os.path.join(epdir(ep, 'out'), 'thumb.jpg')
+    for p in cand + ([thumb] if not cand else []):
+        rp = os.path.realpath(p)
+        if not rp.startswith(root + os.sep) or not os.path.isfile(rp):
+            continue
+        try:
+            if os.path.splitext(rp)[1].lower() in VIDEO_EXT:
+                fr = os.path.join(epdir(ep, 'out'), '_cover_%d.jpg' % len(tmp))
+                tmp.append(fr)
+                sh(['ffmpeg', '-y', '-v', 'error', '-ss', '1', '-i', rp, '-frames:v', '1', '-q:v', '2', fr], timeout=60)
+                rp = fr
+            im = ImageOps.exif_transpose(Image.open(rp)).convert('RGB')
+            if im.width < 480 and rp != os.path.realpath(thumb):
+                continue
+            im.thumbnail((1600, 1600))
+            buf = io.BytesIO()
+            im.save(buf, 'JPEG', quality=88)
+            sx, sy = face_point(im) or salient(im)
+            out.append({'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height, 'x': sx, 'y': sy})
+        except Exception as e:
+            print('фото для обложки не открылось:', p, e, flush=True)
+        if len(out) == 2:
+            break
+    for f in tmp:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return out
+
+
+async def shoot_cover(page_html, out):
+    """Снимок обложки, когда страница подобрала размер текста (data-ready). JPEG до 2 МБ — так требует YouTube."""
+    async with SHOT:
+        ctx = await (await browser()).new_context(viewport={'width': gfx.CW, 'height': gfx.CH})
+        try:
+            page = await ctx.new_page()
+            await page.route('**/*', block_all)
+            await page.set_content(page_html, wait_until='load')
+            await page.wait_for_function("document.body.getAttribute('data-ready') === '1'", timeout=15000)
+            for q in (90, 82, 72):
+                await page.screenshot(path=out + '.tmp', type='jpeg', quality=q)
+                if os.path.getsize(out + '.tmp') < 1900000:
+                    break
+            os.replace(out + '.tmp', out)
+        finally:
+            await ctx.close()
+    return out
+
+
+@app.post('/cover')
+async def cover(req: Request):
+    """Обложка выпуска: photos — пути к фото вставок (до 2 возьмём), lines — 1–2 строки крупного текста, quote — цитата сверху
+    (можно пусто), label и date — плашка канала. Готовое — out/cover.jpg; b64=true — вернуть и саму картинку."""
+    b = await req.json()
+    ep = str(b.get('episode_id') or '')
+    if not ep or clean(ep) != ep:
+        return JSONResponse({'error': 'bad episode_id'}, status_code=400)
+    imgs = await bg(cover_images, b.get('photos') or [], ep)
+    d = {'photos': imgs, 'lines': [str(x)[:60] for x in (b.get('lines') or [])][:2], 'quote': str(b.get('quote') or '')[:90],
+         'label': str(b.get('label') or '')[:30], 'date': str(b.get('date') or '')[:20]}
+    out = os.path.join(epdir(ep, 'out'), 'cover.jpg')
+    await shoot_cover(gfx.cover_html(d, b.get('brand') or {}), out)
+    res = {'path': out, 'bytes': os.path.getsize(out), 'photos': len(imgs)}
+    if b.get('b64'):
+        with open(out, 'rb') as f:
+            res['b64'] = base64.b64encode(f.read()).decode()
+    return res
 
 
 # ---------- вставки: скачивание, медиа из постов, сохранение ----------
@@ -1994,7 +2120,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'card_hold')
+FEATURES = ('chunked', 'card_hold', 'cover')
 
 
 @app.get('/health')

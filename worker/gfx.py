@@ -614,3 +614,102 @@ def subscribe(brand, seconds=5.0):
             f"<div class=b>{svg('check', 34, '#ffffff', sw=2.6)}Вы подписаны</div></div></div>"
             f"{parts}{rips}<div class=cur><i>{pointer}</i></div>")
     return f"<html><head><meta charset=utf-8><style>{css}</style></head><body>{body}</body></html>"
+
+# ---------- обложка выпуска для YouTube (1280×720) ----------
+CW, CH = 1280, 720
+COVER_FONT = "'Fira Sans Extra Condensed','Montserrat','Noto Sans',sans-serif"
+_COVER_FIT = """<script>(function(){
+  function fitW(el,max,min,w){var s=max;el.style.fontSize=s+'px';while(el.scrollWidth>w&&s>min){s-=2;el.style.fontSize=s+'px';}return s;}
+  function fitH(el,max,min,h){var s=max;el.style.fontSize=s+'px';while(el.scrollHeight>h&&s>min){s-=2;el.style.fontSize=s+'px';}return s;}
+  function go(){
+    var a=document.querySelector('.l1 span'),b=document.querySelector('.l2 span'),q=document.querySelector('.q');
+    var s1=a?fitW(a,%(m1)d,58,%(w1)d):0, s2=b?fitW(b,%(m2)d,54,%(w2)d):0;
+    if(a&&b&&s2>s1){b.style.fontSize=s1+'px';}
+    if(q){fitH(q,52,30,%(qh)d);}
+    document.body.setAttribute('data-ready','1');
+  }
+  (document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(go,go);
+})();</script>"""
+
+
+def _outline(px, color='#000'):
+    """Обводка букв тенями (надёжнее, чем -webkit-text-stroke: тот съедает буквы изнутри)."""
+    pts = [(1, 0), (.92, .38), (.71, .71), (.38, .92), (0, 1), (-.38, .92), (-.71, .71), (-.92, .38),
+           (-1, 0), (-.92, -.38), (-.71, -.71), (-.38, -.92), (0, -1), (.38, -.92), (.71, -.71), (.92, -.38)]
+    return ','.join('%.1fpx %.1fpx 0 %s' % (x * px, y * px, color) for x, y in pts)
+
+
+def _cover_img(cls, p, bw, tx, ty=.4):
+    """Фото в окне обложки шириной bw: увеличиваем, чтобы закрыть окно, и сдвигаем так, чтобы самое интересное место
+    (p.x, p.y — доли от сервера) встало в точку окна (tx, ty) — выше строк текста."""
+    if isinstance(p, str):
+        return '<div class="ph %s"><img src="%s"></div>' % (cls, e(p))
+    iw, ih = max(1, int(p.get('w') or 1)), max(1, int(p.get('h') or 1))
+    sy = float(p.get('y', .4))
+    k = max(bw / iw, CH / ih)
+    if sy > ty:  # главное внизу кадра (огонь, толпа) — чуть приближаем, чтобы поднять его над текстом (не больше чем в 1,4 раза)
+        k *= min(1.4, max(1.0, (1 - ty) / max(.05, 1 - sy) * CH / (ih * k)))
+    w, h = iw * k, ih * k
+    ox = min(0.0, max(bw - w, tx * bw - float(p.get('x', .5)) * w))
+    oy = min(0.0, max(CH - h, ty * CH - sy * h))
+    return ('<div class="ph %s"><img class="fix" src="%s" style="width:%.0fpx;height:%.0fpx;left:%.0fpx;top:%.0fpx"></div>'
+            % (cls, e(p.get('src') or ''), w + 1, h + 1, ox, oy))
+
+
+def cover_html(d, brand):
+    """Обложка выпуска: одно-два фото из источников (два — с косым белым швом), снизу две строки крупного текста:
+    первая на ленте цвета канала, вторая белая с чёрной обводкой; справа сверху — плашка канала с датой,
+    слева сверху — короткая цитата, если есть. Размер текста подбирает скрипт в самой странице; когда подобрал —
+    у body появляется data-ready=1, после этого сервер делает снимок. d.photos — картинки (data: URI)."""
+    ac = hexc((brand or {}).get('accent_color'), '#E53935')
+    photos = [p for p in (d.get('photos') or []) if p][:2]
+    lines = [str(x).strip() for x in (d.get('lines') or []) if str(x or '').strip()][:2]
+    quote = str(d.get('quote') or '').strip().strip('«»"„“” ')
+    label, date = str(d.get('label') or '').strip(), str(d.get('date') or '').strip()
+    if len(photos) == 2:
+        bg = (_cover_img('pa', photos[0], 794, .42) + _cover_img('pb', photos[1], 614, .62) + '<div class="seam"></div>')
+    elif photos:
+        bg = _cover_img('p1', photos[0], CW, .5)
+    else:
+        bg = '<div class="ph p0"></div>'
+    badge = ''
+    if label or date:
+        badge = ('<div class="badge">' + ('<b><span>%s</span></b>' % e(label) if label else '')
+                 + ('<i><span>%s</span></i>' % e(date) if date else '') + '</div>')
+    q = '<div class="q">«%s»</div>' % e(quote) if quote else ''
+    hl = ''
+    if lines:
+        hl = '<div class="hl"><div class="l1"><span>%s</span></div>' % e(lines[0])
+        if len(lines) > 1:
+            hl += '<div class="l2"><span>%s</span></div>' % e(lines[1])
+        hl += '</div>'
+    css = ('*{margin:0;padding:0;box-sizing:border-box}'
+           'html,body{width:1280px;height:720px;overflow:hidden;background:#0d0d0d}'
+           'body{font-family:FONT;-webkit-font-smoothing:antialiased;color:#fff}'
+           '.ph{position:absolute;top:0;bottom:0;overflow:hidden}'
+           '.ph img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;filter:contrast(1.08) saturate(1.12)}'
+           '.ph img.fix{position:absolute;max-width:none;object-fit:fill}'
+           '.p1,.p0{left:0;right:0}.p0{background:radial-gradient(circle at 70% 30%,#3a3a3a,#0d0d0d 70%)}'
+           '.pa{left:0;width:794px;clip-path:polygon(0 0,100% 0,83.9% 100%,0 100%)}'
+           '.pb{left:666px;right:0;clip-path:polygon(20.8% 0,100% 0,100% 100%,0 100%)}'
+           '.seam{position:absolute;inset:0;background:#fff;clip-path:polygon(789px 0,799px 0,671px 720px,661px 720px)}'
+           '.shade{position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.9) 0%,rgba(0,0,0,.62) 24%,rgba(0,0,0,0) 56%),'
+           'linear-gradient(180deg,rgba(0,0,0,.58) 0%,rgba(0,0,0,0) 30%)}'
+           '.badge{position:absolute;top:24px;right:30px;display:flex;transform:skewX(-10deg);box-shadow:0 8px 22px rgba(0,0,0,.5)}'
+           '.badge b,.badge i{display:block;font-style:normal;font-weight:900;font-size:38px;line-height:1;padding:9px 16px 11px;'
+           'text-transform:uppercase;letter-spacing:.5px}'
+           '.badge b{background:#0d0d0d;color:#fff}.badge i{background:ACCENT;color:#fff}'
+           '.badge span{display:block;transform:skewX(10deg)}'
+           '.q{position:absolute;top:22px;left:32px;width:600px;font-weight:800;font-size:50px;line-height:1.02;'
+           'text-transform:uppercase;text-shadow:OUT5,0 6px 18px rgba(0,0,0,.6)}'
+           '.hl{position:absolute;left:34px;right:34px;bottom:30px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}'
+           '.l1{background:ACCENT;transform:skewX(-10deg);padding:2px 26px 8px;box-shadow:0 12px 30px rgba(0,0,0,.55)}'
+           '.l1 span{display:inline-block;transform:skewX(10deg);font-weight:900;font-size:120px;line-height:1;white-space:nowrap;'
+           'text-transform:uppercase;letter-spacing:.5px;text-shadow:0 3px 0 rgba(0,0,0,.25)}'
+           '.l2{padding-left:8px}'
+           '.l2 span{display:inline-block;font-weight:900;font-size:112px;line-height:1;white-space:nowrap;text-transform:uppercase;'
+           'letter-spacing:.5px;text-shadow:OUT7,0 8px 24px rgba(0,0,0,.7)}'
+           ).replace('FONT', COVER_FONT).replace('ACCENT', ac).replace('OUT5', _outline(5)).replace('OUT7', _outline(7))
+    fit = _COVER_FIT % {'m1': 126, 'w1': 1140, 'm2': 118, 'w2': 1190, 'qh': 160}
+    return ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>%s</style></head><body>%s<div class="shade"></div>%s%s%s%s</body></html>'
+            % (css, bg, q, badge, hl, fit))

@@ -290,7 +290,7 @@ def publish_post(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner', qui
         token, chat = _token_chat(ws)
         t = pubtexts.for_telegram(ep, ws)
         link = pick_link(t['link'], links(ep, t['privacy']))
-        thumb = _out(eid, 'thumb.jpg')
+        thumb = _out(eid, 'cover.jpg') or _out(eid, 'thumb.jpg')   # обложка выпуска, если нарисована, иначе кадр
         try:
             if thumb and os.path.getsize(thumb) <= PHOTO_MAX:
                 with open(thumb, 'rb') as f:

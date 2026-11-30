@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, db, directions, feeds, hostwatch, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, stats, telegram, vault
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, stats, telegram, vault
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -47,6 +47,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=meta.loop, name='meta-refresh', daemon=True).start()
     threading.Thread(target=meta.queue_loop, name='meta-queue', daemon=True).start()
     threading.Thread(target=pubtexts.loop, name='pub-texts', daemon=True).start()
+    threading.Thread(target=cover.loop, name='covers', daemon=True).start()
     threading.Thread(target=montage.loop, name='montage-table', daemon=True).start()
     threading.Thread(target=schedule.loop, name='publish-schedule', daemon=True).start()
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
@@ -731,6 +732,53 @@ async def meta_publish(request: Request):
         return await run_in_threadpool(meta.request_publish, str(b.get('episode_id') or ''))
     except LookupError as e:
         raise HTTPException(404, str(e))
+
+
+@app.post('/internal/cover')
+async def cover_internal(request: Request):
+    """Обложка выпуска по внутреннему адресу (ключ сервера монтажа): text=true — сначала Claude пишет строки и выбирает фото,
+    render — нарисовать, youtube=true — поставить на YouTube, b64=true — вернуть картинку."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    b = await _body(request)
+    eid = str(b.get('episode_id') or '')
+    out = {}
+    try:
+        if b.get('text'):
+            await run_in_threadpool(pubtexts.generate, eid, 'claude', 'cover')
+        if b.get('render', True):
+            out['cover'] = await run_in_threadpool(cover.render, eid, config.WORKSPACE, 'claude', b.get('shift'), bool(b.get('b64')))
+        if b.get('youtube'):
+            out['youtube'] = await run_in_threadpool(cover.to_youtube, eid, config.WORKSPACE, 'claude')
+    except (cover.CoverError, pubtexts.PubError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return out
+
+
+@app.post('/api/episodes/{eid}/cover')
+async def episode_cover(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Обложка на странице выпуска: render — перерисовать, photos — другие фото, youtube — поставить на YouTube."""
+    auth.require_write(request)
+    b = await _body(request)
+    act = str(b.get('action') or 'render')
+    r = await run_in_threadpool(_pub_errors, cover._ep, eid)
+    try:
+        if act == 'youtube':
+            _owner(user)
+            await run_in_threadpool(cover.to_youtube, eid, user['workspace_id'], user['login'])
+        elif act == 'photos':
+            sh = int(((r.get('meta') or {}).get('cover') or {}).get('shift') or 0) + 1
+            await run_in_threadpool(cover.render, eid, user['workspace_id'], user['login'], sh)
+        elif act == 'render':
+            await run_in_threadpool(cover.render, eid, user['workspace_id'], user['login'])
+        else:
+            raise HTTPException(400, 'Неизвестное действие')
+    except cover.CoverError as e:
+        raise HTTPException(400, str(e))
+    return await run_in_threadpool(_pub_errors, pubtexts.view, eid, user['workspace_id'])
 
 
 @app.post('/internal/meta/check')
