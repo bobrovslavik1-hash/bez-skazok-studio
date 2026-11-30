@@ -739,7 +739,7 @@ def do_audio(ep):
     sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', out], timeout=1800)
     dur = probe(raw)['duration']
     try:  # доля ровных блоков: запись экрана > 0.25, камера < 0.08
-        sc = screen_share(raw, dur) if np is not None else None
+        sc = screen_share(share_src(raw), dur) if np is not None else None
     except Exception as e:
         print('не понял, экран это или камера:', e, flush=True)
         sc = None
@@ -1221,6 +1221,13 @@ def gray_frames(raw, fps, w, h, ss=None, n=None, timeout=1800):
     return a[:k * w * h].reshape(k, h, w)
 
 
+def share_src(raw):
+    """Для «экран или камера» берём оригинал записи, если он есть: лёгкая копия 1080p глаже (сжатие съедает шум),
+    и стена за ведущим в ней выглядит «ровной» — камера тогда не похожа ни на камеру, ни на экран, и наездов нет."""
+    orig = os.path.join(os.path.dirname(raw), 'orig.mp4')
+    return orig if os.path.isfile(orig) else raw
+
+
 def screen_share(raw, dur):
     """Доля ровных блоков 8×8 в кадре: у записи экрана много ровных областей (> 0.25), у камеры — почти нет (< 0.08)."""
     vals = []
@@ -1385,7 +1392,7 @@ def do_render(ep, edl):
     if zmode in ('auto', 'cuts', 'activity') and np is not None and not edl.get('only_shorts'):
         try:
             rdur = probe(raw)['duration']
-            zinfo = screen_share(raw, rdur) if zmode == 'auto' else None
+            zinfo = screen_share(share_src(raw), rdur) if zmode == 'auto' else None
             if zmode == 'activity' or (zinfo is not None and zinfo > .25):
                 zs = activity_zooms(raw, keep, total, intro_s, rdur)
             elif zmode == 'cuts' or (zinfo is not None and zinfo < .08):
@@ -1607,7 +1614,7 @@ def do_render(ep, edl):
     lay, short_fit = str(edl.get('shorts_layout') or 'auto'), False
     if edl.get('shorts') and lay in ('auto', 'fit'):
         try:
-            sc = zinfo if zinfo is not None else (screen_share(raw, probe(raw)['duration']) if (np is not None and lay == 'auto') else None)
+            sc = zinfo if zinfo is not None else (screen_share(share_src(raw), probe(raw)['duration']) if (np is not None and lay == 'auto') else None)
             short_fit = lay == 'fit' or (sc is not None and sc > .25)
         except Exception as e:
             print('не понял, экран это или камера — шортсы как раньше:', e, flush=True)
