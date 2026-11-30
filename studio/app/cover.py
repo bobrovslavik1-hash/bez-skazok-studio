@@ -198,6 +198,22 @@ def to_youtube(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto') -> dic
     return yt
 
 
+def _ts(v):
+    try:
+        t = dt.datetime.fromisoformat(str(v).replace('Z', '+00:00'))
+        return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def _when(meta: dict, status: str):
+    """Когда выпуск последний раз переходил в status (по meta.timeline)."""
+    for t in reversed(meta.get('timeline') or []):
+        if isinstance(t, dict) and t.get('s') == status:
+            return _ts(t.get('at'))
+    return None
+
+
 def after_youtube(eid: str, ws: str = config.WORKSPACE) -> None:
     """К6 загрузил выпуск — ставим обложку (в фоне, ошибки только в журнал: публикацию это не задерживает)."""
     def run():
@@ -210,6 +226,10 @@ def after_youtube(eid: str, ws: str = config.WORKSPACE) -> None:
             if not cov.get('at'):
                 render(eid, ws)
                 cov = (_ep(eid).get('meta') or {}).get('cover') or {}
+            else:
+                req = _when(meta, 'publish_requested')
+                if req and _ts(cov['at']) and _ts(cov['at']) > req:
+                    return   # обложку перерисовали уже после публикации — на видео её ставит человек кнопкой
             yt = cov.get('yt') or {}
             if yt.get('ok') and yt.get('video') == (r.get('youtube_id') or meta.get('yt_main')) and yt.get('cover_at') == cov.get('at'):
                 return   # эта же обложка этому видео уже стоит
