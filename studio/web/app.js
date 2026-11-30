@@ -131,7 +131,8 @@
     } catch (e) { toast(e.message, true); return false; }
   }
   const INS_KIND = { screenshot: 'скрин', source_media: 'медиа из источника', card: 'карточка', quote: 'цитата', number: 'цифра', map: 'карта',
-    stock: 'сток', wikimedia: 'Wikimedia', diagram: 'схема', ai_image: 'ИИ-картинка' };
+    stock: 'сток', wikimedia: 'Wikimedia', diagram: 'схема', ai_image: 'ИИ-картинка', icon: 'карточка с иконкой', chapter: 'заставка главы',
+    lower: 'плашка с названием', callout: 'крупная надпись' };
   const RUN_TONE = { success: ['ok', 'Успешно'], error: ['err', 'Ошибка'], crashed: ['err', 'Сбой'], running: ['warn live', 'Идёт'],
     waiting: ['warn', 'Ждёт'], new: ['warn', 'В очереди'], canceled: ['', 'Отменён'] };
 
@@ -1118,7 +1119,8 @@
 
   // ---------- монтажный стол: поправить вставки и пересобрать без пересъёмки ----------
   const MT_KIND = { screenshot: 'Скриншот', source_media: 'Медиа из источника', card: 'Карточка', quote: 'Цитата', number: 'Цифра',
-    map: 'Карта', diagram: 'Схема', stock: 'Сток', wikimedia: 'Архивное фото', ai_image: 'Картинка ИИ' };
+    map: 'Карта', diagram: 'Схема', stock: 'Сток', wikimedia: 'Архивное фото', ai_image: 'Картинка ИИ', icon: 'Карточка с иконкой',
+    chapter: 'Заставка главы', lower: 'Плашка с названием', callout: 'Крупная надпись' };
   function bindMontage(box, id, vid) {
     const det = box.querySelector('details.mt');
     if (!det) return null;

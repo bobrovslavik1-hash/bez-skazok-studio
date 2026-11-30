@@ -5,3 +5,4 @@ google-auth>=2.35
 yt-dlp
 playwright==1.49.0
 Pillow>=10
+numpy>=1.26

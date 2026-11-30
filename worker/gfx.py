@@ -343,11 +343,137 @@ def chapter(d, brand, seconds=3.0):
             f"<div class='t main'>{e(title)}</div></div><div class=ln></div></div></div></body></html>")
 
 
+def lower(d, brand, seconds=4.0):
+    """Плашка снизу поверх ведущего (видео не закрывает): название сервиса, человека, термина или источника.
+    Цветная полоса растёт, панель раскрывается слева, текст въезжает; в конце панель уходит влево."""
+    ac = hexc(brand.get('accent_color'), '#E53935')
+    title = re.sub(r'\s+', ' ', str(d.get('label') or d.get('title') or '')).strip()[:48]
+    sub = re.sub(r'\s+', ' ', str(d.get('sub') or '')).strip()[:70]
+    kick = re.sub(r'\s+', ' ', str(d.get('kicker') or '')).strip()[:24]
+    S = float(seconds)
+    out = max(1.0, S - .45)
+    tfs = 50 if len(title) <= 22 else (42 if len(title) <= 34 else 36)
+    css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:transparent}}"
+           f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased}}" + KEYS +
+           "@keyframes bar{from{transform:scaleY(0)}to{transform:scaleY(1)}}"
+           "@keyframes open{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}"
+           "@keyframes shut{from{clip-path:inset(0 0 0 0);opacity:1}to{clip-path:inset(0 100% 0 0);opacity:.6}}"
+           f".box{{position:absolute;left:84px;bottom:186px;display:flex;align-items:stretch;max-width:1180px;"
+           f"filter:drop-shadow(0 18px 40px rgba(0,0,0,.45));animation:shut .42s cubic-bezier(.7,0,.84,0) {out:.2f}s forwards}}"
+           f".bar{{width:12px;background:{ac};transform-origin:50% 100%;{an('bar', 0, .28, 'cubic-bezier(.2,.8,.2,1)')}}}"
+           f".pn{{background:linear-gradient(100deg,rgba(14,16,18,.92),rgba(14,16,18,.80));padding:18px 38px 20px 28px;"
+           f"{an('open', .12, .42, 'cubic-bezier(.7,0,.25,1)')}}}"
+           f".k{{font-size:20px;font-weight:800;letter-spacing:.22em;text-transform:uppercase;color:{ac};margin-bottom:6px;{an('left', .3, .4)}}}"
+           f".t{{font-size:{tfs}px;font-weight:800;line-height:1.08;color:#fff;{an('left', .26, .45)}}}"
+           f".s{{font-size:28px;font-weight:500;line-height:1.25;color:rgba(255,255,255,.78);margin-top:6px;{an('left', .38, .45)}}}")
+    body = (f"<div class=box><div class=bar></div><div class=pn>" + (f"<div class=k>{e(kick)}</div>" if kick else '')
+            + f"<div class=t>{e(title)}</div>" + (f"<div class=s>{e(sub)}</div>" if sub else '') + "</div></div>")
+    return f"<html><head><meta charset=utf-8><style>{css}</style></head><body>{body}</body></html>"
+
+
+def callout(d, brand, seconds=3.0):
+    """Крупная надпись поверх ведущего: ключевое слово или цифра момента на цветной наклейке справа.
+    Наклейка «шлёпается» с поворотом, вокруг — короткие штрихи, в конце уменьшается и гаснет."""
+    ac = hexc(brand.get('accent_color'), '#E53935')
+    title = re.sub(r'\s+', ' ', str(d.get('label') or d.get('title') or '')).strip()[:18]
+    sub = re.sub(r'\s+', ' ', str(d.get('sub') or '')).strip()[:40]
+    S = float(seconds)
+    out = max(.9, S - .38)
+    n = max(1, len(title))
+    fs = int(max(60, min(124, 560 / (.70 * n))))  # наклейка не шире ~трети кадра: лицо ведущего не закрывает
+    css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:transparent}}"
+           f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased}}" + KEYS +
+           "@keyframes slap{0%{opacity:0;transform:rotate(-9deg) scale(.45)}60%{opacity:1;transform:rotate(-2deg) scale(1.08)}100%{opacity:1;transform:rotate(-4deg) scale(1)}}"
+           "@keyframes bye{to{opacity:0;transform:rotate(-4deg) scale(.82)}}"
+           "@keyframes dash{0%{opacity:0;transform:rotate(var(--a)) translateX(0) scaleX(.2)}30%{opacity:1}100%{opacity:0;transform:rotate(var(--a)) translateX(60px) scaleX(1)}}"
+           f".wrap{{position:absolute;right:120px;top:250px;display:flex;flex-direction:column;align-items:flex-end;"
+           f"animation:bye .38s cubic-bezier(.7,0,.84,0) {out:.2f}s forwards}}"
+           f".st{{position:relative;background:{ac};color:{ink(ac)};padding:14px 34px 18px;border-radius:14px;"
+           f"box-shadow:0 22px 60px rgba(0,0,0,.45),inset 0 -6px 0 rgba(0,0,0,.12);transform-origin:80% 50%;"
+           f"animation:slap .42s cubic-bezier(.2,.8,.2,1) .02s both}}"
+           f".t{{font-size:{fs}px;font-weight:900;font-style:italic;text-transform:uppercase;letter-spacing:-.01em;line-height:1;white-space:nowrap}}"
+           f".s{{margin-top:16px;background:rgba(14,16,18,.86);color:#fff;font-size:34px;font-weight:700;padding:8px 18px 10px;border-radius:10px;"
+           f"{an('up', .22, .4)}}}"
+           f".d{{position:absolute;left:-30px;top:50%;width:46px;height:8px;margin-top:-4px;border-radius:4px;background:{ac};"
+           f"transform-origin:100% 50%;animation:dash .5s cubic-bezier(.2,.8,.2,1) .12s both}}")
+    dashes = ''.join(f"<div class=d style='--a:{a}deg;left:{x}px;top:{y}%'></div>" for a, x, y in ((-160, -40, 30), (180, -46, 55), (160, -40, 80)))
+    body = (f"<div class=wrap><div class=st>{dashes}<div class=t>{e(title)}</div></div>"
+            + (f"<div class=s>{e(sub)}</div>" if sub else '') + "</div>")
+    return f"<html><head><meta charset=utf-8><style>{css}</style></head><body>{body}</body></html>"
+
+
+OVERLAY_KINDS = ('lower', 'callout')  # надписи поверх видео: прозрачный фон, ведущий виден
+
+
 def initials(name):
     """Монограмма канала: первые буквы двух первых значимых слов («Автоматизация и уроки» → «АУ»)."""
     words = re.findall(r'[0-9A-Za-zА-Яа-яЁёІіЇїЄєҐґ]+', str(name or ''))
     big = [w for w in words if len(w) > 2 or w[0].isdigit()] or words
     return ''.join(w[0] for w in big[:2]).upper() or 'TV'
+
+
+def cat_svg():
+    """Свой кот-талисман плашки подписки (не чей-то персонаж): тёмная мордочка, жёлтые глаза, розовый нос.
+    Слои — отдельными группами, каждую анимирует плашка: выглядывает, мяукает, моргает, глаза-сердечки, довольные глаза."""
+    fur, eye, pink, line = '#1d1f22', '#FFD54F', '#ff8fab', 'rgba(255,255,255,.85)'
+    return (
+        "<svg class=cat viewBox='0 0 124 124' width='124' height='124'>"
+        "<g class=peek><g class=tilt>"
+        f"<g class=earL><path d='M30 58 L36 22 L58 42 Z' fill='{fur}'/><path d='M36 48 L39 31 L50 42 Z' fill='{pink}'/></g>"
+        f"<g class=earR><path d='M94 58 L88 22 L66 42 Z' fill='{fur}'/><path d='M88 48 L85 31 L74 42 Z' fill='{pink}'/></g>"
+        f"<ellipse cx='62' cy='74' rx='38' ry='33' fill='{fur}'/>"
+        "<g class=eyes><g class=blink>"
+        f"<ellipse cx='48' cy='70' rx='7.5' ry='9' fill='{eye}'/><ellipse cx='48' cy='70' rx='2.4' ry='7' fill='#111'/>"
+        f"<ellipse cx='76' cy='70' rx='7.5' ry='9' fill='{eye}'/><ellipse cx='76' cy='70' rx='2.4' ry='7' fill='#111'/>"
+        "<circle cx='50.5' cy='66' r='1.8' fill='#fff'/><circle cx='78.5' cy='66' r='1.8' fill='#fff'/></g></g>"
+        "<g class=hearts>"
+        "<path d='M48 78 C38 70 40 61 45 61 C47 61 48 63 48 64 C48 63 49 61 51 61 C56 61 58 70 48 78 Z' fill='#ff3b5c'/>"
+        "<path d='M76 78 C66 70 68 61 73 61 C75 61 76 63 76 64 C76 63 77 61 79 61 C84 61 86 70 76 78 Z' fill='#ff3b5c'/></g>"
+        f"<g class=happy fill='none' stroke='{eye}' stroke-width='3.4' stroke-linecap='round'>"
+        "<path d='M41 71 Q48 62 55 71'/><path d='M69 71 Q76 62 83 71'/></g>"
+        f"<path d='M58 81 L66 81 L62 86 Z' fill='{pink}'/>"
+        f"<path class=mouthC d='M55 89 Q58.5 93 62 89 Q65.5 93 69 89' fill='none' stroke='{line}' stroke-width='2' stroke-linecap='round'/>"
+        "<ellipse class=mouthO cx='62' cy='93' rx='6' ry='7' fill='#7a1c2e'/>"
+        f"<g stroke='{line}' stroke-width='1.6' stroke-linecap='round'>"
+        "<path d='M44 84 L22 80'/><path d='M44 88 L21 89'/><path d='M45 92 L24 98'/>"
+        "<path d='M80 84 L102 80'/><path d='M80 88 L103 89'/><path d='M79 92 L100 98'/></g>"
+        "</g></g></svg>")
+
+
+def cat_css(S, BX, BY, kf):
+    """Анимации кота: выглядывает из кружка, мяукает (с облачком «мяу!»), дёргает ушами, моргает,
+    на лайк — глаза-сердечки, на подписку — довольные глаза, на колокольчик — подпрыгивает, в конце прячется."""
+    T = lambda v: 'transform:' + v  # noqa: E731
+    return (".cat g{transform-box:fill-box;transform-origin:center}.cat .peek{transform-origin:50% 100%}.cat .tilt{transform-origin:50% 90%}"
+            ".cat .earL{transform-origin:70% 100%}.cat .earR{transform-origin:30% 100%}"
+            + kf('peek', [(0, T('translateY(70px)')), (.18, T('translateY(70px)')), (.5, T('translateY(-4px)')), (.62, T('none')),
+                          (S - .5, T('none')), (S - .3, T('translateY(70px)')), (S, T('translateY(70px)'))])
+            + kf('tilt', [(0, T('none')), (.78, T('none')), (.9, T('rotate(-7deg) scale(1.04)')), (1.2, T('rotate(-7deg) scale(1.04)')),
+                          (1.34, T('none')), (2.86, T('none')), (2.96, T('translateY(-5px)')), (3.06, T('none')), (S, T('none'))])
+            + kf('earL', [(0, T('none')), (.66, T('none')), (.72, T('rotate(-16deg)')), (.8, T('none')),
+                          (2.86, T('none')), (2.92, T('rotate(-14deg)')), (3.0, T('none')), (S, T('none'))])
+            + kf('earR', [(0, T('none')), (.72, T('none')), (.78, T('rotate(16deg)')), (.86, T('none')),
+                          (2.9, T('none')), (2.96, T('rotate(14deg)')), (3.04, T('none')), (S, T('none'))])
+            + kf('blink', [(0, T('none')), (1.4, T('none')), (1.46, T('scaleY(.1)')), (1.52, T('none')),
+                           (3.6, T('none')), (3.66, T('scaleY(.1)')), (3.72, T('none')), (S, T('none'))])
+            + kf('eyes', [(0, 'opacity:1'), (1.5, 'opacity:1'), (1.52, 'opacity:0'), (2.74, 'opacity:0'), (2.78, 'opacity:1'), (S, 'opacity:1')])
+            + kf('hearts', [(0, 'opacity:0;' + T('scale(.3)')), (1.5, 'opacity:0;' + T('scale(.3)')), (1.6, 'opacity:1;' + T('scale(1.25)')),
+                            (1.72, 'opacity:1;' + T('scale(1)')), (2.14, 'opacity:1;' + T('scale(1)')), (2.18, 'opacity:0;' + T('scale(.3)')),
+                            (S, 'opacity:0;' + T('scale(.3)'))])
+            + kf('happy', [(0, 'opacity:0'), (2.18, 'opacity:0'), (2.22, 'opacity:1'), (2.74, 'opacity:1'), (2.78, 'opacity:0'), (S, 'opacity:0')])
+            + kf('mouthC', [(0, 'opacity:1'), (.82, 'opacity:1'), (.84, 'opacity:0'), (1.24, 'opacity:0'), (1.26, 'opacity:1'), (S, 'opacity:1')])
+            + kf('mouthO', [(0, T('scale(0)')), (.82, T('scale(0)')), (.92, T('scale(1.1)')), (1.16, T('scale(.9)')), (1.26, T('scale(0)')), (S, T('scale(0)'))])
+            + kf('meow', [(0, 'opacity:0;' + T('scale(.4) rotate(-8deg)')), (.84, 'opacity:0;' + T('scale(.4) rotate(-8deg)')),
+                          (.96, 'opacity:1;' + T('scale(1.08) rotate(4deg)')), (1.06, 'opacity:1;' + T('scale(1) rotate(4deg)')),
+                          (1.42, 'opacity:1;' + T('scale(1) rotate(4deg)')), (1.54, 'opacity:0;' + T('scale(.6) rotate(4deg)')), (S, 'opacity:0')])
+            + f".cat .peek{{animation:peek {S}s cubic-bezier(.3,.7,.3,1) 0s both}}.cat .tilt{{animation:tilt {S}s ease-in-out 0s both}}"
+            + f".cat .earL{{animation:earL {S}s linear 0s both}}.cat .earR{{animation:earR {S}s linear 0s both}}"
+            + f".cat .blink{{animation:blink {S}s linear 0s both}}.cat .eyes{{animation:eyes {S}s linear 0s both}}"
+            + f".cat .hearts{{animation:hearts {S}s cubic-bezier(.2,.8,.2,1) 0s both}}.cat .happy{{animation:happy {S}s linear 0s both}}"
+            + f".cat .mouthC{{animation:mouthC {S}s linear 0s both}}.cat .mouthO{{animation:mouthO {S}s ease-out 0s both}}"
+            + f".meow{{position:absolute;left:{BX + 50}px;top:{BY - 80}px;padding:8px 16px 9px;border-radius:18px 18px 18px 4px;background:#fff;"
+            + "color:#141414;font-size:24px;font-weight:900;letter-spacing:.02em;box-shadow:0 8px 22px rgba(0,0,0,.35);transform-origin:0% 100%;"
+            + f"animation:meow {S}s cubic-bezier(.2,.8,.2,1) 0s both}}")
 
 
 def subscribe(brand, seconds=5.0):
@@ -405,7 +531,8 @@ def subscribe(brand, seconds=5.0):
            f".badge{{position:absolute;left:{BX - 62}px;top:{BY - 62}px;width:124px;height:124px;border-radius:50%;"
            f"background:linear-gradient(145deg,{shade(ac, 1.18)},{ac} 55%,{shade(ac, .78)});color:{on};display:flex;align-items:center;"
            f"justify-content:center;font-size:50px;font-weight:900;letter-spacing:-.02em;box-shadow:0 14px 34px {rgba(ac, .45)};"
-           f"animation:badge {S}s cubic-bezier(.3,.7,.3,1) 0s both}}"
+           f"overflow:hidden;animation:badge {S}s cubic-bezier(.3,.7,.3,1) 0s both}}"
+           + cat_css(S, BX, BY, kf) +
            f".ring{{position:absolute;left:{PX + BX - 66}px;top:{PY + BY - 66}px;width:132px;height:132px;border-radius:50%;"
            f"border:4px solid {ac};animation:ring {S}s ease-out 0s both}}"
            f".el{{position:absolute;left:0;right:0;text-align:center;opacity:0}}"
@@ -440,7 +567,7 @@ def subscribe(brand, seconds=5.0):
                    for (x, y), t in ((LIKE, 1.5), (BTN, 2.2), (BELL, 2.86)))
     pointer = (f"<svg viewBox='0 0 24 24' width='58' height='58'><g fill='#ffffff' stroke='#141414' stroke-width='1.1' "
                f"stroke-linejoin='round'>{ICONS.get('pointer-filled', '')}</g></svg>")
-    body = (f"<div class=ring></div><div class=panel><div class=badge>{e(initials(channel))}</div>"
+    body = (f"<div class=ring></div><div class=panel><div class=badge>{cat_svg()}</div><div class=meow>мяу!</div>"
             f"<div class='el nm' style='{t_in(.42)}'>{e(channel)}</div>"
             f"<div class='el kk' style='{t_in(.5)}'>Понравилось?</div>"
             f"<div class='el hd' style='{t_in(.58)}'>Поставь лайк<br>и подпишись</div>"

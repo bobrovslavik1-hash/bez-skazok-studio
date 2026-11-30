@@ -7,6 +7,10 @@ import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 import gfx
+try:
+    import numpy as np
+except Exception:  # без numpy — без звуков и наездов, остальное как было
+    np = None
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -346,6 +350,15 @@ async def graphic(req: Request):
         n = await shoot(gfx.chapter(d, brand, secs), secs, folder, transparent=True, full=True)
         await bg(encode_frames, folder, n, secs, out, True)
         return {'path': out, 'credit': '', 'kind': 'chapter'}
+    if kind in gfx.OVERLAY_KINDS:  # надпись поверх ведущего: прозрачный ролик, монтаж кладёт его прямо на запись
+        if not str(d.get('label') or d.get('title') or '').strip():
+            return JSONResponse({'error': 'нет текста надписи'}, status_code=400)
+        secs = min(seconds, 6.0)
+        out = os.path.join(ins_dir, name + '.mov')
+        page_html = gfx.lower(d, brand, secs) if kind == 'lower' else gfx.callout(d, brand, secs)
+        n = await shoot(page_html, secs, folder, transparent=True, full=True)
+        await bg(encode_frames, folder, n, secs, out, True)
+        return {'path': out, 'credit': '', 'kind': kind}
     if kind == 'icon' and not str(d.get('label') or '').strip():
         return JSONResponse({'error': 'нет подписи для карточки'}, status_code=400)
     try:
@@ -632,24 +645,95 @@ def ass_time(ms):
     return '%d:%02d:%05.2f' % (ms // 3600000, ms % 3600000 // 60000, ms % 60000 / 1000)
 
 
-def make_ass(words, path):
+SUB_FONT = 'Montserrat ExtraBold'
+
+
+def ass_color(hx, default='E53935'):  # '#RRGGBB' → цвет ASS &HBBGGRR&
+    h = str(hx or '').strip().lstrip('#')
+    if not re.fullmatch(r'[0-9a-fA-F]{6}', h):
+        h = default
+    return '&H%s%s%s&' % (h[4:6], h[2:4], h[0:2])
+
+
+def ass_txt(x):
+    return str(x).replace('{', '(').replace('}', ')').replace('\\', '/')
+
+
+def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34):
+    """Реплика [(начало, конец, слово)] → по строке ASS на каждое слово: оно подсвечено цветом канала и чуть «подпрыгивает»,
+    цифры в остальное время — жёлтые. Длинная реплика — в две строки, перенос одинаковый для всех слов (строка не прыгает)."""
+    words = [ass_txt(w[2]).upper() if upper else ass_txt(w[2]) for w in cue]
+    txt, br = ' '.join(words), None
+    if len(txt) > split_at and len(words) > 1:
+        br = min(range(1, len(words)), key=lambda i: abs(len(' '.join(words[:i])) - len(txt) / 2))
+    out = []
+    for j in range(len(words)):
+        line = ''
+        for i, w in enumerate(words):
+            if i == j:
+                w = '{\\1c%s\\fscx%d\\fscy%d\\t(0,140,\\fscx100\\fscy100)}%s{\\r}' % (accent, pop, pop, w)
+            elif re.search(r'\d', w):
+                w = '{\\1c&H4FD5FF&}%s{\\r}' % w
+            line += ('\\N' if i == br else (' ' if i else '')) + w
+        out.append(line)
+    return out
+
+
+def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34):
+    ev = []
+    for cue in cues:
+        lines = karaoke_lines(cue, accent, upper, pop, split_at)
+        for j, w in enumerate(cue):
+            a = w[0]
+            b = cue[j + 1][0] if j + 1 < len(cue) else max(w[1], w[0] + 250)
+            ev.append('Dialogue: 0,%s,%s,%s,,0,0,0,,%s' % (ass_time(a), ass_time(max(b, a + 40)), style, lines[j]))
+    return ev
+
+
+def make_ass(words, path, accent='&H3539E5&'):
+    """Субтитры шортса 9:16: по 1–3 слова крупно, активное слово — цветом канала."""
+    ws = [(int(w['s']), int(w['e']), str(w['w'])) for w in words if str(w.get('w') or '').strip()]
     lines, buf = [], []
-    for w in words:
+    for w in ws:
         buf.append(w)
-        if len(buf) >= 3 or (w['e'] - buf[0]['s']) > 1100 or re.search(r'[.!?…,]$', str(w['w'])):
+        if len(buf) >= 3 or (w[1] - buf[0][0]) > 1100 or re.search(r'[.!?…,]$', w[2]):
             lines.append(buf)
             buf = []
     if buf:
         lines.append(buf)
-    head = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n[V4+ Styles]\n'
+    head = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\n\n[V4+ Styles]\n'
             'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
             'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
-            'Style: Main,DejaVu Sans,80,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,2,60,60,520,1\n\n'
-            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n')
-    ev = ['Dialogue: 0,%s,%s,Main,,0,0,0,,%s' % (ass_time(l[0]['s']), ass_time(max(l[-1]['e'], l[0]['s'] + 300)),
-                                                 ' '.join(str(x['w']) for x in l).replace('{', '(').replace('}', ')').upper()) for l in lines]
+            'Style: Main,%s,82,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2,2,60,60,520,1\n\n'
+            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % SUB_FONT
+    ev = karaoke_events(lines, 'Main', accent, upper=True, pop=112, split_at=16)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(head + '\n'.join(ev) + '\n')
+
+
+def words_to_ass_wide(words, path, accent):
+    """Субтитры длинного видео по словам ([[начало, конец, слово]] в мс): реплики как в SRT, активное слово подсвечено."""
+    ws = [(int(w[0]), int(w[1]), str(w[2])) for w in (words or []) if isinstance(w, (list, tuple)) and len(w) >= 3 and str(w[2]).strip()]
+    if not ws:
+        return False
+    cues, buf = [], []
+    for w in ws:  # те же правила, что у SRT в монтажном плане
+        buf.append(w)
+        if len(' '.join(b[2] for b in buf)) > 38 or len(buf) >= 7 or re.search(r'[.!?…]$', w[2]) or (w[1] - buf[0][0]) > 3500:
+            cues.append(buf)
+            buf = []
+    if buf:
+        cues.append(buf)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(WIDE_HEAD + '\n'.join(karaoke_events(cues, 'Sub', accent, split_at=44)) + '\n')
+    return True
+
+
+WIDE_HEAD = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\n\n[V4+ Styles]\n'
+             'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+             'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
+             'Style: Sub,%s,52,&H00FFFFFF,&H000000FF,&H00101010,&H96000000,0,0,0,0,100,100,0,0,1,4.5,1.5,2,140,140,66,1\n\n'
+             '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % SUB_FONT
 
 
 def srt_to_ass_wide(srt, path):
@@ -660,11 +744,7 @@ def srt_to_ass_wide(srt, path):
     def t(x):
         hh, mm, rest = x.split(':'); ss, ms = rest.split(',')
         return '%d:%02d:%02d.%02d' % (int(hh), int(mm), int(ss), int(ms) // 10)
-    head = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\n\n[V4+ Styles]\n'
-            'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
-            'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
-            'Style: Sub,DejaVu Sans,54,&H00FFFFFF,&H000000FF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,1,4,1,2,140,140,78,1\n\n'
-            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n')
+    head = WIDE_HEAD
     ev = ['Dialogue: 0,%s,%s,Sub,,0,0,0,,%s' % (t(a), t(b), ' '.join(txt.strip().splitlines()).replace('{', '(').replace('}', ')'))
           for a, b, txt in blocks]
     with open(path, 'w', encoding='utf-8') as f:
@@ -841,6 +921,202 @@ def out_to_raw(t, keep):
     return keep[-1][1] if keep else t
 
 
+# ---------- звуки монтажа: синтез (без чужих файлов) и дорожка под весь ролик ----------
+SR = 48000
+_SFX = {}
+
+
+def sfx_bank():
+    """Короткие звуки монтажа, синтезированные кодом: «вжух» (шум с бегущим фильтром, слева направо), «поп», щелчок мыши, колокольчик."""
+    if _SFX or np is None:
+        return _SFX
+    rng = np.random.default_rng(11)
+
+    def lp(x, cut):  # однополюсный ФНЧ с частотой среза, меняющейся во времени
+        al = np.broadcast_to(1.0 - np.exp(-2 * np.pi * np.asarray(cut, float) / SR), x.shape)
+        y, acc = np.empty_like(x), 0.0
+        for i in range(len(x)):
+            acc += al[i] * (x[i] - acc)
+            y[i] = acc
+        return y
+    n = int(.55 * SR)
+    u = np.arange(n) / (n - 1)
+    nz = rng.standard_normal(n)
+    x = (lp(nz, 300 + 3600 * np.sin(np.pi * np.clip(u / .8, 0, 1)) ** 2) - lp(nz, 140)) \
+        * np.where(u < .6, (u / .6) ** 2, ((1 - u) / .4) ** 1.6)
+    _SFX['whoosh'] = np.stack([x * np.cos(u * np.pi / 2), x * np.sin(u * np.pi / 2)], 1)
+    t = np.arange(int(.12 * SR)) / SR
+    x = np.sin(2 * np.pi * np.cumsum(380 + 900 * np.exp(-t / .018)) / SR) * np.exp(-t / .035) * np.minimum(1, t / .002)
+    _SFX['pop'] = np.stack([x, x], 1)
+    t = np.arange(int(.04 * SR)) / SR
+    x = rng.standard_normal(len(t)) * np.exp(-t / .0015) * .6 + np.sin(2 * np.pi * 3200 * t) * np.exp(-t / .006)
+    _SFX['click'] = np.stack([x, x], 1)
+    t = np.arange(int(1.3 * SR)) / SR
+    x = sum(a * np.sin(2 * np.pi * 1568 * r * t) * np.exp(-t / dd) for r, a, dd in ((1, 1, .55), (2.0, .35, .3), (2.76, .25, .18), (5.4, .1, .08)))
+    x = x * np.minimum(1, t / .003)
+    _SFX['ding'] = np.stack([x, x], 1)
+    for k in _SFX:
+        _SFX[k] = (_SFX[k] / (np.abs(_SFX[k]).max() + 1e-9)).astype(np.float32)
+    return _SFX
+
+
+def write_sfx(events, length, path):
+    """[(секунда, звук, громкость)] → стерео WAV длиной length секунд; пишется кусками, память не растёт с длиной ролика."""
+    import wave
+    bank = sfx_bank()
+    ev = sorted((max(0.0, float(t)), bank[n], float(g)) for t, n, g in events if n in bank and 0 <= t < length)
+    if not ev:
+        return False
+    total = int(length * SR)
+    with wave.open(path, 'wb') as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        for b0 in range(0, total, SR * 10):
+            b1 = min(total, b0 + SR * 10)
+            buf = np.zeros((b1 - b0, 2), np.float32)
+            for t, smp, g in ev:
+                s0 = int(t * SR)
+                if s0 < b1 and s0 + len(smp) > b0:
+                    a, b = max(b0, s0), min(b1, s0 + len(smp))
+                    buf[a - b0:b - b0] += smp[a - s0:b - s0] * g
+            wf.writeframes((np.clip(buf, -1, 1) * 32767).astype('<i2').tobytes())
+    return True
+
+
+# ---------- наезды: запись камеры — «смена плана» на склейках, запись экрана — приближение к месту действия ----------
+def raw_to_out(t, keep):
+    acc = 0.0
+    for a, b in keep:
+        if t < a:
+            return None
+        if t <= b:
+            return acc + (t - a)
+        acc += b - a
+    return None
+
+
+def gray_frames(raw, fps, w, h, ss=None, n=None, timeout=1800):
+    cmd = ['ffmpeg', '-v', 'error'] + (['-ss', '%.2f' % ss] if ss is not None else []) + ['-i', raw] + (['-frames:v', str(n)] if n else [])
+    cmd += ['-vf', ('fps=%g,' % fps if fps else '') + 'scale=%d:%d,format=gray' % (w, h), '-f', 'rawvideo', '-']
+    a = np.frombuffer(subprocess.run(cmd, capture_output=True, timeout=timeout).stdout, np.uint8)
+    k = len(a) // (w * h)
+    return a[:k * w * h].reshape(k, h, w)
+
+
+def screen_share(raw, dur):
+    """Доля ровных блоков 8×8 в кадре: у записи экрана много ровных областей (> 0.25), у камеры — почти нет (< 0.08)."""
+    vals = []
+    for k in range(7):
+        f = gray_frames(raw, None, 960, 540, ss=dur * (k + .5) / 7, n=1, timeout=90)
+        if len(f):
+            b = f[0][:536].astype(np.int16).reshape(67, 8, 120, 8).swapaxes(1, 2).reshape(-1, 64)
+            vals.append(float(((b.max(1) - b.min(1)) <= 1).mean()))
+    return float(np.median(vals)) if vals else None
+
+
+def cut_zooms(keep, intro_s):
+    """Камера: на заметных склейках план меняется (обычный ↔ крупнее на 12 %) — скачок на склейке не бросается в глаза."""
+    zs, t, on = [], 0.0, False
+    for a, b in keep:
+        d = b - a
+        if d >= 2.0:
+            on = not on
+        if on and t >= intro_s:
+            if zs and abs(zs[-1][1] - t) < 1e-6:
+                zs[-1][1] = t + d
+            else:
+                zs.append([t, t + d, 1.12, .5, .42, 0])
+        t += d
+    return zs
+
+
+def activity_zooms(raw, keep, total, intro_s, dur):
+    """Запись экрана: где на экране что-то происходит (набор текста, клики, меню) — плавно приближаемся туда, как Screen Studio.
+    Постоянное движение (камера ведущего в углу, анимация) не считается; смена всего экрана — отъезд."""
+    fps = 4 if dur <= 900 else (3 if dur <= 1800 else 2)
+    fr = gray_frames(raw, fps, 192, 108)
+    if len(fr) < fps * 10:
+        return []
+    act = np.zeros((len(fr) - 1, 108, 192), bool)
+    for i in range(0, len(fr) - 1, 256):
+        j = min(len(fr) - 1, i + 256)
+        act[i:j] = np.abs(fr[i + 1:j + 1].astype(np.int16) - fr[i:j].astype(np.int16)) > 16
+    # «всегда в движении»: точка шевелится больше чем в трети секунд ролика (камера ведущего в углу, анимация) — не повод для наезда
+    nw = len(act) // fps
+    busy = act[:nw * fps].reshape(nw, fps, 108, 192).any(1).mean(0) > .35 if nw >= 20 else np.zeros((108, 192), bool)
+    m = busy.copy()
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (0, 2), (0, -2), (2, 0), (-2, 0)):
+        m |= np.roll(np.roll(busy, dy, 0), dx, 1)
+    wins = []
+    for i in range(0, len(act) - fps + 1, fps):  # окна по секунде
+        A = act[i:i + fps].any(0) & ~m
+        t = raw_to_out((i + fps / 2.0) / fps, keep)
+        if t is None:
+            continue
+        if A.sum() < 10:
+            wins.append((t, 'idle', None))
+            continue
+        ys, xs = np.nonzero(A)
+        x0, x1 = np.percentile(xs, [4, 96])
+        y0, y1 = np.percentile(ys, [4, 96])
+        if (x1 - x0 + 1) * (y1 - y0 + 1) / (192 * 108.0) > .3:
+            wins.append((t, 'big', None))
+        else:
+            wins.append((t, 'spot', (x0 / 192, (x1 + 1) / 192, y0 / 108, (y1 + 1) / 108)))
+    segs, cur = [], None
+    for t, kind, bb in wins:
+        if kind == 'spot':
+            if cur and t - cur['t1'] <= 2.2:
+                c = cur['bb']
+                if abs((bb[0] + bb[1] - c[0] - c[1]) / 2) < .2 and abs((bb[2] + bb[3] - c[2] - c[3]) / 2) < .2:
+                    cur['bb'] = (min(c[0], bb[0]), max(c[1], bb[1]), min(c[2], bb[2]), max(c[3], bb[3]))
+                    cur['t1'] = t
+                    continue
+            if cur:
+                segs.append(cur)
+            cur = {'t0': t, 't1': t, 'bb': bb}
+        elif kind == 'big' or (cur and t - cur['t1'] > 2.2):
+            if cur:
+                segs.append(cur)
+            cur = None
+    if cur:
+        segs.append(cur)
+    zs = []
+    for sg in segs:
+        S, E = max(sg['t0'] - .5, intro_s + .8), min(sg['t1'] + 1.0, total - 1.2)
+        x0, x1, y0, y1 = sg['bb']
+        z = min(1.7, 1.0 / max(x1 - x0 + .1, y1 - y0 + .1))
+        if E - S < 2.5 or z < 1.25:
+            continue
+        z = [S, E, round(z, 3), round((x0 + x1) / 2, 4), round((y0 + y1) / 2, 4), .6]
+        if zs and z[0] - zs[-1][1] < 1.4:  # между наездами — не меньше 1,4 с, похожие места — одним наездом
+            pz = zs[-1]
+            if abs(z[3] - pz[3]) < .15 and abs(z[4] - pz[4]) < .15:
+                pz[1], pz[2] = z[1], min(pz[2], z[2])
+                continue
+            z[0] = pz[1] + 1.4
+            if z[1] - z[0] < 2.0:
+                continue
+        zs.append(z)
+    return zs[:40]
+
+
+def zoom_filter(zs):
+    """Наезды [(начало, конец, крат, центр x, центр y, переход)] → один zoompan на всю запись (выражения от номера кадра)."""
+    def w(S, E, T):
+        a, b = int(round(S * FPS)), int(round(E * FPS))
+        if T <= 0:
+            return 'gte(on,%d)*lt(on,%d)' % (a, b)
+        n = max(1.0, T * FPS)
+        return '(1-cos(PI*clip((on-%d)/%.1f,0,1)))*(1-cos(PI*clip((%d-on)/%.1f,0,1)))/4' % (a, n, b + n, n)
+    zt = '+'.join('%.4f*%s' % (z - 1, w(S, E, T)) for S, E, z, cx, cy, T in zs)
+    xt = '+'.join('%.4f*%s' % (cx - .5, w(S, E, T)) for S, E, z, cx, cy, T in zs)
+    yt = '+'.join('%.4f*%s' % (cy - .5, w(S, E, T)) for S, E, z, cx, cy, T in zs)
+    return ("zoompan=z='1+%s':x='clip((0.5+%s)*iw-iw/zoom/2,0,iw-iw/zoom)':y='clip((0.5+%s)*ih-ih/zoom/2,0,ih-ih/zoom)':d=1:s=%dx%d:fps=%d"
+            % (zt, xt, yt, W, H, FPS))
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
     raw = os.path.join(d, 'raw.mp4')
@@ -881,11 +1157,28 @@ def do_render(ep, edl):
         except Exception as e:  # оформление не собралось — монтируем без него, выпуск важнее
             print('оформление не собралось, монтирую без него:', e, flush=True)
             ov = {}
+    # наезды: edl.zoom = 'auto' (по умолчанию: камера или экран — определяем по кадрам), 'cuts', 'activity', 'off'
+    zmode, zs, zinfo = str(edl.get('zoom', 'auto') or 'off'), [], None
+    if zmode in ('auto', 'cuts', 'activity') and np is not None and not edl.get('only_shorts'):
+        try:
+            rdur = probe(raw)['duration']
+            zinfo = screen_share(raw, rdur) if zmode == 'auto' else None
+            if zmode == 'activity' or (zinfo is not None and zinfo > .25):
+                zs = activity_zooms(raw, keep, total, intro_s, rdur)
+            elif zmode == 'cuts' or (zinfo is not None and zinfo < .08):
+                zs = cut_zooms(keep, intro_s)
+            print('наезды: режим %s, ровных блоков %s, наездов %d' % (zmode, zinfo, len(zs)), flush=True)
+        except Exception as e:  # не посчитались — монтируем без них
+            print('наезды не посчитались, монтирую без них:', e, flush=True)
+            zs = []
+    sfx_ev = []  # звуки монтажа: (секунда, звук, громкость)
     args = ['ffmpeg', '-y', '-v', 'error', '-i', raw]
-    fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,split=2[base][pipsrc]"
-          % (FPS, expr, FPS, W, H, W, H),
+    fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,split=2[%s][pipsrc]"
+          % (FPS, expr, FPS, W, H, W, H, 'bz' if zs else 'base'),
           '[0:a]' + cut_audio(expr) + '[aout]',
           '[pipsrc]scale=520:-2,setsar=1[pip]']
+    if zs:
+        fl.append('[bz]%s,setsar=1,format=yuv420p[base]' % zoom_filter(zs))
     cur, pip_on, nin = 'base', [], 1  # nin — номер следующего входа ffmpeg (0 — исходник)
     tmp_files = list(ov.values())
     for k, it in enumerate(ins, start=1):
@@ -909,7 +1202,28 @@ def do_render(ep, edl):
             fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[ct%d]' % (ti, at, k))
             fl.append("[cm%d][ct%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (k, k, at, at + du, k))
             cur = 'v%d' % k
+            sfx_ev.append((at - .28, 'whoosh', .13))
             continue
+        if kind in gfx.OVERLAY_KINDS and is_video:
+            # надпись поверх ведущего (плашка снизу, крупное слово): без «картинки в картинке», выход анимирован в самом ролике;
+            # если план укоротил её — мягко гасим к концу
+            args += ['-i', it['path']]
+            ti = nin
+            nin += 1
+            try:
+                md = float(probe(it['path'])['duration'])
+            except Exception:
+                md = du
+            dd = min(du, md)
+            ch = '[%d:v]format=rgba' % ti
+            if dd < md - .2:
+                ch += ',fade=t=out:st=%.3f:d=0.25:alpha=1' % max(0.0, dd - .25)
+            fl.append(ch + ',setpts=PTS-STARTPTS+%.3f/TB[ot%d]' % (at, k))
+            fl.append("[%s][ot%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + dd, k))
+            cur = 'v%d' % k
+            sfx_ev.append((at + .06, 'pop', .14))
+            continue
+        sfx_ev.append((at - .22, 'whoosh', .075))
         fd = min(0.4, du / 2)  # плавный въезд/уезд (кроссфейд поверх ведущего)
         mw, mh = (0, 0)
         if kind not in gfx.CARD_KINDS:
@@ -999,9 +1313,11 @@ def do_render(ep, edl):
         nin += 1
         fl.append("[vbody][cta]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vcta]" % (cta_at, cta_at + CTA_S))
         vlast = 'vcta'
+        sfx_ev += [(cta_at + .08, 'pop', .14), (cta_at + .9, 'pop', .07), (cta_at + 1.48, 'click', .2), (cta_at + 2.18, 'click', .2),
+                   (cta_at + 2.84, 'click', .2), (cta_at + 2.9, 'ding', .1)]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
     subs_ass = os.path.join(out, 'subs_wide.ass')
-    if srt_to_ass_wide(edl.get('srt') or '', subs_ass):
+    if words_to_ass_wide(edl.get('words'), subs_ass, ass_color(brand.get('accent_color'))) or srt_to_ass_wide(edl.get('srt') or '', subs_ass):
         fl.append('[%s]subtitles=%s[vout]' % (vlast, subs_ass))
         vlast = 'vout'
     # заставка и энд-карта в теме выпуска. Тайминги не сдвигаются: заставка — поверх первых секунд, энд-карта — после конца
@@ -1019,6 +1335,19 @@ def do_render(ep, edl):
         fl.append("[vx][bo]overlay=eof_action=repeat:enable='gte(t,%.3f)'[vfin]" % total)
         fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)
         vlast, alast = 'vfin', 'afin'
+        sfx_ev += [(INTRO_S - 1.0, 'whoosh', .13), (total - .1, 'whoosh', .12)]
+    # звуки монтажа (edl.sfx = False — без них): одна дорожка, тихо, поверх речи
+    if edl.get('sfx', True) and np is not None and sfx_ev:
+        try:
+            sfx_p = os.path.join(out, 'sfx.wav')
+            if write_sfx(sfx_ev, total + (OUTRO_EXT_S if alast == 'afin' else 0.0), sfx_p):
+                tmp_files.append(sfx_p)
+                args += ['-i', sfx_p]
+                fl.append('[%s][%d:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[amx]' % (alast, nin))
+                nin += 1
+                alast = 'amx'
+        except Exception as e:
+            print('звуки монтажа не собрались, монтирую без них:', e, flush=True)
     script = os.path.join(out, 'graph.txt')
     with open(script, 'w', encoding='utf-8') as f:
         f.write(';\n'.join(fl))
@@ -1043,7 +1372,7 @@ def do_render(ep, edl):
             continue
         e2, name = sel_expr(rng), clean(s.get('name') or 'short')
         assf, path = os.path.join(out, name + '.ass'), os.path.join(out, name + '.mp4')
-        make_ass(s.get('words') or [], assf)
+        make_ass(s.get('words') or [], assf, ass_color(brand.get('accent_color')))
         g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p[v];[0:a]%s[a]"
              % (FPS, e2, FPS, assf, cut_audio(e2)))
         sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-filter_complex', g, '-map', '[v]', '-map', '[a]'] + ENC + [path + '.tmp.mp4'], timeout=3600)
@@ -1053,7 +1382,7 @@ def do_render(ep, edl):
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
     return {'final_url': pub(final), 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
+            'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
 
 
 @app.post('/render')
