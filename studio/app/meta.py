@@ -374,6 +374,76 @@ def loop() -> None:
         time.sleep(6 * 3600)
 
 
+# ---------- проверка подключения: что именно отвечает Meta (без ключей в ответе) ----------
+def _raw(method: str, url: str, params: dict) -> dict:
+    """Как _call, но не бросает исключение и отдаёт код и подкод ошибки Meta — по ним видно, где именно блокировка."""
+    try:
+        r = httpx.request(method, url, params=params, timeout=30)
+        body = r.json()
+    except Exception as e:  # noqa
+        return {'ok': False, 'message': clean(str(e))[:200]}
+    if r.status_code >= 400 or (isinstance(body, dict) and body.get('error')):
+        err = body.get('error') if isinstance(body, dict) else {}
+        if not isinstance(err, dict):
+            err = {'message': str(err)}
+        return {'ok': False, 'status': r.status_code, 'code': err.get('code'), 'subcode': err.get('error_subcode'), 'type': err.get('type'),
+                'message': clean(err.get('message') or '')[:300], 'user_msg': clean(err.get('error_user_title') or err.get('error_user_msg') or '')[:300]}
+    return {'ok': True, 'data': body}
+
+
+def _brief(r: dict) -> dict:
+    return {k: v for k, v in r.items() if k != 'data'}
+
+
+def diagnose(ws: str = config.WORKSPACE) -> dict:
+    """Проверка Facebook и Threads по шагам: приложение, ключ человека, ключ страницы, ключ Threads.
+    Для каждого шага — ответ Meta (код, подкод, текст). Ключи доступа наружу не уходят."""
+    out = {}
+    fb = db.get_setting(CONN_KEY['facebook'], {}, ws) or {}
+    a = db.get_setting(APP_KEY['facebook'], {}, ws) or {}
+    secret = vault.get(SECRET_KEY['facebook'], ws)
+    app_tok = f"{a.get('app_id')}|{secret}" if a.get('app_id') and secret else ''
+    user_tok = vault.unseal(fb['user_enc']) if fb.get('user_enc') else ''
+    page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
+    page_tok = vault.unseal(page['enc']) if page else ''
+    f = {'app_id': a.get('app_id') or '', 'page': page['name'] if page else '', 'page_id': page['id'] if page else '',
+         'connected_at': fb.get('connected_at'), 'user_expires_at': fb.get('user_expires_at')}
+    if app_tok:
+        r = _raw('GET', GRAPH + f"/{a['app_id']}", {'fields': 'id,name,link,category', 'access_token': app_tok})
+        f['app'] = {'ok': True, 'name': (r['data'] or {}).get('name')} if r['ok'] else _brief(r)
+        for name, tok in (('user_token', user_tok), ('page_token', page_tok)):
+            if not tok:
+                continue
+            r = _raw('GET', GRAPH + '/debug_token', {'input_token': tok, 'access_token': app_tok})
+            if r['ok']:
+                d = (r['data'] or {}).get('data') or {}
+                f[name] = {'valid': d.get('is_valid'), 'type': d.get('type'), 'expires_at': d.get('expires_at'),
+                           'data_access_expires_at': d.get('data_access_expires_at'), 'scopes': d.get('scopes'), 'error': d.get('error')}
+            else:
+                f[name] = _brief(r)
+    if user_tok:
+        f['user_me'] = _brief(_raw('GET', GRAPH + '/me', {'fields': 'id', 'access_token': user_tok}))
+        r = _raw('GET', GRAPH + '/me/permissions', {'access_token': user_tok})
+        f['user_permissions'] = ({'ok': True, 'granted': [x.get('permission') for x in (r['data'].get('data') or []) if x.get('status') == 'granted'],
+                                  'not_granted': [x.get('permission') for x in (r['data'].get('data') or []) if x.get('status') != 'granted']}
+                                 if r['ok'] else _brief(r))
+    if page_tok and page:
+        f['page_read'] = _brief(_raw('GET', GRAPH + f"/{page['id']}", {'fields': 'id,name', 'access_token': page_tok}))
+        f['page_videos'] = _brief(_raw('GET', GRAPH + f"/{page['id']}/videos", {'fields': 'id', 'limit': 1, 'access_token': page_tok}))
+    out['facebook'] = f
+    th = db.get_setting(CONN_KEY['threads'], {}, ws) or {}
+    th_tok = vault.unseal(th['enc']) if th.get('enc') else ''
+    t = {'app_id': (db.get_setting(APP_KEY['threads'], {}, ws) or {}).get('app_id') or '', 'username': th.get('username') or '',
+         'expires_at': th.get('expires_at'), 'connected_at': th.get('connected_at')}
+    if th_tok:
+        t['me'] = _brief(_raw('GET', THREADS + '/v1.0/me', {'fields': 'id,username', 'access_token': th_tok}))
+        if th.get('user_id'):
+            r = _raw('GET', THREADS + f"/v1.0/{th['user_id']}/threads_publishing_limit", {'fields': 'quota_usage,config', 'access_token': th_tok})
+            t['publishing_limit'] = {'ok': True, 'data': (r['data'] or {}).get('data')} if r['ok'] else _brief(r)
+    out['threads'] = t
+    return out
+
+
 # ---------- публикация ----------
 def _texts(ep: dict) -> tuple:
     """(заголовок, описание для Facebook, посты Threads). Есть тексты со страницы выпуска (pubtexts) — берём их;

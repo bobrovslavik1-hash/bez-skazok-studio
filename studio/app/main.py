@@ -733,6 +733,15 @@ async def meta_publish(request: Request):
         raise HTTPException(404, str(e))
 
 
+@app.post('/internal/meta/check')
+async def meta_check(request: Request):
+    """Проверка подключений Facebook и Threads: что отвечает Meta на каждом шаге (без ключей). Ключ — тот же, что у сервера монтажа."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    return await run_in_threadpool(meta.diagnose)
+
+
 @app.put('/api/connections/{cred_id}')
 async def connection_save(cred_id: str, request: Request, user=Depends(auth.current_user)):
     auth.require_write(request)
