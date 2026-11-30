@@ -2107,6 +2107,53 @@
   const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true };
   const CLAIM = { confirmed: ['ok', 'подтверждено'], single: ['warn', 'один источник'], unconfirmed: ['err', 'не подтверждено'] };
   const pNorm = w => String(w).toLowerCase().replace(/ё/g, 'е').replace(/[^0-9a-zа-яіїєґ]+/g, '');
+  // ---- слежение за голосом: с чем сравнивать распознанные слова ----
+  // латиницу — в кириллицу: распознавание пишет «ВК», в тексте «VK»
+  const P_LAT = { a: 'а', b: 'б', c: 'к', d: 'д', e: 'е', f: 'ф', g: 'г', h: 'х', i: 'и', j: 'дж', k: 'к', l: 'л', m: 'м', n: 'н', o: 'о', p: 'п', q: 'к', r: 'р', s: 'с', t: 'т', u: 'у', v: 'в', w: 'в', x: 'кс', y: 'й', z: 'з' };
+  const pVoiceNorm = w => pNorm(w).replace(/[a-z]/g, c => P_LAT[c]);
+  // Поток слов, которые ты произносишь: текст И заголовки разделов (их тоже читают вслух —
+  // раньше их не было в потоке, и слова заголовка совпадали с тем же оборотом ниже: суфлёр прыгал на 2–3 предложения).
+  // MW — слова, MT — сколько слов текста прочитано после этого слова (у слов заголовка — начало раздела),
+  // MS[i] — с какого места потока начинается «читаю слово i» (с заголовка, если раздел начинается здесь).
+  function pStream(blocks) {
+    const MW = [], MT = [], MS = [];
+    let wi = 0;
+    for (const b of blocks || []) {
+      if (b.type === 'section') {
+        if (MS[wi] == null) MS[wi] = MW.length;
+        for (const x of String(b.text || '').split(/\s+/)) { const n = pVoiceNorm(x); if (n) { MW.push(n); MT.push(wi); } }
+        continue;
+      }
+      for (const it of b.items || []) {
+        if (typeof it !== 'string') continue;
+        if (MS[wi] == null) MS[wi] = MW.length;
+        const n = pVoiceNorm(it);
+        if (n) { MW.push(n); MT.push(wi + 1); }  // «—» и прочие знаки в потоке не участвуют
+        wi++;
+      }
+    }
+    if (MS[wi] == null) MS[wi] = MW.length;
+    return { MW, MT, MS, N: wi };
+  }
+  const pClose = (a, b) => a === b || (a.length > 3 && b.length > 3 && a.slice(0, 4) === b.slice(0, 4));
+  // Где в потоке последнее услышанное слово. from — место, с которого ждём продолжения.
+  // Чем дальше от него (вперёд или назад), тем больше слов должно совпасть подряд, и при равном совпадении выигрывает ближнее место.
+  function pMatch(MW, from, heard, ahead = 40, back = 2) {
+    const L = heard.length;
+    let best = -1, score = 0;
+    for (let p = Math.max(0, from - back); p < Math.min(MW.length, from + ahead); p++) {
+      let s = 0, m = 0, run = 0, top = 0;
+      for (let k = 0; k < L; k++) {
+        const w = MW[p - (L - 1 - k)];
+        if (w && pClose(w, heard[k])) { s += 1 + k * 0.25; m++; run++; if (run > top) top = run; } else run = 0;
+      }
+      const d = p - from;
+      if (d < -2 || d > 20 ? (m < 4 || top < 3) : d > 8 ? (m < 3 || top < 2) : m < 2) continue;  // одно частое слово («что», «это») — не повод прыгать
+      s -= Math.abs(d) * (d < 0 ? 0.08 : 0.06);
+      if (s > score) { score = s; best = p; }
+    }
+    return best;
+  }
   const mins = (words, wpm) => { const m = words / Math.max(40, wpm); return m < 1 ? '<1 мин' : '~' + Math.round(m) + ' мин'; };
   const clock = sec => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
   function pPrefs() {
@@ -2356,12 +2403,12 @@
 
     // ---- разметка и измерения ----
     const words = [];
-    let W = [], N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [];
+    let VS = { MW: [], MT: [], MS: [0] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [];
     function build() {
       words.length = 0;
       track.innerHTML = blocksHtml(doc.blocks, { counter: words, hints: S.hints });
       N = words.length;
-      W = words.map(pNorm);
+      VS = pStream(doc.blocks); vPend = null;
       // паузы: «//» — всегда, перед разделом — если включено
       holds = new Float32Array(N + 1);
       paras = [];
@@ -2500,21 +2547,20 @@
     function hideSoon() { clearTimeout(hideT); hideT = setTimeout(() => { if (playing && panel.classList.contains('hidden')) el.classList.add('calm'); }, 2500); }
 
     // ---- голос: суфлёр сам двигается за тем, что ты читаешь (Chrome, нужен микрофон) ----
-    const close5 = (a, b) => a === b || (a.length > 3 && b.length > 3 && a.slice(0, 4) === b.slice(0, 4));
     function follow(text) {
-      const heard = String(text).split(/\s+/).map(pNorm).filter(Boolean).slice(-6);
+      const heard = String(text).split(/\s+/).map(pVoiceNorm).filter(Boolean).slice(-6);
       if (heard.length < 2) return;
-      const base = Math.floor(target);
-      let best = -1, score = 0;
-      for (let p = Math.max(0, base - 2); p < Math.min(N, base + 45); p++) {
-        let s = 0, m = 0;
-        for (let k = 0; k < heard.length; k++) {
-          const w = W[p - (heard.length - 1 - k)];
-          if (w && close5(w, heard[k])) { s += 1 + k * 0.25; m++; }
-        }
-        if (m >= 2 && s > score) { score = s; best = p; }  // одно частое слово («что», «это») — не повод прыгать
+      const from = VS.MS[Math.max(0, Math.min(N, Math.floor(target)))] ?? VS.MW.length;
+      let p = pMatch(VS.MW, from, heard), backward = false;
+      if (p < 0) { p = pMatch(VS.MW, from, heard, -2, 60); backward = p >= 0; }  // назад: перечитываешь фразу (дубль) или суфлёр убежал
+      if (p < 0) return;
+      if (backward || p - from > 12) {  // далеко: веришь, только если и следующие услышанные слова ложатся туда же
+        const key = heard.join(' ');
+        const ok = vPend && vPend.key !== key && p >= vPend.p && p - vPend.p <= 8;
+        if (!ok) { vPend = { p, key }; return; }
       }
-      if (best >= 0) target = Math.max(target, best + 1);
+      vPend = null;
+      target = backward ? VS.MT[p] : Math.max(target, VS.MT[p]);
     }
     function voiceStart() {
       if (!SR) return;
