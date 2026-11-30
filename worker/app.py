@@ -114,11 +114,14 @@ def oom_kills():
 
 
 def mem_info():
-    """Память сервера монтажа: лимит контейнера, пик с запуска, сколько раз убивали за нехватку (для /health и сообщений)."""
+    """Память сервера монтажа: лимит контейнера, сколько занято процессами (без кэша файлов — его система отдаёт сама),
+    сколько раз процессы убивали за нехватку памяти (для /health и сообщений)."""
     gb = lambda v: round(int(v) / 1073741824, 2) if str(v).strip().isdigit() else None  # noqa: E731
     lim = gb(_cg('memory.max', 'memory/memory.limit_in_bytes').strip())
-    return {'limit_gb': lim if lim and lim < 1024 else None, 'peak_gb': gb(_cg('memory.peak', 'memory/memory.max_usage_in_bytes').strip()),
-            'now_gb': gb(_cg('memory.current', 'memory/memory.usage_in_bytes').strip()), 'oom_kills': oom_kills()}
+    st = dict(ln.split()[:2] for ln in _cg('memory.stat', 'memory/memory.stat').splitlines() if len(ln.split()) >= 2)
+    used = st.get('anon') or st.get('rss')
+    return {'limit_gb': lim if lim and lim < 1024 else None, 'used_gb': gb(used) if used else None,
+            'with_cache_gb': gb(_cg('memory.current', 'memory/memory.usage_in_bytes').strip()), 'oom_kills': oom_kills()}
 
 
 def sh(cmd, timeout=None):
