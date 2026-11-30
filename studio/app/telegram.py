@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import threading
+import time
 
 import httpx
 
@@ -194,11 +195,34 @@ def _out(eid: str, name: str) -> str | None:
     return p if p.startswith(root + os.sep) and os.path.isfile(p) else None
 
 
+_YT_OPEN: dict = {}   # номер видео → (когда спросили, открыто ли)
+
+
+def yt_is_open(vid: str, privacy: str = '') -> bool:
+    """Открыт ли выпуск на YouTube всем (публичный или по ссылке). Направление говорит лишь, с каким доступом К6 его загрузил,
+    а человек мог открыть видео потом в YouTube Studio (30.11 так и было: загружено закрытым, открыто вручную) — тогда спрашиваем
+    у YouTube: oEmbed без ключа отвечает 200 только на видео, которое может посмотреть любой. Ответ помним 5 минут."""
+    if not vid:
+        return False
+    if privacy in ('public', 'unlisted'):
+        return True
+    hit = _YT_OPEN.get(vid)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        r = httpx.get('https://www.youtube.com/oembed', params={'url': 'https://www.youtube.com/watch?v=' + vid, 'format': 'json'}, timeout=8)
+        ok = r.status_code == 200
+    except httpx.HTTPError:
+        ok = False
+    _YT_OPEN[vid] = (time.time(), ok)
+    return ok
+
+
 def links(ep: dict, privacy: str) -> dict:
     """На что можно сослаться в посте: выпуск на YouTube (и открыт ли он всем) и в Facebook."""
     m = ep.get('meta') or {}
     return {'youtube': ('https://youtu.be/' + ep['youtube_id']) if ep.get('youtube_id') else '',
-            'youtube_open': privacy in ('public', 'unlisted'), 'facebook': m.get('fb_url') or ''}
+            'youtube_open': yt_is_open(ep.get('youtube_id') or '', privacy), 'facebook': m.get('fb_url') or ''}
 
 
 def pick_link(mode: str, lk: dict) -> str:

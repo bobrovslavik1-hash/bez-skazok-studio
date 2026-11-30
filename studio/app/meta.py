@@ -603,6 +603,9 @@ def _threads_post(th: dict, token: str, text: str, link: str = '', reply_to: str
     raise MetaError('Threads не опубликовал пост')
 
 
+_LINK_ERR = re.compile(r'lien|link|ссылк|enlace|collegament|verknüpf', re.I)   # Meta пишет ошибку на языке аккаунта
+
+
 def _threads_publish(posts: list, link: str, ws: str, done: list | None = None) -> dict:
     """Цепочка: первый пост — со ссылкой на видео, каждый следующий — ответом на предыдущий.
     done — посты, которые уже вышли: повтор продолжает с места, вышедшее второй раз не идёт."""
@@ -613,7 +616,16 @@ def _threads_publish(posts: list, link: str, ws: str, done: list | None = None) 
     chain, err = list(done or []), ''
     try:
         for i in range(len(chain), len(posts)):
-            chain.append(_threads_post(th, token, posts[i], link if i == 0 else '', chain[-1] if chain else ''))
+            lk = link if i == 0 else ''
+            try:
+                chain.append(_threads_post(th, token, posts[i], lk, chain[-1] if chain else ''))
+            except MetaError as e:
+                if not lk or not _LINK_ERR.search(str(e)):
+                    raise
+                # Threads не принял ссылку-карточку (30.11: видео в Facebook, только что загруженное) — ставим её текстом, если влезает
+                log.warning('Threads: ссылка-карточка не принята (%s) — ставлю ссылку текстом', e)
+                txt = posts[i] + ('\n' + lk if len(posts[i]) + 1 + len(lk) <= 500 else '')
+                chain.append(_threads_post(th, token, txt, '', chain[-1] if chain else ''))
     except MetaError as e:
         err = str(e)
     if not chain:
@@ -655,9 +667,10 @@ def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
         if chain and len(chain) >= total:
             out['threads'] = {'ok': True, 'id': chain[0], 'url': meta.get('threads_url') or '', 'again': True}
         else:
-            # ссылка — туда, где выпуск открыт для всех: YouTube (если не «ограниченный доступ»), иначе Facebook
+            # ссылка — туда, где выпуск открыт для всех: YouTube (загружен открытым или открыт потом вручную), иначе Facebook
+            from . import telegram
             link = ''
-            if ep.get('youtube_id') and d.get('youtube_privacy') in ('public', 'unlisted'):
+            if ep.get('youtube_id') and telegram.yt_is_open(ep['youtube_id'], d.get('youtube_privacy') or ''):
                 link = 'https://youtu.be/' + ep['youtube_id']
             elif patch.get('fb_url') or meta.get('fb_url'):
                 link = patch.get('fb_url') or meta.get('fb_url')
