@@ -615,7 +615,13 @@ def do_audio(ep):
     raw = os.path.join(epdir(ep), 'raw.mp4')
     out = os.path.join(epdir(ep), 'audio.mp3')
     sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', out], timeout=1800)
-    return {'url': pub(out), 'duration_ms': int(probe(raw)['duration'] * 1000)}
+    dur = probe(raw)['duration']
+    try:  # доля ровных блоков: запись экрана > 0.25, камера < 0.08
+        sc = screen_share(raw, dur) if np is not None else None
+    except Exception as e:
+        print('не понял, экран это или камера:', e, flush=True)
+        sc = None
+    return {'url': pub(out), 'duration_ms': int(dur * 1000), 'screen_share': sc}
 
 
 @app.post('/audio')
@@ -629,12 +635,30 @@ def grid(t):  # время на сетку кадров 1/30 c — так зву
     return round(float(t) * FPS) / FPS
 
 
+def seg(k):  # кусок плана: (начало, конец) или (начало, конец, скорость)
+    return float(k[0]), float(k[1]), (int(k[2]) if len(k) > 2 and k[2] and int(k[2]) > 1 else 1)
+
+
 def sel_expr(ranges):
-    return '+'.join('gte(t,%.4f)*lt(t,%.4f)' % (grid(a), grid(b)) for a, b in ranges if grid(b) > grid(a))
+    """Выражение отбора кадров (и кусочков звука по 1/30 с): обычный кусок — целиком, ускоренный — каждый N-й кадр."""
+    out = []
+    for k in ranges:
+        a, b, sp = seg(k)
+        if grid(b) > grid(a):
+            out.append('gte(t,%.4f)*lt(t,%.4f)' % (grid(a), grid(b)) +
+                       ('*eq(mod(round((t-%.4f)*%d),%d),0)' % (grid(a), FPS, sp) if sp > 1 else ''))
+    return '+'.join(out)
 
 
-def cut_audio(expr):
-    return "aresample=48000,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000" % expr
+def seg_len(k):
+    a, b, sp = seg(k)
+    return (b - a) / sp
+
+
+def cut_audio(expr, denoise=False):
+    """Звук по плану; denoise — чистка голоса: срез гула ниже 70 Гц и шумодав (afftdn) перед выравниванием громкости."""
+    return ("aresample=48000,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,%sloudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+            % (expr, 'highpass=f=70,afftdn=nr=10:nf=-40:tn=1,' if denoise else ''))
 
 
 ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart']
@@ -969,10 +993,11 @@ def render_frames(jobs):
 def out_to_raw(t, keep):
     """Время в смонтированном ролике → время в исходной записи (по оставленным кускам)."""
     acc = 0.0
-    for a, b in keep:
-        if t <= acc + (b - a):
-            return a + (t - acc)
-        acc += b - a
+    for k in keep:
+        a, b, sp = seg(k)
+        if t <= acc + (b - a) / sp:
+            return a + (t - acc) * sp
+        acc += (b - a) / sp
     return keep[-1][1] if keep else t
 
 
@@ -1043,12 +1068,13 @@ def write_sfx(events, length, path):
 # ---------- наезды: запись камеры — «смена плана» на склейках, запись экрана — приближение к месту действия ----------
 def raw_to_out(t, keep):
     acc = 0.0
-    for a, b in keep:
+    for k in keep:
+        a, b, sp = seg(k)
         if t < a:
             return None
         if t <= b:
-            return acc + (t - a)
-        acc += b - a
+            return acc + (t - a) / sp
+        acc += (b - a) / sp
     return None
 
 
@@ -1074,8 +1100,8 @@ def screen_share(raw, dur):
 def cut_zooms(keep, intro_s):
     """Камера: на заметных склейках план меняется (обычный ↔ крупнее на 12 %) — скачок на склейке не бросается в глаза."""
     zs, t, on = [], 0.0, False
-    for a, b in keep:
-        d = b - a
+    for k in keep:
+        d = seg_len(k)
         if d >= 2.0:
             on = not on
         if on and t >= intro_s:
@@ -1180,9 +1206,14 @@ def do_render(ep, edl):
         raise RuntimeError('нет исходника raw.mp4 — запись нужно скачать заново (кнопка «Пересобрать»)')
     brand = edl.get('brand') or {}
     bgc = '0x' + str(brand.get('brand_color') or '#111111').lstrip('#')
-    keep = [(k['in_ms'] / 1000, k['out_ms'] / 1000) for k in (edl.get('keep') or [])] or [(0, probe(raw)['duration'])]
+    keep = [(k['in_ms'] / 1000, k['out_ms'] / 1000, int(k.get('speed') or 1)) for k in (edl.get('keep') or [])] or [(0, probe(raw)['duration'], 1)]
     expr = sel_expr(keep)
-    total = sum(b - a for a, b in keep)
+    total = sum(seg_len(k) for k in keep)
+    speed_win, acc = [], 0.0  # где в ролике идёт ускоренное ожидание: звук глушим, в углу — «×3»
+    for k in keep:
+        if seg(k)[2] > 1:
+            speed_win.append([acc, acc + seg_len(k), seg(k)[2]])
+        acc += seg_len(k)
     ins = [dict(i) for i in (edl.get('inserts') or []) if i.get('path') and os.path.exists(i['path'])]
     bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
     intro_s = INTRO_S if bumpers else 0.0
@@ -1230,12 +1261,19 @@ def do_render(ep, edl):
     sfx_ev = []  # звуки монтажа: (секунда, звук, громкость)
     bleeps = mat_spans(edl.get('words')) if edl.get('bleep', True) else []  # мат — запикать
     args = ['ffmpeg', '-y', '-v', 'error', '-i', raw]
-    fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,split=2[%s][pipsrc]"
-          % (FPS, expr, FPS, W, H, W, H, 'bz' if zs else 'base'),
-          '[0:a]' + cut_audio(expr) + mute_expr(bleeps) + '[aout]',
+    fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,split=2[b0][pipsrc]"
+          % (FPS, expr, FPS, W, H, W, H),
+          '[0:a]' + cut_audio(expr, bool(edl.get('denoise', True))) + mute_expr(bleeps + [w[:2] for w in speed_win]) + '[aout]',
           '[pipsrc]scale=520:-2,setsar=1[pip]']
+    bl = 'b0'
     if zs:
-        fl.append('[bz]%s,setsar=1,format=yuv420p[base]' % zoom_filter(zs))
+        fl.append('[b0]%s,setsar=1,format=yuv420p[bz]' % zoom_filter(zs))
+        bl = 'bz'
+    if speed_win:  # пометка «×3» в правом верхнем углу, пока идёт ускоренный кусок
+        fl.append("[%s]drawtext=fontfile=%s:text='×%d':fontsize=60:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=w-tw-70:y=70:enable='%s'[bs]"
+                  % (bl, FONT, speed_win[0][2], '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b, _ in speed_win)))
+        bl = 'bs'
+    fl.append('[%s]null[base]' % bl)
     cur, pip_on, nin = 'base', [], 1  # nin — номер следующего входа ffmpeg (0 — исходник)
     tmp_files = list(ov.values())
     for k, it in enumerate(ins, start=1):
@@ -1424,6 +1462,14 @@ def do_render(ep, edl):
     with open(srt, 'w', encoding='utf-8') as f:
         f.write(mask_text(edl.get('srt') or '') if edl.get('bleep', True) else (edl.get('srt') or ''))
     shorts = []
+    # шортс из записи экрана: экран целиком сверху (edl.shorts_layout = 'auto' — сами понимаем, экран это или камера; 'fit'; 'crop' — как раньше)
+    lay, short_fit = str(edl.get('shorts_layout') or 'auto'), False
+    if edl.get('shorts') and lay in ('auto', 'fit'):
+        try:
+            sc = zinfo if zinfo is not None else (screen_share(raw, probe(raw)['duration']) if (np is not None and lay == 'auto') else None)
+            short_fit = lay == 'fit' or (sc is not None and sc > .25)
+        except Exception as e:
+            print('не понял, экран это или камера — шортсы как раньше:', e, flush=True)
     for s in (edl.get('shorts') or []):  # шортсы 9:16 с крупными субтитрами
         rng = [(r['in_ms'] / 1000, r['out_ms'] / 1000) for r in (s.get('ranges') or [])]
         if not rng:
@@ -1432,8 +1478,13 @@ def do_render(ep, edl):
         assf, path = os.path.join(out, name + '.ass'), os.path.join(out, name + '.mp4')
         make_ass(s.get('words') or [], assf, ass_color(brand.get('accent_color')))
         sb = mat_spans(s.get('words')) if edl.get('bleep', True) else []
-        g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p[v];[0:a]%s%s[a]"
-             % (FPS, e2, FPS, assf, cut_audio(e2), mute_expr(sb)))
+        vchain = 'scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p' % assf
+        if short_fit:  # экран целиком (1040 px в ширину) поверх размытого и затемнённого кадра, субтитры под ним
+            vchain = ('split=2[sb][sf];[sb]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:2,'
+                      'eq=brightness=-0.22:saturation=0.8[sbg];[sf]scale=1040:-2,setsar=1[sfg];[sbg][sfg]overlay=(W-w)/2:360,setsar=1,'
+                      'subtitles=%s,format=yuv420p' % assf)
+        g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,%s[v];[0:a]%s%s[a]"
+             % (FPS, e2, FPS, vchain, cut_audio(e2, bool(edl.get('denoise', True))), mute_expr(sb)))
         extra, bp = [], os.path.join(out, name + '_bleep.wav')
         try:
             if sb and np is not None and write_sfx([(a, bleep_tone(b - a), .28) for a, b in sb], sum(y - x for x, y in rng) + .5, bp):
@@ -1453,13 +1504,28 @@ def do_render(ep, edl):
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
     return {'final_url': pub(final), 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps), 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
+            'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
+            'speedups': len(speed_win), 'shorts_fit': short_fit, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
+
+
+def do_render_safe(ep, edl):
+    """Монтаж с эффектами; если не собрался — второй заход в безопасном режиме: без наездов, звуков, писка,
+    чистки голоса и новой раскладки шортсов (ролик важнее эффектов). В ответе — safe_mode с причиной."""
+    try:
+        return do_render(ep, edl)
+    except Exception as e:
+        if edl.get('_safe') or 'raw.mp4' in str(e):
+            raise
+        print('монтаж с эффектами не собрался, собираю в безопасном режиме:', e, flush=True)
+        r = do_render(ep, dict(edl, zoom='off', sfx=False, bleep=False, denoise=False, shorts_layout='crop', _safe=True))
+        r['safe_mode'] = str(e)[:300]
+        return r
 
 
 @app.post('/render')
 async def render(req: Request):
     b = await req.json()
-    return submit(do_render, b.get('episode_id'), b.get('edl') or {})
+    return submit(do_render_safe, b.get('episode_id'), b.get('edl') or {})
 
 
 # ---------- кадры для проверки глазами ----------

@@ -1978,7 +1978,8 @@
     if (!isNew && !x) { view.lastElementChild.outerHTML = failBox('Нет такого направления'); return; }
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
-      pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
+      fx_speedup: true, fx_shorts_fit: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2022,6 +2023,12 @@
         ${row('Оставлять от паузы, мс', num('pause_keep_ms', v.pause_keep_ms, 0, 1000, 50), 'чтобы речь не слипалась')}
         ${row('Убирать дубли', sw('cut_retakes', v.cut_retakes), 'если фразу прочитал два раза — останется последняя')}
         ${row('Ведущий в кадре', sw('host_on_camera', v.host_on_camera !== false), 'ты сам в кадре — тогда во время вставок тебя видно в уголке. Выключи для записи экрана или закадрового голоса: вставки будут на весь экран, без тебя в углу')}
+        ${row('Звуки монтажа', sw('fx_sfx', v.fx_sfx !== false), 'тихие «вжух» на вставках, «поп» на надписях, щелчки и колокольчик в плашке подписки')}
+        ${row('Запикивать мат', sw('fx_bleep', v.fx_bleep !== false), 'писк вместо слова, в субтитрах — звёздочки')}
+        ${row('Наезды', sw('fx_zoom', v.fx_zoom !== false), 'запись экрана — плавно к месту, где печатаешь и кликаешь; камера — смена плана на склейках')}
+        ${row('Чистка голоса', sw('fx_denoise', v.fx_denoise !== false), 'мягкий шумодав: меньше гула и ровного фонового шума')}
+        ${row('Ускорять ожидание ×3', sw('fx_speedup', v.fx_speedup !== false), 'только запись экрана: где молчишь дольше 2 секунд, кусок не вырезается, а идёт в 3 раза быстрее с пометкой «×3»')}
+        ${row('Шортсы: экран целиком', sw('fx_shorts_fit', v.fx_shorts_fit !== false), 'только запись экрана: в шортсе экран целиком сверху, субтитры снизу; камера — как раньше')}
       </div></div>
       <div class="card"><div class="card-h"><h2>Публикация</h2></div><div class="card-b">
         ${row('YouTube', sw('publish_youtube', v.publish_youtube), 'выпуск и шортсы')}

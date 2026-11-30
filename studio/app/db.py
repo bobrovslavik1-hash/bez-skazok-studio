@@ -72,6 +72,13 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS publish_slots TEXT NOT NU
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS insert_brief TEXT NOT NULL DEFAULT '';
 -- ведущий в кадре: при записи экрана/закадре выключи — тогда монтаж не выносит ведущего пип-окном в угол поверх вставок
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS host_on_camera TEXT NOT NULL DEFAULT 'TRUE';
+-- эффекты монтажа (30.11): каждый можно выключить у направления, по умолчанию включены. К5 кладёт их в план монтажа (edl)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_sfx TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_bleep TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_zoom TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_denoise TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_speedup TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_shorts_fit TEXT NOT NULL DEFAULT 'TRUE';
 -- статистика выпусков по площадкам (stats.py): просмотры/лайки/комментарии, обновляются раз в несколько часов.
 -- comments_data — место под будущий сбор комментариев (пока не используется)
 CREATE TABLE IF NOT EXISTS studio_stats (
