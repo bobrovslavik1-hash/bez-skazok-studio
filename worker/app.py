@@ -96,19 +96,135 @@ def pub(path):
     return (PUBLIC + '/' + os.path.relpath(path, MEDIA).replace(os.sep, '/')) if (PUBLIC and path) else ''
 
 
+def _cg(*names):
+    """Первый читаемый файл контроля памяти контейнера (cgroup v2, затем v1)."""
+    for n in names:
+        try:
+            with open(os.path.join('/sys/fs/cgroup', n)) as f:
+                return f.read()
+        except OSError:
+            continue
+    return ''
+
+
+def oom_kills():
+    """Сколько раз система убивала процессы контейнера за нехватку памяти (−1 — не узнать)."""
+    m = re.search(r'oom_kill (\d+)', _cg('memory.events', 'memory/memory.oom_control'))
+    return int(m.group(1)) if m else -1
+
+
+def mem_info():
+    """Память сервера монтажа: лимит контейнера, пик с запуска, сколько раз убивали за нехватку (для /health и сообщений)."""
+    gb = lambda v: round(int(v) / 1073741824, 2) if str(v).strip().isdigit() else None  # noqa: E731
+    lim = gb(_cg('memory.max', 'memory/memory.limit_in_bytes').strip())
+    return {'limit_gb': lim if lim and lim < 1024 else None, 'peak_gb': gb(_cg('memory.peak', 'memory/memory.max_usage_in_bytes').strip()),
+            'now_gb': gb(_cg('memory.current', 'memory/memory.usage_in_bytes').strip()), 'oom_kills': oom_kills()}
+
+
 def sh(cmd, timeout=None):
+    k0 = oom_kills()
     p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=timeout)
     if p.returncode:
-        raise RuntimeError(str(cmd[0]) + ': ' + (p.stderr or p.stdout)[-1200:])
+        err = (p.stderr or p.stdout or '').strip()[-1200:]
+        if p.returncode < 0:  # процесс убит сигналом: сам ffmpeg ничего не успевает написать — объясняем сами
+            why = 'остановлен системой (сигнал %d)' % -p.returncode
+            if p.returncode == -9 or oom_kills() > k0 >= 0:
+                lim = mem_info().get('limit_gb')
+                why += ' — не хватило памяти сервера монтажа' + (' (лимит %g ГБ)' % lim if lim else '')
+            err = why + ('; ' + err if err else '')
+        raise RuntimeError(str(cmd[0]) + ': ' + (err or 'ошибка, код %d' % p.returncode))
     return p.stdout
+
+
+HDR_TRC = ('arib-std-b67', 'smpte2084')  # HLG (iPhone, Android) и PQ (HDR10)
 
 
 def probe(path):
     j = json.loads(sh(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', path]))
     v = next((s for s in j['streams'] if s.get('codec_type') == 'video'), None)
     a = next((s for s in j['streams'] if s.get('codec_type') == 'audio'), None)
+    rot = 0
+    for sd in ((v or {}).get('side_data_list') or []):
+        if sd.get('rotation') is not None:
+            rot = int(float(sd['rotation']))
     return {'duration': float(j['format'].get('duration') or 0), 'width': int(v['width']) if v else 0,
-            'height': int(v['height']) if v else 0, 'video': bool(v), 'audio': bool(a)}
+            'height': int(v['height']) if v else 0, 'video': bool(v), 'audio': bool(a),
+            'codec': str((v or {}).get('codec_name') or ''), 'pix_fmt': str((v or {}).get('pix_fmt') or ''),
+            'transfer': str((v or {}).get('color_transfer') or ''), 'rotation': rot}
+
+
+def heavy_video(p):
+    """4K, HDR или 10 бит: такую запись монтаж напрямую не тянет по памяти — сначала делаем лёгкую копию."""
+    w, h = p.get('width') or 0, p.get('height') or 0
+    return (max(w, h) > W or min(w, h) > H or p.get('transfer') in HDR_TRC
+            or bool(re.search(r'p(9|10|12|14|16)(le|be)$', str(p.get('pix_fmt') or ''))))
+
+
+_ZSCALE = []
+
+
+def has_zscale():
+    if not _ZSCALE:
+        try:
+            out = subprocess.run(['ffmpeg', '-hide_banner', '-filters'], capture_output=True, text=True, timeout=30).stdout
+            _ZSCALE.append(' zscale ' in out and ' tonemap ' in out)
+        except Exception:
+            _ZSCALE.append(False)
+    return _ZSCALE[0]
+
+
+# HDR → обычная картинка (SDR, BT.709). Без этого запись iPhone с HDR выходит блёклой и серой.
+# Тонмаппинг — на уже уменьшенном кадре: в 4 раза дешевле, чем на 4K. Без zimg в ffmpeg — запасной ход: только перевод цветов.
+TONEMAP = os.environ.get('HDR_TONEMAP', 'hable')
+
+
+def sdr_chain(p, tm=None):
+    """Фильтры для перевода HDR в SDR (пустая строка, если запись и так SDR). Заканчивается запятой."""
+    trc = p.get('transfer')
+    if trc not in HDR_TRC:
+        return ''
+    tm = tm or TONEMAP
+    if has_zscale():
+        return ('zscale=tin=%s:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,'
+                'tonemap=tonemap=%s:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,' % (trc, tm))
+    return 'colorspace=all=bt709:iall=bt2020:fast=1:format=yuv420p,'
+
+
+def make_light(ep):
+    """Тяжёлую запись (4K, HDR, 10 бит) один раз пережимаем в лёгкую: 1080p, 30 к/с, SDR — она становится raw.mp4,
+    с ней работают звук, кадры и монтаж. Оригинал остаётся рядом (orig.mp4): из него режутся шортсы — 9:16 из 4K резче.
+    Зачем: 27 минут 4K HDR с iPhone монтаж открывал заново под каждую заставку главы — это больше 6 ГБ памяти,
+    система останавливала монтаж. Не вышло пережать — оставляем оригинал, как было раньше."""
+    d = epdir(ep)
+    raw, orig = os.path.join(d, 'raw.mp4'), os.path.join(d, 'orig.mp4')
+    if os.path.exists(orig) and os.path.exists(raw):
+        return {'light': True, 'done_before': True}
+    p = probe(raw)
+    if not heavy_video(p):
+        return {'light': False}
+    tmp = raw + '.light.mp4'
+    t0 = time.time()
+    try:
+        vf = ('scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic,' % (W, H)) + sdr_chain(p) + \
+             'fps=%d,format=yuv420p,setsar=1' % FPS
+        sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-map', '0:v:0', '-map', '0:a:0?', '-vf', vf,
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-g', '60', '-pix_fmt', 'yuv420p',
+            '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp], timeout=6 * 3600)
+        lp = probe(tmp)
+        if not lp['video'] or abs(lp['duration'] - p['duration']) > 2.0:
+            raise RuntimeError('лёгкая копия вышла другой длины: %.1f с вместо %.1f' % (lp['duration'], p['duration']))
+        os.replace(raw, orig)
+        os.replace(tmp, raw)
+        print('лёгкая копия записи готова за %d с: %dx%d %s → 1080p SDR' % (time.time() - t0, p['width'], p['height'], p['transfer'] or p['pix_fmt']), flush=True)
+        return {'light': True, 'seconds': int(time.time() - t0), 'from': '%dx%d %s' % (p['width'], p['height'], p['transfer'] or p['pix_fmt'])}
+    except Exception as e:
+        print('лёгкая копия записи не вышла, монтирую оригинал как есть:', e, flush=True)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return {'light': False, 'error': str(e)[:300]}
 
 
 def bad_ip(a):
@@ -596,7 +712,10 @@ def do_drive_fetch(ep, file_id):
     p = probe(raw)
     if not p['video'] or not p['audio']:
         raise RuntimeError('в файле нет видео или звука')
-    return {'path': raw, 'probe': p}
+    light = make_light(ep)  # 4K / HDR → лёгкая копия 1080p для монтажа (оригинал — для шортсов)
+    if light.get('light'):
+        p = dict(probe(raw), original=p)
+    return {'path': raw, 'probe': p, 'light': light}
 
 
 @app.post('/drive/fetch')
@@ -661,6 +780,7 @@ def cut_audio(expr, denoise=False):
             % (expr, 'highpass=f=70,afftdn=nr=10:nf=-40:tn=1,' if denoise else ''))
 
 
+IN1 = ['-threads', '1']  # вход-вставка: декодер в один поток — держит в памяти пару кадров, а не десяток (вставок в выпуске 30–50)
 ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart']
 
 
@@ -959,6 +1079,18 @@ def card_bg(raw, rt, path, color):
     return path
 
 
+def chapter_bg(raw, rt, seconds, path, color):
+    """Фон заставки главы: этот кусок записи, размытый и затонированный в цвет канала, — короткий ролик 1080p."""
+    vf = ("fps=%d,scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2:color=black,boxblur=6:2,"
+          "scale=%d:%d,eq=brightness=-0.10:saturation=0.40,drawbox=x=0:y=0:w=iw:h=ih:color=%s@0.45:t=fill,vignette=PI/4.5,format=yuv420p"
+          % (FPS, W, H, color))
+    sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % max(0.0, rt), '-t', '%.3f' % seconds, '-i', raw, '-an', '-vf', vf,
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-g', '30', path], timeout=300)
+    if not os.path.isfile(path) or os.path.getsize(path) < 1000:
+        raise RuntimeError('пустой фон')
+    return path
+
+
 def render_frames(jobs):
     """[(html, секунд, папка)] → прозрачные PNG-кадры 30 к/с. Время анимации ставим на каждый кадр сами — результат стабильный.
     Работает в потоке рендера (без asyncio), отдельный браузер на время сборки."""
@@ -1204,6 +1336,7 @@ def do_render(ep, edl):
     raw = os.path.join(d, 'raw.mp4')
     if not os.path.exists(raw):
         raise RuntimeError('нет исходника raw.mp4 — запись нужно скачать заново (кнопка «Пересобрать»)')
+    make_light(ep)  # запись скачана до исправления (4K / HDR) — лёгкая копия здесь; уже сделана — сразу дальше
     brand = edl.get('brand') or {}
     bgc = '0x' + str(brand.get('brand_color') or '#111111').lstrip('#')
     keep = [(k['in_ms'] / 1000, k['out_ms'] / 1000, int(k.get('speed') or 1)) for k in (edl.get('keep') or [])] or [(0, probe(raw)['duration'], 1)]
@@ -1282,27 +1415,32 @@ def do_render(ep, edl):
         is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
         if kind == 'chapter' and is_video:
             # заставка главы: это же место записи размыто и затонировано в цвет канала, сверху — плашка с названием.
-            # Фон берём отдельным входом с исходника (а не split основного потока — тот копил бы кадры в памяти)
-            rt = out_to_raw(at, keep)
-            args += ['-ss', '%.3f' % rt, '-t', '%.3f' % (du + 0.5), '-i', raw, '-i', it['path']]
-            bi, ti = nin, nin + 1
-            nin += 2
+            # Фон готовим заранее отдельным коротким роликом: раньше каждая заставка открывала в общем графе всю запись
+            # ещё раз — на 4K с 13 главами это больше 6 ГБ памяти. Не вышел фон — плашка идёт прямо поверх ведущего.
             fd = min(0.3, du / 3)
-            fl.append(("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,"
-                       "scale=480:270,boxblur=6:2,scale=%d:%d,eq=brightness=-0.10:saturation=0.40,"
-                       "drawbox=x=0:y=0:w=iw:h=ih:color=%s@0.45:t=fill,vignette=PI/4.5,format=yuva420p,"
-                       "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[cb%d]")
-                      % (bi, FPS, W, H, W, H, W, H, bgc, fd, max(0.0, du - fd), fd, at, k))
-            fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du, k))
-            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[ct%d]' % (ti, at, k))
-            fl.append("[cm%d][ct%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (k, k, at, at + du, k))
+            base_k = cur
+            try:
+                bgp = chapter_bg(raw, out_to_raw(at, keep), du + 0.5, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc)
+                tmp_files.append(bgp)
+                args += IN1 + ['-i', bgp]
+                fl.append("[%d:v]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[cb%d]"
+                          % (nin, fd, max(0.0, du - fd), fd, at, k))
+                nin += 1
+                fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du, k))
+                base_k = 'cm%d' % k
+            except Exception as e:
+                print('фон заставки главы не вышел, ставлю плашку прямо на видео:', e, flush=True)
+            args += IN1 + ['-i', it['path']]
+            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[ct%d]' % (nin, at, k))
+            nin += 1
+            fl.append("[%s][ct%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (base_k, k, at, at + du, k))
             cur = 'v%d' % k
             sfx_ev.append((at - .28, 'whoosh', .13))
             continue
         if kind in gfx.OVERLAY_KINDS and is_video:
             # надпись поверх ведущего (плашка снизу, крупное слово): без «картинки в картинке», выход анимирован в самом ролике;
             # если план укоротил её — мягко гасим к концу
-            args += ['-i', it['path']]
+            args += IN1 + ['-i', it['path']]
             ti = nin
             nin += 1
             try:
@@ -1343,13 +1481,13 @@ def do_render(ep, edl):
             tmp_files += [mask_p, shadow_p, bg_p]
             bI, sI, mI, vI = nin, nin + 1, nin + 2, nin + 3
             nin += 4
-            args += ['-i', bg_p, '-i', shadow_p, '-i', mask_p]
+            args += IN1 + ['-i', bg_p] + IN1 + ['-i', shadow_p] + IN1 + ['-i', mask_p]
             if is_video:
-                args += ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
+                args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
                 fl.append("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
                           % (vI, FPS, cw, ch, cw, ch, k))
             else:  # фото: внутри карточки медленный наезд
-                args += ['-i', it['path']]
+                args += IN1 + ['-i', it['path']]
                 fl.append(("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,"
                            "zoompan=z='1+0.07*on/%d':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,format=yuva420p[km%d]")
                           % (vI, cw * 2, ch * 2, cw * 2, ch * 2, nf, nf, cw, ch, FPS, k))
@@ -1375,14 +1513,14 @@ def do_render(ep, edl):
         ii = nin
         nin += 1
         if is_video and kind in gfx.CARD_KINDS:  # анимированная карточка: появляется один раз, дальше — лёгкий наезд
-            args += ['-t', '%.3f' % du, '-i', it['path']]
+            args += IN1 + ['-t', '%.3f' % du, '-i', it['path']]
             ch = ("[%d:v]fps=%d,scale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                   % (ii, FPS, W * 2, H * 2, W, H, FPS))
         elif is_video:  # горизонтальное видео — на весь кадр без полос
-            args += ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
+            args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
             ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, W, H, W, H)
         else:  # картинка своей графики (запасной вариант без анимации) — на весь кадр с лёгким наездом
-            args += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
+            args += IN1 + ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
             ch = ("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
                   "zoompan=z='min(1.0+0.00060*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                   % (ii, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
@@ -1403,7 +1541,7 @@ def do_render(ep, edl):
         fl += ['[%s]null[vbody]' % cur, '[pip]nullsink']
     vlast = 'vbody'
     if 'cta' in ov:  # плашка «лайк и подписка» — поверх ведущего, под субтитрами
-        args += ['-i', ov['cta']]
+        args += IN1 + ['-i', ov['cta']]
         fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[cta]' % (nin, cta_at))
         nin += 1
         fl.append("[vbody][cta]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vcta]" % (cta_at, cta_at + CTA_S))
@@ -1419,7 +1557,7 @@ def do_render(ep, edl):
     alast = 'aout'
     if 'intro' in ov and 'outro' in ov:
         n = nin
-        args += ['-i', ov['intro'], '-i', ov['outro']]
+        args += IN1 + ['-i', ov['intro']] + IN1 + ['-i', ov['outro']]
         nin += 2
         fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % n)
         fl.append("[%s][bi]overlay=eof_action=pass:enable='between(t,0,%.3f)'[vbi]" % (vlast, INTRO_S))
@@ -1470,29 +1608,53 @@ def do_render(ep, edl):
             short_fit = lay == 'fit' or (sc is not None and sc > .25)
         except Exception as e:
             print('не понял, экран это или камера — шортсы как раньше:', e, flush=True)
+    orig = os.path.join(d, 'orig.mp4')  # оригинал 4K (если запись была тяжёлой): вертикальный кадр из него резче
+    po = None
+    if edl.get('shorts') and not short_fit and os.path.isfile(orig):
+        try:
+            po = probe(orig)
+        except Exception as e:
+            print('оригинал для шортсов не читается, режу из лёгкой копии:', e, flush=True)
     for s in (edl.get('shorts') or []):  # шортсы 9:16 с крупными субтитрами
         rng = [(r['in_ms'] / 1000, r['out_ms'] / 1000) for r in (s.get('ranges') or [])]
         if not rng:
             continue
-        e2, name = sel_expr(rng), clean(s.get('name') or 'short')
+        # читаем только свой кусок записи (раньше каждый шортс декодировал всю запись целиком)
+        lo = grid(max(0.0, min(a for a, _ in rng) - 1.0))
+        span = max(b for _, b in rng) - lo + 0.5
+        e2, name = sel_expr([(a - lo, b - lo) for a, b in rng]), clean(s.get('name') or 'short')
         assf, path = os.path.join(out, name + '.ass'), os.path.join(out, name + '.mp4')
         make_ass(s.get('words') or [], assf, ass_color(brand.get('accent_color')))
         sb = mat_spans(s.get('words')) if edl.get('bleep', True) else []
-        vchain = 'scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p' % assf
-        if short_fit:  # экран целиком (1040 px в ширину) поверх размытого и затемнённого кадра, субтитры под ним
-            vchain = ('split=2[sb][sf];[sb]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:2,'
-                      'eq=brightness=-0.22:saturation=0.8[sbg];[sf]scale=1040:-2,setsar=1[sfg];[sbg][sfg]overlay=(W-w)/2:360,setsar=1,'
-                      'subtitles=%s,format=yuv420p' % assf)
-        g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,%s[v];[0:a]%s%s[a]"
-             % (FPS, e2, FPS, vchain, cut_audio(e2, bool(edl.get('denoise', True))), mute_expr(sb)))
         extra, bp = [], os.path.join(out, name + '_bleep.wav')
         try:
             if sb and np is not None and write_sfx([(a, bleep_tone(b - a), .28) for a, b in sb], sum(y - x for x, y in rng) + .5, bp):
                 extra = ['-i', bp]
-                g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
         except Exception as e:
             print('писк в шортсе не собрался:', e, flush=True)
-        sh(['ffmpeg', '-y', '-v', 'error', '-i', raw] + extra + ['-filter_complex', g, '-map', '[v]', '-map', '[a]'] + ENC + [path + '.tmp.mp4'], timeout=3600)
+        tries = [(orig, po)] if po else []
+        tries.append((raw, None))
+        for k, (src, sp) in enumerate(tries):
+            if sp:  # 4K: сначала кадр 9:16, потом HDR → SDR уже на маленьком кадре
+                vchain = 'scale=-2:1920:flags=bicubic,crop=1080:1920,' + sdr_chain(sp) + 'setsar=1,subtitles=%s,format=yuv420p' % assf
+            elif short_fit:  # экран целиком (1040 px в ширину) поверх размытого и затемнённого кадра, субтитры под ним
+                vchain = ('split=2[sb][sf];[sb]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:2,'
+                          'eq=brightness=-0.22:saturation=0.8[sbg];[sf]scale=1040:-2,setsar=1[sfg];[sbg][sfg]overlay=(W-w)/2:360,setsar=1,'
+                          'subtitles=%s,format=yuv420p' % assf)
+            else:
+                vchain = 'scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p' % assf
+            g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,%s[v];[0:a]%s%s[a]"
+                 % (FPS, e2, FPS, vchain, cut_audio(e2, bool(edl.get('denoise', True))), mute_expr(sb)))
+            if extra:
+                g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
+            try:
+                sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % lo, '-t', '%.3f' % span, '-i', src] + extra +
+                   ['-filter_complex', g, '-map', '[v]', '-map', '[a]'] + ENC + [path + '.tmp.mp4'], timeout=3600)
+                break
+            except Exception as e:
+                if k == len(tries) - 1:
+                    raise
+                print('шортс из оригинала не собрался, режу из лёгкой копии:', e, flush=True)
         if extra:
             try:
                 os.remove(bp)
@@ -1548,6 +1710,33 @@ async def frames(req: Request):
     return await bg(do_frames, b.get('episode_id'), b.get('items'), int(b.get('width') or 640), str(b.get('file') or ''))
 
 
+# ---------- как запись выглядит после перевода HDR → SDR (для подбора тонмаппинга глазами) ----------
+def do_look(ep, t):
+    d = epdir(ep)
+    src = next((f for f in (os.path.join(d, 'orig.mp4'), os.path.join(d, 'raw.mp4')) if os.path.isfile(f)), '')
+    if not src:
+        return {'error': 'нет записи'}
+    p = probe(src)
+    variants = [('как есть', '')]
+    if p.get('transfer') in HDR_TRC:
+        variants += [(tm, sdr_chain(p, tm)) for tm in ('hable', 'mobius', 'reinhard')]
+        variants.append(('colorspace', 'colorspace=all=bt709:iall=bt2020:fast=1:format=yuv420p,'))
+    res = []
+    for name, chain in variants:
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % max(0.0, float(t)), '-i', src, '-frames:v', '1',
+                            '-vf', 'scale=960:-2,' + chain + 'format=yuvj420p', '-q:v', '4', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'],
+                           capture_output=True, timeout=180)
+        res.append({'name': name, 'b64': base64.b64encode(r.stdout).decode() if r.returncode == 0 else '',
+                    'error': '' if r.returncode == 0 else r.stderr.decode(errors='ignore')[-300:]})
+    return {'file': os.path.basename(src), 'probe': p, 'looks': res}
+
+
+@app.post('/look')
+async def look(req: Request):
+    b = await req.json()
+    return await bg(do_look, b.get('episode_id'), float(b.get('t') or 60))
+
+
 # ---------- доработка (розетки К8) ----------
 def do_enhance(ep, stage, step):
     if stage == 'before':
@@ -1593,7 +1782,7 @@ async def trim(req: Request):
             await asyncio.to_thread(shutil.rmtree, p, True)
         return {'ok': True, 'freed_mb': round(freed / 1048576), 'deleted': not os.path.exists(p)}
     if b.get('delete_raw'):
-        for f in ('raw.mp4', 'audio.mp3'):
+        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3'):
             fp = os.path.join(epdir(b.get('episode_id')), f)
             if os.path.exists(fp):
                 freed += os.path.getsize(fp)
@@ -1612,7 +1801,7 @@ def do_cleanup(days, raw_days):
             freed += size_of(p)
             shutil.rmtree(p, ignore_errors=True)
             continue
-        for f in ('raw.mp4', 'audio.mp3'):
+        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3'):
             fp = os.path.join(p, f)
             if os.path.exists(fp) and now - os.path.getmtime(fp) > raw_days * 86400:
                 freed += os.path.getsize(fp)
@@ -1632,4 +1821,5 @@ async def cleanup(req: Request):
 
 @app.get('/health')
 async def health():
-    return {'ok': True, 'jobs_running': sum(1 for j in JOBS.values() if j.get('status') == 'running'), 'google_key': os.path.exists(SA_FILE)}
+    return {'ok': True, 'jobs_running': sum(1 for j in JOBS.values() if j.get('status') == 'running'), 'google_key': os.path.exists(SA_FILE),
+            'mem': mem_info()}

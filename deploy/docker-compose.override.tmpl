@@ -17,7 +17,7 @@ services:
       - konveyer_media:/data/media
       - konveyer_state:/data/state
       - ./konveyer-secrets:/secrets:ro
-    mem_limit: 3g
+    mem_limit: 4608m  # 4,5 ГБ: монтаж выпуска на 30–50 вставок берёт до ~3 ГБ (было 3g — впритык)
   rsshub:
     image: diygod/rsshub:latest
     restart: unless-stopped
