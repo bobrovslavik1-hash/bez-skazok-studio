@@ -240,17 +240,26 @@ def icon_html(d, T, v):
     return body, '', wm
 
 
+MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+
+
 def card_html(d, T):
     """Карточка источника — как вырезка статьи: белый лист, название издания с буквой-значком и датой, заголовок,
     ключевая фраза выделена маркером, внизу — адрес сайта. Так зритель сразу видит, откуда факт (как у новостных каналов)."""
     import urllib.parse
     t = str(d.get('title') or d.get('label') or d.get('text') or '').strip()
+    t = re.sub(r'^[^\w«"„(]+', '', t)          # значки в начале заголовка поста (⚡️, флаги)
+    t = re.sub(r'\s*(\.\.\.|…)$', '…', t)       # обрезанный заголовок — одно многоточие
     q = str(d.get('quote') or '').strip()
     src = str(d.get('source') or '').strip()
     host = urllib.parse.urlparse(str(d.get('url') or '')).netloc.lower().replace('www.', '') if d.get('url') else ''
     if not src:
         src = host or 'Источник'
-    date = str(d.get('date') or '').strip()[:24]
+    date = str(d.get('date') or '').strip()
+    m = re.match(r'^(\d{4})-(\d{2})-(\d{2})', date)   # 2026-11-30T08:48 → 30 ноября 2026
+    if m and 1 <= int(m.group(2)) <= 12:
+        date = '%d %s %s' % (int(m.group(3)), MONTHS_GEN[int(m.group(2)) - 1], m.group(1))
+    date = date[:24]
     ac = T['acc']
     hs = size_for(t, [(40, 68), (80, 58), (130, 50), (999, 44)])
     serif = "'Noto Serif','DejaVu Serif',Georgia,serif"
