@@ -1529,8 +1529,9 @@ async def render(req: Request):
 
 
 # ---------- кадры для проверки глазами ----------
-def do_frames(ep, items, width):
-    final = os.path.join(epdir(ep, 'out'), 'final.mp4')
+def do_frames(ep, items, width, file=''):
+    name = file if re.fullmatch(r'short_\d+\.mp4', str(file or '')) else 'final.mp4'  # кадры из шортса — по имени файла
+    final = os.path.join(epdir(ep, 'out'), name)
     res = []
     for it in (items or [])[:120]:
         t = max(0.0, float(it.get('t_ms', 0)) / 1000)
@@ -1544,7 +1545,7 @@ def do_frames(ep, items, width):
 @app.post('/frames')
 async def frames(req: Request):
     b = await req.json()
-    return await bg(do_frames, b.get('episode_id'), b.get('items'), int(b.get('width') or 640))
+    return await bg(do_frames, b.get('episode_id'), b.get('items'), int(b.get('width') or 640), str(b.get('file') or ''))
 
 
 # ---------- доработка (розетки К8) ----------
