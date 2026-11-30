@@ -83,8 +83,25 @@ def _call(method: str, url: str, params: dict | None = None, data: dict | None =
         msg = msg or r.text[:200]
         if 'client_secret' in str(msg).lower():
             msg = 'неверный секрет приложения — проверь, что вписан секрет именно этого приложения (у Threads свой)'
-        raise MetaError('Meta ответила ошибкой: ' + clean(msg))
+        human = _explain(err, str(msg))
+        raise MetaError(human or ('Meta ответила ошибкой: ' + clean(msg)))
     return body
+
+
+BLOCKED = 'Meta закрыла приложению доступ к API'
+
+
+def _explain(err: dict, msg: str) -> str:
+    """Частые ответы Meta — понятным текстом: что случилось и где чинить. Пусто — показываем ответ Meta как есть."""
+    low = ' '.join(msg.split()).lower()
+    if err.get('error_subcode') == 5258005 or 'api access blocked' in low:
+        # 30.11: так отвечал любой запрос — даже ключом самого приложения; ключи и разрешения тут ни при чём
+        return (BLOCKED + ' (API access blocked): блокировка на стороне Meta, переподключение не поможет. '
+                'Причина и кнопка обжалования — developers.facebook.com → приложение → Оповещения, а также developers.facebook.com/appeal')
+    if 'before impersonating a user' in low:
+        return ('ключ страницы больше не действует: Meta сняла с приложения доступ к странице '
+                '(бывает, когда приложение заблокировано или вход отозван) — переподключи Facebook: Студия → Подключения')
+    return ''
 
 
 # ---------- состояние входа: подписано секретом сервера, живёт 15 минут ----------
@@ -561,6 +578,8 @@ def _fb_publish(eid: str, title: str, description: str, ws: str) -> dict:
             try:
                 vid = _fb_resumable(app_id, user_token, page['id'], token, path, title, description)
             except MetaError as e2:
+                if str(e2).startswith(BLOCKED):  # приложение заблокировано — это и есть причина, первая ошибка лишь её следствие
+                    raise e2
                 raise MetaError(f'{e1}; второй способ: {e2}')
     except MetaError as e:
         return {'ok': False, 'error': str(e)}

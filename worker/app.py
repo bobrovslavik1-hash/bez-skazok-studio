@@ -1575,8 +1575,13 @@ def do_render(ep, edl):
             nin += 1
             if is_video and kind in gfx.CARD_KINDS:  # анимированная карточка: появляется один раз, дальше — лёгкий наезд
                 args += IN1 + ['-t', '%.3f' % du, '-i', it['path']]
-                ch = ("[%d:v]fps=%d,scale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
-                      % (ii, FPS, W * 2, H * 2, W, H, FPS))
+                try:  # план держит карточку дольше, чем длится её ролик (длинные вставки, 30.11), — последний кадр стоит до конца
+                    md = once(('dur', k), lambda: float(probe(it['path'])['duration']))
+                except Exception:
+                    md = du
+                hold = ('tpad=stop_mode=clone:stop_duration=%.3f,' % (du - md + 0.1)) if du > md + 0.05 else ''
+                ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
+                      % (ii, FPS, hold, W * 2, H * 2, W, H, FPS))
             elif is_video:  # горизонтальное видео — на весь кадр без полос
                 args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
                 ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, W, H, W, H)
@@ -1988,7 +1993,11 @@ async def cleanup(req: Request):
     return await bg(do_cleanup, float(b.get('days') or 7), float(b.get('raw_days') or 2), pool=HEAVY)
 
 
+# что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
+FEATURES = ('chunked', 'card_hold')
+
+
 @app.get('/health')
 async def health():
     return {'ok': True, 'jobs_running': sum(1 for j in JOBS.values() if j.get('status') == 'running'), 'google_key': os.path.exists(SA_FILE),
-            'mem': mem_info()}
+            'mem': mem_info(), 'features': list(FEATURES)}
