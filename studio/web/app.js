@@ -2188,7 +2188,7 @@
           if (counter) counter.push(it);
           wi++;
         } else if (it.ins) {
-          if (hints) html += `<span class="pp-ins" title="Здесь на экране появится вставка">${esc(INS_KIND[it.kind] || 'вставка')}</span> `;
+          if (hints) html += `<span class="pp-ins${it.src ? ' src' : ''}" title="${esc(it.detail || 'Здесь на экране появится вставка')}">${esc(it.cue || INS_KIND[it.kind] || 'вставка')}</span> `;
         } else if (it.pause) {
           html += `<span class="pp-pz" title="Пауза">⏸</span> `;
         } else if (it.short) {
@@ -2258,7 +2258,7 @@
           <p>Пустая строка — новый абзац.</p></div></div>`);
     view.innerHTML = head(esc(d.title), meta.map(esc).join(' · '), actions) + `
       <div class="pp-view">
-        <div class="card"><div class="card-h"><h2>Текст</h2>${isScript ? `<span class="faint">◆ вставка · ⏸ пауза · <span class="pp-shs">▶ шортс</span></span>` : ''}</div>
+        <div class="card"><div class="card-h"><h2>Текст</h2>${isScript ? `<span class="faint">◆ вставка · <span class="pp-ins src">источник на экране</span> · ⏸ пауза · <span class="pp-shs">▶ шортс</span></span>` : ''}</div>
           <div class="card-b"><div class="pp-preview">${blocksHtml(d.blocks)}</div></div></div>
         <div class="grid">${side}</div>
       </div>`;

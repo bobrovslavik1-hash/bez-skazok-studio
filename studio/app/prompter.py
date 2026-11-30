@@ -85,12 +85,48 @@ def _find(seq: list, anchor: str, start: int = 0) -> int:
     return -1
 
 
+SOURCE_KINDS = ('screenshot', 'source_media', 'card')  # вставки, где на экране материал источника с его названием
+
+
+def _host(url: str) -> str:
+    m = re.match(r'^https?://(?:www\.|m\.)?([^/?#:]+)', str(url or ''), re.I)
+    return m.group(1).lower() if m else ''
+
+
+def insert_cue(it: dict) -> tuple:
+    """Что увидит зритель на месте метки — коротко для суфлёра («скрин · Reuters») и подробнее для подсказки.
+    Третье значение — это материал источника (выделяем цветом: здесь можно назвать источник вслух)."""
+    k = str(it.get('kind') or '')
+    src = str(it.get('source_name') or '').strip() or _host(it.get('source_url') or it.get('media_url') or '')
+    lab = str(it.get('label') or '').strip()
+    q = str(it.get('quote') or '').strip()
+    title = str(it.get('source_title') or '').strip()
+    with_src = lambda word: word + (' · ' + src if src else '')  # noqa: E731
+    cue, det = {
+        'screenshot': (with_src('скрин'), q or title),
+        'source_media': (with_src('фото/видео'), title),
+        'card': (with_src('статья'), title or lab),
+        'quote': ('цитата' + (' · ' + lab if lab else ''), q),
+        'number': ('цифра · ' + str(it.get('number') or '').strip(), lab),
+        'map': ('карта · ' + str(it.get('place') or '').strip(), ''),
+        'diagram': ('схема' + (' · ' + lab if lab else ''), '; '.join(str(x) for x in (it.get('diagram') or []))),
+        'stock': ('видео-иллюстрация', ''),
+        'wikimedia': ('архивное фото', ''),
+        'ai_image': ('картинка ИИ', ''),
+        'icon': ('карточка · ' + lab, str(it.get('sub') or '')),
+        'lower': ('плашка · ' + lab, str(it.get('sub') or '')),
+        'callout': ('надпись · ' + lab, str(it.get('sub') or '')),
+    }.get(k, ('вставка', ''))
+    return cue.strip(' ·')[:40], det[:220], k in SOURCE_KINDS
+
+
 def script_blocks(script: dict) -> tuple:
     """(блоки, шортсы с найденным местом). Метки [n] становятся вставками, якоря шортсов — границами."""
     segs = script.get('segments') if isinstance(script, dict) else None
     if not isinstance(segs, list):
         return [], []
     kinds = {str(i.get('marker')): i.get('kind') for i in (script.get('inserts') or []) if isinstance(i, dict)}
+    cues = {str(i.get('marker')): insert_cue(i) for i in (script.get('inserts') or []) if isinstance(i, dict)}
     # сначала все слова подряд — чтобы найти шортсы по якорям, даже если фрагмент переходит в следующий абзац
     flat, seg_end = [], []  # нормализованные слова всего сценария, в порядке чтения; где кончается каждый сюжет
     for seg in segs:
@@ -124,7 +160,8 @@ def script_blocks(script: dict) -> tuple:
             for tok in re.split(r'(\[\d+\])', line):
                 m = _MARK.fullmatch(tok.strip()) if tok.strip() else None
                 if m:
-                    items.append({'ins': m.group(1), 'kind': kinds.get(m.group(1)) or ''})
+                    cue, detail, src = cues.get(m.group(1)) or ('', '', False)
+                    items.append({'ins': m.group(1), 'kind': kinds.get(m.group(1)) or '', 'cue': cue, 'detail': detail, 'src': src})
                     continue
                 for w in _words(tok):
                     if not _norm(w):  # знак препинания отдельно («—») — приклеиваем к предыдущему слову

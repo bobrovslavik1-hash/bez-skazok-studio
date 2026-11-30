@@ -241,12 +241,39 @@ def icon_html(d, T, v):
 
 
 def card_html(d, T):
-    t = d.get('title') or d.get('text')
-    src = ' · '.join(x for x in (str(d.get('source') or '').strip(), str(d.get('date') or '').strip()) if x)
-    body = ((f"<div class=kick style='{an('left', 0)}'>{e(src)}</div>" if src else '')
-            + f"<div style='font-size:{size_for(t, [(40, 92), (80, 76), (130, 64), (999, 54)])}px;font-weight:800;line-height:1.12;max-width:1560px;{an('up', .1)}'>{e(t)}</div>"
-            f"<div style='width:190px;height:12px;border-radius:6px;background:{T['acc']};margin-top:50px;transform-origin:left;{an('wipe', .4, .5)}'></div>")
-    return body, ''
+    """Карточка источника — как вырезка статьи: белый лист, название издания с буквой-значком и датой, заголовок,
+    ключевая фраза выделена маркером, внизу — адрес сайта. Так зритель сразу видит, откуда факт (как у новостных каналов)."""
+    import urllib.parse
+    t = str(d.get('title') or d.get('label') or d.get('text') or '').strip()
+    q = str(d.get('quote') or '').strip()
+    src = str(d.get('source') or '').strip()
+    host = urllib.parse.urlparse(str(d.get('url') or '')).netloc.lower().replace('www.', '') if d.get('url') else ''
+    if not src:
+        src = host or 'Источник'
+    date = str(d.get('date') or '').strip()[:24]
+    ac = T['acc']
+    hs = size_for(t, [(40, 68), (80, 58), (130, 50), (999, 44)])
+    serif = "'Noto Serif','DejaVu Serif',Georgia,serif"
+    css = (f".clip{{align-self:center;width:1320px;max-width:1500px;background:#fbfbf8;color:#141414;border-radius:18px;padding:52px 64px 46px;"
+           f"box-shadow:0 40px 90px rgba(0,0,0,.45),0 0 0 1px rgba(0,0,0,.06);transform:rotate(-1deg);{an('clipin', 0, .6)}}}"
+           "@keyframes clipin{from{opacity:0;transform:translateY(60px) rotate(-3deg) scale(.96)}to{opacity:1;transform:rotate(-1deg)}}"
+           f".hd{{display:flex;align-items:center;gap:18px;margin-bottom:28px;font-family:{FONT}}}"
+           f".fav{{width:54px;height:54px;border-radius:50%;background:{ac};color:{ink(ac)};display:flex;align-items:center;justify-content:center;"
+           f"font-size:30px;font-weight:900}}"
+           ".src{font-size:34px;font-weight:800;letter-spacing:-.01em}.dt{font-size:26px;color:#6b6b6b;font-weight:600}"
+           f".tag{{margin-left:auto;font-size:20px;font-weight:800;letter-spacing:.18em;color:{ac};border:2px solid {ac};border-radius:8px;padding:5px 12px}}"
+           f".hl{{font-family:{serif};font-weight:700;font-size:{hs}px;line-height:1.16}}"
+           f".ex{{font-family:{serif};font-size:36px;line-height:1.42;margin-top:26px;color:#2a2a2a}}"
+           ".mk{background:linear-gradient(transparent 56%,#FFE066 56%,#FFE066 92%,transparent 92%) no-repeat;background-size:0% 100%;"
+           "-webkit-box-decoration-break:clone;box-decoration-break:clone;animation:mk .9s cubic-bezier(.3,.7,.3,1) .85s forwards}"
+           "@keyframes mk{to{background-size:100% 100%}}"
+           f".ft{{margin-top:30px;padding-top:18px;border-top:2px solid #e6e3dc;font-family:{FONT};font-size:24px;color:#7a7a7a;font-weight:600}}")
+    body = (f"<div class=clip><div class=hd><div class=fav>{e(src[:1].upper())}</div><div class=src>{e(src[:40])}</div>"
+            + (f"<div class=dt>· {e(date)}</div>" if date else '') + "<div class=tag>ИСТОЧНИК</div></div>"
+            + (f"<div class=hl>{e(t[:220])}</div>" if t and q else f"<div class=hl><span class=mk>{e(t[:220])}</span></div>")
+            + (f"<div class=ex><span class=mk>«{e(q[:260])}»</span></div>" if q else '')
+            + (f"<div class=ft>{e(host)} ↗</div>" if host else '') + "</div>")
+    return body, css
 
 
 def map_html(d, T):

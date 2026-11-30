@@ -332,6 +332,7 @@ pre.json { background: var(--panel-2); border: 1px solid var(--line-2); border-r
 .pp-preview .sh { background: color-mix(in srgb, var(--brand) 11%, transparent); }
 .pp-ins { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: .62em; line-height: 1.6; vertical-align: .18em; background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap; }
 .pp-ins::before { content: "◆ "; }
+.pp-ins.src { background: #fff1c2; color: #7a5200; }  /* материал источника на экране: здесь можно назвать источник вслух */
 .pp-pz { color: var(--warn); font-size: .8em; }
 .pp-shs { color: var(--brand); font-weight: 700; font-size: .7em; white-space: nowrap; }
 .pp-she { color: var(--brand); font-size: .7em; }
@@ -359,6 +360,7 @@ body.pp-open { overflow: hidden; }
 .pp-track .w.sh.past { color: #7a5f60; }
 .pp-track .pp-sec { margin: 1.1em 0 .35em; font-size: .42em; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #8ea2ff; }
 .pp-track .pp-ins { background: #1f2a55; color: #a9b8ff; }
+.pp-track .pp-ins.src { background: #4a3a06; color: #ffd75e; }
 .pp-track .pp-pz { color: #f5b14c; }
 .pp-track .pp-shs, .pp-track .pp-she { color: #ff6b70; }
 .pp-read { position: absolute; left: 0; right: 0; top: 36%; height: 0; pointer-events: none; }
