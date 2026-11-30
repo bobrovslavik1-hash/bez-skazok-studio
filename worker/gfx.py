@@ -358,7 +358,7 @@ def lower(d, brand, seconds=4.0):
            "@keyframes bar{from{transform:scaleY(0)}to{transform:scaleY(1)}}"
            "@keyframes open{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}"
            "@keyframes shut{from{clip-path:inset(0 0 0 0);opacity:1}to{clip-path:inset(0 100% 0 0);opacity:.6}}"
-           f".box{{position:absolute;left:84px;bottom:186px;display:flex;align-items:stretch;max-width:1180px;"
+           f".box{{position:absolute;left:84px;bottom:212px;display:flex;align-items:stretch;max-width:1180px;"
            f"filter:drop-shadow(0 18px 40px rgba(0,0,0,.45));animation:shut .42s cubic-bezier(.7,0,.84,0) {out:.2f}s forwards}}"
            f".bar{{width:12px;background:{ac};transform-origin:50% 100%;{an('bar', 0, .28, 'cubic-bezier(.2,.8,.2,1)')}}}"
            f".pn{{background:linear-gradient(100deg,rgba(14,16,18,.92),rgba(14,16,18,.80));padding:18px 38px 20px 28px;"
