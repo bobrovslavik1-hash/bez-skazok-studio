@@ -21,7 +21,7 @@ STOCK = ('pixabay', 'coverr', 'wikimedia', 'openverse', 'nasa')
 
 FLAGS = ('enabled', 'sources_on', 'ai_images', 'publish_youtube', 'publish_telegram', 'publish_tiktok', 'cut_pauses', 'cut_retakes',
          'publish_facebook', 'publish_threads', 'host_on_camera',
-         'fx_sfx', 'fx_bleep', 'fx_zoom', 'fx_denoise', 'fx_speedup', 'fx_shorts_fit', 'fx_long_inserts', 'fx_cover')  # fx_* — эффекты монтажа, читает К5
+         'fx_sfx', 'fx_bleep', 'fx_zoom', 'fx_denoise', 'fx_speedup', 'fx_shorts_fit', 'fx_long_inserts', 'fx_cover', 'fx_smart_anchors')  # fx_* — эффекты монтажа, читает К5
 EXTRA = ('sort', 'publish_facebook', 'publish_threads', 'hashtags', 'publish_slots', 'insert_brief')  # есть в Студии, но не в запросе n8n: Facebook и Threads публикует сама Студия
 # publish_slots — окна публикации по расписанию (schedule.py): «В ближайшее окно» у выпуска
 # publish_telegram — из бывшей таблицы, в запросе n8n он есть, но К6 его не читает: «Telegram вместе с YouTube» делает Студия (telegram.py)

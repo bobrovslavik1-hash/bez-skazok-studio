@@ -81,6 +81,7 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_speedup TEXT NOT NULL 
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_shorts_fit TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_long_inserts TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cover TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_smart_anchors TEXT NOT NULL DEFAULT 'TRUE';
 -- статистика выпусков по площадкам (stats.py): просмотры/лайки/комментарии, обновляются раз в несколько часов.
 -- comments_data — место под будущий сбор комментариев (пока не используется)
 CREATE TABLE IF NOT EXISTS studio_stats (
