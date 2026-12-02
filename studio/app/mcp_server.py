@@ -142,6 +142,13 @@ async def delete_episode(episode_id: str) -> dict:
 
 
 @mcp.tool()
+async def redo_episode(episode_id: str) -> dict:
+    """Пересобрать выпуск — то же, что кнопка «Пересобрать» в Студии: запись заново пройдёт монтаж под новым номером
+    (старт в течение 2 минут), старый выпуск станет «Заменён новым». Только по просьбе человека."""
+    return await _run(_src_call, services.episode_action, episode_id, 'redo', 'claude-mcp')
+
+
+@mcp.tool()
 async def remove_source(source_id: int) -> dict:
     """Удалить источник из списка (собранные материалы останутся). Только по прямой просьбе человека."""
     return await _run(_src_call, sources.remove, source_id, 'claude-mcp')
