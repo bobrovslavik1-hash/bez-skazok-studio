@@ -1,0 +1,356 @@
+// K5 · Монтажный план: сверка записи со сценарием → что вырезать, где ставить вставки, шортсы, субтитры, главы
+const ep = $('Загрузить эпизод').first().json;
+const tr = $('Расшифровка готова').first().json;            // ответ AssemblyAI
+const ins = $input.all().map(i => i.json).filter(r => r && r.marker && r.status === 'ok' && r.path); // готовые вставки из базы
+const script = typeof ep.script === 'string' ? JSON.parse(ep.script || '{}') : (ep.script || {});
+// настройки направления (колонки таблицы; пусто = по умолчанию)
+const dir = $('Направления').all().map(i => i.json).find(d => String(d.id) === String(ep.direction_id)) || {};
+const flag = (v, def) => (v === undefined || v === null || v === '') ? def : String(v).toUpperCase() === 'TRUE';
+const CUT_PAUSES = flag(dir.cut_pauses, true), CUT_RETAKES = flag(dir.cut_retakes, true);
+const HOST_CAM = flag(dir.host_on_camera, true);
+const FX = (k) => flag(dir[k], true);   // эффекты монтажа — переключатели у направления в Студии (fx_*)
+let SCREEN = null;   // запись экрана (> 0.25) или камера (< 0.08): меряет сервер монтажа, когда готовит звук для расшифровки
+try { const au = $('Звук для расшифровки').first().json; if (au && au.screen_share !== undefined && au.screen_share !== null) SCREEN = Number(au.screen_share); } catch (err) { SCREEN = null; }
+const SPEEDUP = FX('fx_speedup') && CUT_PAUSES && SCREEN !== null && SCREEN > 0.25;
+const PAUSE_MS = Number(dir.pause_cut_ms) || 700, KEEP_MS = Number(dir.pause_keep_ms) || 150;
+const W = (tr.words || []).map(w => ({ t: w.text, s: w.start, e: w.end })).filter(w => w.t);
+if (!W.length) throw new Error('В расшифровке нет слов — проверь запись');
+const norm0 = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+// числа: в сценарии их пишут словами («тридцать пять процентов»), в расшифровке — цифрами («35%»). Приводим к одному виду:
+// числительные (и порядковые) → цифры, составные — в одно число («трёхсот пятидесяти» = 350, «двадцать третьего» = 23,
+// «две тысячи двадцать третьем» = 2023); «процент…», дробную часть («17,1» → 17, «пять с половиной» → 5) убираем.
+// Длина массива сохраняется: поглощённые слова становятся '' — номера слов расшифровки не сдвигаются
+const NUMW = (() => {
+  const m = {}; const put = (v, ...ws) => ws.forEach(w => { m[w] = v; });
+  put(0, 'ноль', 'нуля', 'нулю', 'нулем'); put(1, 'один', 'одна', 'одно', 'одного', 'одной', 'одному', 'одним', 'одном', 'одну');
+  put(2, 'два', 'две', 'двух', 'двум', 'двумя'); put(3, 'три', 'трех', 'трем', 'тремя'); put(4, 'четыре', 'четырех', 'четырем', 'четырьмя');
+  put(5, 'пять', 'пяти', 'пятью'); put(6, 'шесть', 'шести', 'шестью'); put(7, 'семь', 'семи'); put(8, 'восемь', 'восьми', 'восемью', 'восьмью');
+  put(9, 'девять', 'девяти', 'девятью'); put(40, 'сорок', 'сорока'); put(90, 'девяносто', 'девяноста'); put(100, 'сто', 'ста');
+  const T = ['одиннадцат', 'двенадцат', 'тринадцат', 'четырнадцат', 'пятнадцат', 'шестнадцат', 'семнадцат', 'восемнадцат', 'девятнадцат'];
+  T.forEach((s, i) => put(11 + i, s + 'ь', s + 'и', s + 'ью')); ['десят', 'двадцат', 'тридцат'].forEach((s, i) => put([10, 20, 30][i], s + 'ь', s + 'и', s + 'ью'));
+  [['пять', 'пяти', 50], ['шесть', 'шести', 60], ['семь', 'семи', 70], ['восемь', 'восьми', 80]].forEach(([a, b, v]) => put(v, a + 'десят', b + 'десяти', a.replace(/ь$/, '') + 'ьюдесятью'));
+  put(80, 'восьмьюдесятью');
+  [['двести', 'двухсот', 'двумстам', 'двумястами', 'двухстах', 200], ['триста', 'трехсот', 'тремстам', 'тремястами', 'трехстах', 300],
+    ['четыреста', 'четырехсот', 'четыремстам', 'четырьмястами', 'четырехстах', 400]].forEach(a => put(a.pop(), ...a));
+  [['пят', 500], ['шест', 600], ['сем', 700], ['восьм', 800], ['девят', 900]].forEach(([s, v]) => put(v, s.replace('восьм', 'восем') + 'ьсот', s + 'исот', s + 'истам', s.replace('восьм', 'восем') + 'ьюстами', s + 'истах'));
+  return m;
+})();
+const ORDW = [[/^перв/, 1], [/^втор/, 2], [/^трет/, 3], [/^четверт/, 4], [/^пят/, 5], [/^шест/, 6], [/^седьм/, 7], [/^восьм/, 8], [/^девят/, 9], [/^десят/, 10],
+  [/^одиннадцат/, 11], [/^двенадцат/, 12], [/^тринадцат/, 13], [/^четырнадцат/, 14], [/^пятнадцат/, 15], [/^шестнадцат/, 16], [/^семнадцат/, 17], [/^восемнадцат/, 18],
+  [/^девятнадцат/, 19], [/^двадцат/, 20], [/^тридцат/, 30], [/^сороков/, 40], [/^пятидесят/, 50], [/^шестидесят/, 60], [/^семидесят/, 70], [/^восьмидесят/, 80], [/^девяност/, 90], [/^сот/, 100]];
+const ORDEND = /(ый|ий|ой|ая|ья|ое|ье|ого|ьего|ому|ьему|ым|ьим|ом|ьем|ьей|ую|ью|ые|ьи|ых|ьих|ыми|ьими)$/;
+const ordOf = (w) => { if (!ORDEND.test(w) || NUMW[w] !== undefined) return undefined; for (const [re, v] of ORDW) if (re.test(w)) { const rest = w.replace(re, ''); if (ORDEND.test(rest) && rest.replace(ORDEND, '').length <= 1) return v; } return undefined; };
+const numOf = (w) => (NUMW[w] !== undefined ? { v: NUMW[w], ord: false } : (ordOf(w) !== undefined ? { v: ordOf(w), ord: true } : null));
+const PCT = /^процент/;
+function canonNums(toks) {
+  const out = toks.slice();
+  const small = (i) => { // число до тысячи из слов, начиная с i: [сотни] [десятки|11–19] [единицы]; порядковое — только последним
+    let v = 0, j = i, last = Infinity;
+    while (j < toks.length) {
+      const n = numOf(toks[j]); if (!n) break;
+      const cls = n.v >= 100 ? 100 : (n.v >= 20 ? 10 : (n.v >= 10 ? 5 : 1));
+      if (n.v === 0 || cls >= last || (last === 5)) break;
+      v += n.v; last = cls; j++;
+      if (n.ord) break;
+    }
+    return j > i ? { v, j } : null;
+  };
+  for (let i = 0; i < toks.length; i++) {
+    let r = small(i), isDigit = false;
+    if (!r && /^\d+$/.test(toks[i])) { r = { v: Number(toks[i]), j: i + 1 }; isDigit = true; }
+    if (!r) { if (PCT.test(toks[i])) out[i] = ''; continue; }
+    let { v, j } = r;
+    if (!isDigit && v < 10 && /^тысяч/.test(toks[j] || '')) { const r2 = small(j + 1); if (r2) { v = v * 1000 + r2.v; j = r2.j; } }   // «две тысячи двадцать третьем» = 2023
+    if (toks[j] === 'целых') { j++; const r2 = small(j); if (r2) j = r2.j; if (/^(десят|сот|тысячн)/.test(toks[j] || '')) j++; }   // 17,1 → 17
+    else if (toks[j] === 'с' && /^половин/.test(toks[j + 1] || '')) j += 2;   // «пять с половиной» → 5 (в расшифровке 5,5 → 5)
+    out[i] = String(v); for (let k = i + 1; k < j; k++) out[k] = '';
+    if (PCT.test(toks[j] || '')) { out[j] = ''; j++; }
+    i = j - 1;
+  }
+  return out;
+}
+// переключатель у направления fx_smart_anchors («Вставки по смыслу речи»): выключен — как раньше (числа словами и цифрами — разные слова,
+// надписи без найденной фразы пропускаются)
+const SMART = FX('fx_smart_anchors');
+const normN = (s) => canonNums(norm0(String(s || '').replace(/(\d)[.,]\d+/g, '$1'))).filter(Boolean);
+const norm = SMART ? normN : norm0;
+const WT0 = W.map(w => (norm0(w.t)[0] || ''));   // слова как есть — дубли ищем по ним, как раньше
+const WT = SMART ? canonNums(W.map(w => (norm0(String(w.t).replace(/(\d)[.,]\d+/g, '$1'))[0] || ''))) : WT0;
+// --- поиск фразы в расшифровке (по порядку слов, с допуском ошибок) ---
+const lcs = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0)); for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = a[i - 1] === b[j - 1] ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]); return d[m][n]; };
+function findAll(phrase, from, to, T = WT, nf = norm) {
+  const A = nf(phrase).slice(-8); if (!A.length) return [];
+  const thr = Math.max(Math.min(2, A.length), Math.ceil(A.length * 0.6));
+  const res = []; const L = A.length + 2;
+  for (let p = Math.max(0, from); p < Math.min(T.length, to); p++) {
+    if (T[p] !== A[0] && T[p] !== A[1]) continue;
+    const win = T.slice(p, p + L); const sc = lcs(A, win);
+    if (sc >= thr) { let end = p; for (let k = 0; k < win.length; k++) if (A.includes(win[k])) end = p + k; res.push({ p, end, sc, len: A.length }); p = end; }
+  }
+  return res;
+}
+function findOne(phrase, from, look = 60, T = WT, nf = norm) {
+  const all = findAll(phrase, from, T.length, T, nf); if (!all.length) return null;
+  const first = all[0]; let pick = first;
+  for (const m of all.slice(1)) { if (m.p - first.p <= look && m.sc >= first.sc) pick = m; else break; } // повтор фразы рядом = перезапись дубля, берём последний
+  return { first, pick };
+}
+// нечёткий поиск (запасной): окончания слов и латиница ↔ кириллица («фронт» = «фронты», «ArcelorMittal» = «АрселорМиттал»)
+const LAT = { a: 'а', b: 'б', c: 'к', d: 'д', e: 'е', f: 'ф', g: 'г', h: 'х', i: 'и', j: 'дж', k: 'к', l: 'л', m: 'м', n: 'н', o: 'о', p: 'п', q: 'к', r: 'р', s: 'с', t: 'т', u: 'у', v: 'в', w: 'в', x: 'кс', y: 'й', z: 'з' };
+const lat2cyr = (w) => String(w).replace(/ee|ea/g, 'и').replace(/oo/g, 'у').replace(/sh/g, 'ш').replace(/ch/g, 'ч').replace(/th/g, 'т').replace(/ph/g, 'ф').replace(/c(?=[eiy])/g, 'с').replace(/[a-z]/g, c => LAT[c] || c);
+const stem = (w) => lat2cyr(w).slice(0, 5);
+const same = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+const lcsF = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0)); for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = same(a[i - 1], b[j - 1]) ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]); return d[m][n]; };
+const WS = WT.map(stem);
+function findFuzzyAll(phrase, from, strictFirst, until) {
+  const A = norm(phrase).slice(0, 8).map(stem); if (A.length < 2) return [];
+  const thr = Math.max(2, Math.ceil(A.length * 0.6)); const L = A.length + 3; const res = [];
+  for (let p = Math.max(0, from); p < Math.min(WS.length, until || WS.length); p++) {
+    if (!same(WS[p], A[0]) && (strictFirst || !same(WS[p], A[1]))) continue;
+    const win = WS.slice(p, p + L); const sc = lcsF(A, win);
+    if (sc >= thr) { let end = p; for (let k = 0; k < win.length; k++) if (A.some(x => same(x, win[k]))) end = p + k; res.push({ p, end, sc, len: A.length }); p = end; }
+  }
+  return res;
+}
+const findFuzzy = (phrase, from, strictFirst, until) => findFuzzyAll(phrase, from, strictFirst, until)[0] || null;
+// --- вырезаем: дубли (перечитанные фразы) и длинные паузы ---
+const cuts = [], retakes = [], pauses = [];   // дубли и паузы отдельно: паузы на записи экрана можно ускорить
+const segs = Array.isArray(script.segments) ? script.segments : [];
+const sentences = [];
+for (const sg of segs) for (const s of String(sg.text || '').replace(/\s*\[\d+\]/g, '').split(/(?<=[.!?…])\s+/)) if (norm0(s).length >= 3) sentences.push(s);
+let cur = 0;
+for (const s of sentences) {
+  const startPhrase = norm0(s).slice(0, 4).join(' ');
+  const r = findOne(startPhrase, cur, 80, WT0, norm0);
+  if (!r) continue;
+  if (CUT_RETAKES && r.pick.p > r.first.p) { cuts.push([W[r.first.p].s - 120, W[r.pick.p].s - 120]); retakes.push(cuts[cuts.length - 1]); }
+  cur = r.pick.p + 1;
+}
+if (CUT_PAUSES) for (let i = 0; i < W.length - 1; i++) { const gap = W[i + 1].s - W[i].e; if (gap > PAUSE_MS) { cuts.push([W[i].e + KEEP_MS, W[i + 1].s - KEEP_MS]); pauses.push(cuts[cuts.length - 1]); } }
+const full = [Math.max(0, W[0].s - 250), W[W.length - 1].e + 400];
+cuts.sort((a, b) => a[0] - b[0]);
+const merged = []; for (const c of cuts) { if (c[1] <= c[0]) continue; const l = merged[merged.length - 1]; if (l && c[0] <= l[1]) l[1] = Math.max(l[1], c[1]); else merged.push([c[0], c[1]]); }
+let keep = []; let pos = full[0];
+for (const [a, b] of merged) { if (a > pos) keep.push([pos, Math.min(a, full[1])]); pos = Math.max(pos, b); }
+if (pos < full[1]) keep.push([pos, full[1]]);
+keep = keep.filter(([a, b]) => b - a >= 200);
+// ожидание на записи экрана: молчание дольше 2 с не вырезаем, а показываем в 3 раза быстрее (сервер монтажа ставит «×3»)
+keep = keep.map(([a, b]) => [a, b, 1]);
+const speedSegs = [];
+if (SPEEDUP) for (const [pa, pb] of pauses) {
+  if (pb - pa < 2000 || retakes.some(([ra, rb]) => ra < pb && rb > pa)) continue;
+  const a = Math.ceil(pa / 100) * 100, b = Math.floor(pb / 100) * 100;   // кратно 100 мс (3 кадра): звук и картинка не разъезжаются
+  if (b - a < 1500) continue;
+  if (b - a > 24000) speedSegs.push([a, a + 12000, 3], [b - 12000, b, 3]); else speedSegs.push([a, b, 3]);
+}
+if (speedSegs.length) keep = keep.concat(speedSegs.filter(([a, b]) => !keep.some(([x, y]) => x < b && y > a))).sort((p, q) => p[0] - q[0]);
+const toOut = (t) => { let acc = 0; for (const [a, b, sp] of keep) { const s = sp || 1; if (t < a) return acc; if (t <= b) return acc + (t - a) / s; acc += (b - a) / s; } return acc; };
+const inKeep = (t) => keep.some(([a, b, sp]) => (sp || 1) === 1 && t >= a && t <= b);
+const total = keep.reduce((s, [a, b, sp]) => s + (b - a) / (sp || 1), 0);
+// --- вставки: появляются, когда ведущий начинает фразу-якорь (в оставленном дубле) ---
+const plan = Array.isArray(script.inserts) ? script.inserts : [];
+// длина вставки (30.11, по разбору выпусков Майкла Наки: фото ~6 с, скрин статьи и цитата — 8–15 с, пока ведущий о них говорит):
+// источник держится до конца фразы, в которой стоит якорь, но в границах по виду вставки; соседние вставки и главы потом её подрежут.
+// Выключатель — fx_long_inserts у направления: выключен — как раньше, сколько написал сценарий (seconds)
+const LONG = FX('fx_long_inserts');
+const HOLD = { source_media: [8, 12], screenshot: [9, 14], card: [9, 14], quote: [9, 15], map: [9, 14], number: [6, 9] };
+const phraseEnd = (p) => { for (let k = p; k < Math.min(W.length, p + 60); k++) if (/[.!?…]$/.test(W[k].t)) return k; return Math.min(W.length - 1, p + 25); };
+const holdMs = (kind, it, endIdx, atMs) => {
+  const base = Math.round((Number(it.seconds) || 6) * 1000), lim = HOLD[kind];
+  if (!LONG || !lim) return base;
+  let want = Math.round(toOut(W[phraseEnd(endIdx)].e)) + 400 - atMs;   // до конца фразы и ещё чуть-чуть
+  const q = kind === 'quote' ? norm(it.quote || '').length : 0;
+  if (q) want = Math.max(want, Math.round(q / 2.6 * 1000) + 1500);     // цитату успеть прочитать глазами
+  return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));
+};
+const byMarker = {}; for (const r of ins) byMarker[String(r.marker)] = r;
+const placed = []; const missed = []; const posOf = {};
+const put = (it, file, r, confSet) => {
+  const spec = typeof file.spec === 'string' ? JSON.parse(file.spec || '{}') : (file.spec || {});
+  let badge = spec.badge || '';
+  if (file.kind === 'screenshot' && spec.captured_at) { const d = new Date(spec.captured_at); if (!isNaN(d)) badge += ' · снято ' + d.toLocaleString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+  const conf = confSet !== undefined ? confSet : Math.round((r.pick.sc / Math.max(1, r.pick.len)) * 100) / 100; // доля слов якоря, найденных в речи
+  const atMs = Math.max(0, Math.round(toOut(W[r.pick.p].s)) - 200);
+  placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf });
+  posOf[String(it.marker)] = r.pick.p;
+};
+cur = 0;
+for (const it of plan) {
+  if (String(it.kind) === 'chapter') continue;   // заставки глав ставим отдельно, ниже
+  const file = byMarker[String(it.marker)];
+  if (!file) { missed.push({ marker: it.marker, why: 'нет файла вставки' }); continue; }
+  let r = findOne(it.anchor || '', cur, 80);
+  if (!r) { const f = findFuzzy(it.anchor || '', cur, false, cur + 600); if (f) r = { first: f, pick: f }; }   // запасной: нечётко и недалеко вперёд
+  if (!r || !inKeep(W[r.pick.p].s)) { missed.push({ marker: it.marker, why: 'фраза не найдена в записи' }); continue; }
+  cur = r.pick.end + 1;
+  put(it, file, r);
+}
+// начала глав: по порядку, каждую — после предыдущей. Кандидаты: фраза-якорь (точно и нечётко) и заголовок сюжета
+// (ведущий часто читает его вслух вместо связки «Теперь…»). Берём ближайший к месту, где глава должна быть по тексту сценария.
+const plainOf = (t) => norm(String(t || '').replace(/\[\d+\]/g, ' ')).join(' ');
+const segIdxOf = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); return a ? segs.findIndex(sg => plainOf(sg.text).includes(a)) : -1; };
+const segWords = segs.map(sg => norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).length + norm(sg.heading || '').length);
+const wordRatio = WT.length / Math.max(1, segWords.reduce((x, y) => x + y, 0));
+const chapPos = new Map(), chapHow = new Map();
+{
+  let from = 0;
+  for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) {
+    const a = String(ch.anchor || ''); if (!a) continue;
+    const until = from + 1500, si = segIdxOf(a);
+    const exp = si >= 0 ? Math.round(segWords.slice(0, si).reduce((x, y) => x + y, 0) * wordRatio) : from;
+    const cand = [];
+    const r = findOne(a, from, 80); if (r && r.pick.p < until) cand.push({ p: r.pick.p, how: 'якорь', bonus: 40 });
+    for (const f of findFuzzyAll(a, from, false, until)) cand.push({ p: f.p, how: 'якорь нечётко', bonus: 0 });
+    if (si >= 0 && segs[si].heading) for (const f of findFuzzyAll(segs[si].heading, from, true, until)) cand.push({ p: f.p, how: 'заголовок', bonus: 0 });
+    const ok = cand.filter(c => inKeep(W[c.p].s)).sort((x, y) => (Math.abs(x.p - exp) - x.bonus) - (Math.abs(y.p - exp) - y.bonus));
+    if (ok.length) { chapPos.set(a, ok[0].p); chapHow.set(a, ok[0].how); from = ok[0].p + 1; }
+  }
+}
+const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); const r = findOne(anchor, 0, 80); return r ? r.pick.p : -1; };
+// заставки глав: на начало каждой главы (кроме самого начала ролика); обычные вставки с них сдвигаем
+for (const it of plan.filter(x => String(x.kind) === 'chapter')) {
+  const file = byMarker[String(it.marker)];
+  if (!file) { missed.push({ marker: it.marker, why: 'нет заставки главы' }); continue; }
+  const cp = chapAt(String(it.anchor || ''));
+  if (cp < 0 || !inKeep(W[cp].s)) { missed.push({ marker: it.marker, why: 'начало главы не найдено в записи' }); continue; }
+  const at = Math.max(0, Math.round(toOut(W[cp].s)) - 300);
+  if (at < 6000 || at > total - 4000 || placed.some(p => p.kind === 'chapter' && Math.abs(p.at_ms - at) < 3500)) continue;
+  const ch = { marker: String(it.marker), kind: 'chapter', path: file.path, at_ms: at, dur_ms: 3000, layout: 'full', badge: '', conf: 1 };
+  for (const p of placed) {   // обычная вставка не должна попадать на заставку
+    if (p.kind === 'chapter') continue;
+    const pe = p.at_ms + p.dur_ms;
+    if (p.at_ms < ch.at_ms + ch.dur_ms + 300 && pe > ch.at_ms - 300) {
+      if (p.at_ms < ch.at_ms) p.dur_ms = Math.max(0, ch.at_ms - 300 - p.at_ms);
+      else { p.at_ms = ch.at_ms + ch.dur_ms + 300; p.dur_ms = Math.max(0, pe - p.at_ms); }
+    }
+  }
+  placed.push(ch);
+}
+// запасной ход (01.12): ведущий сказал своими словами, и фразы-якоря в записи нет. Надпись (крупное слово, цифра, имя, место)
+// ставим туда, где ведущий произносит её слова: в том же сюжете, до следующей найденной вставки, не поверх другой вставки,
+// ближе всего к месту по тексту сценария. conf 0.5 — попадает в список «проверить». В выпуске 01.12 так терялись
+// «Baltic Leader», «С 15 декабря», «5 погибших»…
+if (SMART) {
+  const done = new Set();
+  try {   // страховка: если в запасном ходе что-то пойдёт не так, монтаж идёт как раньше, без него
+  const LABEL_KINDS = ['callout', 'number', 'lower', 'quote', 'map'];
+  const WTA = W.map(w => normN(w.t).map(stem));   // все части слова: «аш-16» → аш, 16
+  const isStrong = (x) => /^\d+$/.test(x) || x.length >= 4;
+  const segAt = new Map();   // сюжет → слово, с которого он начался (по найденным главам)
+  for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) { const si = segIdxOf(String(ch.anchor || '')); const p = chapPos.get(String(ch.anchor || '')); if (si >= 0 && p !== undefined) segAt.set(si, p); }
+  const markAt = {}; let nW = 0;   // где метка стоит в тексте сценария (номер слова)
+  for (const sg of segs) for (const part of String(sg.text || '').split(/(\[\d+\])/)) { const mm = part.match(/^\[(\d+)\]$/); if (mm) markAt[mm[1]] = nW; else nW += norm(part).length; }
+  const order = plan.filter(x => String(x.kind) !== 'chapter').map(x => String(x.marker));
+  for (const ms of missed.filter(x => x.why === 'фраза не найдена в записи')) {
+    const mk = String(ms.marker), it = plan.find(x => String(x.marker) === mk), file = byMarker[mk];
+    if (!it || !file || !LABEL_KINDS.includes(String(file.kind))) continue;
+    const L = [...new Set(norm(it.number || '').concat(norm(file.kind === 'map' ? (it.label || it.place) : it.label)).map(stem))].slice(0, 4);
+    const S = L.map((x, n) => (isStrong(x) ? n : -1)).filter(n => n >= 0);
+    if (!S.length) continue;   // одни предлоги — не ищем
+    const needS = L.length <= 2 ? S.length : (S.length <= 2 ? S.length : S.length - 1);
+    const k = order.indexOf(mk);
+    let a = 0, b = WT.length, sa = 0, sb = nW;
+    for (let q = k - 1; q >= 0; q--) if (posOf[order[q]] !== undefined) { a = posOf[order[q]] + 1; sa = markAt[order[q]] || 0; break; }
+    for (let q = k + 1; q < order.length; q++) if (posOf[order[q]] !== undefined) { b = posOf[order[q]]; sb = markAt[order[q]] || nW; break; }
+    const exp = markAt[mk] !== undefined && sb > sa ? a + (markAt[mk] - sa) / (sb - sa) * (b - a) : (a + b) / 2;
+    const si = segs.findIndex(sg => String(sg.text || '').includes('[' + mk + ']'));
+    let from = a;
+    for (let q = si; q >= 0; q--) if (segAt.has(q)) { from = Math.min(a, segAt.get(q)); break; }   // слова надписи часто звучат раньше, в начале сюжета
+    let best = null;
+    for (let p = from; p < b; p++) {
+      if (!WTA[p].some(t => L.some(x => same(x, t))) || !inKeep(W[p].s)) continue;
+      const hit = new Set(); let end = p;
+      for (let q = p; q < Math.min(b, p + L.length + 3); q++) L.forEach((x, n) => { if (WTA[q].some(t => same(x, t))) { hit.add(n); end = Math.max(end, q); } });
+      if ((L.length <= 2 && hit.size < L.length) || S.filter(n => hit.has(n)).length < needS) continue;
+      const at = Math.max(0, Math.round(toOut(W[p].s)) - 200), dur = holdMs(file.kind, it, end, at);
+      if (placed.some(x => at < x.at_ms + x.dur_ms + 300 && at + dur > x.at_ms - 300)) continue;   // не поверх другой вставки
+      if (!best || Math.abs(p - exp) < Math.abs(best.p - exp)) best = { p, end, sc: hit.size, len: L.length };
+    }
+    if (best) { put(it, file, { first: best, pick: best }, 0.5); done.add(mk); }
+  }
+  } catch (e) { /* запасной ход не сработал — остальной монтаж не трогаем */ }
+  for (let q = missed.length - 1; q >= 0; q--) if (done.has(String(missed[q].marker))) missed.splice(q, 1);
+}
+placed.sort((a, b) => a.at_ms - b.at_ms);
+for (let i = 0; i < placed.length; i++) { const nx = placed[i + 1]; if (nx && placed[i].at_ms + placed[i].dur_ms > nx.at_ms - 300) placed[i].dur_ms = Math.max(0, nx.at_ms - 300 - placed[i].at_ms); if (placed[i].at_ms + placed[i].dur_ms > total) placed[i].dur_ms = Math.max(0, total - placed[i].at_ms - 200); }
+const inserts = placed.filter(p => p.dur_ms >= 2000);
+for (const p of placed) if (p.dur_ms < 2000) missed.push({ marker: p.marker, why: 'слишком близко к соседней вставке' });
+// --- слова в новом времени (для субтитров) ---
+const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.e)) }));
+const fmtSrt = (ms) => { const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; const p = (n, l = 2) => String(n).padStart(l, '0'); return p(h) + ':' + p(m) + ':' + p(s) + ',' + p(x, 3); };
+const cues = []; let buf = [];
+for (const w of words) { buf.push(w); const txt = buf.map(b => b.w).join(' '); if (txt.length > 38 || buf.length >= 7 || /[.!?…]$/.test(w.w) || (w.e - buf[0].s) > 3500) { cues.push(buf); buf = []; } }
+if (buf.length) cues.push(buf);
+const srt = cues.map((c, i) => (i + 1) + '\n' + fmtSrt(c[0].s) + ' --> ' + fmtSrt(c[c.length - 1].e) + '\n' + c.map(b => b.w).join(' ')).join('\n\n') + '\n';
+// --- шортсы ---
+const shorts = [];
+cur = 0;
+// Ведущий часто говорит мнение своими словами («Мой взгляд. Россия — нефтяная держава» → «Ну, знаете, Россия — это нефтяная держава»).
+// Шортс ищем только внутри своего сюжета (начала сюжетов — по главам), якорь — точно, нечётко, нечётко с любого из первых трёх слов.
+// Не нашлось начало (или конец) — отмеряем по длине этого куска в сценарии от найденного конца (или начала), по границе предложения.
+const sameL = (a, b) => same(a, b) || (a.length >= 5 && b.length >= 5 && a.slice(0, 4) === b.slice(0, 4));   // «сходятся» ≈ «сходится»
+const lcsL = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0)); for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = sameL(a[i - 1], b[j - 1]) ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]); return d[m][n]; };
+function findFuzzyLoose(phrase, from, until) {
+  const A = norm(phrase).slice(0, 8).map(stem); if (A.length < 3) return null;
+  const thr = Math.max(3, Math.ceil(A.length * 0.5)); const L = A.length + 4;
+  for (let p = Math.max(0, from); p < Math.min(WS.length, until || WS.length); p++) {
+    if (!A.slice(0, 3).some(x => sameL(WS[p], x))) continue;
+    const win = WS.slice(p, p + L); const sc = lcsL(A, win);
+    if (sc >= thr) { let end = p; for (let k = 0; k < win.length; k++) if (A.some(x => sameL(x, win[k]))) end = p + k; return { p, end, sc, len: A.length }; }
+  }
+  return null;
+}
+const findAnchor = (phrase, from, until) => { const r = findOne(phrase, from, 80); if (r && r.pick.p < (until || WS.length)) return r.pick; return findFuzzy(phrase, from, false, until) || findFuzzyLoose(phrase, from, until); };
+const segOfPhrase = (phrase) => { const a = norm(phrase).join(' '); return a ? segs.findIndex(sg => plainOf(sg.text).includes(a)) : -1; };
+const segStart = new Map();   // сюжет → слово в расшифровке, где он начался (по найденным главам)
+for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) { const si = segIdxOf(String(ch.anchor || '')); const p = chapPos.get(String(ch.anchor || '')); if (si >= 0 && p !== undefined) segStart.set(si, p); }
+const regionOf = (phrase) => {
+  const si = segOfPhrase(phrase); if (si < 0) return [0, WS.length];
+  let a = 0, b = WS.length;
+  for (let k = si; k >= 0; k--) if (segStart.has(k)) { a = segStart.get(k); break; }
+  for (let k = si + 1; k < segs.length; k++) if (segStart.has(k)) { b = segStart.get(k); break; }
+  return [Math.max(0, a - 20), Math.min(WS.length, b + 40)];
+};
+const SW = norm(segs.map(sg => String(sg.text || '').replace(/\[\d+\]/g, ' ')).join(' '));
+const spanWords = (sa, ea) => {   // сколько слов в сценарии от начала до конца шортса
+  const a = norm(sa).slice(0, 3), e = norm(ea).slice(-3); if (!a.length || !e.length) return 0;
+  const at = (seq, from) => { for (let i = from; i <= SW.length - seq.length; i++) if (seq.every((x, k) => SW[i + k] === x)) return i; return -1; };
+  const i0 = at(a, 0); if (i0 < 0) return 0; const i1 = at(e, i0); return i1 < 0 ? 0 : i1 + e.length - i0;
+};
+const sentEnd = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (/[.!?…]$/.test(W[k].t)) return k; return p; };
+const sentStart = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (k > 0 && /[.!?…]$/.test(W[k - 1].t)) return k; return p; };
+(Array.isArray(script.shorts) ? script.shorts : []).forEach((sh, i) => {
+  const n = Math.round(spanWords(sh.start_anchor || '', sh.end_anchor || '') * wordRatio);
+  const [r0, r1] = regionOf(sh.start_anchor || '');
+  let a = findAnchor(sh.start_anchor || '', r0, r1);
+  let b = a ? findAnchor(sh.end_anchor || '', a.p, Math.min(WS.length, Math.max(r1, a.p + n * 2))) : findAnchor(sh.end_anchor || '', r0, r1);
+  if (!a && b && n) a = { p: sentStart(Math.max(r0, b.end - n)) };
+  if (a && !b && n) b = { end: Math.min(W.length - 1, a.p + n) };
+  if (!a || !b || b.end <= a.p) return;
+  const bEnd = sentEnd(b.end);
+  const gapB = a.p > 0 ? W[a.p].s - W[a.p - 1].e : 1000, gapA = W[bEnd + 1] ? W[bEnd + 1].s - W[bEnd].e : 1000;   // запас тишины, не залезая в соседнее слово
+  const s0 = W[a.p].s - Math.min(150, Math.max(0, gapB - 40)), s1 = W[bEnd].e + Math.min(350, Math.max(0, gapA - 40));
+  const ranges = keep.filter(k => (k[2] || 1) === 1).map(([x, y]) => [Math.max(x, s0), Math.min(y, s1)]).filter(([x, y]) => y - x > 150);
+  const dur = ranges.reduce((s, [x, y]) => s + (y - x), 0);
+  if (dur < 8000 || dur > 180000) return;
+  const loc = (t) => { let acc = 0; for (const [x, y] of ranges) { if (t < x) return acc; if (t <= y) return acc + (t - x); acc += y - x; } return acc; };
+  const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));
+  shorts.push({ name: 'short_' + (i + 1), title: sh.title || ('Шортс ' + (i + 1)), ranges: ranges.map(([x, y]) => ({ in_ms: Math.round(x), out_ms: Math.round(y) })), words: sw, dur_ms: dur });
+});
+// --- главы для описания YouTube ---
+const mmss = (ms) => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+const chapters = [];
+for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) { const cp = chapAt(String(ch.anchor || '')); if (cp >= 0 && inKeep(W[cp].s)) chapters.push({ t: toOut(W[cp].s), h: ch.heading }); }
+chapters.sort((a, b) => a.t - b.t); if (chapters.length) chapters[0].t = 0;
+const chaptersText = chapters.length >= 3 ? chapters.map(c => mmss(c.t) + ' ' + c.h).join('\n') : '';
+const cutMs = (full[1] - full[0]) - total;
+const brand = { brand_color: dir.brand_color || '#111111', accent_color: dir.accent_color || '#E53935', logo_url: dir.logo_url || '', channel: dir.name || '', title: String(script.title || script.yt_title || '').slice(0, 90) };
+const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
+  sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
+  words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
+const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
+const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
+const credits = [...new Set(ins.filter(r => inserts.some(p => p.marker === String(r.marker))).map(r => r.note).filter(Boolean))];
+const meta = { stats, chapters_text: chaptersText, credits, shorts: shorts.map(x => ({ name: x.name, title: x.title })) };
+const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');
+return [{ json: { episode_id: ep.id, edl, chapters_text: chaptersText, stats, edl_b64: b64(edl), meta_b64: b64(meta) } }];
