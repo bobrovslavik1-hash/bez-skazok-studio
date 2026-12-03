@@ -198,7 +198,8 @@ for (const it of plan) {
 // (ведущий часто читает его вслух вместо связки «Теперь…»). Берём ближайший к месту, где глава должна быть по тексту сценария.
 const plainOf = (t) => norm(String(t || '').replace(/\[\d+\]/g, ' ')).join(' ');
 const segIdxOf = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); return a ? segs.findIndex(sg => plainOf(sg.text).includes(a)) : -1; };
-const segWords = segs.map(sg => norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).length + norm(sg.heading || '').length);
+const segWords = segs.map(sg => norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).length + norm(sg.heading || '').length
+  + (Array.isArray(sg.opinion) ? sg.opinion.length * 37 : 0));   // мнение тезисами (03.12): ведущий говорит ≈17 с, ≈37 слов на тезис
 const wordRatio = WT.length / Math.max(1, segWords.reduce((x, y) => x + y, 0));
 const chapPos = new Map(), chapHow = new Map();
 {
@@ -216,6 +217,38 @@ const chapPos = new Map(), chapHow = new Map();
   }
 }
 const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); const r = findOne(anchor, 0, 80); return r ? r.pick.p : -1; };
+// мнение своими словами (03.12, план 10г; segments[].opinion — тезисы): ведущий говорит без текста — от конца фактов сюжета
+// до начала следующего. Там вставок нет (ведущий в кадре), шортс из мнения режется по этим границам. Без мнения в сценарии — всё как раньше
+const OPS = segs.map((sg, i) => (sg && Array.isArray(sg.opinion) && sg.opinion.length ? i : -1)).filter(i => i >= 0);
+const OPR = [];   // {seg, a, b, a_ms, b_ms}: слова a..b-1 расшифровки; время — в готовом ролике
+if (OPS.length) try {
+  const sStart = new Map();   // сюжет → слово, где он начался (по найденным главам)
+  for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) { const si = segIdxOf(String(ch.anchor || '')); const p = chapPos.get(String(ch.anchor || '')); if (si >= 0 && p !== undefined && !sStart.has(si)) sStart.set(si, p); }
+  const sentsOf = (sg) => String((sg && sg.text) || '').replace(/\s*\[\d+\]/g, '').split(/(?<=[.!?…])\s+/).filter(s => norm(s).length >= 4);
+  for (const si of OPS) {
+    let from = 0; for (let k = si; k >= 0; k--) if (sStart.has(k)) { from = sStart.get(k); break; }
+    for (const r of OPR) from = Math.max(from, r.b);
+    let to = si + 1 < segs.length ? (sStart.has(si + 1) ? sStart.get(si + 1) : -1) : W.length;   // начало следующего сюжета — по главе
+    const lim = to < 0 ? W.length : to;
+    let a = -1;
+    for (const s of sentsOf(segs[si]).slice(-2).reverse()) {   // конец фактов: последняя (или предпоследняя) фраза сюжета, последний дубль
+      const hit = findAll(s, from, lim);
+      if (hit.length) { const e = hit[hit.length - 1].end, pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break; }   // хвост фразы, сказанный чуть иначе, — ещё факты
+      const f = findFuzzyAll(s, from, true, lim);
+      if (f.length) { a = phraseEnd(f[f.length - 1].end) + 1; break; }
+    }
+    if (a < 0 || a >= W.length) continue;
+    if (to < 0) { const n1 = sentsOf(segs[si + 1])[0]; const r = n1 ? findOne(norm(n1).slice(0, 6).join(' '), a, 80) : null; to = r ? r.first.p : -1; }   // главы нет — по первым словам следующего сюжета
+    if (to > a && String(segs[si + 1] && segs[si + 1].heading || '').trim()) {   // заголовок следующего сюжета, сказанный вслух, — уже не мнение
+      const h = findAll(String(segs[si + 1].heading), Math.max(a, to - 25), to);
+      if (h.length && norm(segs[si + 1].heading).length >= 2) to = h[0].p;
+    }
+    if (to < 0 || to - a < 5) continue;
+    const a_ms = toOut(W[a].s), b_ms = toOut(W[to - 1].e);
+    if (b_ms - a_ms < 3000 || b_ms - a_ms > 360000) continue;
+    OPR.push({ seg: si, a, b: to, a_ms, b_ms });
+  }
+} catch (e) { OPR.length = 0; }   // не разобрались — монтаж как без мнения
 // заставки глав: на начало каждой главы (кроме самого начала ролика); обычные вставки с них сдвигаем
 for (const it of plan.filter(x => String(x.kind) === 'chapter')) {
   const file = byMarker[String(it.marker)];
@@ -282,8 +315,14 @@ if (SMART) {
 }
 placed.sort((a, b) => a.at_ms - b.at_ms);
 for (let i = 0; i < placed.length; i++) { const nx = placed[i + 1]; if (nx && placed[i].at_ms + placed[i].dur_ms > nx.at_ms - 300) placed[i].dur_ms = Math.max(0, nx.at_ms - 300 - placed[i].at_ms); if (placed[i].at_ms + placed[i].dur_ms > total) placed[i].dur_ms = Math.max(0, total - placed[i].at_ms - 200); }
+// мнение своими словами: в блоке мнения ведущий в кадре — вставки туда не заходят (заставка главы стоит уже на следующем сюжете)
+for (const r of OPR) for (const p of placed) {
+  if (p.kind === 'chapter') continue;
+  if (p.at_ms >= r.a_ms - 300 && p.at_ms < r.b_ms) { p.dur_ms = 0; p.why = 'в мнении — ведущий в кадре'; }
+  else if (p.at_ms < r.a_ms && p.at_ms + p.dur_ms > r.a_ms - 300) { p.dur_ms = Math.max(0, Math.round(r.a_ms) - 300 - p.at_ms); if (p.dur_ms < 2000) p.why = 'в мнении — ведущий в кадре'; }
+}
 const inserts = placed.filter(p => p.dur_ms >= 2000);
-for (const p of placed) if (p.dur_ms < 2000) missed.push({ marker: p.marker, why: 'слишком близко к соседней вставке' });
+for (const p of placed) if (p.dur_ms < 2000) missed.push({ marker: p.marker, why: p.why || 'слишком близко к соседней вставке' });
 // --- слова в новом времени (для субтитров) ---
 const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.e)) }));
 const fmtSrt = (ms) => { const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; const p = (n, l = 2) => String(n).padStart(l, '0'); return p(h) + ':' + p(m) + ':' + p(s) + ',' + p(x, 3); };
@@ -328,15 +367,27 @@ const spanWords = (sa, ea) => {   // сколько слов в сценарии
 };
 const sentEnd = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (/[.!?…]$/.test(W[k].t)) return k; return p; };
 const sentStart = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (k > 0 && /[.!?…]$/.test(W[k - 1].t)) return k; return p; };
+const opShorts = new Set();   // шортсы из мнения: в мета — сказанный текст (для текстов публикации)
 (Array.isArray(script.shorts) ? script.shorts : []).forEach((sh, i) => {
-  const n = Math.round(spanWords(sh.start_anchor || '', sh.end_anchor || '') * wordRatio);
+  // шортс из мнения (opinion_of — номер сюжета): весь блок мнения, от конца фактов до начала следующего сюжета;
+  // хвост-связку к следующему сюжету отрезаем по концу фразы; длиннее ~3 мин — тоже по концу фразы
+  const ok = Number(sh.opinion_of) >= 1 ? Math.round(Number(sh.opinion_of)) : 0;
+  const opr = ok ? OPR.find(x => x.seg === ok - 1) : null;
+  if (ok && !opr) return;
+  let opEnd = -1;
+  if (opr) {
+    opEnd = opr.b - 1;
+    for (let q = opr.b - 1; q > opr.a + 8; q--) if (/[.!?…]$/.test(W[q].t)) { opEnd = q; break; }
+    while (opEnd > opr.a + 8 && W[opEnd].e - W[opr.a].s > 170000) { let q = opEnd - 1; while (q > opr.a + 8 && !/[.!?…]$/.test(W[q].t)) q--; opEnd = q; }
+  }
+  const n = opr ? 0 : Math.round(spanWords(sh.start_anchor || '', sh.end_anchor || '') * wordRatio);
   const [r0, r1] = regionOf(sh.start_anchor || '');
-  let a = findAnchor(sh.start_anchor || '', r0, r1);
-  let b = a ? findAnchor(sh.end_anchor || '', a.p, Math.min(WS.length, Math.max(r1, a.p + n * 2))) : findAnchor(sh.end_anchor || '', r0, r1);
+  let a = opr ? { p: opr.a } : findAnchor(sh.start_anchor || '', r0, r1);
+  let b = opr ? { end: opEnd } : a ? findAnchor(sh.end_anchor || '', a.p, Math.min(WS.length, Math.max(r1, a.p + n * 2))) : findAnchor(sh.end_anchor || '', r0, r1);
   if (!a && b && n) a = { p: sentStart(Math.max(r0, b.end - n)) };
   if (a && !b && n) b = { end: Math.min(W.length - 1, a.p + n) };
   if (!a || !b || b.end <= a.p) return;
-  const bEnd = sentEnd(b.end);
+  const bEnd = opr ? b.end : sentEnd(b.end);
   const gapB = a.p > 0 ? W[a.p].s - W[a.p - 1].e : 1000, gapA = W[bEnd + 1] ? W[bEnd + 1].s - W[bEnd].e : 1000;   // запас тишины, не залезая в соседнее слово
   const s0 = W[a.p].s - Math.min(150, Math.max(0, gapB - 40)), s1 = W[bEnd].e + Math.min(350, Math.max(0, gapA - 40));
   const ranges = keep.filter(k => (k[2] || 1) === 1).map(([x, y]) => [Math.max(x, s0), Math.min(y, s1)]).filter(([x, y]) => y - x > 150);
@@ -344,6 +395,7 @@ const sentStart = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) 
   if (dur < 8000 || dur > 180000) return;
   const loc = (t) => { let acc = 0; for (const [x, y] of ranges) { if (t < x) return acc; if (t <= y) return acc + (t - x); acc += y - x; } return acc; };
   const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));
+  if (opr) opShorts.add('short_' + (i + 1));
   shorts.push({ name: 'short_' + (i + 1), title: sh.title || ('Шортс ' + (i + 1)), ranges: ranges.map(([x, y]) => ({ in_ms: Math.round(x), out_ms: Math.round(y) })), words: sw, dur_ms: dur });
 });
 // --- главы для описания YouTube ---
@@ -359,7 +411,10 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
+stats.retakes = retakes.length;   // дубли (перечитанные фразы) — для разбора речи
+if (OPS.length) { stats.opinion = OPR.map(r => ({ seg: r.seg + 1, from_ms: Math.round(r.a_ms), to_ms: Math.round(r.b_ms) })); stats.opinion_missed = OPS.length - OPR.length; }
 const credits = [...new Set(ins.filter(r => inserts.some(p => p.marker === String(r.marker))).map(r => r.note).filter(Boolean))];
-const meta = { stats, chapters_text: chaptersText, credits, shorts: shorts.map(x => ({ name: x.name, title: x.title })) };
+const meta = { stats, chapters_text: chaptersText, credits, shorts: shorts.map(x => Object.assign({ name: x.name, title: x.title },
+  opShorts.has(x.name) ? { opinion: true, text: x.words.map(w => w.w).join(' ').slice(0, 1500) } : {})) };
 const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');
 return [{ json: { episode_id: ep.id, edl, chapters_text: chaptersText, stats, edl_b64: b64(edl), meta_b64: b64(meta) } }];
