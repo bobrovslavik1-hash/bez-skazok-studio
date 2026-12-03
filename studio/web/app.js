@@ -389,6 +389,10 @@
     const mb = document.querySelector('[data-mascot-btn]');
     if (mb) mb.addEventListener('click', catSay);
     document.querySelector('[data-more]').addEventListener('click', openMore);
+    document.querySelectorAll('.side .logo, .top .logo').forEach(l => { l.style.cursor = 'pointer'; l.title = 'Чистый экран'; l.addEventListener('click', () => { location.hash = deskOn() ? '#/home' : '#/'; }); });
+    document.querySelectorAll('.side .nav a, .tabbar a').forEach(a => a.addEventListener('click', ev => {
+      if (deskOn() && a.classList.contains('on')) { ev.preventDefault(); location.hash = '#/home'; }  // нажал открытый раздел ещё раз — он уезжает
+    }));
     const cs = document.querySelector('[data-csize]');
     if (cs) cs.addEventListener('click', () => {
       const box = $('#sclock');
@@ -471,6 +475,9 @@
       <div class="look-photo"><label class="btn">${I.upload}${a.photo_v ? 'Заменить фото' : 'Загрузить своё фото'}<input type="file" accept="image/*" hidden data-photo-in></label>
         ${a.photo_v ? `<button class="btn" data-photo-del>${I.trash}Убрать фото</button>` : ''}
         <span class="faint">например, твоего кота. Картинку Студия уменьшит и сохранит без данных камеры</span></div>
+      <div class="section-t">Начальный экран</div>
+      <label class="look-row"><span class="switch"><input type="checkbox" data-desk-set${deskOn() ? ' checked' : ''}><i></i></span>
+        <span>Чистый экран: только обои, часы и «Скачать отчёт JSON». Раздел выезжает, когда нажмёшь его в меню; нажмёшь ещё раз или на «Студию» — уедет. Выключишь — Студия открывается «Обзором», как раньше</span></label>
       <div class="section-t">Кот в меню</div>
       <label class="look-row"><span class="switch"><input type="checkbox" data-mascot-set${a.mascot !== false ? ' checked' : ''}><i></i></span>
         <span>Рыжий кот внизу меню: моргает, а если нажать — скажет, что ждёт твоего хода</span></label>`);
@@ -503,6 +510,8 @@
       catch (e) { toast(e.message, true); }
     });
     d.querySelector('[data-mascot-set]').addEventListener('change', ev => saveLook({ mascot: ev.target.checked }));
+    d.querySelector('[data-desk-set]').addEventListener('change', ev => { try { localStorage.setItem(DESK, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ }
+      if (!ev.target.checked && location.hash.startsWith('#/home')) location.hash = '#/'; });
   }
 
   // кот говорит, что ждёт твоего хода (или просто мурлычет)
@@ -3983,8 +3992,16 @@
     });
   }
 
+  // ---------- чистый экран (03.12, просьба Алекса): только фото, часы и «Скачать отчёт JSON»; раздел выезжает, когда нажал его в меню ----------
+  // Переключатель — в «Оформлении» (на этом устройстве). Выключен — Студия открывается сразу «Обзором», как раньше.
+  const DESK = 'studio.desk';
+  const deskOn = () => { try { return localStorage.getItem(DESK) !== '0'; } catch (e) { return true; } };
+  function pageHome(view) {
+    view.innerHTML = `<div class="desk"><div class="desk-act">${reportBtn}</div></div>`;
+  }
+
   // ---------- маршруты ----------
-  const PAGES = { '/': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
+  const PAGES = { '/home': pageHome, '/': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
     if (!state.user) return;
@@ -3998,6 +4015,12 @@
     const view = old.cloneNode(false);
     old.replaceWith(view);
     window.scrollTo(0, 0);
+    const app = document.querySelector('.app');
+    const wasDesk = app && app.classList.contains('on-desk');
+    if (app) app.classList.toggle('on-desk', page === pageHome);
+    // раздел выезжает (с чистого экрана — заметно, между разделами — легко); суфлёр — без анимации, у него свой полный экран
+    if (page !== pageHome && !path.startsWith('/prompter') && !path.startsWith('/remote')) view.classList.add(wasDesk ? 'slide-in' : 'fade-in');
+    view.addEventListener('animationend', () => view.classList.remove('slide-in', 'fade-in'), { once: true });
     page(view, new URLSearchParams(qs || ''));
     if (page === pageOverview) {
       state.timer = setInterval(() => { if (!document.hidden && !document.querySelector('.drawer')) pageOverview(view); }, 60000);
@@ -4011,6 +4034,7 @@
       state.version = me.version;
     } catch (e) { showLogin(); return; }
     shell();
+    if (deskOn() && !location.hash.replace(/^#\/?/, '')) history.replaceState(null, '', '#/home');  // открыл Студию — чистый экран
     route();
     loadLook();
   }

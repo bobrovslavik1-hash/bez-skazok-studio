@@ -1491,3 +1491,14 @@ body { font-size: 14.5px; }
 :root[data-wall="photo"] .head > div:first-child { padding: 10px 16px 12px; margin: -10px -16px -12px; border-radius: 16px; background: var(--glass);
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 :root[data-wall="photo"] .head > div:first-child p { color: var(--text); opacity: .78; }
+
+/* ===================== чистый экран и выезд разделов (03.12) ===================== */
+.desk { min-height: 40vh; }
+.desk-act { display: flex; justify-content: flex-end; }
+.desk-act .btn { background: var(--glass, var(--panel)); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.on-desk .subnav { display: none; }
+@keyframes studio-slide-in { from { opacity: 0; transform: translateX(56px); } to { opacity: 1; transform: none; } }
+@keyframes studio-fade-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+#view.slide-in { animation: studio-slide-in .34s cubic-bezier(.2, .8, .2, 1); }
+#view.fade-in { animation: studio-fade-in .18s ease-out; }
+@media (prefers-reduced-motion: reduce) { #view.slide-in, #view.fade-in { animation: none; } }
