@@ -9,6 +9,7 @@ const flag = (v, def) => (v === undefined || v === null || v === '') ? def : Str
 const CUT_PAUSES = flag(dir.cut_pauses, true), CUT_RETAKES = flag(dir.cut_retakes, true);
 const HOST_CAM = flag(dir.host_on_camera, true);
 const FX = (k) => flag(dir[k], true);   // эффекты монтажа — переключатели у направления в Студии (fx_*)
+const FXN = (k) => flag(dir[k], false);  // переключатели монтажа новостей v2 (03.12): без значения — выключено
 let SCREEN = null;   // запись экрана (> 0.25) или камера (< 0.08): меряет сервер монтажа, когда готовит звук для расшифровки
 try { const au = $('Звук для расшифровки').first().json; if (au && au.screen_share !== undefined && au.screen_share !== null) SCREEN = Number(au.screen_share); } catch (err) { SCREEN = null; }
 const SPEEDUP = FX('fx_speedup') && CUT_PAUSES && SCREEN !== null && SCREEN > 0.25;
@@ -153,14 +154,21 @@ const plan = Array.isArray(script.inserts) ? script.inserts : [];
 // источник держится до конца фразы, в которой стоит якорь, но в границах по виду вставки; соседние вставки и главы потом её подрежут.
 // Выключатель — fx_long_inserts у направления: выключен — как раньше, сколько написал сценарий (seconds)
 const LONG = FX('fx_long_inserts');
-const HOLD = { source_media: [8, 12], screenshot: [9, 14], card: [9, 14], quote: [9, 15], map: [9, 14], number: [6, 9] };
+const HOLD = { source_media: [8, 12], screenshot: [9, 14], card: [9, 14], quote: [9, 15], map: [9, 14], number: [6, 9], post: [9, 15] };
+// длина по времени чтения (03.12, fx_read_time): документ держится, пока текст на нём можно прочитать (≈2,5 слова в секунду + 2 с)
+const READ = FXN('fx_read_time');
+const READ_LIM = { screenshot: [10, 16], post: [10, 16], quote: [10, 16], card: [9, 15], source_media: [8, 12], wikimedia: [7, 10], map: [9, 12], number: [6, 9] };
+const screenText = (kind, it) => kind === 'post' ? (it.post_text || '') : kind === 'quote' ? (it.quote || '')
+  : kind === 'screenshot' ? (it.quote || it.anchor || '') : kind === 'card' ? [it.source_title, it.quote].filter(Boolean).join(' ') : '';
 const phraseEnd = (p) => { for (let k = p; k < Math.min(W.length, p + 60); k++) if (/[.!?…]$/.test(W[k].t)) return k; return Math.min(W.length - 1, p + 25); };
 const holdMs = (kind, it, endIdx, atMs) => {
-  const base = Math.round((Number(it.seconds) || 6) * 1000), lim = HOLD[kind];
-  if (!LONG || !lim) return base;
+  const base = Math.round((Number(it.seconds) || 6) * 1000), lim = (READ && READ_LIM[kind]) || HOLD[kind];
+  if (!(LONG || READ) || !lim) return base;
   let want = Math.round(toOut(W[phraseEnd(endIdx)].e)) + 400 - atMs;   // до конца фразы и ещё чуть-чуть
   const q = kind === 'quote' ? norm(it.quote || '').length : 0;
   if (q) want = Math.max(want, Math.round(q / 2.6 * 1000) + 1500);     // цитату успеть прочитать глазами
+  const rw = READ ? norm(screenText(kind, it)).length : 0;
+  if (rw) want = Math.max(want, Math.round(rw / 2.5 * 1000) + 2000);
   return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));
 };
 const byMarker = {}; for (const r of ins) byMarker[String(r.marker)] = r;
@@ -168,7 +176,8 @@ const placed = []; const missed = []; const posOf = {};
 const put = (it, file, r, confSet) => {
   const spec = typeof file.spec === 'string' ? JSON.parse(file.spec || '{}') : (file.spec || {});
   let badge = spec.badge || '';
-  if (file.kind === 'screenshot' && spec.captured_at) { const d = new Date(spec.captured_at); if (!isNaN(d)) badge += ' · снято ' + d.toLocaleString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+  if (file.kind === 'screenshot' && FXN('fx_clean_shots')) badge = /^https?:\/\/(www\.)?t\.me\//i.test(String(spec.url || '')) ? '' : (spec.source ? 'Источник: ' + spec.source : '');   // чистые скрины: у поста Telegram подписи нет, у статьи — только источник
+  else if (file.kind === 'screenshot' && spec.captured_at) { const d = new Date(spec.captured_at); if (!isNaN(d)) badge += ' · снято ' + d.toLocaleString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
   const conf = confSet !== undefined ? confSet : Math.round((r.pick.sc / Math.max(1, r.pick.len)) * 100) / 100; // доля слов якоря, найденных в речи
   const atMs = Math.max(0, Math.round(toOut(W[r.pick.p].s)) - 200);
   placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf });
@@ -346,7 +355,7 @@ const chaptersText = chapters.length >= 3 ? chapters.map(c => mmss(c.t) + ' ' + 
 const cutMs = (full[1] - full[0]) - total;
 const brand = { brand_color: dir.brand_color || '#111111', accent_color: dir.accent_color || '#E53935', logo_url: dir.logo_url || '', channel: dir.name || '', title: String(script.title || script.yt_title || '').slice(0, 90) };
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
-  sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
+  sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
