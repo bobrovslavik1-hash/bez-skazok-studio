@@ -2388,9 +2388,10 @@
     const key = heard.join(' ');
     const confirmed = p => pend && pend.key !== key && p >= pend.p && p - pend.p <= 8;
     if ((VS.OP || []).some(([a, b]) => target >= a && target < b)) {
-      const p = pMatch(VS.MW, from, heard, 25, 0, true);
+      const p = pMatch(VS.MW, from, heard, 40, 0, true);
       if (p < 0) return { target, pend };
-      return confirmed(p) ? { target: Math.max(target, VS.MT[p]), pend: null } : { target, pend: { p, key } };
+      // начало следующих фактов (заголовок и первая фраза, до 15 слов) — сразу; дальше — только если подтвердит следующая фраза
+      return p - from <= 15 || confirmed(p) ? { target: Math.max(target, VS.MT[p]), pend: null } : { target, pend: { p, key } };
     }
     let p = pMatch(VS.MW, from, heard), backward = false;
     if (p < 0) { p = pMatch(VS.MW, from, heard, -2, 60); backward = p >= 0; }  // назад: перечитываешь фразу (дубль) или суфлёр убежал
@@ -2651,7 +2652,7 @@
       <div class="pp-hud"><div class="pp-prog"><i></i></div><div class="pp-hud-row"><span class="pp-secname"></span><span class="pp-remote" title="Пульт с телефона на связи">📱 пульт</span><span class="pp-left"></span></div></div>
       <div class="pp-count hidden"></div>
       <div class="pp-done hidden"><b>Конец текста</b><span>Нажми «В начало», чтобы прочитать ещё раз</span></div>
-      <div class="pp-ophint hidden">💬 Мнение своими словами — дальше: пробел, педаль или ▶</div>
+      <div class="pp-ophint hidden">💬 Скажи своими словами — потом пробел, педаль, ▶ или → : дальше</div>
       <div class="pp-panel hidden"></div>
       <div class="pp-bar">
         <button data-a="close" title="Закрыть (Esc)">✕</button>
@@ -2670,7 +2671,7 @@
 
     // ---- разметка и измерения ----
     const words = [];
-    let VS = { MW: [], MT: [], MS: [0], OP: [] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [], opEnd = new Set();
+    let VS = { MW: [], MT: [], MS: [0], OP: [] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [], opEnd = new Set(), opB = [];
     function build() {
       words.length = 0;
       track.innerHTML = blocksHtml(doc.blocks, { counter: words, hints: S.hints });
@@ -2678,18 +2679,21 @@
       VS = pStream(doc.blocks); vPend = null;
       // паузы: «//» — всегда, перед разделом — если включено
       holds = new Float32Array(N + 1);
-      paras = []; opEnd = new Set();
+      paras = []; opEnd = new Set(); opB = [];
       let wi = 0;
       for (const b of doc.blocks || []) {
         if (b.type === 'section') { if (S.secHold && wi > 0) holds[wi - 1] += 1.5; continue; }
         paras.push(wi);
-        if (b.type === 'opinion') {  // таймер: на каждом тезисе ждёт, пока ты говоришь; после блока — стоп до пробела или педали
+        if (b.type === 'opinion') {
+          // «Стоп на мнении» (по умолчанию, с 03.12 вечер): таймер встаёт В НАЧАЛЕ блока — тезисы видны целиком, говоришь
+          // сколько нужно; пробел, педаль, ▶ или → — сразу к следующему сюжету. Выключено — как утром: ждёт ~17 с на тезис.
+          const a = wi;
           for (const th of b.theses || []) {
             const n = String(th).split(/\s+/).filter(x => pNorm(x)).length;
             wi += n;
-            if (n && wi > 0) holds[wi - 1] += Math.max(4, OP_SEC - n / Math.max(40, S.wpm) * 60);
+            if (!S.opStop && n && wi > 0) holds[wi - 1] += Math.max(4, OP_SEC - n / Math.max(40, S.wpm) * 60);
           }
-          if (wi > 0) opEnd.add(wi - 1);
+          if (wi > a) opB.push([a, wi]);
           continue;
         }
         for (const it of b.items || []) {
@@ -2765,13 +2769,14 @@
       last = ts;
       if (voiceOn) {
         if (Math.abs(target - t) > 0.01) t += (target - t) * Math.min(1, dt * 5);
+        opHint.classList.toggle('hidden', !opAt(target));   // в мнении голос стоит: подсказка, как идти дальше
       } else if (playing) {
         if (hold > 0) hold -= dt;
         else {
           const prev = Math.floor(t);
           t += dt * S.wpm / 60;
           for (let k = prev; k < Math.floor(t) && k < N; k++) {
-            if (S.opStop && opEnd.has(k) && k + 1 < N) { t = k + 1; setPlay(false); opHint.classList.remove('hidden'); break; }   // мнение сказано — ждём тебя
+            if (S.opStop && opB.some(([a]) => a === k + 1)) { t = k + 1; setPlay(false); opHint.classList.remove('hidden'); break; }   // дошли до мнения — встаём, говори своими словами
             if (holds[k] > 0) { hold = holds[k]; t = k + 1; break; }
           }
           if (t >= N) { t = N; setPlay(false); doneBox.classList.remove('hidden'); }
@@ -2788,9 +2793,21 @@
       el.classList.toggle('playing', on);
       if (on) { doneBox.classList.add('hidden'); hideSoon(); } else showBar();
     }
+    // блок мнения, в котором стоит суфлёр (t на его начале или внутри)
+    const opAt = x => opB.find(([a, b]) => x >= a && x < b) || null;
+    // мнение сказано — к следующему сюжету: таймер едет дальше сам, голос продолжает слушать (без отсчёта 3-2-1)
+    function skipOpinion() {
+      const ob = opAt(voiceOn ? target : t);
+      if (!ob) return false;
+      t = target = ob[1]; hold = 0; vPend = null;
+      opHint.classList.add('hidden');
+      if (!voiceOn) { fresh = false; setPlay(true); }
+      return true;
+    }
     let counting = 0;
     function toggle() {
       if (counting) return;
+      if (!playing && skipOpinion()) return;
       if (playing) { setPlay(false); return; }
       if (t >= N) { t = 0; hold = 0; fresh = true; }
       if (fresh) {  // первый пуск (с начала или с выбранного места) — отсчёт, чтобы успеть сесть и посмотреть в камеру
@@ -2808,6 +2825,7 @@
       setPlay(true);
     }
     const jump = dir => {
+      if (dir > 0 && skipOpinion()) return;
       const idx = Math.floor(t) + (dir < 0 ? -2 : 0);
       const s = dir > 0 ? secs.find(x => x.at > idx) : [...secs].reverse().find(x => x.at <= idx);
       t = target = s ? s.at : (dir < 0 ? 0 : t); hold = 0;
@@ -2865,7 +2883,7 @@
         <div class="pp-p-row"><span>Зеркало (для стекла суфлёра)</span><button class="pp-sw${on(S.mirror)}" data-p="mirror"></button></div>
         <div class="pp-p-row"><span>Пауза перед разделом</span><button class="pp-sw${on(S.secHold)}" data-p="secHold"></button></div>
         <div class="pp-p-row"><span>Показывать вставки</span><button class="pp-sw${on(S.hints)}" data-p="hints"></button></div>
-        <div class="pp-p-row"><span>Стоп после мнения <small class="pp-dim">тезисы «своими словами»: дальше — пробелом или педалью</small></span><button class="pp-sw${on(S.opStop)}" data-p="opStop"></button></div>
+        <div class="pp-p-row"><span>Стоп на мнении <small class="pp-dim">встаёт в начале «своими словами»; дальше — пробел, педаль, ▶ или →. Выключено — ждёт ~17 с на тезис и едет сам</small></span><button class="pp-sw${on(S.opStop)}" data-p="opStop"></button></div>
         ${document.fullscreenEnabled ? `<div class="pp-p-row"><span>Во весь экран</span><button class="pp-sw${on(!!document.fullscreenElement)}" data-p="fs"></button></div>` : ''}
         <div class="pp-p-row pp-p-note"><span>Пульт с телефона: Студия на телефоне → Суфлёр → «Пульт»${remoteOn ? ' — <b>на связи</b>' : ''}.
           Кликер или педаль: PageDown — пуск и пауза, PageUp — абзац назад, цифры — к сюжету.</span></div>
