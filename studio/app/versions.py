@@ -59,7 +59,7 @@ DIR_LABELS = {
     'fx_locator_map': 'Карта-локатор', 'fx_read_time': 'Длина по времени чтения', 'fx_smart_inserts': 'Вставки по смыслу',
     'fx_own_opinion': 'Мнение своими словами', 'fx_speech_report': 'Разбор речи',
     'fx_file_check': 'Проверка файла', 'fx_smart_sources': 'Умный отбор источников',
-    'fx_yt_captions': 'Субтитры на YouTube'}
+    'fx_yt_captions': 'Субтитры на YouTube', 'fx_ai_label': 'Отметка «ИИ-контент»'}
 TYPE_LABELS = {'telegram': 'Telegram', 'rss': 'сайты (RSS)', 'youtube': 'YouTube'}
 
 

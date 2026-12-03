@@ -23,7 +23,7 @@ FLAGS = ('enabled', 'sources_on', 'ai_images', 'publish_youtube', 'publish_teleg
          'publish_facebook', 'publish_threads', 'host_on_camera',
          'fx_sfx', 'fx_bleep', 'fx_zoom', 'fx_denoise', 'fx_speedup', 'fx_shorts_fit', 'fx_long_inserts', 'fx_cover', 'fx_smart_anchors',
          'fx_clean_shots', 'fx_pip_docs', 'fx_exit', 'fx_locator_map', 'fx_read_time', 'fx_smart_inserts',
-         'fx_own_opinion', 'fx_speech_report', 'fx_file_check', 'fx_smart_sources', 'fx_yt_captions')  # fx_yt_captions — дорожка субтитров на YouTube (К6); fx_smart_sources — умный отбор источников (К3); fx_file_check — проверка готового файла FFmpeg (К5, сервер монтажа); fx_* — эффекты монтажа, читают К3/К4/К5; fx_own_opinion — мнение своими словами
+         'fx_own_opinion', 'fx_speech_report', 'fx_file_check', 'fx_smart_sources', 'fx_yt_captions', 'fx_ai_label')  # fx_ai_label — отметка «ИИ-контент» на YouTube (К6); fx_yt_captions — дорожка субтитров на YouTube (К6); fx_smart_sources — умный отбор источников (К3); fx_file_check — проверка готового файла FFmpeg (К5, сервер монтажа); fx_* — эффекты монтажа, читают К3/К4/К5; fx_own_opinion — мнение своими словами
          # (К3, суфлёр, К5); fx_speech_report — разбор речи после монтажа (К9) и списки оборотов в промпте К3
 EXTRA = ('sort', 'publish_facebook', 'publish_threads', 'hashtags', 'publish_slots', 'insert_brief')  # есть в Студии, но не в запросе n8n: Facebook и Threads публикует сама Студия
 # publish_slots — окна публикации по расписанию (schedule.py): «В ближайшее окно» у выпуска

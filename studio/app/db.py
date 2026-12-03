@@ -117,6 +117,11 @@ UPDATE studio_directions SET fx_smart_sources = CASE WHEN id = 'news' THEN 'TRUE
 -- Не получилось — выпуск всё равно опубликован, в итоге публикации строка «субтитры не загрузились». У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_captions TEXT;
 UPDATE studio_directions SET fx_yt_captions = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_yt_captions IS NULL;
+-- отметка «синтетический контент» на YouTube (03.12, 10д п. 8): если в выпуске стоят картинки ИИ (вставки ai_image),
+-- К6 после загрузки ставит status.containsSyntheticMedia — YouTube требует отмечать реалистичный ИИ-контент.
+-- Срабатывает только при картинках ИИ, поэтому включено у всех направлений
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ai_label TEXT;
+UPDATE studio_directions SET fx_ai_label = 'TRUE' WHERE fx_ai_label IS NULL;
 CREATE TABLE IF NOT EXISTS studio_speech (
   episode_id TEXT PRIMARY KEY,
   direction_id TEXT NOT NULL,
