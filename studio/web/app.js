@@ -1711,9 +1711,28 @@
         <span class="muted">как ты читаешь факты и говоришь мнение: запись против сценария, без Claude</span><span class="sp-go">→</span></div></a>` + (dirs.length
       ? `<div class="grid stat-dirs">${dirs.map(statDirCard).join('')}</div>`
       : emptyStats()) +
-      `<div class="note" style="margin-top:14px">Числа обновляются сами раз в несколько часов. YouTube приходит из n8n, Facebook и Threads Студия собирает сама.
+      `<div class="note" style="margin-top:14px">Числа обновляются сами: YouTube — каждый час (n8n «К8 · Статистика YouTube»), Facebook и Threads — Студия, свежие выпуски каждый час, остальные раз в 6 часов.
         У Telegram-канала просмотры поста бот не отдаёт — показываем, что опубликовано, и ссылку.</div>`;
     bindRefresh(view);
+  }
+
+  // YouTube Analytics (К8, с 03.12): средний просмотр и % досмотра, часы просмотра, подписки, репосты; когда обновлено
+  const mmss = sec => { sec = Math.round(sec || 0); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+  function statExtra(p) {
+    if (p.no_counts) return '';
+    const x = p.extra || {}, parts = [];
+    if (x.avg_s != null) parts.push(`средний просмотр <b>${mmss(x.avg_s)}</b>${x.avg_pct != null ? ` (${Math.round(x.avg_pct)}% ролика)` : ''}`);
+    if (x.watch_min != null) parts.push(`${x.watch_min >= 60 ? (x.watch_min / 60).toFixed(1).replace('.', ',') + ' ч' : Math.round(x.watch_min) + ' мин'} просмотра`);
+    if (x.subs != null) parts.push(`+${x.subs} ${plural(x.subs, 'подписчик', 'подписчика', 'подписчиков')}`);
+    if (x.shares != null && x.shares > 0) parts.push(`${x.shares} ${plural(x.shares, 'репост', 'репоста', 'репостов')}`);
+    if (x.reposts != null && x.reposts > 0) parts.push(`${x.reposts} ${plural(x.reposts, 'репост', 'репоста', 'репостов')}`);
+    const off = p.platform === 'youtube' && x.an_err && x.avg_s == null;
+    const hint = off ? (/not been used|disabled|SERVICE_DISABLED|accessNotConfigured/i.test(x.an_err)
+      ? 'время просмотра и % досмотра появятся, когда включим YouTube Analytics API'
+      : 'аналитика YouTube не ответила: ' + x.an_err) : '';
+    const when = p.checked_at ? 'обновлено ' + dt(p.checked_at) : '';
+    if (!parts.length && !hint && !when) return '';
+    return `<div class="se-x">${parts.join(' · ')}${hint ? `<span class="faint">${esc(hint)}</span>` : ''}${when ? `<span class="faint se-when">${esc(when)}</span>` : ''}</div>`;
   }
 
   async function statsDirection(view, did) {
@@ -1729,7 +1748,7 @@
           ? `<span class="se-pub">опубликовано</span>`
           : `<span class="se-nums">${statNum(I.eye, p.views)}${statNum(I.heart, p.likes)}${statNum(I.chat, p.comments)}</span>`}
         ${p.url ? `<a class="btn small icon" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Открыть" title="Открыть">${I.ext}</a>` : ''}
-      </div>`).join('')}</div></div>`;
+      </div>${statExtra(p)}`).join('')}</div></div>`;
     view.lastElementChild.outerHTML = `<div class="stat-dir-head" style="--dc:${esc(dir.color || 'var(--faint)')}"><span class="sd-mark"></span><h2>${esc(dir.name || did)}</h2></div>` + (eps.length
       ? `<div class="grid stat-eps">${eps.map(row).join('')}</div>`
       : `<div class="card"><div class="empty"><b>У направления «${esc(dir.name || did)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`);
