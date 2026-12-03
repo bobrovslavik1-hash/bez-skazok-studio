@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, stats, telegram, vault
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, telegram, vault
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -209,6 +209,21 @@ def stats_overview(user=Depends(auth.current_user)):
 def stats_direction(did: str, user=Depends(auth.current_user)):
     """Выпуски направления с числами по площадкам."""
     return _src_errors(stats.by_direction, did, user['workspace_id'])
+
+
+@app.get('/api/speech')
+def speech_report(direction: str = '', user=Depends(auth.current_user)):
+    """Разбор речи по записям направления: три показателя, флаги цифр, обороты (считает n8n К9 кодом)."""
+    return _src_errors(speech.report, direction, 30, user['workspace_id'])
+
+
+@app.post('/api/speech/hide')
+async def speech_hide(request: Request, user=Depends(auth.current_user)):
+    """Убрать фразу из списков «твои обороты» / «не писать» (и из промпта К3) или вернуть."""
+    auth.require_write(request)
+    b = await request.json()
+    return _src_errors(speech.hide, str(b.get('direction') or ''), str(b.get('phrase') or ''), bool(b.get('on', True)),
+                       user.get('login') or 'studio', user['workspace_id'])
 
 
 @app.post('/api/stats/refresh')

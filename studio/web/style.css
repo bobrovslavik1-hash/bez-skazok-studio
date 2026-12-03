@@ -1276,3 +1276,34 @@ details.srv > summary.card-h { flex-wrap: wrap; }
 .ins-redo { display: grid; gap: 8px; margin: 10px 0 4px; }
 .ins-redo .note.warnnote { margin-top: 0; }
 .ins-redo .faint { margin-left: 6px; }
+
+/* разбор речи (03.12): три показателя отдельно — у каждого свой маленький график */
+.sp-teaser { display: block; margin-bottom: 16px; text-decoration: none; color: inherit; }
+.sp-teaser .card-b { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sp-teaser .sp-go { margin-left: auto; color: var(--accent); font-weight: 700; }
+.sp-dirs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.sp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .sp-kpis { grid-template-columns: 1fr; } }
+.sp-kpi .label { font-weight: 600; }
+.sp-kpi .value { font-size: 30px; font-weight: 700; margin-top: 2px; }
+.sp-sub { font-size: 12.5px; min-height: 2.6em; }
+.sp-chart { width: 100%; height: auto; display: block; margin-top: 8px; overflow: visible; }
+.sp-chart .sp-axis { stroke: var(--line); stroke-width: 1; }
+.sp-chart .sp-ax { font-size: 9.5px; fill: var(--faint); }
+.sp-chart .sp-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sp-chart .sp-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.sp-chart .sp-hit { fill: transparent; }
+.sp-chart .sp-pt:hover .sp-dot { r: 5.5; }
+.sp-nochart { padding: 26px 0 8px; font-size: 13px; }
+.sp-tbl .sp-row { cursor: pointer; }
+.sp-tbl .sp-t { max-width: 380px; }
+.sp-warn { color: var(--warn); font-weight: 700; }
+.sp-more td { background: var(--accent-soft); font-size: 13.5px; line-height: 1.5; }
+.sp-flag { margin: 2px 0; }
+.sp-ln { margin-top: 4px; }
+.sp-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.sp-ph { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border-radius: 999px; background: var(--accent-soft); font-size: 14px; }
+.sp-ph small { opacity: .65; font-size: 11.5px; }
+.sp-ph.off { opacity: .7; margin: 4px 6px 0 0; }
+.sp-x { border: 0; background: none; color: inherit; cursor: pointer; opacity: .6; padding: 0 4px; font-size: 13px; }
+.sp-x:hover { opacity: 1; }

@@ -1700,13 +1700,15 @@
   }
 
   async function pageStats(view, params) {
+    if (params.get('speech') != null) return pageSpeech(view, params);
     const did = params.get('dir');
     if (did) return statsDirection(view, did);
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', refreshBtn) + loading();
     let d;
     try { d = await api('/api/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const dirs = d.directions || [];
-    view.lastElementChild.outerHTML = (dirs.length
+    view.lastElementChild.outerHTML = `<a class="card sp-teaser" href="#/stats?speech=1"><div class="card-b"><b>🗣 Разбор речи</b>
+        <span class="muted">как ты читаешь факты и говоришь мнение: запись против сценария, без Claude</span><span class="sp-go">→</span></div></a>` + (dirs.length
       ? `<div class="grid stat-dirs">${dirs.map(statDirCard).join('')}</div>`
       : emptyStats()) +
       `<div class="note" style="margin-top:14px">Числа обновляются сами раз в несколько часов. YouTube приходит из n8n, Facebook и Threads Студия собирает сама.
@@ -1731,6 +1733,78 @@
     view.lastElementChild.outerHTML = `<div class="stat-dir-head" style="--dc:${esc(dir.color || 'var(--faint)')}"><span class="sd-mark"></span><h2>${esc(dir.name || did)}</h2></div>` + (eps.length
       ? `<div class="grid stat-eps">${eps.map(row).join('')}</div>`
       : `<div class="card"><div class="empty"><b>У направления «${esc(dir.name || did)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`);
+  }
+
+  // ---------- разбор речи (03.12, план 10г, п. 4): сценарий против записи, считает n8n К9 кодом ----------
+  // Три показателя отдельно, без общей оценки: точность фактов, своих слов в мнении, дубли на минуту.
+  function speechChart(eps, key, fmt) {
+    const pts = eps.slice().reverse().map((e, i) => ({ i, v: e[key], e })).filter(p => p.v != null);
+    if (!pts.length) return '<div class="sp-nochart faint">пока нет данных</div>';
+    const n = eps.length, W = 320, H = 92, L = 6, R = 6, T = 10, B = 16;
+    const vals = pts.map(p => p.v), lo = Math.min(...vals), hi = Math.max(...vals);
+    const pad = (hi - lo) * 0.15 || Math.max(1, Math.abs(hi) * 0.1);
+    const y0 = Math.max(0, lo - pad), y1 = hi + pad;
+    const X = i => n > 1 ? L + i * (W - L - R) / (n - 1) : W / 2, Y = v => T + (1 - (v - y0) / (y1 - y0 || 1)) * (H - T - B);
+    const line = pts.map((p, k) => (k ? 'L' : 'M') + X(p.i).toFixed(1) + ' ' + Y(p.v).toFixed(1)).join(' ');
+    return `<svg class="sp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(key)}">
+      <line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="sp-axis"/>
+      <text x="${L}" y="${H - 3}" class="sp-ax">${esc(dt(pts[0].e.at) || '')}</text><text x="${W - R}" y="${H - 3}" class="sp-ax" text-anchor="end">${esc(dt(pts[pts.length - 1].e.at) || '')}</text>
+      ${pts.length > 1 ? `<path d="${line}" class="sp-line"/>` : ''}
+      ${pts.map(p => `<g class="sp-pt"><circle cx="${X(p.i).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="9" class="sp-hit"/><circle cx="${X(p.i).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="4" class="sp-dot"/>
+        <title>${esc(dt(p.e.at) || '')} · ${esc(p.e.title)}: ${esc(fmt(p.v))}</title></g>`).join('')}
+    </svg>`;
+  }
+
+  async function pageSpeech(view, params) {
+    const back = `<a class="btn" href="#/stats">← Статистика</a>`;
+    view.innerHTML = head('Разбор речи', 'Запись против сценария — считает код после монтажа, без Claude', back) + loading();
+    let d;
+    try { d = await api('/api/speech' + (params.get('dir') ? '?direction=' + encodeURIComponent(params.get('dir')) : '')); }
+    catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const dir = d.direction || {}, eps = (d.episodes || []).filter(e => !e.error), L = d.lists || {};
+    const pct = v => v == null ? '—' : String(Math.round(v * 10) / 10).replace('.', ',') + '%';
+    const num = v => v == null ? '—' : String(Math.round(v * 100) / 100).replace('.', ',');
+    const mmss = s => s == null ? '—' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+    const last = eps[0] || {};
+    const kpi = (title, sub, key, fmt, val) => `<div class="card sp-kpi"><div class="card-b">
+        <div class="label">${title}</div><div class="value num">${val}</div><div class="faint sp-sub">${sub}</div>${speechChart(eps, key, fmt)}</div></div>`;
+    const dirPick = (d.directions || []).length > 1 ? `<div class="sp-dirs">${d.directions.map(x =>
+      `<a class="chip${x.id === dir.id ? ' on' : ''}" href="#/stats?speech=1&dir=${encodeURIComponent(x.id)}">${esc(x.name)}${x.on ? '' : ' · выкл'}</a>`).join('')}</div>` : '';
+    const chips = (arr, kind) => (arr || []).length ? (arr || []).map(x => `<span class="sp-ph">${esc(x.p)}<small>${x.eps} зап.</small>
+        <button class="sp-x" data-hide="${esc(x.p)}" title="Убрать из списка и из промпта сценария" aria-label="Убрать">✕</button></span>`).join('')
+      : `<span class="faint">${kind === 'mine' ? 'появится, когда оборот повторится в 2 записях' : 'появится, когда оборот сценария пропущен в 2 записях'}</span>`;
+    const flagsOf = e => (e.flags || []).map(f => `<div class="sp-flag">⚑ сказал <b>«${esc(f.said)}»</b>, в сценарии <b>«${esc(f.script)}»</b> <span class="faint">· ${mmss((f.at_ms || 0) / 1000)} · …${esc(f.context)}…</span></div>`).join('');
+    const row = e => `<tr class="sp-row" data-ep="${esc(e.id)}"><td>${esc(dt(e.at) || '')}</td><td class="sp-t">${esc(e.title)}${e.has_opinion ? '' : ' <span class="faint">· мнение текстом</span>'}</td>
+        <td class="r num">${pct(e.facts_pct)}</td>
+        <td class="r num">${e.numbers_flags ? `<span class="sp-warn">⚑ ${e.numbers_flags}</span>` : '✓'} <span class="faint">${e.numbers_ok ?? 0}/${e.numbers_total ?? 0}</span></td>
+        <td class="r num">${e.opinion_blocks ? mmss(e.opinion_sec) + ' · ' + pct(e.opinion_own_pct) : '—'}</td>
+        <td class="r num">${num(e.retakes_per_min)}</td><td class="r num">${e.wpm ?? '—'}</td></tr>
+      ${(e.flags || []).length || (e.added || []).length || (e.skipped || []).length ? `<tr class="sp-more hidden" data-more="${esc(e.id)}"><td colspan="7">${flagsOf(e)}
+        ${(e.added || []).length ? `<div class="sp-ln"><span class="faint">добавил сам:</span> ${e.added.map(x => esc(x.p) + ' ×' + x.n).join(' · ')}</div>` : ''}
+        ${(e.skipped || []).length ? `<div class="sp-ln"><span class="faint">пропустил из сценария:</span> ${e.skipped.map(x => esc(x.p)).join(' · ')}</div>` : ''}</td></tr>` : ''}`;
+    view.lastElementChild.outerHTML = dirPick + (dir.on ? '' : `<div class="note" style="margin-bottom:14px"><b>У направления «${esc(dir.name)}» разбор речи выключен</b>Включается в Направления → Сценарий → «Разбор речи».</div>`) +
+      (eps.length ? `<div class="grid sp-kpis">
+        ${kpi('Точность фактов', 'сколько слов фактов сказано по тексту; цифры — отдельно в таблице', 'facts_pct', pct, pct(last.facts_pct))}
+        ${kpi('Своих слов в мнении', 'доля слов не из тезисов, пока говоришь мнение', 'opinion_own_pct', pct, pct(last.opinion_own_pct))}
+        ${kpi('Дубли на минуту', 'перечитанные фразы, которые вырезал монтаж', 'retakes_per_min', num, num(last.retakes_per_min))}
+      </div>
+      <div class="card" style="margin-top:16px"><div class="card-h"><h2>По записям</h2><span class="faint">нажми строку — флаги цифр и обороты</span></div>
+        <div class="card-b tbl-wrap"><table class="tbl sp-tbl"><thead><tr><th>Дата</th><th>Выпуск</th><th class="r">Факты</th><th class="r">Цифры</th><th class="r">Мнение · своих</th><th class="r">Дубли/мин</th><th class="r">Темп</th></tr></thead>
+        <tbody>${eps.map(row).join('')}</tbody></table></div></div>`
+      : `<div class="card"><div class="empty"><b>Разборов пока нет</b>Появятся после монтажа записи по сценарию — n8n разбирает её сам в течение 15 минут</div></div>`) +
+      `<div class="grid two" style="margin-top:16px">
+        <div class="card"><div class="card-h"><h2>Твои обороты</h2><span class="faint">идут в промпт сценария</span></div><div class="card-b sp-list" data-list="mine">${chips(L.mine, 'mine')}</div></div>
+        <div class="card"><div class="card-h"><h2>Не писать</h2><span class="faint">из сценария ты их всегда пропускаешь</span></div><div class="card-b sp-list" data-list="skip">${chips(L.skip, 'skip')}</div></div>
+      </div>
+      ${(L.hidden || []).length ? `<div class="note" style="margin-top:12px"><b>Убрано из списков</b>${L.hidden.map(p => `<span class="sp-ph off">${esc(p)}<button class="sp-x" data-unhide="${esc(p)}" title="Вернуть">↺</button></span>`).join('')}</div>` : ''}
+      <div class="note" style="margin-top:12px">Без общей оценки — три показателя отдельно. Факты: слова сценария, сказанные по порядку (падежи не в счёт), без блоков мнения. Цифры: флаг, если на месте числа сценария прозвучало другое. Своих слов в мнении: слова не из тезисов. Дубли: перечитанные фразы, которые вырезал монтаж (считаются с 03.12). Обороты попадают в списки, когда повторились в 2 записях; в промпт — до 10.</div>`;
+    view.querySelectorAll('.sp-row').forEach(tr => tr.addEventListener('click', () => { const m = view.querySelector(`[data-more="${CSS.escape(tr.dataset.ep)}"]`); if (m) m.classList.toggle('hidden'); }));
+    const act = async (phrase, on) => {
+      try { await api('/api/speech/hide', { body: { direction: dir.id, phrase, on } }); toast(on ? 'Убрал: больше не пойдёт в промпт' : 'Вернул'); pageSpeech(view, params); }
+      catch (e) { toast(e.message, true); }
+    };
+    view.querySelectorAll('[data-hide]').forEach(b => b.addEventListener('click', () => act(b.dataset.hide, true)));
+    view.querySelectorAll('[data-unhide]').forEach(b => b.addEventListener('click', () => act(b.dataset.unhide, false)));
   }
 
   async function pageConnections(view, params) {
@@ -2077,7 +2151,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2109,6 +2183,7 @@
         ${row('Подача', sel('delivery', d.delivery || { opinion: 'Новости с моим мнением', facts: 'Только новости, без мнения' }, v.delivery || 'opinion'),
           'для новостей. С мнением — после фактов разбор и вывод ведущего, как у Наки. Только новости — факты и почему это важно, без оценок. Действует на новые сценарии')}
         ${row('Мнение своими словами', sw('fx_own_opinion', v.fx_own_opinion === true), 'сценарий без «Мой разбор» и «Почему это важно» вслух, переходы и даты — как в разговоре. Мнение — 3–4 тезиса в конце сюжета: в суфлёре другим цветом, говоришь своими словами; монтаж не считает это ошибкой. Выключи — мнение снова сплошным текстом, как раньше')}
+        ${row('Разбор речи', sw('fx_speech_report', v.fx_speech_report === true), 'после монтажа код (без Claude) сравнивает запись со сценарием: точность фактов и цифр, своих слов в мнении, дубли на минуту — Статистика → Разбор речи. Обороты, которые ты сам добавляешь и которые всегда пропускаешь, сами идут в промпт сценария')}
         ${row('Стиль', `<textarea class="input df-area" data-k="style_prompt" rows="5" placeholder="Как писать: тон, структура, чего избегать">${esc(v.style_prompt || '')}</textarea>`, 'это читает сценарист (Claude) перед каждым текстом')}
       </div></div>
       <div class="card"><div class="card-h"><h2>Вставки</h2></div><div class="card-b">

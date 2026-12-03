@@ -100,6 +100,34 @@ UPDATE studio_directions SET fx_smart_inserts = CASE WHEN id = 'news' THEN 'TRUE
 -- отдельно, К5 не считает мнение ошибкой. У новостей включено, у остальных — выключено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_own_opinion TEXT;
 UPDATE studio_directions SET fx_own_opinion = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_own_opinion IS NULL;
+-- разбор речи (03.12, план 10г, п. 4): n8n «К9 · Разбор речи» после монтажа сравнивает сценарий и запись кодом, без Claude.
+-- Три показателя без общей оценки: точность фактов, доля своих слов в мнении, дубли на минуту; data — флаги цифр и обороты.
+-- Переключатель fx_speech_report у направления: разбор и списки «твои обороты» / «не писать» в промпте К3. У новостей включён
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_speech_report TEXT;
+UPDATE studio_directions SET fx_speech_report = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_speech_report IS NULL;
+CREATE TABLE IF NOT EXISTS studio_speech (
+  episode_id TEXT PRIMARY KEY,
+  direction_id TEXT NOT NULL,
+  script_id TEXT,
+  recorded_at TIMESTAMPTZ,
+  minutes REAL,
+  facts_pct REAL, facts_words INT, facts_said INT,
+  numbers_total INT, numbers_ok INT, numbers_unknown INT, numbers_flags INT,
+  opinion_blocks INT, opinion_sec INT, opinion_own_pct REAL,
+  retakes INT, retakes_per_min REAL, wpm INT, has_opinion BOOLEAN,
+  data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  error TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS studio_speech_dir ON studio_speech (direction_id, recorded_at DESC);
+-- списки для промпта К3 (обновляет К9 после каждого разбора): обороты из 2+ записей; hidden — что Алекс убрал в Студии
+CREATE TABLE IF NOT EXISTS studio_speech_lists (
+  direction_id TEXT PRIMARY KEY,
+  mine JSONB NOT NULL DEFAULT '[]'::jsonb,
+  skip JSONB NOT NULL DEFAULT '[]'::jsonb,
+  hidden JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- статистика выпусков по площадкам (stats.py): просмотры/лайки/комментарии, обновляются раз в несколько часов.
 -- comments_data — место под будущий сбор комментариев (пока не используется)
 CREATE TABLE IF NOT EXISTS studio_stats (
