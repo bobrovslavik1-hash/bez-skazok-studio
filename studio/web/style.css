@@ -1255,6 +1255,22 @@ details.srv > summary.card-h { flex-wrap: wrap; }
 .stat-dir-head h2 { margin: 0; font-size: 20px; }
 .grid.stat-eps { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .stat-ep { padding: 14px 16px; }
+/* Версии конвейера */
+.ver-list { display: grid; gap: 12px; }
+.ver { padding: 14px 16px; display: grid; gap: 8px; }
+.ver.on { box-shadow: inset 3px 0 0 var(--ok); }
+.ver-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ver-h h3 { margin: 0; font-size: 17px; }
+.ver-h .ver-at { margin-left: auto; font-size: 12.5px; }
+.ver-note { font-size: 14px; }
+.ver-sum { font-size: 13.5px; color: var(--muted); }
+.ver-sum b, .ver-stats b { color: var(--text); }
+.ver-more summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.ver-more ul, .ver-diff ul, .ver-drift ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.ver-stats { font-size: 13px; color: var(--muted); padding: 6px 8px; border-radius: 9px; background: var(--hi); }
+.ver-act { display: flex; gap: 8px; flex-wrap: wrap; }
+.ver-drift { box-shadow: inset 3px 0 0 var(--warn); }
+.ver-drift .card-b { display: grid; gap: 6px; font-size: 14px; }
 .se-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .se-h h3 { margin: 0; font-size: 15px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .se-plats { display: flex; flex-direction: column; gap: 7px; }

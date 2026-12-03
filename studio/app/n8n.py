@@ -63,6 +63,28 @@ def workflows(force: bool = False) -> dict:
     return out
 
 
+def heads() -> list:
+    """Процессы n8n без узлов: id, имя, включён ли и версия опубликованного графа (для «Версий»). Без кэша."""
+    out, cursor = [], None
+    for _ in range(10):
+        params = {'limit': 100, 'excludePinnedData': 'true'}
+        if cursor:
+            params['cursor'] = cursor
+        page = _get('/workflows', params)
+        for w in page.get('data', []):
+            out.append({'id': str(w['id']), 'name': w.get('name', ''), 'active': bool(w.get('active')),
+                        'v': str(w.get('activeVersionId') or w.get('versionId') or w.get('updatedAt') or '')})
+        cursor = page.get('nextCursor')
+        if not cursor:
+            break
+    return out
+
+
+def workflow(wid) -> dict:
+    """Один процесс целиком (узлы, связи, настройки; у опубликованного — activeVersion). Ключей в ответе нет."""
+    return _get(f'/workflows/{wid}', timeout=30)
+
+
 def credentials() -> list:
     """Входы (credentials) n8n: только id, имя и тип — секреты API не отдаёт. Кэш на 2 минуты."""
     with _lock:

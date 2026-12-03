@@ -65,6 +65,7 @@
     palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.3.2-2.4 1.6-2.4H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7" r="1.2" fill="currentColor"/><circle cx="15.5" cy="7.5" r="1.2" fill="currentColor"/></svg>',
     upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 8.5l5-5 5 5M5 20h14"/></svg>',
     stats: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11M10 20V5M16 20v-6M3.5 20h17"/></svg>',
+    layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 17.5 9 5 9-5" opacity=".55"/></svg>',
     eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="2.8"/></svg>',
     heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.5-9.2-9C1.3 8 2.8 4.8 6 4.8c2 0 3.2 1.2 4 2.4.8-1.2 2-2.4 4-2.4 3.2 0 4.7 3.2 3.2 6.2C19 15.5 12 20 12 20z"/></svg>',
     chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H9l-4 3v-3H4A1.5 1.5 0 0 1 2.5 15V7A1.5 1.5 0 0 1 4 5.5z"/></svg>',
@@ -79,7 +80,7 @@
   const NAV = [
     ['#/', 'Обзор', I.home], ['#/episodes', 'Выпуски', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/logs', 'Журнал', I.log],
     ['#/costs', 'Расходы', I.coin], ['#/directions', 'Направления', I.dirs], ['#/connections', 'Подключения', I.plug], ['#/sources', 'Источники', I.rss],
-    ['#/stats', 'Статистика', I.stats], ['#/settings', 'Настройки', I.gear],
+    ['#/stats', 'Статистика', I.stats], ['#/versions', 'Версии', I.layers], ['#/settings', 'Настройки', I.gear],
   ];
   const EP_TONE = {
     preview_ready: 'ok', published: 'ok', used: 'ok', partial: 'warn', recording: 'warn live', rendering: 'warn live',
@@ -316,7 +317,7 @@
   // ---------- каркас ----------
   // меню по группам: каждый день — выпуски и суфлёр; настройка — направления, источники, площадки; служебное — журнал, расходы
   const NAV_GROUPS = [['Работа', ['#/', '#/episodes', '#/prompter']], ['Настройка', ['#/directions', '#/sources', '#/connections']],
-    ['Служебное', ['#/stats', '#/logs', '#/costs', '#/settings']]];
+    ['Служебное', ['#/stats', '#/versions', '#/logs', '#/costs', '#/settings']]];
   // счётчик у пункта меню: новые выпуски на проверке и новые сценарии на запись (янтарь) — с тех пор, как ты открыл раздел;
   // открыл раздел или сам выпуск — цифра гаснет (Студия помнит это по логину, на всех устройствах). Ошибки (красный) — пока не разобраны.
   const NAV_CNT = { '#/episodes': 'review_new', '#/prompter': 'script_new', '#/logs': 'errors' };
@@ -1721,6 +1722,7 @@
   function statExtra(p) {
     if (p.no_counts) return '';
     const x = p.extra || {}, parts = [];
+    if (x.impr != null) parts.push(`показы ${fmtN(x.impr)}${x.ctr != null ? ` · CTR <b>${String(Math.round(x.ctr * 10) / 10).replace('.', ',')}%</b>` : ''}`);
     if (x.avg_s != null) parts.push(`средний просмотр <b>${mmss(x.avg_s)}</b>${x.avg_pct != null ? ` (${Math.round(x.avg_pct)}% ролика)` : ''}`);
     if (x.watch_min != null) parts.push(`${x.watch_min >= 60 ? (x.watch_min / 60).toFixed(1).replace('.', ',') + ' ч' : Math.round(x.watch_min) + ' мин'} просмотра`);
     if (x.subs != null) parts.push(`+${x.subs} ${plural(x.subs, 'подписчик', 'подписчика', 'подписчиков')}`);
@@ -3655,6 +3657,90 @@
   }
 
   // ---------- Настройки ----------
+  // ---------- Версии конвейера (03.12): снимок направлений, источников, процессов n8n и кода; статистика выпусков по версиям ----------
+  const V_KIND = { first: 'первая', manual: 'вручную', auto: 'сама', backup: 'перед возвратом' };
+  const V_TYPES = { telegram: 'Telegram', rss: 'сайты', youtube: 'YouTube' };
+  function verStats(st) {
+    if (!st || !st.episodes) return '<div class="faint">выпусков с этой версией ещё нет</div>';
+    const pct = v => v == null ? null : String(Math.round(v * 10) / 10).replace('.', ',') + '%';
+    const parts = [`${st.episodes} ${plural(st.episodes, 'выпуск', 'выпуска', 'выпусков')}`, `опубликовано ${st.published}`];
+    if (st.yt_views_avg != null) parts.push(`YouTube в среднем <b>${fmtN(Math.round(st.yt_views_avg))}</b> просм.`);
+    if (st.yt_avg_pct != null) parts.push(`досмотр <b>${pct(st.yt_avg_pct)}</b>`);
+    if (st.yt_ctr != null) parts.push(`CTR <b>${pct(st.yt_ctr)}</b>`);
+    if (st.facts_pct != null) parts.push(`точность фактов ${pct(st.facts_pct)}`);
+    if (st.retakes_per_min != null) parts.push(`дубли ${String(st.retakes_per_min).replace('.', ',')}/мин`);
+    if (st.cost_avg != null) parts.push(`≈ $${st.cost_avg.toFixed(2)} за выпуск`);
+    return `<div class="ver-stats">${parts.join(' · ')}</div>`;
+  }
+  function verCard(v) {
+    const sm = v.summary || {}, ch = sm.changes || [];
+    const types = Object.entries(sm.by_type || {}).map(([k, n]) => `${V_TYPES[k] || k} ${n}`).join(' · ');
+    const flags = ((sm.directions || []).find(d => d.id === 'news') || {}).flags_on || [];
+    const restoredAt = (v.events || []).filter(e => e.kind === 'restore').map(e => dt(e.at));
+    return `<div class="card ver${v.active ? ' on' : ''}" data-vid="${v.id}">
+      <div class="ver-h"><h3>${esc(v.name)}</h3>${v.active ? '<span class="badge ok">действует</span>' : ''}<span class="badge plain">${esc(V_KIND[v.kind] || v.kind)}</span>
+        <span class="faint ver-at">${dt(v.created_at)}${v.created_by && v.created_by !== 'studio' ? ' · ' + esc(v.created_by) : ''}</span></div>
+      ${v.note ? `<div class="ver-note">${esc(v.note)}</div>` : ''}
+      <div class="ver-sum">${sm.sources_on != null ? `<b>${sm.sources_on}</b> ${plural(sm.sources_on, 'источник', 'источника', 'источников')}${types ? ` (${esc(types)})` : ''}` : ''}
+        ${sm.code && sm.code.commit ? ` · код <code>${esc(sm.code.commit)}</code>` : ''}${sm.n8n ? ` · процессов n8n ${sm.n8n.count}` : ' · процессы n8n не сохранены'}</div>
+      ${flags.length ? `<details class="ver-more"><summary>Новости: включено ${flags.length}</summary><div class="faint">${esc(flags.join(', '))}</div></details>` : ''}
+      ${ch.length && sm.base ? `<details class="ver-more"${ch.length <= 3 ? ' open' : ''}><summary>Отличия от ${esc(sm.base)}: ${ch.length}</summary><ul>${ch.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+      ${restoredAt.length ? `<div class="faint">возвращали: ${esc(restoredAt.join(', '))}</div>` : ''}
+      ${verStats(v.stats)}
+      <div class="ver-act"><button class="btn small" data-vdiff="${v.id}">Что изменилось с тех пор</button>
+        ${v.active ? '' : `<button class="btn small" data-vback="${v.id}" data-vname="${esc(v.name)}">Вернуть настройки ${esc(v.name)}</button>`}</div>
+      <div class="ver-diff hidden"></div></div>`;
+  }
+  async function pageVersions(view) {
+    view.innerHTML = head('Версии', 'Снимок настроек, источников и процессов. Выпуск считается по версии, которая действовала, когда он записан',
+      `<button class="btn primary" id="vnew">${I.plus || '+'}Зафиксировать версию</button>`) + loading();
+    let d;
+    try { d = await api('/api/versions'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const vs = d.versions || [];
+    const drift = (d.drift || []).length ? `<div class="card ver-drift"><div class="card-b"><b>После ${esc(d.active || 'последней версии')} изменилось</b>
+        <ul>${d.drift.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+        <div class="faint">Станет новой версией само — через ${d.settle_min} минут после последнего изменения. Или зафиксируй сейчас и подпиши, что меняли.</div></div></div>` : '';
+    const before = d.before && d.before.episodes ? `<div class="card ver"><div class="ver-h"><h3>До версий</h3></div>${verStats(d.before)}</div>` : '';
+    view.lastElementChild.outerHTML = drift + (vs.length ? `<div class="ver-list">${vs.map(verCard).join('')}${before}</div>`
+      : `<div class="card"><div class="empty"><b>Версий пока нет</b>Первая (v1) появится сама через пару минут после запуска Студии — или зафиксируй сейчас</div></div>`) +
+      `<div class="note" style="margin-top:14px">«Вернуть настройки» меняет направления и источники как в той версии: лишние источники выключаются (не удаляются), удалённые — добавляются обратно; перед этим текущее состояние само сохраняется версией. Процессы n8n и код кнопка не трогает — их возвращает Claude по просьбе: «верни процессы и код к v1».</div>`;
+    view.querySelector('#vnew').addEventListener('click', () => {
+      const dlg = drawer('Зафиксировать версию', 'Снимок того, что есть сейчас', `<div class="conn-form">
+          <label>Что меняем и зачем<input class="input" id="vnote" maxlength="300" placeholder="например: +50 источников, проверяем охват"></label>
+          <div class="faint">Сохранится: направления со всеми переключателями, источники, процессы n8n конвейера и версия кода. Выпуски после этого считаются по новой версии.</div>
+          <div class="actions"><button class="btn primary" id="vsave">Зафиксировать</button></div></div>`);
+      dlg.querySelector('#vsave').addEventListener('click', async ev => {
+        ev.target.disabled = true;
+        try { const r = await api('/api/versions', { body: { note: dlg.querySelector('#vnote').value } }); closeDrawer(); toast('Сохранено: ' + r.name); route(); }
+        catch (e) { toast(e.message, true); ev.target.disabled = false; }
+      });
+    });
+    view.querySelectorAll('[data-vdiff]').forEach(b => b.addEventListener('click', async () => {
+      const box = b.closest('.ver').querySelector('.ver-diff');
+      if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
+      b.disabled = true;
+      try {
+        const x = await api('/api/versions/' + b.dataset.vdiff);
+        box.innerHTML = x.same_as_now ? '<div class="faint">Сейчас всё как в этой версии.</div>'
+          : `<div class="faint">С тех пор:</div><ul>${(x.since_then || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
+        box.classList.remove('hidden');
+      } catch (e) { toast(e.message, true); }
+      b.disabled = false;
+    }));
+    view.querySelectorAll('[data-vback]').forEach(b => b.addEventListener('click', async () => {
+      const name = b.dataset.vname;
+      if (!confirm(`Вернуть настройки ${name}?\n\nНаправления и источники станут как в ${name}: лишние источники выключатся (не удалятся), удалённые вернутся. Текущее состояние сначала сохранится версией. Процессы n8n и код не меняются.`)) return;
+      b.disabled = true;
+      try {
+        const r = await api(`/api/versions/${b.dataset.vback}/restore`, { body: {} });
+        const s = r.sources || {};
+        toast(r.nothing ? `Уже как в ${r.name}` : `Вернул ${r.name}: направлений ${r.directions}, источников выключено ${s.disabled || 0}, включено ${s.enabled || 0}, возвращено ${s.restored || 0}` +
+          ((r.not_restored || []).length ? '. Не вернул кнопкой: ' + r.not_restored.join('; ') : ''));
+        route();
+      } catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+  }
+
   async function pageSettings(view) {
     view.innerHTML = head('Настройки', 'Доступы, версия и безопасность') + loading();
     let d;
@@ -3762,7 +3848,7 @@
   }
 
   // ---------- маршруты ----------
-  const PAGES = { '/': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/settings': pageSettings };
+  const PAGES = { '/': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
     if (!state.user) return;

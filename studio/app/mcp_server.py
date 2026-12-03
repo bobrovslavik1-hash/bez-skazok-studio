@@ -3,7 +3,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import content, costs, db, directions, feeds, logs, n8n, services, sources
+from . import content, costs, db, directions, feeds, logs, n8n, services, sources, versions
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -199,6 +199,28 @@ async def set_balance(amount_usd: float, note: str = '') -> dict:
         return {'error': 'сумма вне разумных пределов'}
     res = await _run(costs.set_balance, amount_usd, note, 'claude-mcp')
     return res
+
+
+@mcp.tool()
+async def list_versions() -> dict:
+    """Версии конвейера (v1, v2, …) новые сверху: что в каждой (источники, переключатели, код, процессы n8n), чем отличается
+    от предыдущей, статистика выпусков по версии (просмотры YouTube, досмотр, точность фактов, дубли, цена) и что изменилось
+    после действующей версии (drift). Только чтение."""
+    return await _run(versions.overview)
+
+
+@mcp.tool()
+async def snapshot_version(note: str) -> dict:
+    """Зафиксировать текущее состояние новой версией с заметкой, что поменяли (после правок процессов n8n, кода, настроек).
+    Ничего не меняет в конвейере — только записывает снимок; выпуски дальше считаются по новой версии."""
+    return await _run(versions.snapshot, str(note or '')[:300], 'claude', 'manual')
+
+
+@mcp.tool()
+async def version_workflow(version: str, workflow: str) -> dict:
+    """Граф процесса n8n из снимка версии (узлы и связи как были) — чтобы вернуть процесс к той версии через n8n.
+    version — «v1»; workflow — часть имени процесса («К5», «Сценарий»). Только чтение; менять процесс — инструментами n8n."""
+    return await _run(versions.workflow_of, version, workflow)
 
 
 @mcp.tool()

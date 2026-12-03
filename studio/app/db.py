@@ -180,6 +180,16 @@ CREATE TABLE IF NOT EXISTS studio_accounts (
   workspace_id TEXT NOT NULL DEFAULT 'main', credential_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now(), updated_by TEXT,
   PRIMARY KEY (workspace_id, credential_id));
+-- версии конвейера (03.12): снимки направлений, источников, процессов n8n и кода; журнал — какая версия когда действовала
+CREATE TABLE IF NOT EXISTS studio_versions (
+  id SERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', num INT NOT NULL, name TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'manual', created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT,
+  code JSONB, fp JSONB, summary JSONB, directions JSONB, sources JSONB, n8n JSONB,
+  UNIQUE (workspace_id, num));
+CREATE TABLE IF NOT EXISTS studio_version_events (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', version_id INT NOT NULL, kind TEXT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(), actor TEXT);
+CREATE INDEX IF NOT EXISTS studio_version_events_at ON studio_version_events (workspace_id, at);
 CREATE TABLE IF NOT EXISTS studio_metrics (
   at TIMESTAMPTZ NOT NULL DEFAULT now(), ram_used_pct REAL, ram_avail_gb REAL, swap_used_gb REAL, cpu_pct REAL, steal_pct REAL,
   load1 REAL, disk_free_gb REAL, busy BOOLEAN);

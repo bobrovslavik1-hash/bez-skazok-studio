@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, telegram, vault
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, telegram, vault, versions
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -51,6 +51,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=montage.loop, name='montage-table', daemon=True).start()
     threading.Thread(target=schedule.loop, name='publish-schedule', daemon=True).start()
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
+    threading.Thread(target=versions.loop, name='versions', daemon=True).start()
     async with mcp.session_manager.run():
         yield
     db.close()
@@ -224,6 +225,34 @@ async def speech_hide(request: Request, user=Depends(auth.current_user)):
     b = await request.json()
     return _src_errors(speech.hide, str(b.get('direction') or ''), str(b.get('phrase') or ''), bool(b.get('on', True)),
                        user.get('login') or 'studio', user['workspace_id'])
+
+
+@app.get('/api/versions')
+def versions_list(user=Depends(auth.current_user)):
+    """Версии конвейера (новые сверху) со статистикой выпусков; что изменилось с действующей версии."""
+    return _src_errors(versions.overview, user['workspace_id'])
+
+
+@app.get('/api/versions/{vid}')
+def versions_one(vid: int, user=Depends(auth.current_user)):
+    """Одна версия: сводка, что изменилось с тех пор, процессы n8n в снимке (без графов)."""
+    return _src_errors(versions.details, vid, user['workspace_id'])
+
+
+@app.post('/api/versions')
+async def versions_create(request: Request, user=Depends(auth.current_user)):
+    """Зафиксировать текущее состояние новой версией (заметка — что меняем и зачем)."""
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_src_errors, versions.snapshot, str(b.get('note') or ''), user.get('login') or 'studio', 'manual',
+                                   None, user['workspace_id'])
+
+
+@app.post('/api/versions/{vid}/restore')
+async def versions_restore(vid: int, request: Request, user=Depends(auth.current_user)):
+    """Вернуть направления и источники версии (процессы n8n и код — через Claude). Перед возвратом текущее фиксируется."""
+    auth.require_write(request)
+    return await run_in_threadpool(_src_errors, versions.restore, vid, user.get('login') or 'studio', user['workspace_id'])
 
 
 @app.post('/api/stats/refresh')
