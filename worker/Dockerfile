@@ -8,6 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py gfx.py icons.json ./
+COPY data/ ./data/
 # детектор лиц для обложки (YuNet, MIT)
 COPY models/ ./models/
 ENV MEDIA_DIR=/data/media STATE_DIR=/data/state PYTHONUNBUFFERED=1
