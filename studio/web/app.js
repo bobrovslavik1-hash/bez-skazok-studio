@@ -807,7 +807,7 @@
   }
   function bindEps(root) {
     root.querySelectorAll('[data-ep]').forEach(el => el.addEventListener('click', ev => {
-      if (ev.target.closest('a')) return;
+      if (ev.target.closest('a') || ev.target.closest('[data-del]')) return;
       openEpisode(el.dataset.ep);
     }));
   }
@@ -833,7 +833,7 @@
       ${e.publish_at ? `<div class="bd-sched">${I.cal}${esc(schedText(e.publish_at))}</div>` : ''}
       <div class="bd-m">${many && e.direction_name ? `<span>${esc(e.direction_name)}</span>` : ''}<span>${when(e.updated_at || e.created_at)}</span>
         ${EP_BUSY.includes(e.status) ? `<span class="bd-live">${esc(e.status_label)}</span>` : ''}</div>
-      ${next ? `<div class="bd-f">${next}</div>` : ''}</div>`;
+      ${next || !EP_BUSY.includes(e.status) ? `<div class="bd-f">${next}${EP_BUSY.includes(e.status) ? '' : `<button class="btn small icon ep-del" data-del="${esc(e.id)}" title="Удалить" aria-label="Удалить">${I.trash}</button>`}</div>` : ''}</div>`;
   }
 
   // время по расписанию: «сегодня в 19:00», «завтра в 09:30», «05.12 в 19:00» — по времени Студии
@@ -3229,6 +3229,13 @@
       $('#quiet').textContent = mode === 'important' && hidden ? `Скрыто пустых проверок по расписанию: ${hidden} (монтаж смотрит папку каждые 2 минуты). Показать их — вкладка «Все».` : '';
       bindRuns(box);
       $('#more').classList.toggle('hidden', !cursor);
+      // (03.12) открыл журнал — ошибки увидел: красная цифра в меню гаснет, как у других разделов. В списке они пока красные — чтобы было видно, какие новые
+      const fresh = (d.runs || []).filter(r => isErr(r) && !r.ack).map(r => String(r.id));
+      if (fresh.length) {
+        api('/api/runs/ack', { body: { ids: fresh } }).then(() => {
+          state.errors24 = 0; markNav(true);
+        }).catch(() => { /* не вышло — останется кнопка «Всё разобрано» */ });
+      }
     }
     $('#more').addEventListener('click', () => load(true));
     $('#ackall').addEventListener('click', async ev => {

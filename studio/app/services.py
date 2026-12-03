@@ -244,6 +244,7 @@ def ack_errors(ids: list | None, actor: str = 'owner') -> dict:
     new = [i for i in ids if i not in have]
     db.set_setting(ACK_KEY, {'ids': (have + new)[-500:], 'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'by': actor})
     db.audit(actor, 'errors_ack', {'ids': new[:20], 'n': len(new)})
+    _ERR_CACHE['at'] = 0  # счётчик в меню гаснет сразу, а не через минуту
     return {'acked': len(new)}
 
 
