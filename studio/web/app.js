@@ -2211,8 +2211,10 @@
   // ---------- Суфлёр ----------
   // Сценарии конвейера и свои тексты. Плеер получает текст блоками (см. studio/app/prompter.py):
   // section — раздел, para — абзац; в абзаце строки — слова, объекты — метки (вставка, пауза, шортс).
+  // opinion — мнение «своими словами» (03.12): тезисы-подсказки другим цветом; голос в нём не прыгает, таймер после него встаёт.
   const PKEY = 'studio.prompter.v1';
-  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true };
+  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true, opStop: true };
+  const OP_SEC = 17;   // тезис мнения ведущий раскрывает своими словами примерно за 15–20 с (так же считают К3 и prompter.py)
   const CLAIM = { confirmed: ['ok', 'подтверждено'], single: ['warn', 'один источник'], unconfirmed: ['err', 'не подтверждено'] };
   const pNorm = w => String(w).toLowerCase().replace(/ё/g, 'е').replace(/[^0-9a-zа-яіїєґ]+/g, '');
   // ---- слежение за голосом: с чем сравнивать распознанные слова ----
@@ -2223,10 +2225,17 @@
   // раньше их не было в потоке, и слова заголовка совпадали с тем же оборотом ниже: суфлёр прыгал на 2–3 предложения).
   // MW — слова, MT — сколько слов текста прочитано после этого слова (у слов заголовка — начало раздела),
   // MS[i] — с какого места потока начинается «читаю слово i» (с заголовка, если раздел начинается здесь).
+  // Тезисы мнения в поток не входят (их говорят своими словами), OP — где они стоят: [первое слово, слово после блока).
   function pStream(blocks) {
-    const MW = [], MT = [], MS = [];
+    const MW = [], MT = [], MS = [], OP = [];
     let wi = 0;
     for (const b of blocks || []) {
+      if (b.type === 'opinion') {
+        const a = wi;
+        for (const th of b.theses || []) for (const x of String(th).split(/\s+/)) if (pNorm(x)) wi++;
+        if (wi > a) OP.push([a, wi]);
+        continue;
+      }
       if (b.type === 'section') {
         if (MS[wi] == null) MS[wi] = MW.length;
         for (const x of String(b.text || '').split(/\s+/)) { const n = pVoiceNorm(x); if (n) { MW.push(n); MT.push(wi); } }
@@ -2241,12 +2250,13 @@
       }
     }
     if (MS[wi] == null) MS[wi] = MW.length;
-    return { MW, MT, MS, N: wi };
+    for (let i = wi; i >= 0; i--) if (MS[i] == null) MS[i] = MS[i + 1];   // слова мнения: ждём продолжения со следующих фактов
+    return { MW, MT, MS, OP, N: wi };
   }
   const pClose = (a, b) => a === b || (a.length > 3 && b.length > 3 && a.slice(0, 4) === b.slice(0, 4));
   // Где в потоке последнее услышанное слово. from — место, с которого ждём продолжения.
   // Чем дальше от него (вперёд или назад), тем больше слов должно совпасть подряд, и при равном совпадении выигрывает ближнее место.
-  function pMatch(MW, from, heard, ahead = 40, back = 2) {
+  function pMatch(MW, from, heard, ahead = 40, back = 2, strict = false) {
     const L = heard.length;
     let best = -1, score = 0;
     for (let p = Math.max(0, from - back); p < Math.min(MW.length, from + ahead); p++) {
@@ -2257,10 +2267,29 @@
       }
       const d = p - from;
       if (d < -2 || d > 20 ? (m < 4 || top < 3) : d > 8 ? (m < 3 || top < 2) : m < 2) continue;  // одно частое слово («что», «это») — не повод прыгать
+      if (strict && (m < 3 || top < 2)) continue;
       s -= Math.abs(d) * (d < 0 ? 0.08 : 0.06);
       if (s > score) { score = s; best = p; }
     }
     return best;
+  }
+  // Услышанные слова → сколько слов прочитано (target). pend — далёкий прыжок, который ждёт подтверждения следующей фразой.
+  // В блоке мнения ведущий говорит своими словами: суфлёр стоит и не прыгает (ни вперёд, ни назад). Подхватывает только начало
+  // следующих фактов — заголовок или первые слова после блока: 3 совпавших слова (2 подряд), и следующая фраза ложится туда же.
+  function pFollow(VS, target, heard, pend) {
+    const from = VS.MS[Math.max(0, Math.min(VS.N, Math.floor(target)))] ?? VS.MW.length;
+    const key = heard.join(' ');
+    const confirmed = p => pend && pend.key !== key && p >= pend.p && p - pend.p <= 8;
+    if ((VS.OP || []).some(([a, b]) => target >= a && target < b)) {
+      const p = pMatch(VS.MW, from, heard, 25, 0, true);
+      if (p < 0) return { target, pend };
+      return confirmed(p) ? { target: Math.max(target, VS.MT[p]), pend: null } : { target, pend: { p, key } };
+    }
+    let p = pMatch(VS.MW, from, heard), backward = false;
+    if (p < 0) { p = pMatch(VS.MW, from, heard, -2, 60); backward = p >= 0; }  // назад: перечитываешь фразу (дубль) или суфлёр убежал
+    if (p < 0) return { target, pend };
+    if ((backward || p - from > 12) && !confirmed(p)) return { target, pend: { p, key } };  // далеко: веришь, только если и следующие слова ложатся туда же
+    return { target: backward ? VS.MT[p] : Math.max(target, VS.MT[p]), pend: null };
   }
   const mins = (words, wpm) => { const m = words / Math.max(40, wpm); return m < 1 ? '<1 мин' : '~' + Math.round(m) + ' мин'; };
   const clock = sec => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
@@ -2336,6 +2365,21 @@
         html += `<div class="pp-sec" data-sec-at="${wi}">${esc(b.text)}</div>`;
         continue;
       }
+      if (b.type === 'opinion') {  // мнение своими словами: тезисы-подсказки, весь блок может быть шортсом
+        html += `<div class="pp-op${b.short ? ' sh' : ''}" data-op-at="${wi}"><div class="pp-op-h">💬 своими словами${b.short ? ` <span class="pp-shs" title="${esc(b.title || '')}">▶ шортс ${b.short} — весь блок</span>` : ''}</div>`;
+        for (const th of b.theses || []) {
+          html += '<div class="pp-op-t">';
+          for (const x of String(th).split(/\s+/)) {
+            if (!pNorm(x)) { if (x) html += esc(x) + ' '; continue; }
+            html += `<span class="w op${b.short ? ' sh' : ''}" data-i="${wi}">${esc(x)} </span>`;
+            if (counter) counter.push(x);
+            wi++;
+          }
+          html += '</div>';
+        }
+        html += (b.short ? `<span class="pp-she" title="Конец шортса">■</span>` : '') + '</div>';
+        continue;
+      }
       html += '<p>';
       for (const it of b.items || []) {
         if (typeof it === 'string') {
@@ -2365,13 +2409,18 @@
     let wi = 0, cur = { title: 'Начало', at: 0, words: 0, pause: 0 };
     for (const b of blocks || []) {
       if (b.type === 'section') { out.push(cur); cur = { title: b.text, at: wi, words: 0, pause: secHold && wi > 0 ? 1.5 : 0 }; continue; }
+      if (b.type === 'opinion') {  // мнение: тезисы говорятся своими словами — время по числу тезисов, слова в «читать» не входят
+        cur.theses = (cur.theses || 0) + (b.theses || []).length; cur.pause += (b.theses || []).length * OP_SEC;
+        for (const th of b.theses || []) for (const x of String(th).split(/\s+/)) if (pNorm(x)) wi++;
+        continue;
+      }
       for (const it of b.items || []) {
         if (typeof it === 'string') { cur.words++; wi++; } else if (it.pause) cur.pause += it.pause;
       }
     }
     out.push(cur);
     let start = 0;
-    return out.filter(x => x.words).map(x => { const dur = x.words / Math.max(40, wpm) * 60 + x.pause; const r = Object.assign(x, { start, dur }); start += dur; return r; });
+    return out.filter(x => x.words || x.theses).map(x => { const dur = x.words / Math.max(40, wpm) * 60 + x.pause; const r = Object.assign(x, { start, dur }); start += dur; return r; });
   }
 
   async function pagePrompterView(view, params) {
@@ -2383,7 +2432,8 @@
     const wpm = pPrefs().wpm;
     const isScript = d.kind === 'script';
     const meta = [isScript ? 'сценарий' : 'свой текст', when(d.updated_at || d.created_at),
-      d.words.toLocaleString('ru-RU') + ' ' + plural(d.words, 'слово', 'слова', 'слов'), mins(d.words, wpm) + ' при ' + wpm + ' сл/мин'];
+      d.words.toLocaleString('ru-RU') + ' ' + plural(d.words, 'слово', 'слова', 'слов') + (d.theses ? ` + ${d.theses} ${plural(d.theses, 'тезис', 'тезиса', 'тезисов')} мнения` : ''),
+      (d.theses ? mins(d.words + d.theses * OP_SEC / 60 * wpm, wpm) : mins(d.words, wpm)) + ' при ' + wpm + ' сл/мин'];
     const actions = `<a class="btn" href="#/prompter">Назад</a>
       ${isScript ? `<button class="btn" id="pcopy">${I.pencil}Копия для правки</button>${EP_BUSY.includes(d.status) ? '' : `<button class="btn" id="psdel">${I.trash}Удалить</button>`}`
         : `<a class="btn" href="#/prompter/edit?t=${d.id}">${I.pencil}Править</a><button class="btn" id="pdel">${I.trash}Удалить</button>`}
@@ -2394,12 +2444,12 @@
     const rdTotal = rd.reduce((a, x) => a + x.dur, 0);
     const rdCard = rd.length > 1 ? `<div class="card"><div class="card-h"><h2>Сюжеты</h2><span class="faint">${clock(rdTotal)} при ${wpm} сл/мин</span></div><div class="card-b flush">
         <ul class="rows pp-rd">${rd.map(x => `<li><span class="pp-rd-at num">${clock(x.start)}</span><div class="grow"><div class="title">${esc(x.title)}</div>
-          <div class="meta"><span>${x.words.toLocaleString('ru-RU')} ${plural(x.words, 'слово', 'слова', 'слов')}</span><span>${clock(x.dur)}</span></div></div>
+          <div class="meta"><span>${x.words.toLocaleString('ru-RU')} ${plural(x.words, 'слово', 'слова', 'слов')}</span>${x.theses ? `<span class="pp-op-k">💬 ${x.theses} ${plural(x.theses, 'тезис', 'тезиса', 'тезисов')}</span>` : ''}<span>${clock(x.dur)}</span></div></div>
           <button class="btn small" data-from="${x.at}" title="Открыть суфлёр с этого сюжета">▶ Читать отсюда</button></li>`).join('')}</ul></div></div>` : '';
     const side = (rdCard || '') + (isScript ? `
       <div class="card"><div class="card-h"><h2>Шортсы</h2><span class="faint">${(d.shorts || []).length}</span></div><div class="card-b flush">
         ${(d.shorts || []).length ? `<ul class="rows">${d.shorts.map(s => `<li><span class="dot ${s.found === true ? 'ok' : 'warn'}"></span><div class="grow">
-          <div class="title">${s.n}. ${esc(s.title)}</div><div class="meta">${s.found === true ? 'отмечен в тексте красным ▶ … ■ — это место читай живее'
+          <div class="title">${s.n}. ${esc(s.title)}</div><div class="meta">${s.opinion ? 'мнение целиком — говоришь своими словами, монтаж вырежет весь блок' : s.found === true ? 'отмечен в тексте красным ▶ … ■ — это место читай живее'
             : s.found ? 'начало отмечено ▶, конец примерный — в сценарии он записан неточно' : 'не нашёлся в тексте'}</div></div></li>`).join('')}</ul>`
           : `<div class="empty">Шортсов нет</div>`}</div></div>
       <div class="card"><div class="card-h"><h2>Факты</h2><span class="faint">${claims.length}</span></div><div class="card-b flush">
@@ -2410,10 +2460,11 @@
       : `<div class="card"><div class="card-h"><h2>Как размечать свой текст</h2></div><div class="card-b pp-help">
           <p><code># Заголовок</code> — новый раздел: по разделам можно прыгать стрелками ← →, перед разделом суфлёр делает паузу.</p>
           <p><code>//</code> — пауза в этом месте (<code>///</code> — длинная).</p>
+          <p><code>&gt; тезис</code> — мнение своими словами: подсказка другим цветом, суфлёр на ней ждёт.</p>
           <p>Пустая строка — новый абзац.</p></div></div>`);
     view.innerHTML = head(esc(d.title), meta.map(esc).join(' · '), actions) + `
       <div class="pp-view">
-        <div class="card"><div class="card-h"><h2>Текст</h2>${isScript ? `<span class="faint">◆ вставка · <span class="pp-ins src">источник на экране</span> · ⏸ пауза · <span class="pp-shs">▶ шортс</span></span>` : ''}</div>
+        <div class="card"><div class="card-h"><h2>Текст</h2>${isScript ? `<span class="faint">◆ вставка · <span class="pp-ins src">источник на экране</span> · ⏸ пауза · <span class="pp-shs">▶ шортс</span>${d.theses ? ' · <span class="pp-op-k">💬 своими словами</span>' : ''}</span>` : ''}</div>
           <div class="card-b"><div class="pp-preview">${blocksHtml(d.blocks)}</div></div></div>
         <div class="grid">${side}</div>
       </div>`;
@@ -2456,8 +2507,8 @@
       `<a class="btn" href="${tid ? '#/prompter/view?t=' + esc(tid) : '#/prompter'}">Отмена</a><button class="btn" id="psave">Сохранить</button><button class="btn primary" id="pgo">${I.play.replace('fill="#fff"', 'fill="currentColor"')}Сохранить и читать</button>`) + `
       <div class="card"><div class="card-b pp-edit">
         <input class="input" id="ptitle" maxlength="200" placeholder="Название (можно не писать — возьму первую строку)" value="${esc(d.title || '')}">
-        <textarea class="input" id="pbody" placeholder="Текст для суфлёра…&#10;&#10;# Заголовок — новый раздел&#10;// — пауза&#10;пустая строка — новый абзац">${esc(d.body || '')}</textarea>
-        <div class="pp-edit-foot"><span id="pcount" class="muted"></span><span class="faint"><code># Заголовок</code> — раздел · <code>//</code> — пауза · пустая строка — абзац</span></div>
+        <textarea class="input" id="pbody" placeholder="Текст для суфлёра…&#10;&#10;# Заголовок — новый раздел&#10;// — пауза&#10;&gt; тезис — мнение своими словами&#10;пустая строка — новый абзац">${esc(d.body || '')}</textarea>
+        <div class="pp-edit-foot"><span id="pcount" class="muted"></span><span class="faint"><code># Заголовок</code> — раздел · <code>//</code> — пауза · <code>&gt; тезис</code> — мнение своими словами · пустая строка — абзац</span></div>
       </div></div>`;
     const body = $('#pbody'), count = $('#pcount');
     const upd = () => { const n = textWords(body.value); count.textContent = `${n.toLocaleString('ru-RU')} ${plural(n, 'слово', 'слова', 'слов')} · ${mins(n, wpm)} при ${wpm} сл/мин`; };
@@ -2493,6 +2544,7 @@
       <div class="pp-hud"><div class="pp-prog"><i></i></div><div class="pp-hud-row"><span class="pp-secname"></span><span class="pp-remote" title="Пульт с телефона на связи">📱 пульт</span><span class="pp-left"></span></div></div>
       <div class="pp-count hidden"></div>
       <div class="pp-done hidden"><b>Конец текста</b><span>Нажми «В начало», чтобы прочитать ещё раз</span></div>
+      <div class="pp-ophint hidden">💬 Мнение своими словами — дальше: пробел, педаль или ▶</div>
       <div class="pp-panel hidden"></div>
       <div class="pp-bar">
         <button data-a="close" title="Закрыть (Esc)">✕</button>
@@ -2507,11 +2559,11 @@
     document.body.appendChild(el);
     document.body.classList.add('pp-open');
     const stage = $('.pp-stage', el), track = $('.pp-track', el), bar = $('.pp-bar', el), panel = $('.pp-panel', el);
-    const hudProg = $('.pp-prog i', el), hudLeft = $('.pp-left', el), hudSec = $('.pp-secname', el), doneBox = $('.pp-done', el);
+    const hudProg = $('.pp-prog i', el), hudLeft = $('.pp-left', el), hudSec = $('.pp-secname', el), doneBox = $('.pp-done', el), opHint = $('.pp-ophint', el);
 
     // ---- разметка и измерения ----
     const words = [];
-    let VS = { MW: [], MT: [], MS: [0] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [];
+    let VS = { MW: [], MT: [], MS: [0], OP: [] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [], opEnd = new Set();
     function build() {
       words.length = 0;
       track.innerHTML = blocksHtml(doc.blocks, { counter: words, hints: S.hints });
@@ -2519,11 +2571,20 @@
       VS = pStream(doc.blocks); vPend = null;
       // паузы: «//» — всегда, перед разделом — если включено
       holds = new Float32Array(N + 1);
-      paras = [];
+      paras = []; opEnd = new Set();
       let wi = 0;
       for (const b of doc.blocks || []) {
         if (b.type === 'section') { if (S.secHold && wi > 0) holds[wi - 1] += 1.5; continue; }
         paras.push(wi);
+        if (b.type === 'opinion') {  // таймер: на каждом тезисе ждёт, пока ты говоришь; после блока — стоп до пробела или педали
+          for (const th of b.theses || []) {
+            const n = String(th).split(/\s+/).filter(x => pNorm(x)).length;
+            wi += n;
+            if (n && wi > 0) holds[wi - 1] += Math.max(4, OP_SEC - n / Math.max(40, S.wpm) * 60);
+          }
+          if (wi > 0) opEnd.add(wi - 1);
+          continue;
+        }
         for (const it of b.items || []) {
           if (typeof it === 'string') wi++;
           else if (it.pause && wi > 0) holds[wi - 1] += it.pause;
@@ -2602,7 +2663,10 @@
         else {
           const prev = Math.floor(t);
           t += dt * S.wpm / 60;
-          for (let k = prev; k < Math.floor(t) && k < N; k++) if (holds[k] > 0) { hold = holds[k]; t = k + 1; break; }
+          for (let k = prev; k < Math.floor(t) && k < N; k++) {
+            if (S.opStop && opEnd.has(k) && k + 1 < N) { t = k + 1; setPlay(false); opHint.classList.remove('hidden'); break; }   // мнение сказано — ждём тебя
+            if (holds[k] > 0) { hold = holds[k]; t = k + 1; break; }
+          }
           if (t >= N) { t = N; setPlay(false); doneBox.classList.remove('hidden'); }
         }
       }
@@ -2612,6 +2676,7 @@
     function setPlay(on) {
       if (on && voiceOn) voiceStop();
       playing = on;
+      if (on) opHint.classList.add('hidden');
       $('.pp-play', el).textContent = on ? '⏸' : '▶';
       el.classList.toggle('playing', on);
       if (on) { doneBox.classList.add('hidden'); hideSoon(); } else showBar();
@@ -2639,16 +2704,16 @@
       const idx = Math.floor(t) + (dir < 0 ? -2 : 0);
       const s = dir > 0 ? secs.find(x => x.at > idx) : [...secs].reverse().find(x => x.at <= idx);
       t = target = s ? s.at : (dir < 0 ? 0 : t); hold = 0;
-      doneBox.classList.add('hidden');
+      doneBox.classList.add('hidden'); opHint.classList.add('hidden');
     };
     const speed = d => { S.wpm = Math.max(60, Math.min(260, S.wpm + d)); pSave(S); $('[data-v="wpm"]', el).textContent = S.wpm; };
-    const restart = () => { t = target = 0; hold = 0; fresh = true; setPlay(false); doneBox.classList.add('hidden'); };
+    const restart = () => { t = target = 0; hold = 0; fresh = true; setPlay(false); doneBox.classList.add('hidden'); opHint.classList.add('hidden'); };
     // абзац назад: сбился — к началу абзаца (если только начал его — к предыдущему); пуск не прерывается
     const backPara = () => {
       const cur = Math.floor(t);
       const p = [...paras].reverse().find(x => x <= cur - 3);
       t = target = p != null ? p : 0; hold = 0;
-      doneBox.classList.add('hidden');
+      doneBox.classList.add('hidden'); opHint.classList.add('hidden');
     };
     const bump = d => { S.size = Math.max(20, Math.min(110, S.size + d)); pSave(S); style(); };
     function showBar() { el.classList.remove('calm'); clearTimeout(hideT); if (playing) hideSoon(); }
@@ -2658,17 +2723,8 @@
     function follow(text) {
       const heard = String(text).split(/\s+/).map(pVoiceNorm).filter(Boolean).slice(-6);
       if (heard.length < 2) return;
-      const from = VS.MS[Math.max(0, Math.min(N, Math.floor(target)))] ?? VS.MW.length;
-      let p = pMatch(VS.MW, from, heard), backward = false;
-      if (p < 0) { p = pMatch(VS.MW, from, heard, -2, 60); backward = p >= 0; }  // назад: перечитываешь фразу (дубль) или суфлёр убежал
-      if (p < 0) return;
-      if (backward || p - from > 12) {  // далеко: веришь, только если и следующие услышанные слова ложатся туда же
-        const key = heard.join(' ');
-        const ok = vPend && vPend.key !== key && p >= vPend.p && p - vPend.p <= 8;
-        if (!ok) { vPend = { p, key }; return; }
-      }
-      vPend = null;
-      target = backward ? VS.MT[p] : Math.max(target, VS.MT[p]);
+      const r = pFollow(VS, target, heard, vPend);   // в блоке мнения стоит и ждёт следующих фактов
+      vPend = r.pend; target = r.target;
     }
     function voiceStart() {
       if (!SR) return;
@@ -2702,6 +2758,7 @@
         <div class="pp-p-row"><span>Зеркало (для стекла суфлёра)</span><button class="pp-sw${on(S.mirror)}" data-p="mirror"></button></div>
         <div class="pp-p-row"><span>Пауза перед разделом</span><button class="pp-sw${on(S.secHold)}" data-p="secHold"></button></div>
         <div class="pp-p-row"><span>Показывать вставки</span><button class="pp-sw${on(S.hints)}" data-p="hints"></button></div>
+        <div class="pp-p-row"><span>Стоп после мнения <small class="pp-dim">тезисы «своими словами»: дальше — пробелом или педалью</small></span><button class="pp-sw${on(S.opStop)}" data-p="opStop"></button></div>
         ${document.fullscreenEnabled ? `<div class="pp-p-row"><span>Во весь экран</span><button class="pp-sw${on(!!document.fullscreenElement)}" data-p="fs"></button></div>` : ''}
         <div class="pp-p-row pp-p-note"><span>Пульт с телефона: Студия на телефоне → Суфлёр → «Пульт»${remoteOn ? ' — <b>на связи</b>' : ''}.
           Кликер или педаль: PageDown — пуск и пауза, PageUp — абзац назад, цифры — к сюжету.</span></div>
@@ -2719,7 +2776,7 @@
       else if (k === 'fs') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else el.requestFullscreen().catch(() => {}); setTimeout(drawPanel, 300); return; }
       else if (k in S) S[k] = !S[k];
       pSave(S);
-      if (k === 'hints' || k === 'secHold') { const keep = t; build(); t = target = keep; } else style();
+      if (k === 'hints' || k === 'secHold' || k === 'opStop') { const keep = t; build(); t = target = keep; } else style();
       drawPanel();
     });
 

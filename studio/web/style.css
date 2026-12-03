@@ -363,6 +363,20 @@ body.pp-open { overflow: hidden; }
 .pp-track .pp-ins.src { background: #4a3a06; color: #ffd75e; }
 .pp-track .pp-pz { color: #f5b14c; }
 .pp-track .pp-shs, .pp-track .pp-she { color: #ff6b70; }
+/* мнение своими словами (03.12): тезисы-подсказки бирюзовым, слева полоса; в плеере — чуть мельче текста */
+.pp-op { margin: 0 0 .8em; padding: .25em 0 .35em .7em; border-left: 4px solid #2bb3a3; border-radius: 2px; }
+.pp-op-h { font-size: .7em; font-weight: 700; letter-spacing: .04em; color: #34c0ae; margin-bottom: .15em; }
+.pp-op-t { position: relative; padding-left: .9em; }
+.pp-op-t::before { content: '•'; position: absolute; left: 0; color: #1f9e8f; }
+.pp-op-k { color: #34c0ae; font-weight: 600; }
+.pp-track .pp-op { font-size: .86em; border-left-color: #2ec4b2; background: rgba(46, 196, 178, .07); }
+.pp-track .pp-op-h { font-size: .5em; letter-spacing: .08em; text-transform: uppercase; color: #6fe0d2; }
+.pp-track .pp-op .w { color: #9ff0e4; }
+.pp-track .pp-op .w.past { color: #4b6f6a; }
+.pp-track .pp-op .w.sh { color: #c8f7ef; }
+.pp-track .pp-op-t::before { color: #2ec4b2; }
+.pp-ophint { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 6; padding: 10px 18px; border-radius: 12px;
+  background: rgba(20, 60, 56, .92); color: #c8f7ef; font-weight: 600; font-size: 15px; pointer-events: none; white-space: nowrap; }
 .pp-read { position: absolute; left: 0; right: 0; top: 36%; height: 0; pointer-events: none; }
 .pp-read i { position: absolute; top: -11px; width: 0; height: 0; border-top: 11px solid transparent; border-bottom: 11px solid transparent; }
 .pp-read i:first-child { left: 0; border-left: 16px solid #e5484d; }

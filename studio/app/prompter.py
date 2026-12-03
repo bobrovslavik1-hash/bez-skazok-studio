@@ -7,7 +7,9 @@
       {"pause": 1.5}                       — пауза: в своём тексте пишется «//»
       {"short": 1, "title": "…"}          — здесь начинается шортс № 1
       {"short_end": 1}                     — здесь он кончается
-Разметка своего текста: «# Заголовок» — раздел, пустая строка — новый абзац, «//» — пауза.
+  {"type": "opinion", "theses": ["тезис", ...], "short": 2, "title": "…"} — мнение «своими словами» (03.12, fx_own_opinion):
+      тезисы-подсказки, ведущий говорит их своими словами; short — весь блок идёт шортсом № 2
+Разметка своего текста: «# Заголовок» — раздел, пустая строка — новый абзац, «//» — пауза, «> тезис» — мнение своими словами.
 """
 import re
 
@@ -15,6 +17,7 @@ from . import db, services
 
 WPM = 130          # слов в минуту по умолчанию — как words_per_min в настройках направления
 PAUSE_SEC = 1.5    # «//»
+OP_SEC = 17        # тезис мнения ведущий раскрывает своими словами примерно за 15–20 с (так же считает К3)
 MAX_TEXT = 200_000
 SCRIPT_MODES = services.SCRIPT_MODES
 _MARK = re.compile(r'\[(\d+)\]')
@@ -34,7 +37,20 @@ def _words(text: str) -> list:
 
 
 def count_words(blocks: list) -> int:
+    """Слова, которые читаются с экрана. Тезисы мнения не в счёт: их говорят своими словами."""
     return sum(1 for b in blocks if b['type'] == 'para' for it in b['items'] if isinstance(it, str))
+
+
+def count_theses(blocks: list) -> int:
+    return sum(len(b.get('theses') or []) for b in blocks if b['type'] == 'opinion')
+
+
+def opinion_of(seg) -> list:
+    """Тезисы мнения сюжета (segments[].opinion): строки без меток вставок, пусто — мнения нет."""
+    op = seg.get('opinion') if isinstance(seg, dict) else None
+    if not isinstance(op, list):
+        return []
+    return [t for t in (_MARK.sub('', str(x or '')).strip() for x in op) if t][:6]
 
 
 # ---------- свой текст → блоки ----------
@@ -56,6 +72,15 @@ def parse_text(body: str) -> list:
             title = s.lstrip('#').strip()
             if title:
                 blocks.append({'type': 'section', 'text': title[:200]})
+            continue
+        if s.startswith('>'):  # «> тезис» — мнение своими словами: подряд идущие тезисы — один блок
+            flush()
+            th = s.lstrip('>').strip()
+            if th:
+                if blocks and blocks[-1]['type'] == 'opinion':
+                    blocks[-1]['theses'].append(th[:300])
+                else:
+                    blocks.append({'type': 'opinion', 'theses': [th[:300]]})
             continue
         for tok in s.split():
             if re.fullmatch(r'/{2,}', tok):
@@ -134,8 +159,14 @@ def script_blocks(script: dict) -> tuple:
             flat += [_norm(w) for w in _words(_MARK.sub(' ', line)) if _norm(w)]
         seg_end.append(len(flat) - 1)
     starts, ends, shorts = {}, {}, []
+    op_short = {}  # номер сюжета → шортс из его мнения
     for n, sh in enumerate(script.get('shorts') or [], 1):
         if not isinstance(sh, dict):
+            continue
+        k = _int(sh.get('opinion_of'))
+        if k and 0 < k <= len(segs) and opinion_of(segs[k - 1]):
+            op_short[k - 1] = n
+            shorts.append({'n': n, 'title': str(sh.get('title') or f'Шортс {n}')[:120], 'found': True, 'opinion': True})
             continue
         a = _find(flat, sh.get('start_anchor', ''), 0)
         e_words = [w for w in (_norm(x) for x in _words(sh.get('end_anchor', ''))) if w]
@@ -151,7 +182,7 @@ def script_blocks(script: dict) -> tuple:
         shorts.append({'n': n, 'title': str(sh.get('title') or f'Шортс {n}')[:120], 'found': found})
     titles = {s['n']: s['title'] for s in shorts}
     blocks, wi = [], 0
-    for seg in segs:
+    for si, seg in enumerate(segs):
         seg = seg or {}
         if seg.get('heading'):
             blocks.append({'type': 'section', 'text': str(seg['heading'])[:200]})
@@ -178,7 +209,20 @@ def script_blocks(script: dict) -> tuple:
                     wi += 1
             if items:
                 blocks.append({'type': 'para', 'items': items})
+        theses = opinion_of(seg)
+        if theses:  # мнение — в конце сюжета, как его пишет К3
+            ob = {'type': 'opinion', 'theses': theses}
+            if si in op_short:
+                ob.update(short=op_short[si], title=titles.get(op_short[si], ''))
+            blocks.append(ob)
     return blocks, shorts
+
+
+def _int(v) -> int:
+    try:
+        return int(round(float(v)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def outlet(url: str, name: str = '') -> str:
@@ -253,8 +297,8 @@ def script(eid: str) -> dict | None:
     return {'kind': 'script', 'id': r['id'], 'title': sc.get('yt_title') or sc.get('title') or r['id'], 'subtitle': sc.get('title') or '',
             'direction': r['direction_id'], 'minutes': r['minutes'], 'status': r['status'],
             'status_label': services.STATUS.get(r['status'], r['status']), 'created_at': _iso(r['created_at']),
-            'blocks': blocks, 'words': count_words(blocks), 'shorts': shorts, 'claims': _claims(sc), 'wpm': WPM,
-            'plain': script_plain(sc)}
+            'blocks': blocks, 'words': count_words(blocks), 'theses': count_theses(blocks), 'op_sec': OP_SEC,
+            'shorts': shorts, 'claims': _claims(sc), 'wpm': WPM, 'plain': script_plain(sc)}
 
 
 def script_plain(sc: dict) -> str:
@@ -267,6 +311,9 @@ def script_plain(sc: dict) -> str:
         body = re.sub(r'[ \t]*\[\d+\]', '', str(seg.get('text') or '')).strip()
         if body:
             parts.append(body)
+        theses = opinion_of(seg)
+        if theses:
+            parts.append('\n'.join('> ' + t for t in theses))
     return '\n\n'.join(parts)
 
 
@@ -276,6 +323,7 @@ def text(tid: int, ws: str = 'main') -> dict | None:
         return None
     blocks = parse_text(r['body'])
     return {'kind': 'text', 'id': r['id'], 'title': r['title'], 'body': r['body'], 'blocks': blocks, 'words': count_words(blocks),
+            'theses': count_theses(blocks), 'op_sec': OP_SEC,
             'created_at': _iso(r['created_at']), 'updated_at': _iso(r['updated_at']), 'created_by': r['created_by'], 'wpm': WPM}
 
 
