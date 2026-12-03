@@ -2718,8 +2718,11 @@
       const spans = track.querySelectorAll('.w');
       lines = []; lineOf = new Int32Array(N);
       let lastTop = -1;
+      // высота слова — от верха всей дорожки. offsetTop тут нельзя: у тезисов мнения (.pp-op-t, position: relative) он считается
+      // от тезиса, а не от дорожки — строки мнения «уезжали» наверх, и суфлёр прыгал (колесо, ▶, голос) не туда (баг до 03.12 17:00)
+      const base = track.getBoundingClientRect().top;
       spans.forEach((s, i) => {
-        const top = s.offsetTop;
+        const top = Math.round(s.getBoundingClientRect().top - base);
         if (Math.abs(top - lastTop) > 2) { lines.push({ top, start: i, n: 0 }); lastTop = top; }
         const L = lines.length - 1; lines[L].n++; lineOf[i] = L;
       });
@@ -3026,6 +3029,7 @@
       el.remove();
     }
     build();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!closed) measure(); });   // шрифт догрузился — строки другие
     if (opts.from > 0) { t = target = Math.min(N, opts.from); }  // «Читать отсюда» — с выбранного сюжета
     wake();
     if (!N) doneBox.classList.remove('hidden');
