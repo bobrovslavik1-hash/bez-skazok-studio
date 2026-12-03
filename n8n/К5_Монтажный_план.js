@@ -183,15 +183,34 @@ const put = (it, file, r, confSet) => {
   placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf });
   posOf[String(it.marker)] = r.pick.p;
 };
+// вставки по месту в тексте (03.12, fx_anchor_order «Вставки по месту в тексте»): фразу ищем не дальше ~4 минут речи от прошлой
+// найденной вставки, а из нескольких совпадений берём ближайшее к месту, где вставка стоит по тексту сценария (сколько слов от прошлой
+// вставки). Раньше одна фраза, которую расшифровка записала иначе («The Moscow Times» → «Замосковтайм»), находилась на 13 минут дальше
+// («Об этом пишет The Moscow Times» в другом сюжете) — и 30 следующих вставок пропускались, хотя в записи они были дословно (выпуск 03.12)
+const ORDER = FXN('fx_anchor_order');
+const AHEAD = 600;   // ≈ 4 минуты речи
+const markW = {}; { let n = 0; for (const sg of segs) for (const part of String(sg.text || '').split(/(\[\d+\])/)) { const mm = part.match(/^\[(\d+)\]$/); if (mm) markW[mm[1]] = n; else n += norm(part).length; } }
+const scriptW = Math.max(1, segs.reduce((x, sg) => x + norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).length + (Array.isArray(sg.opinion) ? sg.opinion.length * 37 : 0), 0));
+const perW = WT.length / scriptW;   // слов записи на слово сценария (с мнением своими словами)
+let lastMk = null;
+const findNear = (it) => {
+  const all = findAll(it.anchor || '', cur, Math.min(WT.length, cur + AHEAD)); if (!all.length) return null;
+  const mk = String(it.marker);
+  const exp = markW[mk] !== undefined ? cur + Math.max(0, markW[mk] - (lastMk !== null && markW[lastMk] !== undefined ? markW[lastMk] : 0)) * perW : cur;
+  const best = all.reduce((a, b) => (Math.abs(b.p - exp) - b.sc * 3 < Math.abs(a.p - exp) - a.sc * 3 ? b : a));
+  let pick = best;
+  for (const m of all.filter(x => x.p > best.p)) { if (m.p - best.p <= 80 && m.sc >= best.sc) pick = m; else break; }   // повтор фразы рядом = дубль, берём последний
+  return { first: best, pick };
+};
 cur = 0;
 for (const it of plan) {
   if (String(it.kind) === 'chapter') continue;   // заставки глав ставим отдельно, ниже
   const file = byMarker[String(it.marker)];
   if (!file) { missed.push({ marker: it.marker, why: 'нет файла вставки' }); continue; }
-  let r = findOne(it.anchor || '', cur, 80);
+  let r = ORDER ? findNear(it) : findOne(it.anchor || '', cur, 80);
   if (!r) { const f = findFuzzy(it.anchor || '', cur, false, cur + 600); if (f) r = { first: f, pick: f }; }   // запасной: нечётко и недалеко вперёд
   if (!r || !inKeep(W[r.pick.p].s)) { missed.push({ marker: it.marker, why: 'фраза не найдена в записи' }); continue; }
-  cur = r.pick.end + 1;
+  cur = r.pick.end + 1; lastMk = String(it.marker);
   put(it, file, r);
 }
 // начала глав: по порядку, каждую — после предыдущей. Кандидаты: фраза-якорь (точно и нечётко) и заголовок сюжета
@@ -409,6 +428,7 @@ const brand = { brand_color: dir.brand_color || '#111111', accent_color: dir.acc
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   file_check: FXN('fx_file_check'),   // проверка готового файла FFmpeg на сервере монтажа (03.12, 10д п. 3)
+  chunk_cache: FXN('fx_fast_redo'),   // пересборка только изменённых кусков (03.12): после проверки кадров и с монтажного стола
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };

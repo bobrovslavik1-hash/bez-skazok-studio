@@ -113,6 +113,14 @@ UPDATE studio_directions SET fx_file_check = CASE WHEN id = 'news' THEN 'TRUE' E
 -- кодом («пишут ещё N»), квоты групп источников. Только у направлений с источниками; у новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_smart_sources TEXT;
 UPDATE studio_directions SET fx_smart_sources = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_smart_sources IS NULL;
+-- вставки по месту в тексте (03.12): К5 ищет фразу-якорь не дальше ~4 минут речи от прошлой вставки и берёт совпадение ближе к месту
+-- по тексту сценария (раньше одна неверно найденная фраза пропускала 30 вставок). Включено у всех направлений
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_anchor_order TEXT;
+UPDATE studio_directions SET fx_anchor_order = 'TRUE' WHERE fx_anchor_order IS NULL;
+-- пересборка по кускам (03.12): после проверки кадров и с монтажного стола сервер монтажа собирает заново только изменённые
+-- 4-минутные куски, остальные берёт готовыми. Включено у всех направлений
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_fast_redo TEXT;
+UPDATE studio_directions SET fx_fast_redo = 'TRUE' WHERE fx_fast_redo IS NULL;
 -- дорожка субтитров на YouTube (03.12, 10д п. 6): К6 после загрузки выпуска грузит subs.srt (captions.insert, русский).
 -- Не получилось — выпуск всё равно опубликован, в итоге публикации строка «субтитры не загрузились». У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_captions TEXT;

@@ -1,7 +1,7 @@
 """«Без сказок» — сервер монтажа (worker) для конвейера n8n.
 Контракт API — в README конвейера. Тяжёлое (скачивание записи, рендер, доработка) выполняется строго по одному.
 Доступ: заголовок X-Worker-Key. Внешние адреса: только http(s), внутренние/частные сети запрещены (защита от SSRF)."""
-import io, os, re, json, time, uuid, html, shutil, socket, base64, asyncio, datetime, threading, ipaddress, subprocess, urllib.parse
+import io, os, re, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, threading, ipaddress, subprocess, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from fastapi import FastAPI, Request
@@ -1913,6 +1913,7 @@ def do_render(ep, edl):
         except Exception as e:
             print('звуки монтажа не собрались, монтирую без них:', e, flush=True)
     final = os.path.join(out, 'final.mp4')
+    chunk_info = None
     if not (edl.get('only_shorts') and os.path.isfile(final)):  # монтажный стол поправил только субтитры шортсов — выпуск не трогаем
         try:
             chunk_s = float(edl.get('chunk_s', CHUNK_S) or 0)
@@ -1921,7 +1922,8 @@ def do_render(ep, edl):
                 # монтаж по кускам (~4 минуты): в каждом куске только его вставки — память не растёт с длиной и числом вставок.
                 # Не вышло — собираем одним заходом, как раньше.
                 try:
-                    render_chunked(raw, out, final + '.tmp.mp4', keep, chunk_s, vgraph, agraph, sfx_p, vtotal)
+                    chunk_info = render_chunked(raw, out, final + '.tmp.mp4', keep, chunk_s, vgraph, agraph, sfx_p, vtotal,
+                                                cache=bool(edl.get('chunk_cache')))
                     done = True
                 except Exception as e:
                     print('монтаж по кускам не вышел, собираю одним заходом:', e, flush=True)
@@ -1967,6 +1969,19 @@ def do_render(ep, edl):
         span = max(b for _, b in rng) - lo + 0.5
         e2, name = sel_expr([(a - lo, b - lo) for a, b in rng]), clean(s.get('name') or 'short')
         assf, path = os.path.join(out, name + '.ass'), os.path.join(out, name + '.mp4')
+        ssig = None
+        if edl.get('chunk_cache'):  # шортс не менялся (тот же кусок записи, слова, цвета) — не собираем заново
+            ssig = hashlib.sha1(json.dumps([CHUNK_CACHE_V, s, brand.get('accent_color'), edl.get('bleep', True), edl.get('denoise', True),
+                                            short_fit, bool(po), os.path.getsize(raw)], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+            try:
+                with open(path + '.sig', encoding='utf-8') as f:
+                    same_short = f.read().strip() == ssig and os.path.isfile(path)
+            except OSError:
+                same_short = False
+            if same_short:
+                print('шортс %s без изменений — взят готовый' % name, flush=True)
+                shorts.append({'name': name, 'url': pub(path)})
+                continue
         make_ass(s.get('words') or [], assf, ass_color(brand.get('accent_color')))
         sb = mat_spans(s.get('words')) if edl.get('bleep', True) else []
         extra, bp = [], os.path.join(out, name + '_bleep.wav')
@@ -2004,6 +2019,9 @@ def do_render(ep, edl):
             except OSError:
                 pass
         os.replace(path + '.tmp.mp4', path)  # упал на середине — прежний шортс остаётся целым
+        if ssig:
+            with open(path + '.sig', 'w', encoding='utf-8') as f:
+                f.write(ssig)
         shorts.append({'name': name, 'url': pub(path)})
     dur = probe(final)['duration']
     thumb = os.path.join(out, 'thumb.jpg')
@@ -2021,7 +2039,7 @@ def do_render(ep, edl):
             fc = {'error': str(e)[:300]}
     return {'final_url': pub(final), 'file_check': fc, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
-            'speedups': len(speed_win), 'shorts_fit': short_fit, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
+            'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
 
 
 # ---------- проверка готового файла до публикации (03.12, edl.file_check, переключатель «Проверка файла» у направления) ----------
@@ -2150,11 +2168,57 @@ def nb_frames(path):
                    '-of', 'csv=p=0', path]).strip().split()[0])
 
 
-def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal):
+CHUNK_CACHE_V = 'c1'  # меняется, если меняется способ сборки куска, — старые готовые куски тогда не подходят
+
+
+_PATH_RE = re.compile(r"/[^\s:,;'\"\[\]=]+")
+_LABEL_RE = re.compile(r'\[([A-Za-z_]\w*)\]')
+
+
+def _fp(path, out, memo):
+    """Отпечаток входного файла: файлы этой сборки (фоны заставок, подписи, маски — пересоздаются каждый раз) — по содержимому,
+    остальные (запись, вставки, шрифты) — по размеру и времени изменения."""
+    if path in memo:
+        return memo[path]
+    st = os.stat(path)
+    if os.path.realpath(path).startswith(os.path.realpath(out) + os.sep) and st.st_size < 300 * 1048576:
+        h = hashlib.sha1()
+        with open(path, 'rb') as f:
+            for blk in iter(lambda: f.read(1 << 20), b''):
+                h.update(blk)
+        v = 'c:' + h.hexdigest()
+    else:
+        v = 'f:%s:%d:%d' % (path, st.st_size, int(st.st_mtime))
+    memo[path] = v
+    return v
+
+
+def chunk_sig(args, graph, out):
+    """Отпечаток куска: команда FFmpeg и граф, где пути к файлам заменены их отпечатками, а имена меток — порядковыми
+    (номер вставки в метке сдвигается, если убрали вставку раньше, а сам кусок от этого не меняется).
+    Совпал — кусок такой же, как в прошлой сборке."""
+    memo = {}
+    def sub_paths(t):
+        return _PATH_RE.sub(lambda m: _fp(m.group(0), out, memo) if os.path.isfile(m.group(0)) else m.group(0), t)
+    names = {}
+    g = _LABEL_RE.sub(lambda m: '[L%d]' % names.setdefault(m.group(1), len(names)), graph)
+    h = hashlib.sha1()
+    h.update((CHUNK_CACHE_V + '|' + ' '.join(VENC) + '|' + '\x00'.join(sub_paths(str(x)) for x in args) + '|' + sub_paths(g)).encode('utf-8', 'replace'))
+    return h.hexdigest()[:16]
+
+
+def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False):
     """Монтаж по кускам: видео — кусками по ~4 минуты (в графе только вставки куска, время кадров — как в целом ролике),
     звук — одним заходом на весь ролик, потом склейка без пережатия. Память не растёт с длиной ролика и числом вставок:
-    одним заходом 26 минут с 43 вставками набирали больше 4 ГБ, кусок — около 1 ГБ."""
+    одним заходом 26 минут с 43 вставками набирали больше 4 ГБ, кусок — около 1 ГБ.
+    cache (03.12, edl.chunk_cache, переключатель «Пересборка по кускам» у направления): готовые куски лежат в out/chunks
+    с отпечатком (chunk_sig); при пересборке (убрали вставку после проверки кадров, правка с монтажного стола) кусок
+    с тем же отпечатком берётся готовым — заново собираются только изменённые. Выключен — как раньше, всё заново."""
     chunks = plan_chunks(keep, chunk_s)
+    cdir = os.path.join(out, 'chunks')
+    used, reused = set(), 0
+    if cache:
+        os.makedirs(cdir, exist_ok=True)
     if len(chunks) < 2:
         raise RuntimeError('ролик короткий — по кускам не нужно')
     parts, temp, off = [], [], 0
@@ -2169,12 +2233,31 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal):
             script = os.path.join(out, 'graph_%02d.txt' % i)
             with open(script, 'w', encoding='utf-8') as f:
                 f.write(';\n'.join(fl))
-            part = os.path.join(out, 'part_%02d.mp4' % i)
-            temp += [script, part]
+            temp.append(script)
             t0 = time.time()
-            sh(args + ['-filter_complex_script', script, '-map', '[vc]', '-an'] + VENC + [part], timeout=3 * 3600)
-            n = nb_frames(part)
-            print('кусок %d/%d: %.0f–%.0f с ролика, %d кадров, %d с' % (i + 1, len(chunks), T0, T0 + n / float(FPS), n, time.time() - t0), flush=True)
+            part, hit = None, False
+            if cache:
+                part = os.path.join(cdir, 'part_%02d_%s.mp4' % (i, chunk_sig(args, ';\n'.join(fl), out)))
+                used.add(os.path.basename(part))
+                hit = os.path.isfile(part)
+                if hit:
+                    try:
+                        n = nb_frames(part)
+                    except Exception:
+                        hit = False
+            if not hit:
+                if not part:
+                    part = os.path.join(out, 'part_%02d.mp4' % i)
+                    temp.append(part)
+                tmp_part = part + '.tmp.mp4' if cache else part
+                sh(args + ['-filter_complex_script', script, '-map', '[vc]', '-an'] + VENC + [tmp_part], timeout=3 * 3600)
+                if cache:
+                    os.replace(tmp_part, part)
+                n = nb_frames(part)
+            else:
+                reused += 1
+            print('кусок %d/%d: %.0f–%.0f с ролика, %d кадров, %d с%s' % (i + 1, len(chunks), T0, T0 + n / float(FPS), n, time.time() - t0,
+                                                               ' (без изменений — взят готовый)' if hit else ''), flush=True)
             parts.append(part)
             off += n
         audio = os.path.join(out, 'audio.m4a')
@@ -2185,12 +2268,21 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal):
         lst = os.path.join(out, 'parts.txt')
         temp.append(lst)
         with open(lst, 'w', encoding='utf-8') as f:
-            f.write(''.join("file '%s'\n" % os.path.basename(p) for p in parts))
+            f.write(''.join("file '%s'\n" % os.path.relpath(p, out) for p in parts))
         sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-i', audio, '-map', '0:v', '-map', '1:a',
             '-c', 'copy', '-movflags', '+faststart', dst], timeout=3600)
         vd = probe(dst)['duration']
         if abs(vd - vtotal) > 1.5:
             raise RuntimeError('склейка кусков вышла другой длины: %.1f с вместо %.1f' % (vd, vtotal))
+        if cache:  # куски прошлых сборок, которые уже не нужны, — убираем
+            for f in os.listdir(cdir):
+                if f not in used:
+                    try:
+                        os.remove(os.path.join(cdir, f))
+                    except OSError:
+                        pass
+            print('пересборка по кускам: готовыми взято %d из %d' % (reused, len(chunks)), flush=True)
+        return {'chunks': len(chunks), 'reused': reused}
     finally:
         for f in temp:
             try:
@@ -2335,6 +2427,10 @@ def do_cleanup(days, raw_days):
             if os.path.exists(fp) and now - os.path.getmtime(fp) > raw_days * 86400:
                 freed += os.path.getsize(fp)
                 os.remove(fp)
+        cd = os.path.join(p, 'out', 'chunks')  # готовые куски для быстрой пересборки — столько же, сколько запись
+        if os.path.isdir(cd) and now - os.path.getmtime(cd) > raw_days * 86400:
+            freed += size_of(cd)
+            shutil.rmtree(cd, ignore_errors=True)
     for jid in [j for j, v in list(JOBS.items()) if now - v.get('created', now) > 7 * 86400]:
         JOBS.pop(jid, None)
     save_jobs()
@@ -2349,7 +2445,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check')
+FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache')
 
 
 @app.get('/health')

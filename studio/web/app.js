@@ -2179,7 +2179,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2240,6 +2240,8 @@
         ${row('Длина по времени чтения', sw('fx_read_time', v.fx_read_time === true), 'скрины, посты и цитаты держатся, пока их можно прочитать (10–16 с), фото — 8–12 с')}
         ${row('Вставки по смыслу', sw('fx_smart_inserts', v.fx_smart_inserts === true), 'сценарист: цитаты по-русски с пометкой «перевод», посты каналов карточкой, у каждой вставки роль, архивное фото человека — только с подписью имени, карта — только где место названо')}
         ${row('Проверка файла', sw('fx_file_check', v.fx_file_check === true), 'после сборки FFmpeg проверяет готовый ролик: есть ли звук и картинка, длина, чёрный и замёрзший кадр, тишина, громкость. Серьёзное — выпуск не уйдёт по расписанию, причина придёт в Telegram; мелочи — «проверь». Около минуты на 30 минут видео')}
+        ${row('Вставки по месту в тексте', sw('fx_anchor_order', v.fx_anchor_order !== false), 'фразу для вставки монтаж ищет рядом с прошлой вставкой (до ~4 минут речи) и там, где она стоит по тексту сценария. Если расшифровка записала слово иначе, пропадает одна вставка, а не все после неё. Выключил — как раньше')}
+        ${row('Пересборка по кускам', sw('fx_fast_redo', v.fx_fast_redo !== false), 'после проверки кадров и правок на монтажном столе заново собираются только изменённые куски по ~4 минуты, остальные и шортсы берутся готовыми. Выключил — пересобирается весь ролик, как раньше')}
         ${row('Шортсы: экран целиком', sw('fx_shorts_fit', v.fx_shorts_fit !== false), 'только запись экрана: в шортсе экран целиком сверху, субтитры снизу; камера — как раньше')}
       </div></div>
       <div class="card"><div class="card-h"><h2>Публикация</h2></div><div class="card-b">

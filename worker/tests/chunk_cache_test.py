@@ -1,0 +1,77 @@
+"""Проверка пересборки по кускам (03.12, edl.chunk_cache): изменился один кусок — собирается только он.
+Синтетика: 30 с записи, куски около 15 с (план режет 30 с на 4 части по 7,5 с и собирает по ≥10 с), две «вставки» (картинка с подписью из файла, как badge_N.txt в монтаже).
+Убираем первую вставку — номер второй в метках и именах файлов сдвигается, но её кусок должен взяться готовым.
+Запуск: python3 worker/tests/chunk_cache_test.py (нужен ffmpeg; сервер монтажа не нужен)."""
+import os, sys, shutil, subprocess, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+os.environ.setdefault('MEDIA_DIR', tempfile.mkdtemp())
+import app  # noqa: E402
+
+FONT = next((f for f in ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/dejavu/DejaVuSans.ttf') if os.path.isfile(f)), '')
+
+
+def run(cmd):
+    subprocess.run(cmd, check=True, capture_output=True)
+
+
+def main():
+    d = tempfile.mkdtemp()
+    out = os.path.join(d, 'out')
+    os.makedirs(out)
+    raw = os.path.join(d, 'raw.mp4')
+    run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30:duration=30', '-f', 'lavfi', '-i',
+         'sine=frequency=440:duration=30', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', raw])
+    img = os.path.join(d, 'ins.png')
+    run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=160x120', '-frames:v', '1', img])
+
+    def make_vgraph(inserts):
+        def vgraph(T0=0.0, T1=None, win=None, last=False):
+            ss, pk = win
+            args = ['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % T0, '-t', '%.3f' % (T1 - T0), '-i', raw]
+            fl = ['[0:v]fps=30,setpts=PTS-STARTPTS+%.3f/TB[b0]' % T0]
+            cur, nin = 'b0', 1
+            for k, it in enumerate(inserts):
+                if not (T0 <= it['at'] < T1):
+                    continue
+                tf = os.path.join(out, 'badge_%d.txt' % k)   # как в монтаже: имя по номеру вставки, файл пересоздаётся
+                with open(tf, 'w', encoding='utf-8') as f:
+                    f.write(it['badge'])
+                args += ['-loop', '1', '-t', '3', '-i', img]
+                txt = (',drawtext=fontfile=%s:textfile=%s:fontsize=20:fontcolor=white' % (FONT, tf)) if FONT else ''
+                fl.append('[%d:v]format=yuv420p%s,setpts=PTS-STARTPTS+%.3f/TB[i%d]' % (nin, txt, it['at'], k))
+                fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, it['at'], it['at'] + 3, k))
+                cur, nin = 'v%d' % k, nin + 1
+            return args, fl, cur, nin
+        return vgraph
+
+    def agraph(args, fl, nin, sfx_p):
+        fl.append('[0:a]anull[aout]')
+        return 'aout'
+
+    keep = [(0.0, 30.0, 1)]
+    a = {'at': 2.0, 'badge': 'Источник: один'}
+    b = {'at': 25.0, 'badge': 'Источник: два'}
+    dst = os.path.join(out, 'final.tmp.mp4')
+    r1 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([a, b]), agraph, '', 30.0, cache=True)
+    assert r1 == {'chunks': 2, 'reused': 0}, r1
+    r2 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([a, b]), agraph, '', 30.0, cache=True)
+    assert r2 == {'chunks': 2, 'reused': 2}, r2
+    r3 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([b]), agraph, '', 30.0, cache=True)   # убрали первую вставку
+    assert r3 == {'chunks': 2, 'reused': 1}, r3
+    b2 = dict(b, badge='Источник: другой')   # подпись поменялась — её кусок собирается заново
+    r4 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([b2]), agraph, '', 30.0, cache=True)
+    assert r4 == {'chunks': 2, 'reused': 1}, r4
+    dur = app.probe(dst)['duration']
+    assert abs(dur - 30.0) < 0.5, dur
+    left = sorted(os.listdir(os.path.join(out, 'chunks')))
+    assert len(left) == 2, left   # куски прошлых сборок убраны
+    r5 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([b2]), agraph, '', 30.0, cache=False)   # выключено — как раньше
+    assert r5 == {'chunks': 2, 'reused': 0}, r5
+    shutil.rmtree(d, ignore_errors=True)
+    print('ok: пересборка по кускам — 5 проверок прошли')
+
+
+if __name__ == '__main__':
+    main()
