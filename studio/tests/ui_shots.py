@@ -33,6 +33,10 @@ def route(r):
         return r.fulfill(path=os.path.join(WEB, 'sw.js'))
     if u.startswith('/api/'):
         path = u.split('?')[0]
+        if path == '/api/appearance' and os.environ.get('WALL_PHOTO'):  # WALL_PHOTO=файл.jpg — проверить вид «своё фото на обоях»
+            return r.fulfill(json={'wall': 'photo', 'mascot': True, 'photo_v': 1})
+        if path == '/api/appearance/photo' and os.environ.get('WALL_PHOTO'):
+            return r.fulfill(path=os.environ['WALL_PHOTO'])
         if path == '/api/me':
             return r.fulfill(json=fixture(path) or {'user': {'name': 'alex', 'login': 'alex', 'role': 'owner'}, 'version': {'commit': 'test'}})
         data = fixture(path)
