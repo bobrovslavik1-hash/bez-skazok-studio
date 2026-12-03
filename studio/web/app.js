@@ -317,9 +317,21 @@
   // меню по группам: каждый день — выпуски и суфлёр; настройка — направления, источники, площадки; служебное — журнал, расходы
   const NAV_GROUPS = [['Работа', ['#/', '#/episodes', '#/prompter']], ['Настройка', ['#/directions', '#/sources', '#/connections']],
     ['Служебное', ['#/stats', '#/logs', '#/costs', '#/settings']]];
-  // счётчик у пункта меню — где ждут тебя: выпуски на проверке, сценарии на запись (янтарь), неразобранные ошибки (красный)
-  const NAV_CNT = { '#/episodes': 'review', '#/prompter': 'script', '#/logs': 'errors' };
-  const NAV_CNT_T = { review: 'ждут проверки', script: 'ждут записи', errors: 'ошибки не разобраны' };
+  // счётчик у пункта меню: новые выпуски на проверке и новые сценарии на запись (янтарь) — с тех пор, как ты открыл раздел;
+  // открыл раздел или сам выпуск — цифра гаснет (Студия помнит это по логину, на всех устройствах). Ошибки (красный) — пока не разобраны.
+  const NAV_CNT = { '#/episodes': 'review_new', '#/prompter': 'script_new', '#/logs': 'errors' };
+  const NAV_CNT_T = { review_new: 'новые выпуски на проверке', script_new: 'новые сценарии ждут записи', errors: 'ошибки не разобраны' };
+  const NAV_SEEN = { '#/episodes': 'review', '#/prompter': 'script' };
+  const REVIEW_ST = ['preview_ready', 'partial'], SCRIPT_ST = ['script_ready', 'inserts_ready'];
+  // отметить «видел»: весь раздел (id пустой) или один выпуск; цифра гаснет сразу, Студия запоминает
+  function navSeen(stage, id) {
+    const c = state.counts;
+    if (!c || !c[stage + '_new']) return;
+    if (!id) c[stage + '_new'] = 0;
+    api('/api/nav/seen', { body: id ? { stage, id } : { stage } }).then(n => {
+      if (n && state.counts) { Object.assign(state.counts, n); markNav(true); }
+    }).catch(() => {});
+  }
   const TABS = ['#/', '#/episodes', '#/prompter', '#/logs'];  // на телефоне четыре вкладки, остальное — в «Ещё»
   const navItem = h => {
     const [, t, ic] = NAV.find(n => n[0] === h);
@@ -383,9 +395,13 @@
     bindStudio();
   }
 
-  function markNav() {
+  function markNav(noSeen) {
     const h = '#' + (location.hash.replace(/^#/, '').split('?')[0] || '/');
     document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === h || (a.dataset.nav !== '#/' && h.startsWith(a.dataset.nav + '/'))));
+    if (!noSeen) {  // ты в разделе — значит, видишь всё новое в нём (и то, что пришло, пока ты здесь)
+      const sec = Object.keys(NAV_SEEN).find(k => h === k || h.startsWith(k + '/'));
+      if (sec) navSeen(NAV_SEEN[sec]);
+    }
     const cnt = Object.assign({}, state.counts || {}, { errors: state.errors24 });
     document.querySelectorAll('[data-cnt]').forEach(el => { const n = cnt[el.dataset.cnt] || 0; el.textContent = n; el.classList.toggle('hidden', !n); });
     const more = document.querySelector('[data-more]');
@@ -1459,6 +1475,39 @@
     }).join('')}</ol>`;
   }
 
+  // «Переделать неудавшиеся вставки»: К4 заново делает только вставки без файла (остальные не трогает).
+  // Что не встало по другой причине (фраза не нашлась в записи, файла тогда не было) — ставит «Пересобрать».
+  const markList = a => a.slice(0, 14).join(', ') + (a.length > 14 ? '…' : '');
+  function insRedoHTML(ir) {
+    if (!ir) return '';
+    const n = (ir.failed || []).length, out = [];
+    if (ir.running) {
+      const k = (ir.running.markers || []).length;
+      out.push(`<div class="note">Переделываю ${k} ${plural(k, 'вставку', 'вставки', 'вставок')} (с ${dt(ir.running.at)}) — обычно 2–10 минут.
+        Итог придёт в Telegram и появится здесь. <button class="btn small" data-ins-reload>Обновить</button></div>`);
+    } else if (n) {
+      out.push(`<div class="note warnnote">Не получились вставки: ${n} (№ ${esc(markList(ir.failed))}).
+        ${ir.stale ? '<div class="faint">Прошлая переделка не дошла до конца — можно запустить ещё раз.</div>' : ''}
+        <div style="margin-top:8px">${ir.can ? `<button class="btn small primary" data-ins-redo>${I.refresh}Переделать неудавшиеся вставки (${n})</button>
+          <span class="faint">остальные вставки не тронет</span>` : '<span class="faint">переделать можно, когда выпуск выйдет из работы</span>'}</div></div>`);
+    }
+    if (ir.last && !ir.running) {
+      const ok = ir.last.ok ?? 0, k = ir.last.n ?? (ir.last.markers || []).length;
+      out.push(`<div class="note">Переделка вставок ${dt(ir.last.at)}: получилось ${ok} из ${k}.${ir.has_video && ok ? ' В ролик они встанут после «Пересобрать».' : ''}</div>`);
+    }
+    if (ir.has_video && (ir.ready_missed || []).length) {
+      const k = ir.ready_missed.length;
+      out.push(`<div class="note">Ещё ${k} ${plural(k, 'вставка готова', 'вставки готовы', 'вставок готовы')}, но в ролике ${k === 1 ? 'её' : 'их'} нет — при монтаже не было файла
+        (№ ${esc(markList(ir.ready_missed))}). Их поставит «Пересобрать».</div>`);
+    }
+    if (ir.has_video && (ir.phrase_missed || []).length) {
+      const k = ir.phrase_missed.length;
+      out.push(`<div class="note">${k} ${plural(k, 'вставка не встала', 'вставки не встали', 'вставок не встали')}: фраза не нашлась в записи (№ ${esc(markList(ir.phrase_missed))}).
+        Файлы есть — при «Пересобрать» монтаж поставит их по словам ведущего (переключатель «Вставки по смыслу речи» у направления).</div>`);
+    }
+    return out.length ? `<div class="ins-redo">${out.join('')}</div>` : '';
+  }
+
   async function openEpisode(id) {
     const d0 = drawer('Выпуск', esc(id), loading());
     let e;
@@ -1466,6 +1515,8 @@
     if (['preview_ready', 'partial'].includes(e.status)) e.schedule = await api('/api/episodes/' + encodeURIComponent(id) + '/schedule').catch(() => null);
     const hd = d0.querySelector('.d-h h2');
     if (hd && e.title) { hd.textContent = e.title; hd.nextElementSibling && (hd.nextElementSibling.textContent = (e.direction_name ? e.direction_name + ' · ' : '') + id); }
+    if (REVIEW_ST.includes(e.status)) navSeen('review', e.id);
+    else if (SCRIPT_ST.includes(e.status)) navSeen('script', e.id);
     const sc = e.script;
     const fails = (e.inserts || []).filter(i => i.status !== 'ok');
     const v = e.video;
@@ -1497,6 +1548,7 @@
         ${e.kind === 'script' ? `<a class="btn" href="#/prompter/view?s=${encodeURIComponent(e.id)}">Открыть в суфлёре</a>` : ''}
         ${EP_BUSY.includes(e.status) ? '' : `<button class="btn danger" data-delep>${I.trash}Удалить</button>`}
       </div>
+      ${insRedoHTML(e.inserts_redo)}
       ${e.status === 'publish_requested' ? `<div class="note">Публикация начнётся в течение минуты — итог придёт в Telegram и появится здесь.</div>` : ''}
       ${soc.pending ? `<div class="note">Соцсети публикуются в фоне — длинное видео в Facebook грузится несколько минут, итог придёт в Telegram.</div>` : ''}
       ${!newPub && socErr.length && !soc.pending ? `<div class="note warnnote">Не опубликовано — ${socErr.join(' · ')}.
@@ -1545,6 +1597,20 @@
     bindPub(box, e, id);
     const mt = bindMontage(box, id, vid);
     box.querySelectorAll('[data-mt-fixm]').forEach(b => b.addEventListener('click', () => mt && mt.focus(b.dataset.mtFixm, Number(b.dataset.ms))));
+    const irBtn = box.querySelector('[data-ins-redo]');
+    if (irBtn) irBtn.addEventListener('click', async () => {
+      const ir = e.inserts_redo || {}, k = (ir.failed || []).length;
+      if (!confirm(`Переделать ${k} ${plural(k, 'вставку', 'вставки', 'вставок')} (№ ${markList(ir.failed || [])})?\n` +
+        'Остальные вставки не изменятся. Обычно это 2–10 минут, итог придёт в Telegram.' +
+        (ir.has_video ? '\nВ готовый ролик новые вставки встанут после «Пересобрать».' : ''))) return;
+      irBtn.disabled = true;
+      try {
+        await api('/api/episodes/' + encodeURIComponent(id) + '/inserts/redo', { body: {} });
+        toast('Переделываю вставки — итог придёт в Telegram'); openEpisode(id);
+      } catch (err) { toast(err.message, true); irBtn.disabled = false; }
+    });
+    const irRe = box.querySelector('[data-ins-reload]');
+    if (irRe) irRe.addEventListener('click', () => openEpisode(id));
     const socBtn = box.querySelector('[data-social]');
     if (socBtn) socBtn.addEventListener('click', async () => {
       socBtn.disabled = true;

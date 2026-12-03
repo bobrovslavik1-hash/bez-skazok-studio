@@ -149,6 +149,13 @@ async def redo_episode(episode_id: str) -> dict:
 
 
 @mcp.tool()
+async def redo_failed_inserts(episode_id: str) -> dict:
+    """Переделать неудавшиеся вставки — то же, что кнопка в Студии: К4 заново делает только вставки без файла
+    (остальные не трогает), итог приходит в Telegram и в inserts_redo выпуска. В готовый ролик они встают после redo_episode."""
+    return await _run(_src_call, services.redo_inserts, episode_id, 'claude-mcp')
+
+
+@mcp.tool()
 async def remove_source(source_id: int) -> dict:
     """Удалить источник из списка (собранные материалы останутся). Только по прямой просьбе человека."""
     return await _run(_src_call, sources.remove, source_id, 'claude-mcp')

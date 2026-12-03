@@ -1257,3 +1257,7 @@ details.srv > summary.card-h { flex-wrap: wrap; }
   .se-pl { width: auto; }
   .se-nums { width: 100%; }
 }
+
+/* выпуск: неудавшиеся вставки и что с ними сделать */
+.ins-redo { display: grid; gap: 8px; margin: 10px 0 4px; }
+.ins-redo .note.warnnote { margin-top: 0; }

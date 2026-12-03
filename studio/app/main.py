@@ -241,7 +241,16 @@ async def stats_ingest(request: Request):
 def nav(user=Depends(auth.current_user)):
     """Счётчики для меню и «Линии» на «Обзоре»: сколько выпусков на каждой станции, сколько ошибок не разобрано, что выйдет по расписанию.
     Плюс последние выпуски для табло (как /api/episodes?limit=12)."""
-    return {**services.nav_counts(), 'upcoming': schedule.upcoming(5), 'episodes': services.episodes(limit=12)}
+    return {**services.nav_counts(), **services.nav_new(user['login']), 'upcoming': schedule.upcoming(5), 'episodes': services.episodes(limit=12)}
+
+
+@app.post('/api/nav/seen')
+async def nav_seen(request: Request, user=Depends(auth.current_user)):
+    """Человек открыл «Выпуски» или «Суфлёр» (или один выпуск) — цифра у пункта меню гаснет."""
+    auth.require_write(request)
+    b = await _body(request)
+    eid = str(b.get('id') or '')[:80] or None
+    return await run_in_threadpool(_src_errors, services.nav_seen, user['login'], str(b.get('stage') or ''), eid)
 
 
 @app.get('/api/episodes')
@@ -284,6 +293,13 @@ async def episode_action(eid: str, request: Request, user=Depends(auth.current_u
     auth.require_write(request)
     b = await _body(request)
     return await run_in_threadpool(_src_errors, services.episode_action, eid, str(b.get('action') or ''), user['login'])
+
+
+@app.post('/api/episodes/{eid}/inserts/redo')
+async def episode_inserts_redo(eid: str, request: Request, user=Depends(auth.current_user)):
+    """«Переделать неудавшиеся вставки»: К4 заново делает только вставки без файла, итог — в Telegram."""
+    auth.require_write(request)
+    return await run_in_threadpool(_src_errors, services.redo_inserts, eid, user['login'])
 
 
 def _pub_errors(fn, *a, **kw):

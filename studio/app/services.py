@@ -6,6 +6,7 @@ import re
 import shutil
 
 import httpx
+from psycopg.types.json import Jsonb
 
 from . import config, costs, db, hostwatch, logs, n8n
 
@@ -172,6 +173,52 @@ def nav_counts() -> dict:
     return out
 
 
+# ---------- цифры у пунктов меню: только новое ----------
+# «Выпуски» и «Суфлёр» показывают, сколько появилось нового с тех пор, как человек открыл раздел (или сам выпуск).
+# Открыл — цифра пропала. Помним по логину номера выпусков, которые он уже видел на этой станции (с телефона и с ноутбука — одно и то же).
+# «Линия» на «Обзоре» и кот по-прежнему считают всё, что ждёт на станции.
+NAV_SEEN_KEY = 'nav_seen:'
+NAV_SEEN_STAGES = {k: sts for k, _, sts in STAGES if k in ('review', 'script')}
+
+
+def _stage_ids(stage: str) -> list:
+    if not _k_ready() or stage not in NAV_SEEN_STAGES:
+        return []
+    return [r['id'] for r in db.q('SELECT id FROM k_episodes WHERE status = ANY(%s) ORDER BY updated_at DESC LIMIT 300',
+                                  (list(NAV_SEEN_STAGES[stage]),))]
+
+
+def nav_new(login: str) -> dict:
+    """Сколько выпусков на проверке и сценариев на запись этот человек ещё не видел."""
+    out = {k + '_new': 0 for k in NAV_SEEN_STAGES}
+    try:
+        seen = db.get_setting(NAV_SEEN_KEY + str(login), {}) or {}
+        for k in NAV_SEEN_STAGES:
+            have = set(seen.get(k) or [])
+            out[k + '_new'] = sum(1 for i in _stage_ids(k) if i not in have)
+    except Exception as e:  # без памяти «видел» — цифры как раньше: всё, что ждёт
+        log.warning('nav_new: %s', e)
+        c = nav_counts()
+        out = {k + '_new': c.get(k, 0) for k in NAV_SEEN_STAGES}
+    return out
+
+
+def nav_seen(login: str, stage: str, eid: str | None = None) -> dict:
+    """Человек открыл раздел (eid пустой — видел всё на станции) или один выпуск (eid — только его)."""
+    if stage not in NAV_SEEN_STAGES:
+        raise ValueError('Неизвестный раздел')
+    key = NAV_SEEN_KEY + str(login)
+    rec = db.get_setting(key, {}) or {}
+    now = _stage_ids(stage)
+    if eid:
+        have = [i for i in (rec.get(stage) or []) if i in now]  # ушедшие со станции не храним
+        rec[stage] = have + ([eid] if eid in now and eid not in have else [])
+    else:
+        rec[stage] = now
+    db.set_setting(key, rec)
+    return nav_new(login)
+
+
 # ---------- ошибки конвейера: «разобрано» ----------
 # Разобранная ошибка не горит красным в меню и на «Обзоре», но в журнале и в MCP видна (с пометкой ack).
 ACK_KEY = 'errors_ack'
@@ -232,6 +279,11 @@ def episode(eid: str) -> dict | None:
         c['usd'] = float(c['usd'])
         c['at'] = _iso(c['at'])
     out['actions'] = allowed_actions(r)
+    try:
+        out['inserts_redo'] = inserts_redo_state(r)
+    except Exception as e:  # кнопка переделки не должна ломать карточку выпуска
+        log.warning('вставки для переделки %s: %s', eid, e)
+        out['inserts_redo'] = None
     out['video'] = _video(r.get('meta') or {}, r.get('preview_url'))
     out['social_todo'] = _social_todo(r, out['video'])
     try:
@@ -448,6 +500,103 @@ def episode_action(eid: str, action: str, actor: str = 'owner') -> dict:
     db.audit(actor, 'episode_' + action, {'id': eid, 'from': r['status'], 'to': new})
     db.notify(text, 'episode')
     return episode(eid)
+
+
+# ---------- переделать неудавшиеся вставки: К4 только по этим меткам ----------
+# Студия зовёт процесс n8n «Студия · 🔁 Переделать вставки» (POST /webhook/studio-inserts-redo, ключ сервера монтажа).
+# Тот запускает К4 с only_markers (остальные вставки не трогаются, оформление считается по всему ролику), ждёт его
+# и пишет итог в meta выпуска (inserts_redo_last) и в Telegram. В готовый ролик новые вставки попадают после «Пересобрать».
+INS_REDO_HOOK = '/webhook/studio-inserts-redo'
+INS_REDO_FROM = ('script_ready', 'inserts_ready', 'preview_ready', 'partial', 'error', 'cancelled')
+INS_REDO_WAIT_MIN = 45  # К4 ждёт графику до 30 минут; дольше «переделываю» не держим — значит, n8n не дошёл до конца
+INS_REDO_MAX = 150
+
+
+def _marker_key(m) -> tuple:
+    s = str(m)
+    return (0, int(s), '') if s.isdigit() else (1, 0, s)
+
+
+def _age_min(at) -> float:
+    try:
+        t = dt.datetime.fromisoformat(str(at).replace('Z', '+00:00'))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=dt.timezone.utc)
+        return (dt.datetime.now(dt.timezone.utc) - t).total_seconds() / 60
+    except ValueError:
+        return 1e9
+
+
+def inserts_redo_state(r: dict) -> dict:
+    """Какие вставки не получились (файла нет) и идёт ли переделка. r — строка k_episodes (id, status, meta, script).
+
+    failed — метки сценария без готового файла: их и переделывает К4.
+    ready_missed — в ролик не встали, потому что файла тогда не было, а теперь он есть: их ставит «Пересобрать».
+    phrase_missed — не встали, потому что фраза не нашлась в записи: файл есть, это забота монтажа («Пересобрать»)."""
+    meta = r.get('meta') or {}
+    sid = meta.get('script_id') or r['id']
+    script = r.get('script') if sid == r['id'] else (db.q1('SELECT script FROM k_episodes WHERE id = %s', (sid,)) or {}).get('script')
+    sc = script if isinstance(script, dict) else {}
+    planned = [str(it.get('marker')) for it in (sc.get('inserts') or []) if isinstance(it, dict) and it.get('marker') not in (None, '')]
+    st = {x['marker']: x['status'] for x in db.q('SELECT marker, status FROM k_inserts WHERE episode_id = %s', (sid,))} \
+        if db.table_exists('k_inserts') else {}
+    failed = sorted({m for m in planned if st.get(m) != 'ok'} | {m for m, s in st.items() if s != 'ok'}, key=_marker_key)
+    missed = [x for x in ((meta.get('stats') or {}).get('inserts_missed') or []) if isinstance(x, dict)]
+    ready_missed = sorted({str(x.get('marker')) for x in missed if 'фраза' not in str(x.get('why') or '')
+                           and st.get(str(x.get('marker'))) == 'ok'}, key=_marker_key)
+    phrase_missed = sorted({str(x.get('marker')) for x in missed if 'фраза' in str(x.get('why') or '')}, key=_marker_key)
+    run = meta.get('inserts_redo') if isinstance(meta.get('inserts_redo'), dict) else None
+    stale = bool(run) and _age_min(run.get('at')) > INS_REDO_WAIT_MIN
+    last = meta.get('inserts_redo_last') if isinstance(meta.get('inserts_redo_last'), dict) else None
+    return {'script_id': sid, 'failed': failed, 'running': None if stale else run, 'stale': stale, 'last': last,
+            'ready_missed': ready_missed, 'phrase_missed': phrase_missed, 'can': r.get('status') in INS_REDO_FROM,
+            'has_video': bool(meta.get('final_url'))}
+
+
+def redo_inserts(eid: str, actor: str = 'owner') -> dict:
+    """Кнопка «Переделать неудавшиеся вставки»: К4 заново делает только вставки без файла. Ответ сразу, итог — в Telegram."""
+    if not _k_ready():
+        raise LookupError('Выпусков пока нет')
+    r = db.q1('SELECT id, mode, status, meta, script FROM k_episodes WHERE id = %s', (eid,))
+    if not r:
+        raise LookupError('Нет такого выпуска')
+    s = inserts_redo_state(r)
+    if not s['can']:
+        raise ValueError(f"Сейчас нельзя: выпуск в статусе «{STATUS.get(r['status'], r['status'])}». Подожди, пока он закончится.")
+    if s['running']:
+        raise ValueError('Вставки уже переделываются — итог придёт в Telegram и появится здесь.')
+    markers = s['failed'][:INS_REDO_MAX]
+    if not markers:
+        raise ValueError('Переделывать нечего: файлы всех вставок есть.')
+    run = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'markers': markers, 'by': actor}
+    db.x("UPDATE k_episodes SET meta = coalesce(meta, '{}'::jsonb) || %s WHERE id = %s", (Jsonb({'inserts_redo': run}), eid))
+    after = ('Чтобы они встали в ролик, нажми «Пересобрать» у выпуска.' if s['has_video']
+             else 'В ролик они встанут, когда монтаж соберёт запись.')
+    url = config.N8N_API_URL.rsplit('/api/', 1)[0] + INS_REDO_HOOK
+    body = {'episode_id': s['script_id'], 'record_id': eid, 'only_markers': markers, 'after': after}
+    err = ''
+    try:
+        resp = httpx.post(url, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=30)
+        if resp.status_code == 404:
+            err = 'В n8n нет включённого процесса «Студия · 🔁 Переделать вставки».'
+        elif resp.status_code != 200:
+            err = f'n8n ответил {resp.status_code}.'
+    except httpx.HTTPError as e:
+        err = f'n8n не ответил: {e.__class__.__name__}.'
+    if err:  # не запустилось — снимаем «переделываю», чтобы кнопку можно было нажать снова
+        db.x("UPDATE k_episodes SET meta = meta - 'inserts_redo' WHERE id = %s", (eid,))
+        raise ValueError(err)
+    db.audit(actor, 'inserts_redo', {'id': eid, 'script_id': s['script_id'], 'markers': markers[:40], 'n': len(markers)})
+    db.notify(f'🔁 Из Студии: переделываю {len(markers)} {_plural(len(markers), "вставку", "вставки", "вставок")} '
+              f'(№ {", ".join(markers[:12])}{"…" if len(markers) > 12 else ""}). Обычно это 2–10 минут, итог придёт сюда.', 'episode')
+    return episode(eid)
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    n = abs(n) % 100
+    if 10 < n < 20:
+        return many
+    return one if n % 10 == 1 else few if 2 <= n % 10 <= 4 else many
 
 
 def sources() -> dict:
