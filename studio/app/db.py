@@ -96,6 +96,10 @@ UPDATE studio_directions SET fx_exit = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'F
 UPDATE studio_directions SET fx_locator_map = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_locator_map IS NULL;
 UPDATE studio_directions SET fx_read_time = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_read_time IS NULL;
 UPDATE studio_directions SET fx_smart_inserts = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_smart_inserts IS NULL;
+-- мнение ведущего своими словами (03.12, план 10г): К3 пишет мнение тезисами (segments[].opinion), суфлёр показывает их
+-- отдельно, К5 не считает мнение ошибкой. У новостей включено, у остальных — выключено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_own_opinion TEXT;
+UPDATE studio_directions SET fx_own_opinion = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_own_opinion IS NULL;
 -- статистика выпусков по площадкам (stats.py): просмотры/лайки/комментарии, обновляются раз в несколько часов.
 -- comments_data — место под будущий сбор комментариев (пока не используется)
 CREATE TABLE IF NOT EXISTS studio_stats (

@@ -68,12 +68,25 @@ def _words(t) -> list:
 
 def _plain(script: dict) -> list:
     """Части сценария без меток вставок [1], [2]…"""
-    return [{'heading': str(s.get('heading') or ''), 'text': re.sub(r'\s*\[\d+\]', '', str(s.get('text') or ''))}
+    return [{'heading': str(s.get('heading') or ''), 'text': re.sub(r'\s*\[\d+\]', '', str(s.get('text') or '')), 'opinion': opinion(s)}
             for s in (script.get('segments') or []) if isinstance(s, dict)]
 
 
+def opinion(seg: dict) -> list:
+    """Тезисы мнения ведущего (мнение своими словами, К3 с fx_own_opinion): список строк, пусто — нет."""
+    op = seg.get('opinion') if isinstance(seg, dict) else None
+    return [str(x).strip() for x in op if str(x or '').strip()][:6] if isinstance(op, list) else []
+
+
 def _between(script: dict, sh: dict) -> str:
-    """Текст шортса: от первых слов до последних (их сценарист копирует из текста дословно)."""
+    """Текст шортса: от первых слов до последних (их сценарист копирует из текста дословно).
+    Шортс из мнения (opinion_of — номер сюжета) — тезисы мнения: дословного текста у него нет, ведущий говорит своими словами."""
+    if sh.get('opinion_of'):
+        try:
+            seg = _plain(script)[int(sh['opinion_of']) - 1]
+        except (ValueError, TypeError, IndexError):
+            seg = {}
+        return ('Мнение ведущего (своими словами), тезисы: ' + '; '.join(seg.get('opinion') or []))[:1500] if seg.get('opinion') else ''
     toks = ' '.join(p['text'] for p in _plain(script)).split()
     flat, idx = [], []
     for i, t in enumerate(toks):
@@ -190,7 +203,9 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
         parts.append('СЮЖЕТЫ:\n' + '\n'.join('- ' + h for h in heads))
     segs = _plain(script)
     if segs:
-        body = '\n\n'.join(('## ' + p['heading'] + '\n' if p['heading'] else '') + p['text'] for p in segs)
+        body = '\n\n'.join(('## ' + p['heading'] + '\n' if p['heading'] else '') + p['text'] +
+                           ('\nМнение ведущего (тезисы, говорит своими словами): ' + '; '.join(p['opinion']) if p.get('opinion') else '')
+                           for p in segs)
         parts.append('ТЕКСТ ВЫПУСКА (что говорит ведущий):\n' + body[:26000])
     else:
         tr = _srt_text(r['id'])
