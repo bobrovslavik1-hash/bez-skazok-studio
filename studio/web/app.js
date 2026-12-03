@@ -2320,7 +2320,7 @@
   // section — раздел, para — абзац; в абзаце строки — слова, объекты — метки (вставка, пауза, шортс).
   // opinion — мнение «своими словами» (03.12): тезисы-подсказки другим цветом; голос в нём не прыгает, таймер после него встаёт.
   const PKEY = 'studio.prompter.v1';
-  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true, opStop: true };
+  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true, opStop2: false };
   const OP_SEC = 17;   // тезис мнения ведущий раскрывает своими словами примерно за 15–20 с (так же считают К3 и prompter.py)
   const CLAIM = { confirmed: ['ok', 'подтверждено'], single: ['warn', 'один источник'], unconfirmed: ['err', 'не подтверждено'] };
   const pNorm = w => String(w).toLowerCase().replace(/ё/g, 'е').replace(/[^0-9a-zа-яіїєґ]+/g, '');
@@ -2333,10 +2333,20 @@
   // MW — слова, MT — сколько слов текста прочитано после этого слова (у слов заголовка — начало раздела),
   // MS[i] — с какого места потока начинается «читаю слово i» (с заголовка, если раздел начинается здесь).
   // Тезисы мнения в поток не входят (их говорят своими словами), OP — где они стоят: [первое слово, слово после блока).
-  function pStream(blocks) {
+  function pStream(blocks, opPlain = false) {
     const MW = [], MT = [], MS = [], OP = [];
     let wi = 0;
     for (const b of blocks || []) {
+      if (b.type === 'opinion' && opPlain) {   // мнение как обычный текст: голос идёт и по тезисам (с 03.12 17:15, по умолчанию)
+        for (const th of b.theses || []) for (const x of String(th).split(/\s+/)) {
+          if (!pNorm(x)) continue;
+          if (MS[wi] == null) MS[wi] = MW.length;
+          const n = pVoiceNorm(x);
+          if (n) { MW.push(n); MT.push(wi + 1); }
+          wi++;
+        }
+        continue;
+      }
       if (b.type === 'opinion') {
         const a = wi;
         for (const th of b.theses || []) for (const x of String(th).split(/\s+/)) if (pNorm(x)) wi++;
@@ -2676,7 +2686,7 @@
       words.length = 0;
       track.innerHTML = blocksHtml(doc.blocks, { counter: words, hints: S.hints });
       N = words.length;
-      VS = pStream(doc.blocks); vPend = null;
+      VS = pStream(doc.blocks, !S.opStop2); vPend = null;
       // паузы: «//» — всегда, перед разделом — если включено
       holds = new Float32Array(N + 1);
       paras = []; opEnd = new Set(); opB = [];
@@ -2691,9 +2701,8 @@
           for (const th of b.theses || []) {
             const n = String(th).split(/\s+/).filter(x => pNorm(x)).length;
             wi += n;
-            if (!S.opStop && n && wi > 0) holds[wi - 1] += Math.max(4, OP_SEC - n / Math.max(40, S.wpm) * 60);
           }
-          if (wi > a) opB.push([a, wi]);
+          if (S.opStop2 && wi > a) opB.push([a, wi]);   // выключено (по умолчанию) — мнение читается как обычный текст, без остановок
           continue;
         }
         for (const it of b.items || []) {
@@ -2779,7 +2788,7 @@
           const prev = Math.floor(t);
           t += dt * S.wpm / 60;
           for (let k = prev; k < Math.floor(t) && k < N; k++) {
-            if (S.opStop && opB.some(([a]) => a === k + 1)) { t = k + 1; setPlay(false); opHint.classList.remove('hidden'); break; }   // дошли до мнения — встаём, говори своими словами
+            if (S.opStop2 && opB.some(([a]) => a === k + 1)) { t = k + 1; setPlay(false); opHint.classList.remove('hidden'); break; }   // дошли до мнения — встаём, говори своими словами
             if (holds[k] > 0) { hold = holds[k]; t = k + 1; break; }
           }
           if (t >= N) { t = N; setPlay(false); doneBox.classList.remove('hidden'); }
@@ -2886,7 +2895,7 @@
         <div class="pp-p-row"><span>Зеркало (для стекла суфлёра)</span><button class="pp-sw${on(S.mirror)}" data-p="mirror"></button></div>
         <div class="pp-p-row"><span>Пауза перед разделом</span><button class="pp-sw${on(S.secHold)}" data-p="secHold"></button></div>
         <div class="pp-p-row"><span>Показывать вставки</span><button class="pp-sw${on(S.hints)}" data-p="hints"></button></div>
-        <div class="pp-p-row"><span>Стоп на мнении <small class="pp-dim">встаёт в начале «своими словами»; дальше — пробел, педаль, ▶ или →. Выключено — ждёт ~17 с на тезис и едет сам</small></span><button class="pp-sw${on(S.opStop)}" data-p="opStop"></button></div>
+        <div class="pp-p-row"><span>Стоп на мнении <small class="pp-dim">включено — встаёт в начале «своими словами», дальше пробел или →. Выключено (обычно) — тезисы читаются как обычный текст</small></span><button class="pp-sw${on(S.opStop2)}" data-p="opStop2"></button></div>
         ${document.fullscreenEnabled ? `<div class="pp-p-row"><span>Во весь экран</span><button class="pp-sw${on(!!document.fullscreenElement)}" data-p="fs"></button></div>` : ''}
         <div class="pp-p-row pp-p-note"><span>Пульт с телефона: Студия на телефоне → Суфлёр → «Пульт»${remoteOn ? ' — <b>на связи</b>' : ''}.
           Кликер или педаль: PageDown — пуск и пауза, PageUp — абзац назад, цифры — к сюжету.</span></div>
@@ -2904,7 +2913,7 @@
       else if (k === 'fs') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else el.requestFullscreen().catch(() => {}); setTimeout(drawPanel, 300); return; }
       else if (k in S) S[k] = !S[k];
       pSave(S);
-      if (k === 'hints' || k === 'secHold' || k === 'opStop') { const keep = t; build(); t = target = keep; } else style();
+      if (k === 'hints' || k === 'secHold' || k === 'opStop2') { const keep = t; build(); t = target = keep; } else style();
       drawPanel();
     });
 
