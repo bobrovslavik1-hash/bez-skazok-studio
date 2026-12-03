@@ -130,7 +130,7 @@
       return true;
     } catch (e) { toast(e.message, true); return false; }
   }
-  const INS_KIND = { screenshot: 'скрин', source_media: 'медиа из источника', card: 'карточка', quote: 'цитата', number: 'цифра', map: 'карта',
+  const INS_KIND = { screenshot: 'скрин', source_media: 'медиа из источника', card: 'карточка', quote: 'цитата', post: 'пост канала', number: 'цифра', map: 'карта',
     stock: 'сток', wikimedia: 'Wikimedia', diagram: 'схема', ai_image: 'ИИ-картинка', icon: 'карточка с иконкой', chapter: 'заставка главы',
     lower: 'плашка с названием', callout: 'крупная надпись' };
   const RUN_TONE = { success: ['ok', 'Успешно'], error: ['err', 'Ошибка'], crashed: ['err', 'Сбой'], running: ['warn live', 'Идёт'],
@@ -2077,7 +2077,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2128,6 +2128,12 @@
         ${row('Ускорять ожидание ×3', sw('fx_speedup', v.fx_speedup !== false), 'только запись экрана: где молчишь дольше 2 секунд, кусок не вырезается, а идёт в 3 раза быстрее с пометкой «×3»')}
         ${row('Источники подольше', sw('fx_long_inserts', v.fx_long_inserts !== false), 'фото и скрины из источников держатся 8–9 секунд, цитаты и карты — 9; если фраза о них длиннее — до её конца (до 12–15 с). Выключи — будет как раньше: 5–6 секунд')}
         ${row('Вставки по смыслу речи', sw('fx_smart_anchors', v.fx_smart_anchors !== false), 'числа словами в сценарии и цифрами в записи — одно и то же; если фразу сценария сказал своими словами, надпись (крупное слово, цифра, имя, место) встанет туда, где ты её произносишь. Выключи — вставки ищутся только по фразе сценария')}
+        ${row('Чистые скрины', sw('fx_clean_shots', v.fx_clean_shots === true), 'пост Telegram — только сам пост, без пустых полей; статья — кадр вокруг выделенной фразы; без подписи «Скриншот · снято …». Выключи — как раньше: страница целиком')}
+        ${row('Ведущий в окошке на документах', sw('fx_pip_docs', v.fx_pip_docs === true), 'скрин, пост и цитата — на весь кадр, ты в углу; кадры с места — без окошка. Выключи — скрин карточкой по центру без тебя')}
+        ${row('Уход вставки', sw('fx_exit', v.fx_exit === true), 'карточка уезжает вниз, тихий «вжух», когда после вставки снова ты. Выключи — просто гаснет')}
+        ${row('Карта-локатор', sw('fx_locator_map', v.fx_locator_map === true), 'настоящая карта: страна, точка города, название по-русски, наезд. Выключи — значок и название места')}
+        ${row('Длина по времени чтения', sw('fx_read_time', v.fx_read_time === true), 'скрины, посты и цитаты держатся, пока их можно прочитать (10–16 с), фото — 8–12 с')}
+        ${row('Вставки по смыслу', sw('fx_smart_inserts', v.fx_smart_inserts === true), 'сценарист: цитаты по-русски с пометкой «перевод», посты каналов карточкой, у каждой вставки роль, архивное фото человека — только с подписью имени, карта — только где место названо')}
         ${row('Шортсы: экран целиком', sw('fx_shorts_fit', v.fx_shorts_fit !== false), 'только запись экрана: в шортсе экран целиком сверху, субтитры снизу; камера — как раньше')}
       </div></div>
       <div class="card"><div class="card-h"><h2>Публикация</h2></div><div class="card-b">

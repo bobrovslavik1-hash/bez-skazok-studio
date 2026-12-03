@@ -713,3 +713,147 @@ def cover_html(d, brand):
     fit = _COVER_FIT % {'m1': 126, 'w1': 1140, 'm2': 118, 'w2': 1190, 'qh': 160}
     return ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>%s</style></head><body>%s<div class="shade"></div>%s%s%s%s</body></html>'
             % (css, bg, q, badge, hl, fit))
+
+
+# ---------- карта-локатор (03.12): страна, точка города, название по-русски, наезд от страны к городу ----------
+# Контуры стран — Natural Earth 1:10m в варианте «с точки зрения Украины» (Крым — Украина), упрощённые до ~2 км
+# (worker/data/countries.json: n — название по-русски, a2 — код страны, lx/ly — точка подписи, p — кольца [lon, lat]).
+_COUNTRIES = []
+_CITIES = []   # крупные города и столицы (Natural Earth): [название по-русски, lon, lat, население, столица] — ориентиры на карте
+
+
+def cities():
+    if not _CITIES:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'cities.json'), encoding='utf-8') as f:
+                _CITIES.extend(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return _CITIES
+
+
+def countries():
+    if not _COUNTRIES:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'countries.json'), encoding='utf-8') as f:
+                _COUNTRIES.extend(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return _COUNTRIES
+
+
+def _my(lat):  # Меркатор: широта → «градусы» по вертикали
+    import math
+    lat = max(-84.0, min(84.0, float(lat)))
+    return math.degrees(math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)))
+
+
+def _bbox(c):
+    xs = [p[0] for r in c['p'] for p in r]
+    ys = [p[1] for r in c['p'] for p in r]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def locator(d, geo, brand, seconds=8.0):
+    """Карта-локатор на весь кадр. geo — итог геокодера: lat, lon, name (по-русски), country, cc (код страны), type.
+    Сначала видна страна с соседями, затем плавный наезд к точке; точка «пульсирует», справа — название и страна."""
+    ac = hexc(brand.get('accent_color'), '#E53935')
+    lat, lon = float(geo['lat']), float(geo['lon'])
+    cc = str(geo.get('cc') or '').upper()
+    is_country = str(geo.get('type') or '') == 'country'
+    cs = countries()
+    home = next((c for c in cs if str(c.get('a2') or '').upper() == cc), None) if cc else None
+    if home:
+        x0, y0, x1, y1 = _bbox(home)
+        cw = max(2.0, min(x1 - x0, 60.0))
+    else:
+        cw = 12.0
+    if is_country:  # страна целиком: наезд от континента к стране
+        lon = (x0 + x1) / 2 if home and (x1 - x0) < 60 else lon
+        end_span = max(6.0, min(cw * 1.35, 40.0))
+        start_span = min(end_span * 2.4, 90.0)
+        fx = 0.5
+    else:
+        end_span = max(4.5, min(cw * 0.45, 10.0))
+        start_span = max(end_span * 3.2, min(cw * 1.6, 60.0))
+        fx = 0.42
+    cy = _my(lat)
+
+    def mat(span):
+        k = W / span
+        return 'matrix(%.5f,0,0,%.5f,%.3f,%.3f)' % (k, k, W * fx - lon * k, H * 0.5 + cy * k)
+
+    # только страны, попадающие в начальный кадр (с запасом) — страница лёгкая
+    hw = start_span * 0.8
+    vx0, vx1 = lon - hw, lon + hw
+    vy0, vy1 = lat - hw * 0.75, lat + hw * 0.75
+    paths, labels = [], []
+    for c in cs:
+        bx0, by0, bx1, by1 = _bbox(c)
+        if bx1 < vx0 or bx0 > vx1 or by1 < vy0 or by0 > vy1:
+            continue
+        dd = ' '.join('M' + ' L'.join('%.3f,%.3f' % (x, -_my(y)) for x, y in r) + 'Z' for r in c['p'])
+        tgt = home is c
+        paths.append(f"<path class='{'t' if tgt else 'l'}' d='{dd}'/>")
+        # подписи соседних стран — в конечном кадре
+        kk = W / end_span
+        sx, sy = W * fx + (c['lx'] - lon) * kk, H * 0.5 - (_my(c['ly']) - cy) * kk
+        if not tgt and 80 < sx < W - 80 and 60 < sy < H - 60 and abs(sx - W * fx) + abs(sy - H * 0.5) > 260:
+            labels.append(f"<div class=cl style='left:{sx:.0f}px;top:{sy:.0f}px'>{e(c['n'])}</div>")
+    # ориентиры: до 5 крупных городов рядом (Москва возле Твери), не поверх точки и подписи, не теснее 170 px друг к другу
+    kk = W / end_span
+    px0, py0 = W * fx, H * 0.5
+    taken = []
+    refs = []
+    for nm_, cx_, cy_, pop_, cap_ in sorted(cities(), key=lambda c: -c[3]):
+        if len(refs) >= 5:
+            break
+        sx, sy = px0 + (cx_ - lon) * kk, py0 - (_my(cy_) - cy) * kk
+        if not (70 < sx < W - 50 - 17 * len(str(nm_)) - 30 and 60 < sy < H - 60) or (abs(cx_ - lon) < .25 and abs(cy_ - lat) < .25):
+            continue
+        if (px0 - 90 < sx < px0 + 760 and py0 - 150 < sy < py0 + 130) or any((sx - a) ** 2 + (sy - b) ** 2 < 170 ** 2 for a, b in taken):
+            continue
+        taken.append((sx, sy))
+        refs.append(f"<div class='rc{' cap' if cap_ else ''}' style='left:{sx:.0f}px;top:{sy:.0f}px'><i></i>{e(nm_)}</div>")
+    if is_country:
+        refs = []
+    name = str(geo.get('name') or d.get('place') or '').strip()
+    country = str(geo.get('country') or (home or {}).get('n') or '').strip()
+    sub = '' if is_country or not country or country == name else country
+    S = float(seconds)
+    zoom_end = min(2.6, S * .4)
+    fs = size_for(name, [(9, 118), (14, 96), (22, 76), (999, 60)])
+    css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:#0c131d}}"
+           f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased}}"
+           f"svg{{position:absolute;inset:0;opacity:0;animation:mapin .5s ease-out 0s both}}"
+           f"#w{{transform:{mat(start_span)};transform-origin:0 0;animation:zoom {zoom_end - .3:.2f}s cubic-bezier(.55,0,.25,1) .3s both}}"
+           f"path{{vector-effect:non-scaling-stroke;stroke-linejoin:round}}"
+           f".l{{fill:#1d2733;stroke:#3a4757;stroke-width:1.4}}"
+           f".t{{fill:{rgba(ac, .13)};stroke:{ac};stroke-width:2.6}}"
+           f".vg{{position:absolute;inset:0;background:radial-gradient(ellipse at {fx * 100:.0f}% 50%,transparent 45%,rgba(5,9,14,.75) 100%)}}"
+           f".cl{{position:absolute;transform:translate(-50%,-50%);font-size:30px;font-weight:700;color:#8b97a6;letter-spacing:.02em;"
+           f"opacity:0;animation:fade .5s ease-out {zoom_end - .2:.2f}s both;white-space:nowrap}}"
+           f".dot{{position:absolute;left:{W * fx - 17:.0f}px;top:{H * .5 - 17:.0f}px;width:34px;height:34px;border-radius:50%;"
+           f"background:{ac};border:6px solid #fff;box-shadow:0 0 0 4px {rgba(ac, .5)};opacity:0;animation:pop .45s cubic-bezier(.3,1.6,.5,1) {zoom_end - .25:.2f}s both}}"
+           f".ring{{position:absolute;left:{W * fx - 60:.0f}px;top:{H * .5 - 60:.0f}px;width:120px;height:120px;border-radius:50%;"
+           f"border:5px solid {ac};opacity:0;animation:ring 1.3s ease-out {zoom_end:.2f}s 2 both}}"
+           f".lab{{position:absolute;left:{W * fx + 58:.0f}px;top:{H * .5:.0f}px;transform:translateY(-50%);max-width:{W * (1 - fx) - 140:.0f}px;"
+           f"opacity:0;animation:labin .6s cubic-bezier(.2,.8,.2,1) {zoom_end:.2f}s both}}"
+           f".kick{{font-size:30px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:{ac};margin-bottom:10px}}"
+           f".nm{{font-size:{fs}px;font-weight:900;line-height:1.02;color:#fff;text-shadow:0 4px 24px rgba(0,0,0,.6)}}"
+           f".sub{{font-size:40px;font-weight:700;color:#c9d2dd;margin-top:14px}}"
+           f".rc{{position:absolute;transform:translate(-7px,-50%);font-size:28px;font-weight:700;color:#aeb8c5;white-space:nowrap;"
+           f"display:flex;align-items:center;gap:12px;opacity:0;animation:fade .5s ease-out {zoom_end - .1:.2f}s both}}"
+           f".rc i{{width:12px;height:12px;border-radius:50%;background:#aeb8c5;flex:none}}.rc.cap i{{background:transparent;border:3px solid #aeb8c5}}"
+           f"@keyframes mapin{{from{{opacity:0}}to{{opacity:1}}}}"
+           f"@keyframes zoom{{from{{transform:{mat(start_span)}}}to{{transform:{mat(end_span)}}}}}"
+           f"@keyframes fade{{from{{opacity:0}}to{{opacity:1}}}}"
+           f"@keyframes pop{{from{{opacity:0;transform:scale(.2)}}to{{opacity:1;transform:scale(1)}}}}"
+           f"@keyframes ring{{0%{{opacity:.9;transform:scale(.3)}}100%{{opacity:0;transform:scale(1.6)}}}}"
+           f"@keyframes labin{{from{{opacity:0;transform:translate(-30px,-50%)}}to{{opacity:1;transform:translate(0,-50%)}}}}")
+    point = '' if is_country else "<div class=ring></div><div class=dot></div>"
+    lab = (f"<div class=lab><div class=kick>{'Где это' if is_country else 'Место события'}</div><div class=nm>{e(name)}</div>"
+           + (f"<div class=sub>{e(sub)}</div>" if sub else '') + "</div>")
+    return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body>"
+            f"<svg width={W} height={H} viewBox='0 0 {W} {H}'><g id=w>{''.join(paths)}</g></svg><div class=vg></div>"
+            f"{''.join(labels)}{''.join(refs)}{point}{lab}</body></html>")

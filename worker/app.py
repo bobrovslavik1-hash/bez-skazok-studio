@@ -351,13 +351,63 @@ async def block_all(route):
     await (route.continue_() if route.request.url.startswith(('data:', 'about:')) else route.abort())
 
 
+TG_POST = re.compile(r'^https?://(?:www\.)?t\.me/(?:s/)?([A-Za-z0-9_]{4,64})/(\d+)(?:[/?#]|$)', re.I)
+CLIP_W, CLIP_H = 1280, 720   # «чистый» скрин статьи: кадр 16:9 вокруг выделенной фразы (крупнее, чем вся страница)
+RECT_JS = "() => { const m = document.querySelector('mark'); if (!m) return null; const r = m.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }"
+
+
+async def shot_tg_post(ch, mid, highlight, out):
+    """Пост Telegram — только сам пост: страница встраивания одного поста (?embed=1), снимок пузыря поста, без пустых полей.
+    Очень длинный пост — кусок вокруг выделенной фразы (или начало), чтобы карточка не стала узкой полоской."""
+    ctx = await (await browser()).new_context(viewport={'width': 560, 'height': 1600}, device_scale_factor=2, locale='ru-RU',
+                                              timezone_id='Europe/Sofia', user_agent=UA)
+    try:
+        page = await ctx.new_page()
+        await page.route('**/*', route_guard)
+        await page.goto('https://t.me/%s/%s?embed=1&mode=tme' % (ch, mid), wait_until='domcontentloaded', timeout=30000)
+        await page.wait_for_timeout(2200)
+        el = await page.query_selector('.tgme_widget_message_bubble') or await page.query_selector('.tgme_widget_message')
+        if not el:
+            raise RuntimeError('на странице поста нет самого поста')
+        found = await page.evaluate(MARK_JS, str(highlight or ''))
+        await page.evaluate('() => window.scrollTo(0, 0)')
+        await page.wait_for_timeout(300)
+        box = await el.bounding_box()
+        if not box or box['width'] < 200 or box['height'] < 80:
+            raise RuntimeError('пост слишком маленький')
+        x, y, w, h = box['x'], box['y'], box['width'], box['height']
+        hmax = w * 1.3
+        if h > hmax:
+            top = y
+            r = await page.evaluate(RECT_JS) if found else None
+            if r:
+                top = min(max(y, r['y'] + r['h'] / 2 - hmax / 2), y + h - hmax)
+            y, h = top, hmax
+        await page.screenshot(path=out, clip={'x': x, 'y': y, 'width': w, 'height': h}, full_page=True)
+        return bool(found)
+    finally:
+        await ctx.close()
+
+
 @app.post('/screenshot')
 async def screenshot(req: Request):
     b = await req.json()
     url = safe_url(b.get('url'))
     out = os.path.join(epdir(b.get('episode_id'), 'inserts'), clean(b.get('name') or 'shot') + '.png')
+    tidy = bool(b.get('tidy'))   # «Чистые скрины» у направления (03.12)
+    tg = TG_POST.match(url) if tidy else None
+    if tg:
+        try:
+            async with SHOT:
+                found = await shot_tg_post(tg.group(1), tg.group(2), b.get('highlight'), out)
+            return {'path': out, 'credit': 'Скриншот: ' + domain(url), 'highlighted': found, 'tidy': 'tg_post',
+                    'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        except Exception as e:  # запасной ход — страница целиком, как раньше
+            print('чистый скрин поста не вышел, снимаю страницу:', e, flush=True)
     async with SHOT:
-        ctx = await (await browser()).new_context(viewport={'width': W, 'height': H}, locale='ru-RU', timezone_id='Europe/Sofia', user_agent=UA)
+        ctx = await (await browser()).new_context(viewport={'width': W, 'height': H}, locale='ru-RU', timezone_id='Europe/Sofia', user_agent=UA,
+                                                  device_scale_factor=1.5 if tidy else 1)
+        clipped = False
         try:
             page = await ctx.new_page()
             await page.route('**/*', route_guard)
@@ -370,10 +420,17 @@ async def screenshot(req: Request):
             await page.evaluate(HIDE_JS)   # убираем баннеры и окна поверх текста — ничего не «принимаем»
             found = await page.evaluate(MARK_JS, str(b.get('highlight') or ''))
             await page.wait_for_timeout(400)
-            await page.screenshot(path=out)
+            r = await page.evaluate(RECT_JS) if (tidy and found) else None
+            if r and r['w'] > 0:   # кадр 16:9 вокруг выделенной фразы — текст крупнее
+                cx = min(max(r['x'] + r['w'] / 2, CLIP_W / 2), W - CLIP_W / 2)
+                cy = min(max(r['y'] + r['h'] / 2, CLIP_H / 2), H - CLIP_H / 2)
+                await page.screenshot(path=out, clip={'x': cx - CLIP_W / 2, 'y': cy - CLIP_H / 2, 'width': CLIP_W, 'height': CLIP_H})
+                clipped = True
+            else:
+                await page.screenshot(path=out)
         finally:
             await ctx.close()
-    return {'path': out, 'credit': 'Скриншот: ' + domain(url), 'highlighted': bool(found),
+    return {'path': out, 'credit': 'Скриншот: ' + domain(url), 'highlighted': bool(found), 'tidy': 'clip' if clipped else '',
             'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
 
@@ -447,6 +504,43 @@ def encode_frames(folder, n, seconds, out, transparent=False):
     return out
 
 
+# ---------- геокодер для карты-локатора: OpenStreetMap Nominatim (бесплатно; правила — не чаще 1 запроса в секунду, свой User-Agent) ----------
+GEO_CACHE, GEO_LOCK, GEO_LAST = {}, threading.Lock(), [0.0]
+GEO_UA = 'BezSkazokStudio/1.0 (locator map; github.com/bobrovslavik1-hash/bez-skazok-studio)'
+
+
+def geocode(place):
+    """Место по названию → {lat, lon, name (по-русски), country, cc, type}. Не нашлось или нет сети — None (будет старая карточка)."""
+    q = re.sub(r'\s+', ' ', str(place or '')).strip()[:120]
+    if not q:
+        return None
+    if q in GEO_CACHE:
+        return GEO_CACHE[q]
+    res = None
+    with GEO_LOCK:
+        pause = 1.1 - (time.time() - GEO_LAST[0])
+        if pause > 0:
+            time.sleep(pause)
+        try:
+            url = 'https://nominatim.openstreetmap.org/search?' + urllib.parse.urlencode(
+                {'q': q, 'format': 'jsonv2', 'limit': 1, 'accept-language': 'ru', 'namedetails': 1, 'addressdetails': 1})
+            import urllib.request
+            with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': GEO_UA}), timeout=20) as r:
+                arr = json.loads(r.read().decode('utf-8'))
+            if arr:
+                a = arr[0]
+                nd, ad = a.get('namedetails') or {}, a.get('address') or {}
+                res = {'lat': float(a['lat']), 'lon': float(a['lon']), 'name': nd.get('name:ru') or a.get('name') or q,
+                       'country': ad.get('country') or '', 'cc': str(ad.get('country_code') or '').upper(),
+                       'type': a.get('addresstype') or a.get('type') or ''}
+        except Exception as e:
+            print('геокодер: %s — %s' % (q, e), flush=True)
+        finally:
+            GEO_LAST[0] = time.time()
+    GEO_CACHE[q] = res
+    return res
+
+
 @app.post('/graphic')
 async def graphic(req: Request):
     """Карточка-вставка: анимированный ролик (mp4) на весь кадр. Тема и раскладка зависят от номера вставки —
@@ -489,7 +583,12 @@ async def graphic(req: Request):
         th = str(b['theme'])
     if str(b.get('variant')) in ('0', '1'):
         variant = int(b['variant'])
-    page_html = gfx.card(kind, d, brand, th, variant)
+    page_html = ''
+    if kind == 'map' and d.get('locator'):  # карта-локатор (переключатель у направления); не нашлось место — старая карточка
+        geo = await bg(geocode, d.get('place'))
+        if geo:
+            page_html = gfx.locator(d, geo, brand, seconds)
+    page_html = page_html or gfx.card(kind, d, brand, th, variant)
     out = os.path.join(ins_dir, name + '.mp4')
     try:
         n = await shoot(page_html, seconds + 1, folder)
@@ -1166,12 +1265,23 @@ def cta_time(srt, ins, total, intro_s):
 CARD_R, CARD_M = 30, 64  # карточка фото/вертикального видео: радиус скругления и поле под тень (px при 1080p)
 
 
-def card_geom(w, h):
-    """Размер и место карточки: вписываем в 80% кадра с сохранением пропорций (вертикальное видео — узкая карточка по центру)."""
-    maxw, maxh = int(W * 0.80), int(H * 0.80)
+PIP_W = 520                      # окошко ведущего в углу (ширина), отступ от края — 40
+PIP_ROOM = PIP_W + 40 + 40       # с окошком карточка-документ уходит левее: справа место под окошко
+
+
+def card_geom(w, h, pip=False):
+    """Размер и место карточки: вписываем в 80% кадра с сохранением пропорций (вертикальное видео — узкая карточка по центру).
+    pip — справа внизу будет окошко ведущего: карточка вписывается в поле левее него (как «документ + ведущий» в новостях)."""
     a = (w / float(h)) if (w and h) else 16 / 9.0
+    if pip:
+        left = 60
+        maxw, maxh = W - left - PIP_ROOM, int(H * 0.86)
+    else:
+        maxw, maxh = int(W * 0.80), int(H * 0.80)
     cw, ch = (maxw, maxw / a) if a >= maxw / float(maxh) else (maxh * a, maxh)
     cw, ch = max(64, int(cw) // 2 * 2), max(64, int(ch) // 2 * 2)
+    if pip:
+        return cw, ch, int(left + (maxw - cw) / 2) // 2 * 2, (H - ch) // 2
     return cw, ch, (W - cw) // 2, (H - ch) // 2
 
 
@@ -1288,6 +1398,7 @@ def sfx_bank():
     x = (lp(nz, 300 + 3600 * np.sin(np.pi * np.clip(u / .8, 0, 1)) ** 2) - lp(nz, 140)) \
         * np.where(u < .6, (u / .6) ** 2, ((1 - u) / .4) ** 1.6)
     _SFX['whoosh'] = np.stack([x * np.cos(u * np.pi / 2), x * np.sin(u * np.pi / 2)], 1)
+    _SFX['whoosh_out'] = np.ascontiguousarray(_SFX['whoosh'][::-1, ::-1])   # уход вставки: тот же звук наоборот, справа налево
     t = np.arange(int(.12 * SR)) / SR
     x = np.sin(2 * np.pi * np.cumsum(380 + 900 * np.exp(-t / .018)) / SR) * np.exp(-t / .035) * np.minimum(1, t / .002)
     _SFX['pop'] = np.stack([x, x], 1)
@@ -1545,6 +1656,13 @@ def do_render(ep, edl):
             sfx_ev.append((at + .06, 'pop', .14))
         else:
             sfx_ev.append((at - .22, 'whoosh', .075))
+    if edl.get('exit_fx'):  # уход вставки: тихий «вжух», только если после неё снова ведущий (следующая вставка не сразу)
+        spans = sorted((grid(i.get('at_ms', 0) / 1000), max(1.0, float(i.get('dur_ms', 6000)) / 1000), str(i.get('kind') or ''))
+                       for i in ins if str(i.get('kind') or '') not in gfx.OVERLAY_KINDS)
+        for n_, (a_, d_, k_) in enumerate(spans):
+            nxt = next((x[0] for x in spans[n_ + 1:] if x[0] > a_), None)
+            if k_ != 'chapter' and (nxt is None or nxt - (a_ + d_) >= 0.6):
+                sfx_ev.append((a_ + d_ - .38, 'whoosh_out', .05))
     if 'cta' in ov:
         sfx_ev += [(cta_at + .08, 'pop', .14), (cta_at + .9, 'pop', .07), (cta_at + 1.48, 'click', .2), (cta_at + 2.18, 'click', .2),
                    (cta_at + 2.84, 'click', .2), (cta_at + 2.9, 'ding', .1)]
@@ -1652,8 +1770,10 @@ def do_render(ep, edl):
             # фото, скрин и вертикальное/квадратное видео — карточкой со скруглением и тенью поверх размытой записи (как в новостях);
             # горизонтальное видео — на весь кадр, своя графика — как есть
             as_card = kind not in gfx.CARD_KINDS and (not is_video or (mw and mh and mw / float(mh) < 1.5))
+            # документ (скрин статьи, пост) — ведущий в окошке в углу, карточка левее (переключатель «Ведущий в окошке на документах»)
+            pip_doc = bool(edl.get('pip_docs')) and kind == 'screenshot' and it.get('layout', 'full_pip') != 'full'
             if as_card:
-                cw, ch, cx, cy = card_geom(mw, mh)
+                cw, ch, cx, cy = card_geom(mw, mh, pip_doc)
                 nf = max(1, int(round(du * FPS)))
                 try:
                     mask_p, shadow_p, bg_p = once(('card', k), lambda: card_assets(out, k, cw, ch) + (
@@ -1691,11 +1811,15 @@ def do_render(ep, edl):
                             % (FONT, tf, CARD_M + 26, CARD_M + ch - 26))
                 fl.append(lay + '[kl%d]' % k)
                 fl.append('[%d:v]loop=loop=%d:size=1:start=0,setpts=N/%d/TB,format=yuv420p[kb%d]' % (bI, nf, FPS, k))
-                fl.append(("[kb%d][kl%d]overlay=x=%d:y='%d+30*max(0,1-t/0.45)':shortest=1,format=yuva420p,"
+                # уход вставки (переключатель «Уход вставки»): карточка уезжает вниз, пока гаснет
+                y_out = ("+70*max(0,(t-%.3f)/%.2f)" % (max(0.0, du - fd), fd)) if edl.get('exit_fx') else ''
+                fl.append(("[kb%d][kl%d]overlay=x=%d:y='%d+30*max(0,1-t/0.45)%s':shortest=1,format=yuva420p,"
                            "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[i%d]")
-                          % (k, k, cx - CARD_M, cy - CARD_M, fd, max(0.0, du - fd), fd, at, k))
+                          % (k, k, cx - CARD_M, cy - CARD_M, y_out, fd, max(0.0, du - fd), fd, at, k))
                 fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + du, k))
                 cur = 'v%d' % k
+                if pip_doc:
+                    pip_on.append('between(t,%.3f,%.3f)' % (at, at + du))
                 continue
             ii = nin
             nin += 1
@@ -2120,7 +2244,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'card_hold', 'cover')
+FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card')
 
 
 @app.get('/health')

@@ -49,6 +49,7 @@ def server_status() -> dict:
         h = r.json()
         s['worker'] = True
         s['worker_jobs'] = h.get('jobs_running', 0)
+        s['worker_features'] = h.get('features') or []  # по ним видно, какая версия сервера монтажа работает
         s['google_key'] = h.get('google_key')
     except (httpx.HTTPError, ValueError):
         s['worker'] = False
