@@ -4190,6 +4190,8 @@
         else stop();
       }
     }
+    let rsT = 0;  // окно стало шире или уже (телефон ↔ компьютер) — кот появляется или прячется сам
+    addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => { if (document.querySelector('.app')) sync(document.documentElement.classList.contains('is-desk')); }, 250); });
     return { sync, stop };
   })();
   // фото плывёт за мышкой (только на чистом экране) — переменные --px/--py, не чаще кадра
