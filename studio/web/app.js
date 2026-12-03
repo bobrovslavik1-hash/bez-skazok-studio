@@ -1719,7 +1719,7 @@
       ? `<div class="grid stat-dirs">${dirs.map(statDirCard).join('')}</div>`
       : emptyStats()) +
       `<div class="note" style="margin-top:14px">Числа обновляются сами: YouTube — каждый час (n8n «К8 · Статистика YouTube»), Facebook и Threads — Студия, свежие выпуски каждый час, остальные раз в 6 часов.
-        У Telegram-канала просмотры поста бот не отдаёт — показываем, что опубликовано, и ссылку.</div>`;
+        Telegram — просмотры постов с открытой страницы канала (t.me/s/…), вместе с Facebook и Threads; у закрытого канала — только «опубликовано» и ссылка.</div>`;
     bindRefresh(view);
   }
 
@@ -1734,6 +1734,7 @@
     if (x.subs != null) parts.push(`+${x.subs} ${plural(x.subs, 'подписчик', 'подписчика', 'подписчиков')}`);
     if (x.shares != null && x.shares > 0) parts.push(`${x.shares} ${plural(x.shares, 'репост', 'репоста', 'репостов')}`);
     if (x.reposts != null && x.reposts > 0) parts.push(`${x.reposts} ${plural(x.reposts, 'репост', 'репоста', 'репостов')}`);
+    if (x.shorts_views != null) parts.push(`шортсы: ${fmtN(x.shorts_views)} ${plural(x.shorts_views, 'просмотр', 'просмотра', 'просмотров')}`);
     const off = p.platform === 'youtube' && x.an_err && x.avg_s == null;
     const hint = off ? (/not been used|disabled|SERVICE_DISABLED|accessNotConfigured/i.test(x.an_err)
       ? 'время просмотра и % досмотра появятся, когда включим YouTube Analytics API'

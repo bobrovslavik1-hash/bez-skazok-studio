@@ -10,13 +10,16 @@
 - YouTube — живёт в n8n (там вход), поэтому числа досылает n8n «К8 · Статистика YouTube» каждый час в POST /internal/stats:
   просмотры, лайки, комментарии (Data API) и, если включён YouTube Analytics API, средний просмотр, % досмотра,
   время просмотра, подписки и репосты — в extra (avg_s, avg_pct, watch_min, subs, shares; an_err — почему аналитики нет).
-- Telegram — просмотры поста официальный бот не отдаёт: показываем «опубликовано» и ссылку, число — прочерк.
+- Telegram — просмотры поста официальный бот не отдаёт, но у публичного канала они видны на его веб-странице
+  (t.me/s/канал): Студия читает оттуда просмотры своих постов (выпуск и шортсы) вместе с Facebook и Threads (с 03.12).
+  У закрытого канала (ссылка t.me/c/…) веб-страницы нет — там по-прежнему «опубликовано» и ссылка.
 
 Пустое число (площадка скрыла лайки, аналитика не ответила) старое не затирает; extra дописывается, а не заменяется.
 
 Комментарии пока не собираем, но место под них в базе есть (studio_stats.comments_data) — добавим позже без переделки.
 """
 import logging
+import re
 import time
 
 from . import config, db
@@ -48,7 +51,9 @@ def _dests(r: dict) -> dict:
         out['threads'] = {'id': str(m['threads_post_id']), 'url': (soc.get('threads') or {}).get('url') or m.get('threads_url') or ''}
     tp = m.get('tg_post') or {}
     if tp.get('message_id'):
-        out['telegram'] = {'id': str(tp['message_id']), 'url': tp.get('url') or ''}
+        out['telegram'] = {'id': str(tp['message_id']), 'url': tp.get('url') or '',
+                           'shorts': [str(x.get('message_id')) for x in (m.get('tg_shorts') or {}).values()
+                                      if isinstance(x, dict) and x.get('message_id')]}
     return out
 
 
@@ -98,7 +103,8 @@ def _ep_platforms(dests: dict, nums: dict) -> list:
         st = (nums or {}).get(p) or {}
         res.append({'platform': p, 'label': label, 'url': dests[p].get('url') or '',
                     'views': st.get('views'), 'likes': st.get('likes'), 'comments': st.get('comments'),
-                    'extra': st.get('extra') or {}, 'checked_at': st.get('checked_at'), 'no_counts': p == 'telegram'})
+                    'extra': st.get('extra') or {}, 'checked_at': st.get('checked_at'),
+                    'no_counts': p == 'telegram' and st.get('views') is None})
     return res
 
 
@@ -212,6 +218,86 @@ def _threads_stats(post_id: str, token: str) -> dict | None:
             'extra': {k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}}
 
 
+# ---------- просмотры Telegram с веб-страницы публичного канала (без бота и ключей) ----------
+TG_POST = re.compile(r'^https://t\.me/([A-Za-z0-9_]{4,64})/(\d+)$')
+
+
+def _tg_num(s: str):
+    """«1.2K» → 1200, «3,4M» → 3400000, «987» → 987."""
+    m = re.match(r'\s*([\d.,]+)\s*([KMkm]?)', str(s or ''))
+    if not m:
+        return None
+    try:
+        v = float(m.group(1).replace(',', '.'))
+    except ValueError:
+        return None
+    return int(round(v * {'k': 1e3, 'm': 1e6}.get(m.group(2).lower(), 1)))
+
+
+def _tg_parse(page: str, user: str) -> dict:
+    """Страница канала t.me/s/… или встраивание поста → {номер поста: просмотры}."""
+    out = {}
+    parts = re.split(r'data-post="', page)
+    for seg in parts[1:]:
+        m = re.match(r'([A-Za-z0-9_]+)/(\d+)"', seg)
+        if not m or m.group(1).lower() != user.lower():
+            continue
+        v = re.search(r'class="tgme_widget_message_views"[^>]*>([^<]+)<', seg)
+        if v:
+            n = _tg_num(v.group(1))
+            if n is not None:
+                out[m.group(2)] = n
+    return out
+
+
+def _tg_views(user: str, ids: list) -> dict:
+    """Просмотры постов канала: одна страница t.me/s/канал (последние ~20 постов до нужного), остальные — по одному."""
+    from . import feeds
+    ids = sorted({str(i) for i in ids if str(i).isdigit()}, key=int)
+    if not ids:
+        return {}
+    got: dict = {}
+    try:
+        _, body, _ = feeds.fetch(f'https://t.me/s/{user}?before={int(ids[-1]) + 1}', accept='text/html')
+        got.update(_tg_parse(body.decode('utf-8', 'replace'), user))
+    except Exception as e:  # сбор не должен ничего ронять
+        log.info('Telegram просмотры %s: %s', user, e)
+    for i in [x for x in ids if x not in got][:20]:  # старые посты, которых нет на первой странице
+        try:
+            _, body, _ = feeds.fetch(f'https://t.me/{user}/{i}?embed=1&mode=tme', accept='text/html')
+            got.update(_tg_parse(body.decode('utf-8', 'replace'), user))
+        except Exception as e:
+            log.info('Telegram просмотры %s/%s: %s', user, i, e)
+        time.sleep(1)
+    return got
+
+
+def _collect_tg(pub: list, ws: str) -> tuple:
+    """Просмотры Telegram по опубликованным выпускам: пост выпуска → views, шортсы → extra.shorts_views."""
+    want: dict = {}
+    for item in pub:
+        t = item['dests'].get('telegram') or {}
+        m = TG_POST.match(t.get('url') or '')
+        if m:
+            want.setdefault(m.group(1), []).append((item['row']['id'], m.group(2), t.get('shorts') or []))
+    ok = err = 0
+    for user, posts in want.items():
+        views = _tg_views(user, [p for _, mid, sh in posts for p in [mid] + sh])
+        for eid, mid, sh in posts:
+            if mid not in views:
+                continue
+            data = {'views': views[mid]}
+            sv = [views[s] for s in sh if s in views]
+            if sv:
+                data['extra'] = {'shorts_views': sum(sv), 'shorts_posts': len(sv)}
+            try:
+                ingest(eid, 'telegram', data, ws)
+                ok += 1
+            except Exception:
+                err += 1
+    return ok, err
+
+
 def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
     """Собрать числа Facebook и Threads по опубликованным выпускам (fresh_hours — только записанные за последние N часов).
     Защищено: сбой одной площадки не мешает другим."""
@@ -221,7 +307,7 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
     if fresh_hours:
         cut = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=fresh_hours)
         pub = [p for p in pub if p['row'].get('created_at') and p['row']['created_at'] >= cut]
-    done = {'facebook': 0, 'threads': 0, 'errors': 0, 'episodes': len(pub)}
+    done = {'facebook': 0, 'threads': 0, 'telegram': 0, 'errors': 0, 'episodes': len(pub)}
     fb = db.get_setting(meta.CONN_KEY['facebook'], {}, ws) or {}
     page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
     fb_token = vault.unseal(page['enc']) if page and page.get('enc') else None
@@ -245,8 +331,13 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
                     done['threads'] += 1
                 except Exception:
                     done['errors'] += 1
+    try:
+        done['telegram'], e = _collect_tg(pub, ws)
+        done['errors'] += e
+    except Exception as e:  # Telegram — подсказка; не вышло — остальное собрано
+        log.warning('Telegram просмотры: %s', e)
     db.set_setting('stats_collected_at', _dt.datetime.now(_dt.timezone.utc).isoformat(), ws)
-    log.info('статистика собрана: FB %s, Threads %s, выпусков %s%s', done['facebook'], done['threads'], done['episodes'],
+    log.info('статистика собрана: FB %s, Threads %s, Telegram %s, выпусков %s%s', done['facebook'], done['threads'], done.get('telegram', 0), done['episodes'],
              f' (свежие за {fresh_hours} ч)' if fresh_hours else '')
     return done
 
