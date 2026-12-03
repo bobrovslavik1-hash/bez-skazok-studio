@@ -1261,3 +1261,4 @@ details.srv > summary.card-h { flex-wrap: wrap; }
 /* выпуск: неудавшиеся вставки и что с ними сделать */
 .ins-redo { display: grid; gap: 8px; margin: 10px 0 4px; }
 .ins-redo .note.warnnote { margin-top: 0; }
+.ins-redo .faint { margin-left: 6px; }
