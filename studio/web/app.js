@@ -300,6 +300,7 @@
         <input class="input" name="password" type="password" placeholder="Пароль" autocomplete="current-password" required>
         <button class="btn primary" type="submit">Войти</button>
         <div class="error" id="lerr"></div>
+        <p class="login-legal"><a href="/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a> · <a href="/terms" target="_blank" rel="noopener">Условия</a></p>
       </form></div>`;
     $('#lf').addEventListener('submit', async ev => {
       ev.preventDefault();

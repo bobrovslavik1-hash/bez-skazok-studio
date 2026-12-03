@@ -1080,6 +1080,12 @@ def privacy():
     return FileResponse(config.WEB_DIR / 'privacy.html', media_type='text/html')
 
 
+@app.get('/terms')
+def terms():
+    """Открытая страница: условия использования — её адрес нужен для аудита YouTube API (вместе с /privacy)."""
+    return FileResponse(config.WEB_DIR / 'terms.html', media_type='text/html')
+
+
 _index_html: dict = {}
 
 
