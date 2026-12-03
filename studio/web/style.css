@@ -372,6 +372,7 @@ body.pp-open { overflow: hidden; }
 .pp-op-t::before { content: '•'; position: absolute; left: 0; color: #1f9e8f; }
 .pp-op-k { color: #34c0ae; font-weight: 600; }
 .pp-track .pp-op { font-size: .86em; border-left-color: #2ec4b2; background: rgba(46, 196, 178, .07); }
+.pp-track .pp-op.wait { background: rgba(46, 196, 178, .2); border-left-color: #5ff0de; box-shadow: 0 0 0 2px rgba(95, 240, 222, .35); }
 .pp-track .pp-op-h { font-size: .5em; letter-spacing: .08em; text-transform: uppercase; color: #6fe0d2; }
 .pp-track .pp-op .w { color: #9ff0e4; }
 .pp-track .pp-op .w.past { color: #4b6f6a; }

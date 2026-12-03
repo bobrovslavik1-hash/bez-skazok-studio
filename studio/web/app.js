@@ -2320,7 +2320,7 @@
   // section — раздел, para — абзац; в абзаце строки — слова, объекты — метки (вставка, пауза, шортс).
   // opinion — мнение «своими словами» (03.12): тезисы-подсказки другим цветом; голос в нём не прыгает, таймер после него встаёт.
   const PKEY = 'studio.prompter.v1';
-  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true, opStop2: false };
+  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true, opStop3: true };
   const OP_SEC = 17;   // тезис мнения ведущий раскрывает своими словами примерно за 15–20 с (так же считают К3 и prompter.py)
   const CLAIM = { confirmed: ['ok', 'подтверждено'], single: ['warn', 'один источник'], unconfirmed: ['err', 'не подтверждено'] };
   const pNorm = w => String(w).toLowerCase().replace(/ё/g, 'е').replace(/[^0-9a-zа-яіїєґ]+/g, '');
@@ -2393,8 +2393,10 @@
   // Услышанные слова → сколько слов прочитано (target). pend — далёкий прыжок, который ждёт подтверждения следующей фразой.
   // В блоке мнения ведущий говорит своими словами: суфлёр стоит и не прыгает (ни вперёд, ни назад). Подхватывает только начало
   // следующих фактов — заголовок или первые слова после блока: 3 совпавших слова (2 подряд), и следующая фраза ложится туда же.
-  function pFollow(VS, target, heard, pend) {
+  // capA — номер слова, дальше которого голос не двигает (начало следующего блока мнения): перепрыгнуть мнение голосом нельзя.
+  function pFollow(VS, target, heard, pend, capA = null) {
     const from = VS.MS[Math.max(0, Math.min(VS.N, Math.floor(target)))] ?? VS.MW.length;
+    const ahead = capA == null ? 40 : Math.max(0, Math.min(40, (VS.MS[capA] ?? VS.MW.length) - from));
     const key = heard.join(' ');
     const confirmed = p => pend && pend.key !== key && p >= pend.p && p - pend.p <= 8;
     if ((VS.OP || []).some(([a, b]) => target >= a && target < b)) {
@@ -2403,7 +2405,7 @@
       // начало следующих фактов (заголовок и первые фразы, до 20 слов) — сразу; дальше — только если подтвердит следующая фраза
       return p - from <= 20 || confirmed(p) ? { target: Math.max(target, VS.MT[p]), pend: null } : { target, pend: { p, key } };
     }
-    let p = pMatch(VS.MW, from, heard), backward = false;
+    let p = pMatch(VS.MW, from, heard, ahead), backward = false;
     if (p < 0) { p = pMatch(VS.MW, from, heard, -2, 60); backward = p >= 0; }  // назад: перечитываешь фразу (дубль) или суфлёр убежал
     if (p < 0) return { target, pend };
     if ((backward || p - from > 12) && !confirmed(p)) return { target, pend: { p, key } };  // далеко: веришь, только если и следующие слова ложатся туда же
@@ -2662,7 +2664,7 @@
       <div class="pp-hud"><div class="pp-prog"><i></i></div><div class="pp-hud-row"><span class="pp-secname"></span><span class="pp-remote" title="Пульт с телефона на связи">📱 пульт</span><span class="pp-left"></span></div></div>
       <div class="pp-count hidden"></div>
       <div class="pp-done hidden"><b>Конец текста</b><span>Нажми «В начало», чтобы прочитать ещё раз</span></div>
-      <div class="pp-ophint hidden">💬 Скажи своими словами — потом пробел, педаль, ▶ или → : дальше</div>
+      <div class="pp-ophint hidden"></div>
       <div class="pp-panel hidden"></div>
       <div class="pp-bar">
         <button data-a="close" title="Закрыть (Esc)">✕</button>
@@ -2681,12 +2683,12 @@
 
     // ---- разметка и измерения ----
     const words = [];
-    let VS = { MW: [], MT: [], MS: [0], OP: [] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [], opEnd = new Set(), opB = [];
+    let VS = { MW: [], MT: [], MS: [0], OP: [] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [], opEnd = new Set(), opB = [], opWait = null, vPaused = false;
     function build() {
       words.length = 0;
       track.innerHTML = blocksHtml(doc.blocks, { counter: words, hints: S.hints });
       N = words.length;
-      VS = pStream(doc.blocks, !S.opStop2); vPend = null;
+      VS = pStream(doc.blocks, !S.opStop3); vPend = null;
       // паузы: «//» — всегда, перед разделом — если включено
       holds = new Float32Array(N + 1);
       paras = []; opEnd = new Set(); opB = [];
@@ -2695,14 +2697,14 @@
         if (b.type === 'section') { if (S.secHold && wi > 0) holds[wi - 1] += 1.5; continue; }
         paras.push(wi);
         if (b.type === 'opinion') {
-          // «Стоп на мнении» (по умолчанию, с 03.12 вечер): таймер встаёт В НАЧАЛЕ блока — тезисы видны целиком, говоришь
-          // сколько нужно; пробел, педаль, ▶ или → — сразу к следующему сюжету. Выключено — как утром: ждёт ~17 с на тезис.
+          // «Стоп на мнении» (по умолчанию, 03.12 вечер, после записи Алекса): и таймер, и голос встают В НАЧАЛЕ блока и ждут.
+          // Голос мнение не перепрыгивает никогда (capA в pFollow) — дальше только пробел, педаль, ▶, → или «Дальше» на пульте.
           const a = wi;
           for (const th of b.theses || []) {
             const n = String(th).split(/\s+/).filter(x => pNorm(x)).length;
             wi += n;
           }
-          if (S.opStop2 && wi > a) opB.push([a, wi]);   // выключено (по умолчанию) — мнение читается как обычный текст, без остановок
+          if (S.opStop3 && wi > a) opB.push([a, wi]);   // выключено — мнение читается как обычный текст
           continue;
         }
         for (const it of b.items || []) {
@@ -2781,14 +2783,15 @@
       last = ts;
       if (voiceOn) {
         if (Math.abs(target - t) > 0.01) t += (target - t) * Math.min(1, dt * 5);
-        opHint.classList.toggle('hidden', !opAt(target));   // в мнении голос стоит: подсказка, как идти дальше
+        if (!opWait) { const g = opB.find(([a]) => target >= a - 0.01 && target < a + 0.5); if (g) setOpWait(g); }   // дочитал до мнения — стоп
       } else if (playing) {
         if (hold > 0) hold -= dt;
         else {
           const prev = Math.floor(t);
           t += dt * S.wpm / 60;
           for (let k = prev; k < Math.floor(t) && k < N; k++) {
-            if (S.opStop2 && opB.some(([a]) => a === k + 1)) { t = k + 1; setPlay(false); opHint.classList.remove('hidden'); break; }   // дошли до мнения — встаём, говори своими словами
+            const g = S.opStop3 && opB.find(([a]) => a === k + 1);
+            if (g) { t = target = k + 1; setPlay(false); setOpWait(g); break; }   // дошли до мнения — встаём, говори своими словами
             if (holds[k] > 0) { hold = holds[k]; t = k + 1; break; }
           }
           if (t >= N) { t = N; setPlay(false); doneBox.classList.remove('hidden'); }
@@ -2800,19 +2803,33 @@
     function setPlay(on) {
       if (on && voiceOn) voiceStop();
       playing = on;
-      if (on) opHint.classList.add('hidden');
+      if (on) clearOpWait();
       $('.pp-play', el).textContent = on ? '⏸' : '▶';
       el.classList.toggle('playing', on);
       if (on) { doneBox.classList.add('hidden'); hideSoon(); } else showBar();
     }
-    // блок мнения, в котором стоит суфлёр (t на его начале или внутри)
+    // ---- мнение «своими словами»: одно понятное состояние «ждём тебя» ----
+    const OP_TXT = '💬 Мнение своими словами. Сказал — пробел, педаль, → или «Дальше» на пульте';
+    function hint(text) { opHint.textContent = text || ''; opHint.classList.toggle('hidden', !text); }
+    function setOpWait(ob) {
+      opWait = ob; vPend = null;
+      track.querySelectorAll('.pp-op.wait').forEach(x => x.classList.remove('wait'));
+      const box = track.querySelector(`.pp-op[data-op-at="${ob[0]}"]`); if (box) box.classList.add('wait');
+      hint(OP_TXT); showBar();
+    }
+    function clearOpWait() {
+      opWait = null;
+      track.querySelectorAll('.pp-op.wait').forEach(x => x.classList.remove('wait'));
+      hint(vPaused ? '⏸ Голос на паузе — пробел: слушать дальше' : '');
+    }
     const opAt = x => opB.find(([a, b]) => x >= a && x < b) || null;
-    // мнение сказано — к следующему сюжету: таймер едет дальше сам, голос продолжает слушать (без отсчёта 3-2-1)
+    // мнение сказано — к следующему сюжету: таймер едет дальше сам (без отсчёта), голос слушает дальше
     function skipOpinion() {
-      const ob = opAt(voiceOn ? target : t);
+      const x = voiceOn ? target : t;
+      const ob = opWait || opAt(x) || (voiceOn ? opB.find(([a]) => a - x >= -0.01 && a - x <= 8) : null);   // голос мог не расслышать последние слова перед мнением
       if (!ob) return false;
       t = target = ob[1]; hold = 0; vPend = null;
-      opHint.classList.add('hidden');
+      clearOpWait();
       if (!voiceOn) { fresh = false; setPlay(true); }
       return true;
     }
@@ -2820,6 +2837,12 @@
     function toggle() {
       if (counting) return;
       if (!playing && skipOpinion()) return;
+      if (voiceOn) {   // текст ведёт голос: пробел/педаль — пауза и продолжение слушания, таймер не включается
+        vPaused = !vPaused; vPend = null;
+        $('.pp-play', el).textContent = vPaused ? '▶' : '⏸';
+        hint(vPaused ? '⏸ Голос на паузе — пробел: слушать дальше' : '');
+        return;
+      }
       if (playing) { setPlay(false); return; }
       if (t >= N) { t = 0; hold = 0; fresh = true; }
       if (fresh) {  // первый пуск (с начала или с выбранного места) — отсчёт, чтобы успеть сесть и посмотреть в камеру
@@ -2840,17 +2863,17 @@
       if (dir > 0 && skipOpinion()) return;
       const idx = Math.floor(t) + (dir < 0 ? -2 : 0);
       const s = dir > 0 ? secs.find(x => x.at > idx) : [...secs].reverse().find(x => x.at <= idx);
-      t = target = s ? s.at : (dir < 0 ? 0 : t); hold = 0;
-      doneBox.classList.add('hidden'); opHint.classList.add('hidden');
+      t = target = s ? s.at : (dir < 0 ? 0 : t); hold = 0; vPend = null;
+      doneBox.classList.add('hidden'); clearOpWait();
     };
     const speed = d => { S.wpm = Math.max(60, Math.min(260, S.wpm + d)); pSave(S); $('[data-v="wpm"]', el).textContent = S.wpm; };
-    const restart = () => { t = target = 0; hold = 0; fresh = true; setPlay(false); doneBox.classList.add('hidden'); opHint.classList.add('hidden'); };
+    const restart = () => { t = target = 0; hold = 0; fresh = true; vPend = null; setPlay(false); doneBox.classList.add('hidden'); clearOpWait(); };
     // абзац назад: сбился — к началу абзаца (если только начал его — к предыдущему); пуск не прерывается
     const backPara = () => {
       const cur = Math.floor(t);
       const p = [...paras].reverse().find(x => x <= cur - 3);
-      t = target = p != null ? p : 0; hold = 0;
-      doneBox.classList.add('hidden'); opHint.classList.add('hidden');
+      t = target = p != null ? p : 0; hold = 0; vPend = null;
+      doneBox.classList.add('hidden'); clearOpWait();
     };
     const bump = d => { S.size = Math.max(20, Math.min(110, S.size + d)); pSave(S); style(); };
     function showBar() { el.classList.remove('calm'); clearTimeout(hideT); if (playing) hideSoon(); }
@@ -2859,8 +2882,9 @@
     // ---- голос: суфлёр сам двигается за тем, что ты читаешь (Chrome, нужен микрофон) ----
     function follow(text) {
       const heard = String(text).split(/\s+/).map(pVoiceNorm).filter(Boolean).slice(-6);
-      if (heard.length < 2) return;
-      const r = pFollow(VS, target, heard, vPend);   // в блоке мнения стоит и ждёт следующих фактов
+      if (heard.length < 2 || opWait || vPaused) return;   // ждём мнение или пауза — голос ничего не двигает
+      const g = S.opStop3 ? opB.find(([a]) => a >= target - 0.01) : null;
+      const r = pFollow(VS, target, heard, vPend, g ? g[0] : null);
       vPend = r.pend; target = r.target;
     }
     function voiceStart() {
@@ -2872,14 +2896,16 @@
         rec.onerror = ev => { if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(ev.error)) { voiceStop(); toast('Нет доступа к микрофону — разреши его браузеру', true); } };
         rec.onend = () => { if (voiceOn && !closed) { try { rec.start(); } catch (e) { /* уже слушает */ } } };
         setPlay(false);
-        voiceOn = true; target = t;
+        voiceOn = true; vPaused = false; target = t; vPend = null;
+        $('.pp-play', el).textContent = '⏸';
         rec.start();
         $('[data-a="voice"]', el).classList.add('on');
         toast('Слушаю: читай вслух — текст пойдёт за голосом');
       } catch (e) { voiceOn = false; toast('Голос не включился: ' + e.message, true); }
     }
     function voiceStop() {
-      voiceOn = false;
+      voiceOn = false; vPaused = false;
+      if (!opWait) hint('');
       if (rec) { try { rec.onend = null; rec.stop(); } catch (e) { /* уже остановлен */ } rec = null; }
       const b = $('[data-a="voice"]', el); if (b) b.classList.remove('on');
     }
@@ -2895,7 +2921,7 @@
         <div class="pp-p-row"><span>Зеркало (для стекла суфлёра)</span><button class="pp-sw${on(S.mirror)}" data-p="mirror"></button></div>
         <div class="pp-p-row"><span>Пауза перед разделом</span><button class="pp-sw${on(S.secHold)}" data-p="secHold"></button></div>
         <div class="pp-p-row"><span>Показывать вставки</span><button class="pp-sw${on(S.hints)}" data-p="hints"></button></div>
-        <div class="pp-p-row"><span>Стоп на мнении <small class="pp-dim">включено — встаёт в начале «своими словами», дальше пробел или →. Выключено (обычно) — тезисы читаются как обычный текст</small></span><button class="pp-sw${on(S.opStop2)}" data-p="opStop2"></button></div>
+        <div class="pp-p-row"><span>Стоп на мнении <small class="pp-dim">суфлёр встаёт в начале «своими словами» (и с голосом тоже), дальше — пробел, педаль, → или пульт. Выключено — тезисы читаются как обычный текст</small></span><button class="pp-sw${on(S.opStop3)}" data-p="opStop3"></button></div>
         ${document.fullscreenEnabled ? `<div class="pp-p-row"><span>Во весь экран</span><button class="pp-sw${on(!!document.fullscreenElement)}" data-p="fs"></button></div>` : ''}
         <div class="pp-p-row pp-p-note"><span>Пульт с телефона: Студия на телефоне → Суфлёр → «Пульт»${remoteOn ? ' — <b>на связи</b>' : ''}.
           Кликер или педаль: PageDown — пуск и пауза, PageUp — абзац назад, цифры — к сюжету.</span></div>
@@ -2904,7 +2930,7 @@
     panel.addEventListener('click', ev => {
       ev.stopPropagation();
       const b = ev.target.closest('button'); if (!b) return;
-      if (b.dataset.sec != null) { t = target = secs[+b.dataset.sec].at; hold = 0; panel.classList.add('hidden'); return; }
+      if (b.dataset.sec != null) { t = target = secs[+b.dataset.sec].at; hold = 0; vPend = null; clearOpWait(); panel.classList.add('hidden'); return; }
       const [k, v] = String(b.dataset.p || '').split(':');
       if (k === 'restart') { restart(); panel.classList.add('hidden'); return; }
       if (k === 'voice') { if (voiceOn) voiceStop(); else voiceStart(); drawPanel(); return; }
@@ -2913,7 +2939,7 @@
       else if (k === 'fs') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else el.requestFullscreen().catch(() => {}); setTimeout(drawPanel, 300); return; }
       else if (k in S) S[k] = !S[k];
       pSave(S);
-      if (k === 'hints' || k === 'secHold' || k === 'opStop2') { const keep = t; build(); t = target = keep; } else style();
+      if (k === 'hints' || k === 'secHold' || k === 'opStop3') { const keep = t; build(); t = target = keep; } else style();
       drawPanel();
     });
 
@@ -2947,7 +2973,7 @@
       if (!drag) return;
       const dy = ev.clientY - drag.y;
       if (Math.abs(dy) > 8) drag.moved = true;
-      if (drag.moved) { t = target = tAtY(yAt(drag.t0) - dy); hold = 0; showBar(); }
+      if (drag.moved) { t = target = tAtY(yAt(drag.t0) - dy); hold = 0; vPend = null; if (opWait) clearOpWait(); showBar(); }
     });
     stage.addEventListener('pointerup', () => {
       const d = drag; drag = null;
@@ -2959,7 +2985,7 @@
       ev.preventDefault();
       const d = ev.deltaY * (ev.deltaMode === 1 ? lineH : ev.deltaMode === 2 ? lineH * 3 : 1);
       const step = Math.max(-lineH, Math.min(lineH, d));   // колесо: не больше строки за щелчок — не улетает в конец
-      t = target = tAtY(yAt(t) + step); hold = 0; vPend = null; showBar();
+      t = target = tAtY(yAt(t) + step); hold = 0; vPend = null; if (opWait) clearOpWait(); showBar();
     }, { passive: false });
     el.addEventListener('pointermove', () => showBar());
     function onKey(ev) {
@@ -2969,7 +2995,7 @@
       else if (k === 'PageDown' || k === 'F5' || k === 'b' || k === 'B' || k === 'и' || k === 'И' || k === '.' || k === 'ю') { ev.preventDefault(); toggle(); }
       else if (k === 'PageUp') { ev.preventDefault(); backPara(); }
       else if (k === 'Home') { ev.preventDefault(); restart(); }
-      else if (/^[1-9]$/.test(k) && secs[+k - 1]) { ev.preventDefault(); t = target = secs[+k - 1].at; hold = 0; doneBox.classList.add('hidden'); }
+      else if (/^[1-9]$/.test(k) && secs[+k - 1]) { ev.preventDefault(); t = target = secs[+k - 1].at; hold = 0; vPend = null; clearOpWait(); doneBox.classList.add('hidden'); }
       else if (k === 'Escape' && playing) { ev.preventDefault(); setPlay(false); }
       else if (k === 'ArrowUp') { ev.preventDefault(); speed(10); }
       else if (k === 'ArrowDown') { ev.preventDefault(); speed(-10); }
@@ -3046,7 +3072,7 @@
     remoteSync();
     // для проверки и будущих кнопок (Студия, расширения): управление суфлёром снаружи
     el.prompter = { toggle, jump, speed, close, back: backPara, cmd: doCmd, state: () => ({ t, N, playing, wpm: S.wpm, voice: voiceOn, target, remote: remoteOn, size: S.size, mirror: !!S.mirror }),
-      seek: v => { t = target = Math.max(0, Math.min(N, v)); },
+      seek: v => { t = target = Math.max(0, Math.min(N, v)); vPend = null; clearOpWait(); },
       hear: text => { if (!voiceOn) { setPlay(false); voiceOn = true; target = t; } follow(text); } };  // то же, что делает микрофон: для проверки без голоса
   }
 
