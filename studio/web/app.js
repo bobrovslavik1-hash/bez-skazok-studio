@@ -80,7 +80,7 @@
   const NAV = [
     ['#/', 'Обзор', I.home], ['#/episodes', 'Выпуски', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/logs', 'Журнал', I.log],
     ['#/costs', 'Расходы', I.coin], ['#/directions', 'Направления', I.dirs], ['#/connections', 'Подключения', I.plug], ['#/sources', 'Источники', I.rss],
-    ['#/stats', 'Статистика', I.stats], ['#/versions', 'Версии', I.layers], ['#/settings', 'Настройки', I.gear],
+    ['#/stats', 'Статистика', I.stats], ['#/versions', 'Версии', I.layers], ['#/settings', 'Общие настройки', I.gear],
   ];
   const EP_TONE = {
     preview_ready: 'ok', published: 'ok', used: 'ok', partial: 'warn', recording: 'warn live', rendering: 'warn live',
@@ -316,12 +316,16 @@
   }
 
   // ---------- каркас ----------
-  // меню по группам: каждый день — выпуски и суфлёр; настройка — направления, источники, площадки; служебное — журнал, расходы
-  const NAV_GROUPS = [['Работа', ['#/', '#/episodes', '#/prompter']], ['Настройка', ['#/directions', '#/sources', '#/connections']],
-    ['Служебное', ['#/stats', '#/versions', '#/logs', '#/costs', '#/settings']]];
+  // меню (03.12, дизайн v2): пять разделов. Всё, что настраивают раз в неделю, — в «Настройках» вкладками сверху (HUB):
+  // адреса страниц прежние, меняется только то, где их искать
+  const MAIN = ['#/', '#/episodes', '#/prompter', '#/stats', '#/hub'];
+  const HUB = [['#/directions', 'Направления'], ['#/sources', 'Источники'], ['#/connections', 'Подключения'], ['#/costs', 'Расходы'],
+    ['#/logs', 'Журнал'], ['#/versions', 'Версии'], ['#/settings', 'Общие']];
+  const HUB_PATHS = HUB.map(x => x[0]);
+  const inHub = h => HUB_PATHS.some(x => h === x || h.startsWith(x + '/'));
   // счётчик у пункта меню: новые выпуски на проверке и новые сценарии на запись (янтарь) — с тех пор, как ты открыл раздел;
   // открыл раздел или сам выпуск — цифра гаснет (Студия помнит это по логину, на всех устройствах). Ошибки (красный) — пока не разобраны.
-  const NAV_CNT = { '#/episodes': 'review_new', '#/prompter': 'script_new', '#/logs': 'errors' };
+  const NAV_CNT = { '#/episodes': 'review_new', '#/prompter': 'script_new', '#/hub': 'errors', '#/logs': 'errors' };
   const NAV_CNT_T = { review_new: 'новые выпуски на проверке', script_new: 'новые сценарии ждут записи', errors: 'ошибки не разобраны' };
   const NAV_SEEN = { '#/episodes': 'review', '#/prompter': 'script' };
   const REVIEW_ST = ['preview_ready', 'partial'], SCRIPT_ST = ['script_ready', 'inserts_ready'];
@@ -334,34 +338,25 @@
       if (n && state.counts) { Object.assign(state.counts, n); markNav(true); }
     }).catch(() => {});
   }
-  const TABS = ['#/', '#/episodes', '#/prompter', '#/logs'];  // на телефоне четыре вкладки, остальное — в «Ещё»
+  const TABS = ['#/', '#/episodes', '#/prompter', '#/stats'];  // на телефоне четыре вкладки, настройки — в «Ещё»
   const navItem = h => {
-    const [, t, ic] = NAV.find(n => n[0] === h);
+    const [, t, ic] = h === '#/hub' ? ['#/hub', 'Настройки', I.gear] : NAV.find(n => n[0] === h);
+    if (h === '#/hub') return `<a href="#/directions" data-nav="#/hub">${ic}<span>${t}</span><i class="count hidden" data-cnt="errors" data-errcount title="${NAV_CNT_T.errors}"></i></a>`;
     const c = NAV_CNT[h];
     return `<a href="${h}" data-nav="${h}">${ic}<span>${t}</span>${c ? `<i class="count hidden ${c === 'errors' ? '' : 'go'}" data-cnt="${c}"
       ${c === 'errors' ? 'data-errcount' : ''} title="${NAV_CNT_T[c]}"></i>` : ''}</a>`;
   };
   const CLK = 'studio.clock.big';
   function shell() {
-    const nav = NAV_GROUPS.map(([g, hs]) => `<div class="nav-g">${g}</div>${hs.map(navItem).join('')}`).join('');
+    const nav = MAIN.map(navItem).join('');
     const tabs = TABS.map(navItem).join('') + `<button type="button" class="tab-more" data-more>${I.more}<span>Ещё</span></button>`;
     const v = state.version || {};
-    let big = false;
-    try { big = localStorage.getItem(CLK) === '1'; } catch (e) { /* по умолчанию маленькие */ }
     $('#root').innerHTML = `
       <div class="app">
         <aside class="side">
           <div class="side-top"><div class="logo"><div class="mark">${I.play}</div><div><b>Студия</b><span>Без сказок</span></div></div>
             <button class="btn small icon" type="button" data-palette title="Быстрый переход: Ctrl+K" aria-label="Быстрый переход">${I.search}</button></div>
           <button class="tally" id="tally" type="button" data-state="idle" title="Открыть выпуск, который сейчас в работе">${tallyInner(state.now)}</button>
-          <div class="sclock" id="sclock" data-mode="${sclk.mode}" data-size="${big ? 'big' : 'small'}">
-            <div class="sclock-dial" id="sdial">${clockSVG()}<div class="sclock-read">
-              <span class="led" id="shm" data-ghost="88:88">--:--</span><span class="led s" id="ss" data-ghost="88">--</span></div></div>
-            <div class="sclock-date" id="sdate"></div>
-            <div class="sclock-tabs"><button type="button" data-cm="time">Время</button><button type="button" data-cm="chrono">Хронометр</button>
-              <button type="button" data-csize title="Большие или маленькие часы">${big ? 'Меньше' : 'Больше'}</button></div>
-            <div class="sclock-ctl"><button type="button" class="go" data-cc="go">Старт</button><button type="button" data-cc="reset">Сброс</button></div>
-          </div>
           <nav class="nav">${nav}</nav>
           <div class="mascot-spot"><button class="mascot" type="button" data-mascot-btn title="Кот-талисман: нажми — скажет, что ждёт твоего хода" aria-label="Кот-талисман">${CAT.sit}</button>
             <div class="mascot-say" role="status" aria-live="polite"></div></div>
@@ -375,7 +370,16 @@
           <header class="top"><div class="logo"><div class="mark">${I.play}</div><div><b>Студия</b></div></div>
             <button class="mclock" id="mclock" type="button" title="Открыть выпуск, который сейчас в работе"><span class="mlamp" id="mlamp"></span><span class="led" id="mhm" data-ghost="88:88:88">--:--:--</span></button>
             <button class="btn small icon" type="button" data-palette aria-label="Быстрый переход">${I.search}</button></header>
-          <div class="wrap" id="view"></div>
+          <header class="dtop">
+            <div class="sclock" id="sclock" data-mode="${sclk.mode}" data-size="bar">
+              <span class="sclock-dial" id="sdial" title="В режиме хронометра — нажми, чтобы пустить или остановить"><span class="sclock-read">
+                <span class="led" id="shm" data-ghost="88:88">--:--</span><span class="led s" id="ss" data-ghost="88">--</span></span></span>
+              <span class="sclock-date" id="sdate"></span>
+              <span class="sclock-tabs"><button type="button" data-cm="time">Время</button><button type="button" data-cm="chrono">Хронометр</button></span>
+              <span class="sclock-ctl"><button type="button" class="go" data-cc="go">Старт</button><button type="button" data-cc="reset">Сброс</button></span>
+            </div>
+          </header>
+          <div class="wrap"><nav class="subnav hidden" id="subnav" aria-label="Настройки"></nav><div id="view"></div></div>
         </div>
       </div>
       <nav class="tabbar">${tabs}</nav>`;
@@ -399,7 +403,15 @@
 
   function markNav(noSeen) {
     const h = '#' + (location.hash.replace(/^#/, '').split('?')[0] || '/');
-    document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === h || (a.dataset.nav !== '#/' && h.startsWith(a.dataset.nav + '/'))));
+    document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === '#/hub' ? inHub(h)
+      : (a.dataset.nav === h || (a.dataset.nav !== '#/' && h.startsWith(a.dataset.nav + '/')))));
+    const sub = $('#subnav');
+    if (sub) {
+      const on = inHub(h);
+      sub.classList.toggle('hidden', !on);
+      if (on) sub.innerHTML = HUB.map(([x, t]) => `<a href="${x}" class="${h === x || h.startsWith(x + '/') ? 'on' : ''}">${t}${x === '#/logs'
+        ? '<i class="count hidden" data-cnt="errors"></i>' : ''}</a>`).join('');
+    }
     if (!noSeen) {  // ты в разделе — значит, видишь всё новое в нём (и то, что пришло, пока ты здесь)
       const sec = Object.keys(NAV_SEEN).find(k => h === k || h.startsWith(k + '/'));
       if (sec) navSeen(NAV_SEEN[sec]);
@@ -407,7 +419,7 @@
     const cnt = Object.assign({}, state.counts || {}, { errors: state.errors24 });
     document.querySelectorAll('[data-cnt]').forEach(el => { const n = cnt[el.dataset.cnt] || 0; el.textContent = n; el.classList.toggle('hidden', !n); });
     const more = document.querySelector('[data-more]');
-    if (more) more.classList.toggle('on', !TABS.includes(h) && h !== '#/remote' && !h.startsWith('#/prompter') && !h.startsWith('#/episodes'));
+    if (more) more.classList.toggle('on', inHub(h));
   }
 
   // ---------- оформление: тема (на этом устройстве), обои и кот (на всех устройствах) ----------
@@ -508,7 +520,7 @@
   // «Ещё» на телефоне: остальные разделы, тема и выход — листом снизу
   function openMore() {
     closeDrawer();
-    const rest = NAV.filter(n => !TABS.includes(n[0]));
+    const rest = HUB.map(([x]) => NAV.find(n => n[0] === x));
     const shade = document.createElement('div');
     shade.className = 'shade';
     const s = document.createElement('div');
