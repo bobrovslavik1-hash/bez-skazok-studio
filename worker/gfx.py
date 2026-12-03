@@ -8,7 +8,15 @@ W, H = 1920, 1080
 FONT = "'Montserrat','Noto Sans','DejaVu Sans',sans-serif"
 THEMES = ('dark', 'bold', 'light', 'contrast')
 HILITE = '#FFC83D'  # второй акцент — жёлтый, для контрастной темы
-CARD_KINDS = ('card', 'quote', 'number', 'diagram', 'steps', 'map', 'icon', 'bars')
+CARD_KINDS = ('card', 'quote', 'number', 'diagram', 'steps', 'map', 'icon', 'bars', 'post')
+LANG_FROM = {'uk': 'украинского', 'en': 'английского', 'de': 'немецкого', 'fr': 'французского', 'pl': 'польского', 'tr': 'турецкого',
+             'et': 'эстонского', 'lv': 'латышского', 'lt': 'литовского', 'he': 'иврита', 'ar': 'арабского', 'fa': 'фарси', 'zh': 'китайского'}
+
+
+def tr_note(d):
+    """«перевод с украинского» — если текст на экране переведён (поле lang — язык оригинала)."""
+    lg = str(d.get('lang') or '').lower()[:2]
+    return ('перевод с ' + LANG_FROM[lg]) if lg in LANG_FROM else ''
 try:
     ICONS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons.json'), encoding='utf-8'))
 except OSError:
@@ -175,7 +183,37 @@ def quote_html(d, T, v, channel):
             f"<div style='font-size:{fs}px;font-weight:400;line-height:1.24;max-width:1560px;margin-top:20px'>{text}</div>"
             f"<div style='margin-top:54px;display:flex;align-items:center;gap:22px;{an('fade', .35 + len(words) * step, .5)}'>"
             f"<div style='width:70px;height:6px;border-radius:3px;background:{T['acc']}'></div>"
-            f"<div style='font-size:38px;font-weight:700'>{e(src)}</div>{date}</div></div>")
+            f"<div style='font-size:38px;font-weight:700'>{e(src)}</div>{date}</div>"
+            + (f"<div style='margin-top:18px;font-size:28px;font-style:italic;color:{T['mut']};{an('fade', .45 + len(words) * step, .5)}'>{e(tr_note(d))}</div>" if tr_note(d) else '')
+            + "</div>")
+    return body, ''
+
+
+def post_html(d, T, v):
+    """Пост канала нашей карточкой (как ТВ показывает посты из соцсетей): аватар с буквой, название канала, текст, дата.
+    Текст — по-русски, как его читает ведущий; если это перевод — внизу пометка «перевод с …»."""
+    ch = str(d.get('channel') or d.get('source') or '').strip()[:60] or 'Telegram'
+    txt = re.sub(r'\s+', ' ', str(d.get('post_text') or d.get('quote') or d.get('text') or '')).strip()[:420]
+    words = txt.split()
+    fs = size_for(txt, [(90, 62), (160, 54), (260, 46), (999, 40)])
+    step = min(.035, 0.8 / max(1, len(words)))
+    body_txt = ' '.join(f"<span style='display:inline-block;{an('up', .45 + i * step, .4)}'>{e(w)}</span>" for i, w in enumerate(words))
+    dark = T['fg'] == '#ffffff'
+    panel, fg, mut = ('#17212b', '#ffffff', '#8b9aa8') if dark else ('#ffffff', '#141714', '#707579')
+    date = str(d.get('date') or '').strip()[:40]
+    note = tr_note(d)
+    tg = ("<svg width=40 height=40 viewBox='0 0 24 24'><circle cx=12 cy=12 r=12 fill='#2aabee'/>"
+          "<path d='M5.5 11.6l11-4.3c.5-.2 1 .1.8.9l-1.9 8.8c-.1.6-.5.8-1 .5l-2.8-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.8z' fill='#fff'/></svg>")
+    body = (f"<div style='width:1380px;align-self:{'center' if v == 1 else 'flex-start'};background:{panel};color:{fg};border-radius:36px;padding:54px 64px 46px;"
+            f"box-shadow:0 30px 80px rgba(0,0,0,.35);{an('up', 0, .5)}'>"
+            f"<div style='display:flex;align-items:center;gap:26px'>"
+            f"<div style='width:96px;height:96px;border-radius:50%;background:{T['acc'] if dark else T['acc']};color:{T['on']};display:flex;align-items:center;"
+            f"justify-content:center;font-size:48px;font-weight:900;flex:none'>{e(ch[:1].upper())}</div>"
+            f"<div style='flex:1;min-width:0'><div style='font-size:42px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>{e(ch)}</div>"
+            f"<div style='font-size:28px;color:{mut};margin-top:4px'>пост в Telegram</div></div>{tg}</div>"
+            f"<div style='font-size:{fs}px;line-height:1.3;margin-top:38px;font-weight:500'>{body_txt}</div>"
+            f"<div style='display:flex;justify-content:space-between;align-items:center;margin-top:34px;font-size:28px;color:{mut};"
+            f"{an('fade', .5 + len(words) * step, .4)}'><span style='font-style:italic'>{e(note)}</span><span>{e(date)}</span></div></div>")
     return body, ''
 
 
@@ -324,6 +362,8 @@ def card(kind, d, brand, theme_name='dark', variant=0):
         body, css = bars_html(d, T, parsed) if parsed else list_html(d, T, variant)
     elif kind == 'map':
         body, css = map_html(d, T)
+    elif kind == 'post':
+        body, css = post_html(d, T, variant)
     else:
         body, css = card_html(d, T)
     return page(T, body, channel, css, wm)
