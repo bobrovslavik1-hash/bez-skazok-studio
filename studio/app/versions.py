@@ -58,7 +58,8 @@ DIR_LABELS = {
     'fx_clean_shots': 'Чистые скрины', 'fx_pip_docs': 'Ведущий в окошке на документах', 'fx_exit': 'Уход вставки',
     'fx_locator_map': 'Карта-локатор', 'fx_read_time': 'Длина по времени чтения', 'fx_smart_inserts': 'Вставки по смыслу',
     'fx_own_opinion': 'Мнение своими словами', 'fx_speech_report': 'Разбор речи',
-    'fx_file_check': 'Проверка файла', 'fx_smart_sources': 'Умный отбор источников'}
+    'fx_file_check': 'Проверка файла', 'fx_smart_sources': 'Умный отбор источников',
+    'fx_yt_captions': 'Субтитры на YouTube'}
 TYPE_LABELS = {'telegram': 'Telegram', 'rss': 'сайты (RSS)', 'youtube': 'YouTube'}
 
 

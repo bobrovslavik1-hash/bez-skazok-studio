@@ -2178,7 +2178,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2245,6 +2245,7 @@
         ${row('YouTube', sw('publish_youtube', v.publish_youtube), 'выпуск и шортсы')}
         ${row('Обложка выпуска', sw('fx_cover', v.fx_cover !== false), 'после монтажа Студия рисует обложку: фото из источников и две строки крупного текста; на YouTube ставится сама. Выключи — YouTube возьмёт свой кадр')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}
+        ${row('Субтитры на YouTube', sw('fx_yt_captions', v.fx_yt_captions === true), 'после загрузки выпуска на YouTube уходит и дорожка субтитров (кнопка «CC», русский): точные имена и цифры для поиска и автоперевода. Вшитые в видео субтитры остаются. Не получилось — выпуск всё равно выйдет, в итоге будет строка об этом')}
         ${row('Хэштеги канала', txt('hashtags', v.hashtags || '', '#БезСказок #новости'), 'добавляются ко всем публикациям; ещё 2–3 по темам выпуска пишет Claude')}
         ${row('Окна публикации', txt('publish_slots', (v.publish_slots || []).join(', '), 'например 19:00 или 9:30, 19:00'),
           'время по часам Студии; у готового выпуска появится кнопка «В окно: сегодня в 19:00» — дату выбирать не надо. Пусто — публикуешь сразу или ставишь своё время')}

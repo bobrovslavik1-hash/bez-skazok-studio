@@ -113,6 +113,10 @@ UPDATE studio_directions SET fx_file_check = CASE WHEN id = 'news' THEN 'TRUE' E
 -- кодом («пишут ещё N»), квоты групп источников. Только у направлений с источниками; у новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_smart_sources TEXT;
 UPDATE studio_directions SET fx_smart_sources = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_smart_sources IS NULL;
+-- дорожка субтитров на YouTube (03.12, 10д п. 6): К6 после загрузки выпуска грузит subs.srt (captions.insert, русский).
+-- Не получилось — выпуск всё равно опубликован, в итоге публикации строка «субтитры не загрузились». У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_captions TEXT;
+UPDATE studio_directions SET fx_yt_captions = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_yt_captions IS NULL;
 CREATE TABLE IF NOT EXISTS studio_speech (
   episode_id TEXT PRIMARY KEY,
   direction_id TEXT NOT NULL,
