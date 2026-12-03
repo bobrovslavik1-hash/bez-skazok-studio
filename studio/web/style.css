@@ -1502,3 +1502,70 @@ body { font-size: 14.5px; }
 #view.slide-in { animation: studio-slide-in .34s cubic-bezier(.2, .8, .2, 1); }
 #view.fade-in { animation: studio-fade-in .18s ease-out; }
 @media (prefers-reduced-motion: reduce) { #view.slide-in, #view.fade-in { animation: none; } }
+
+/* ===================== живой экран (03.12): кот гуляет по чистому экрану, лазер, живое фото ===================== */
+#roam { position: fixed; left: 0; top: 0; width: 120px; height: 84px; z-index: 12; pointer-events: none; display: none; will-change: transform; }
+#roam.on { display: block; }
+#roam .rc { position: absolute; inset: 0; transform: scaleX(var(--face, 1)); transition: transform .12s; }
+#roam .pose { position: absolute; left: 50%; bottom: 0; translate: -50% 0; display: none; overflow: visible; pointer-events: auto; cursor: pointer;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, .35)); }
+#roam[data-pose="side"] .p-side { display: block; width: 120px; height: 80px; }
+#roam[data-pose="sit"] .p-sit { display: block; width: 80px; height: 80px; }
+#roam[data-pose="sleep"] .p-sleep { display: block; width: 116px; height: 65px; }
+/* лапы: диагональные пары шагают вместе; бег — быстрее и шире */
+#roam .lg { transform-box: fill-box; transform-origin: 50% 6%; }
+#roam .tl { transform-box: fill-box; transform-origin: 100% 100%; animation: roam-tail 1.8s ease-in-out infinite; }
+#roam .ey { transform-box: fill-box; transform-origin: center; animation: blink 5s infinite; }
+#roam .look { transition: transform .18s ease-out; }
+#roam[data-act="walk"] { --sw: 22deg; --sp: .52s; }
+#roam[data-act="run"] { --sw: 36deg; --sp: .24s; }
+#roam[data-act="walk"] .lg.a, #roam[data-act="run"] .lg.a { animation: roam-leg var(--sp) linear infinite; }
+#roam[data-act="walk"] .lg.b, #roam[data-act="run"] .lg.b { animation: roam-leg var(--sp) linear infinite reverse; }
+#roam[data-act="walk"] .p-side, #roam[data-act="run"] .p-side { animation: roam-bob calc(var(--sp) / 2) ease-in-out infinite alternate; }
+#roam[data-act="run"] .tl { animation: none; rotate: -38deg; }
+#roam[data-act="run"] .hd { transform-box: fill-box; transform-origin: 20% 80%; rotate: 6deg; }
+@keyframes roam-leg { 0% { rotate: var(--sw); } 50% { rotate: calc(var(--sw) * -1); } 100% { rotate: var(--sw); } }
+@keyframes roam-bob { from { translate: -50% 0; } to { translate: -50% -2.5px; } }
+@keyframes roam-tail { 0%, 100% { rotate: -6deg; } 50% { rotate: 10deg; } }
+/* прыжок на лазер и подскок от нажатия */
+#roam[data-act="pounce"] .rc { animation: roam-pounce .52s cubic-bezier(.3, .7, .4, 1); }
+#roam[data-act="hop"] .rc { animation: roam-hop .48s ease; }
+#roam[data-act="wake"] .rc { animation: roam-hop .4s ease; }
+@keyframes roam-pounce { 0% { translate: 0 0; rotate: 0deg; } 40% { translate: 0 -54px; rotate: -14deg; } 75% { translate: 0 4px; rotate: 6deg; } 100% { translate: 0 0; rotate: 0deg; } }
+@keyframes roam-hop { 0%, 100% { translate: 0 0; } 45% { translate: 0 -26px; } }
+/* сон: плывут «z» */
+#roam .zz { position: absolute; left: 70%; bottom: 52px; display: none; pointer-events: none; }
+#roam[data-pose="sleep"] .zz { display: block; }
+#roam .zz i { position: absolute; font: 700 15px/1 var(--display); color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); opacity: 0; font-style: normal;
+  animation: roam-z 3s ease-in infinite; }
+#roam .zz i:nth-child(2) { animation-delay: 1s; font-size: 18px; }
+#roam .zz i:nth-child(3) { animation-delay: 2s; font-size: 22px; }
+@keyframes roam-z { 0% { opacity: 0; transform: translate(0, 0); } 20% { opacity: .95; } 100% { opacity: 0; transform: translate(22px, -46px) rotate(12deg); } }
+/* реплика и сердечки */
+#roam .roam-say { position: absolute; left: 50%; bottom: 92px; translate: -50% 6px; width: max-content; max-width: 230px; padding: 8px 12px;
+  border-radius: 14px; background: var(--accent-fill, #e5392f); color: #fff; font-size: 13px; font-weight: 600; line-height: 1.3; text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35); opacity: 0; transition: opacity .2s, translate .2s; pointer-events: none; }
+#roam .roam-say.on { opacity: 1; translate: -50% 0; }
+#roam .heart { position: absolute; bottom: 60px; color: #ff4d6d; font-style: normal; font-size: 16px; pointer-events: none; animation: roam-heart 1.3s ease-out forwards; }
+@keyframes roam-heart { 0% { opacity: 0; transform: translateY(0) scale(.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-70px) scale(1.2); } }
+/* лазерная точка */
+#laser { position: fixed; left: 0; top: 0; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; z-index: 13; pointer-events: none;
+  background: #ff3b30; box-shadow: 0 0 4px 2px rgba(255, 59, 48, .95), 0 0 16px 6px rgba(255, 30, 30, .45); opacity: 0; transition: opacity .25s; }
+#laser.on { opacity: 1; }
+/* кот ушёл гулять — в меню его место пустое */
+.mascot-spot { transition: opacity .3s, transform .3s; }
+.mascot-spot.away { opacity: 0; transform: scale(.6); pointer-events: none; }
+
+/* живое фото: на чистом экране плывёт за мышкой и медленно «дышит»; раздел открыт — мягко размыто за стеклом */
+:root.live-photo[data-wall="photo"] body::before { inset: -2%; scale: 1.06;
+  translate: calc(var(--px, 0) * -18px) calc(var(--py, 0) * -12px);
+  transition: translate 1.4s cubic-bezier(.2, .8, .2, 1), filter .7s ease, scale 1s ease; }
+:root.live-photo.is-desk[data-wall="photo"] body::before { animation: live-breathe 36s ease-in-out infinite alternate; }
+@keyframes live-breathe { from { scale: 1.06; } to { scale: 1.12; } }
+@media (min-width: 821px) {
+  :root.live-photo:not(.is-desk)[data-wall="photo"] body::before { filter: blur(9px) brightness(.8) saturate(1.15); scale: 1.1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #roam, #laser { display: none !important; }
+  :root[data-wall="photo"] body::before { animation: none !important; translate: none !important; }
+}

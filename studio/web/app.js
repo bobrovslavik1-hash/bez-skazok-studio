@@ -289,6 +289,7 @@
 
   // ---------- вход ----------
   function showLogin() {
+    if (typeof roam !== 'undefined') roam.stop();
     clearInterval(state.timer); clearInterval(state.tallyTimer); clearTimeout(state.clockT); clearInterval(state.clockI);
     $('#root').innerHTML = `
       <div class="login"><form class="card" id="lf" autocomplete="on">
@@ -478,6 +479,11 @@
       <div class="section-t">Начальный экран</div>
       <label class="look-row"><span class="switch"><input type="checkbox" data-desk-set${deskOn() ? ' checked' : ''}><i></i></span>
         <span>Чистый экран: только обои, часы и «Скачать отчёт JSON». Раздел выезжает, когда нажмёшь его в меню; нажмёшь ещё раз или на «Студию» — уедет. Выключишь — Студия открывается «Обзором», как раньше</span></label>
+      <div class="section-t">Живой экран</div>
+      <label class="look-row"><span class="switch"><input type="checkbox" data-roam-set${optOn(ROAM_KEY) ? ' checked' : ''}><i></i></span>
+        <span>Кот гуляет по чистому экрану: бегает, умывается, спит, носится. Поводишь мышкой — гоняется за лазерной точкой. Нажмёшь на кота — скажет, что в конвейере</span></label>
+      <label class="look-row"><span class="switch"><input type="checkbox" data-live-set${optOn(LIVE_KEY) ? ' checked' : ''}><i></i></span>
+        <span>Живое фото: на чистом экране чуть плывёт за мышкой, а когда открыт раздел — мягко размывается за карточками</span></label>
       <div class="section-t">Кот в меню</div>
       <label class="look-row"><span class="switch"><input type="checkbox" data-mascot-set${a.mascot !== false ? ' checked' : ''}><i></i></span>
         <span>Рыжий кот внизу меню: моргает, а если нажать — скажет, что ждёт твоего хода</span></label>`);
@@ -510,11 +516,23 @@
       catch (e) { toast(e.message, true); }
     });
     d.querySelector('[data-mascot-set]').addEventListener('change', ev => saveLook({ mascot: ev.target.checked }));
+    d.querySelector('[data-roam-set]').addEventListener('change', ev => { try { localStorage.setItem(ROAM_KEY, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ }
+      roam.sync(document.documentElement.classList.contains('is-desk')); });
+    d.querySelector('[data-live-set]').addEventListener('change', ev => { try { localStorage.setItem(LIVE_KEY, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ } applyLive(); });
     d.querySelector('[data-desk-set]').addEventListener('change', ev => { try { localStorage.setItem(DESK, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ }
       if (!ev.target.checked && location.hash.startsWith('#/home')) location.hash = '#/'; });
   }
 
   // кот говорит, что ждёт твоего хода (или просто мурлычет)
+  function catLine() {
+    const c = state.counts || {};
+    const n = (x, a, b, cc) => x + ' ' + plural(x, a, b, cc);
+    const idle = ['Мур. Всё спокойно', 'Мур-мур. Я слежу за монтажом', 'Мяу! Хороший день для выпуска', 'Мур… Конвейер тихо урчит'];
+    return c.review ? `Мяу! ${n(c.review, 'выпуск ждёт', 'выпуска ждут', 'выпусков ждут')} проверки`
+      : c.script ? `Мур! ${n(c.script, 'сценарий ждёт', 'сценария ждут', 'сценариев ждут')} записи`
+      : state.errors24 ? `Фыр! В журнале ${n(state.errors24, 'ошибка', 'ошибки', 'ошибок')}`
+      : c.montage ? 'Мур, монтаж идёт — подожду превью' : idle[Math.floor(Math.random() * idle.length)];
+  }
   function catSay() {
     const box = document.querySelector('.mascot-say');
     if (!box) return;
@@ -4000,6 +4018,192 @@
     view.innerHTML = `<div class="desk"><div class="desk-act">${reportBtn}</div></div>`;
   }
 
+
+  // ---------- живой экран (03.12, «удиви меня»): кот гуляет по чистому экрану, гоняется за лазерной точкой; фото плывёт за мышкой ----------
+  // Только на чистом экране и только на компьютере. Переключатели — в «Оформлении» (на этом устройстве). «Меньше движения» в системе — выключено.
+  // Кот не мешает работе: ловит нажатия только он сам; открыл раздел — убегает обратно в меню.
+  const ROAM_KEY = 'studio.roam', LIVE_KEY = 'studio.livephoto';
+  const optOn = k => { try { return localStorage.getItem(k) !== '0'; } catch (e) { return true; } };
+  const calmMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function applyLive() {
+    document.documentElement.classList.toggle('live-photo', optOn(LIVE_KEY) && !calmMotion());
+  }
+  const CAT_SIDE = '<svg viewBox="0 0 150 100" class="p-side pose"><ellipse cx="76" cy="96.5" rx="46" ry="3.6" fill="#000" opacity=".16"/>'
+    + '<path class="tl" d="M34 58C18 56 10 44 14 28" fill="none" stroke="#ea7f22" stroke-width="9" stroke-linecap="round"/>'
+    + '<g class="lg a"><rect x="40" y="60" width="10" height="34" rx="5" fill="#de7522"/></g>'
+    + '<g class="lg b"><rect x="96" y="60" width="10" height="34" rx="5" fill="#de7522"/></g>'
+    + '<g class="bd"><path d="M30 64c0-15 14-26 40-26h24c14 0 24 9 24 22 0 11-9 18-22 18H46c-10 0-16-6-16-14z" fill="#ff9a3d"/>'
+    + '<path d="M60 40c3 5 3 11 1 16M74 38c3 5 3 12 1 17M88 39c3 5 3 11 1 15" stroke="#ea7f22" stroke-width="3.2" stroke-linecap="round" fill="none"/>'
+    + '<ellipse cx="76" cy="74" rx="24" ry="5" fill="#fff4e8"/></g>'
+    + '<g class="lg b"><rect x="48" y="62" width="12" height="33" rx="6" fill="#ff9a3d"/><ellipse cx="54" cy="94" rx="8" ry="4" fill="#fff4e8"/></g>'
+    + '<g class="lg a"><rect x="102" y="62" width="12" height="33" rx="6" fill="#ff9a3d"/><ellipse cx="109" cy="94" rx="8" ry="4" fill="#fff4e8"/></g>'
+    + '<g class="hd"><path d="M110 30c-1-9 1-17 4-22 5 3 9 7 11 12zM126 22c2-6 6-11 11-14 3 6 4 14 2 21z" fill="#ff9a3d"/>'
+    + '<path d="M113 26c0-5 1-10 2-13 3 2 5 5 6 8zM129 21c1-4 4-8 7-10 2 4 2 9 1 13z" fill="#ffb3c1"/>'
+    + '<ellipse cx="126" cy="40" rx="20" ry="17" fill="#ff9a3d"/><path d="M122 25v6M116 27l2 5" stroke="#ea7f22" stroke-width="2.6" stroke-linecap="round"/>'
+    + '<ellipse cx="137" cy="46" rx="9" ry="7" fill="#fff4e8"/><g class="ey"><ellipse cx="131" cy="36" rx="4" ry="5" fill="#2b2018"/><circle cx="132.4" cy="34.2" r="1.5" fill="#fff"/></g>'
+    + '<path d="M142 41.5h5l-2.5 3z" fill="#ff7d95"/><path d="M144.5 44.5c-.6 2.6-3 3.4-5 2" fill="none" stroke="#2b2018" stroke-width="1.4" stroke-linecap="round"/>'
+    + '<path d="M138 46l14-2M138 48.5l13 3" stroke="#2b2018" stroke-width="1" opacity=".5" stroke-linecap="round"/>'
+    + '<ellipse cx="128" cy="47" rx="3.6" ry="2.2" fill="#ff8fa6" opacity=".55"/></g></svg>';
+  const roam = (() => {
+    const W = 120, H = 84;
+    let el, dot, say, raf = 0, running = false, leaving = false, last = 0;
+    let x = 0, y = 0, face = 1, act = '', until = 0, tx = 0, ty = 0, zoom = 0, mode = 'walk';
+    let mx = -1, my = -1, mAt = -1e9, sayT = 0;  // mAt — когда последний раз двигалась мышь (лазер горит 2,5 с)
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    function bounds() {
+      const sd = document.querySelector('.side'), r = sd ? sd.getBoundingClientRect() : null;
+      return { l: (r && r.width ? r.right : 0) + 10, r: innerWidth - W - 14, t: 150, b: innerHeight - H - 12 };
+    }
+    function nest() {  // где кот живёт в меню — туда он прыгает и оттуда выпрыгивает
+      const m = document.querySelector('.mascot');
+      const r = m && m.offsetParent ? m.getBoundingClientRect() : null;
+      return r && r.width ? { x: r.left + r.width / 2 - W / 2, y: r.bottom - H } : { x: -W - 20, y: innerHeight - H - 12 };
+    }
+    function build() {
+      if (el) return;
+      el = document.createElement('div');
+      el.id = 'roam';
+      el.innerHTML = `<div class="rc">${CAT_SIDE}${CAT.sit.replace('<svg ', '<svg class="p-sit pose" ').replace('<g class="eyes">', '<g class="look"><g class="eyes">').replace('</g> <path d="M55.5', '</g></g> <path d="M55.5')}${CAT.sleep.replace('<svg ', '<svg class="p-sleep pose" ')}</div>
+        <div class="zz" aria-hidden="true"><i>z</i><i>z</i><i>Z</i></div><div class="roam-say" role="status"></div>`;
+      say = el.querySelector('.roam-say');
+      dot = document.createElement('div');
+      dot.id = 'laser';
+      document.body.append(el, dot);
+      el.querySelectorAll('.pose').forEach(p => p.addEventListener('click', poke));
+      addEventListener('mousemove', onMove, { passive: true });
+      addEventListener('resize', () => { if (running) { const b = bounds(); x = clamp(x, b.l, b.r); y = clamp(y, b.t, b.b); } });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden && running && !raf) { last = performance.now(); raf = requestAnimationFrame(tick); } });
+    }
+    function setAct(a, ms, pose) { act = a; until = performance.now() + ms; el.dataset.act = a; el.dataset.pose = pose; }
+    function goTo(nx, ny, m) { const b = bounds(); tx = clamp(nx, b.l, b.r); ty = clamp(ny, b.t, b.b); mode = m; act = m; el.dataset.act = m; el.dataset.pose = 'side'; }
+    function think() {  // чем заняться дальше: гулять, сидеть, носиться («зумиз»), спать (ночью — чаще)
+      const b = bounds(), hr = new Date().getHours(), night = hr >= 23 || hr < 7, r = Math.random();
+      if (r < (night ? .3 : .1)) return setAct('sleep', rnd(15000, 30000), 'sleep');
+      if (r < (night ? .36 : .2)) { zoom = 3; return goTo(x < (b.l + b.r) / 2 ? b.r : b.l, rnd(b.b - 140, b.b), 'run'); }
+      if (r < .5) return setAct('sit', rnd(2500, 6000), 'sit');
+      goTo(rnd(b.l, b.r), rnd(Math.max(b.t + 60, b.b - innerHeight * .32), b.b), 'walk');
+    }
+    function step(dt, spd) {
+      const dx = tx - x, dy = ty - y, d = Math.hypot(dx, dy);
+      if (Math.abs(dx) > 3) face = dx > 0 ? 1 : -1;
+      if (d <= spd * dt) { x = tx; y = ty; return true; }
+      x += dx / d * spd * dt; y += dy / d * spd * dt;
+      return false;
+    }
+    function onMove(e) {
+      if (!running || leaving) return;
+      const over = e.target && e.target.closest && e.target.closest('a, button, input, label, .side, .dtop, .drawer, #roam');
+      if (over) { mAt = -1e9; return; }
+      mx = e.clientX; my = e.clientY; mAt = performance.now();
+    }
+    function poke(e) {  // нажал на кота: подпрыгнет, скажет, что в конвейере, и сердечки
+      e.stopPropagation();
+      setAct('hop', 480, act === 'sleep' ? 'sit' : (el.dataset.pose || 'sit'));
+      say.textContent = catLine();
+      say.classList.add('on');
+      clearTimeout(sayT); sayT = setTimeout(() => say.classList.remove('on'), 3800);
+      for (let i = 0; i < 4; i++) {
+        const h = document.createElement('i');
+        h.className = 'heart'; h.textContent = '♥';
+        h.style.left = rnd(30, 90) + 'px'; h.style.animationDelay = (i * 0.09) + 's';
+        el.append(h);
+        setTimeout(() => h.remove(), 1400);
+      }
+    }
+    function render() {
+      el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      el.style.setProperty('--face', face);
+      if (el.dataset.pose === 'sit') {  // сидит — следит глазами за точкой
+        const lk = el.querySelector('.look');
+        if (lk) {
+          const cx = x + W / 2, cy = y + H / 2, on = performance.now() - mAt < 2500;
+          lk.style.transform = on ? `translate(${clamp((mx - cx) / 120, -1, 1) * 3.2}px, ${clamp((my - cy) / 120, -1, 1) * 2.6}px)` : '';
+        }
+      }
+    }
+    function tick(now) {
+      raf = 0;
+      if (!running) return;
+      if (!document.querySelector('.app')) { stop(); return; }
+      if (document.hidden) return;
+      const dt = Math.min(.05, (now - last) / 1000); last = now;
+      const laser = !leaving && now - mAt < 2500;
+      dot.classList.toggle('on', laser);
+      if (laser) dot.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
+      if (leaving) {
+        const n = nest(); tx = n.x; ty = n.y;
+        el.dataset.act = 'run'; el.dataset.pose = 'side';
+        if (step(dt, 520)) { finish(); return; }
+      } else if (act === 'hop' || act === 'pounce' || act === 'wake') {
+        if (now > until) { if (act === 'pounce') setAct('look', 1300, 'sit'); else if (laser) act = ''; else think(); }
+      } else if (laser) {
+        if (act === 'sleep') setAct('wake', 650, 'sit');  // проснулся от лазера
+        else if (act !== 'look' || now > until) {
+          tx = mx - (mx > x + W / 2 ? W * .95 : W * .05); ty = my - H * .5;
+          const b = bounds(); tx = clamp(tx, b.l, b.r); ty = clamp(ty, b.t, b.b);
+          const far = Math.hypot(tx - x, ty - y);
+          el.dataset.act = 'run'; el.dataset.pose = 'side'; act = 'chase';
+          if (step(dt, far > 260 ? 420 : 300)) {
+            if (Math.hypot(mx - (x + (face > 0 ? W * .95 : W * .05)), my - (y + H * .5)) < 40) setAct('pounce', 520, 'side');
+            else setAct('look', 900, 'sit');
+          }
+        }
+      } else if (act === 'chase' || act === 'look') {
+        if (act === 'chase' || now > until) setAct('sit', rnd(1500, 3000), 'sit');
+      } else if (act === 'walk' || act === 'run' || act === 'enter') {
+        if (step(dt, act === 'walk' ? 70 : act === 'enter' ? 380 : 330)) {
+          if (zoom > 0) { zoom--; const b = bounds(); goTo(x < (b.l + b.r) / 2 ? b.r : b.l, rnd(b.b - 140, b.b), 'run'); }
+          else if (act === 'enter') setAct('sit', 1800, 'sit');
+          else think();
+        }
+      } else if (now > until) think();
+      render();
+      raf = requestAnimationFrame(tick);
+    }
+    function start() {
+      build();
+      const spot = document.querySelector('.mascot-spot');
+      if (spot) spot.classList.add('away');
+      const n = nest(), b = bounds();
+      x = n.x; y = n.y; face = 1; zoom = 0; leaving = false; running = true;
+      el.classList.add('on');
+      goTo(rnd(b.l + 40, b.l + Math.min(420, (b.r - b.l) * .5)), rnd(b.b - 120, b.b), 'run');
+      act = 'enter'; el.dataset.act = 'run';
+      render();
+      last = performance.now();
+      if (!raf) raf = requestAnimationFrame(tick);
+    }
+    function finish() {
+      running = false; leaving = false;
+      if (el) el.classList.remove('on');
+      if (dot) dot.classList.remove('on');
+      const spot = document.querySelector('.mascot-spot');
+      if (spot) spot.classList.remove('away');
+    }
+    function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; finish(); }
+    function sync(desk) {
+      const want = desk && optOn(ROAM_KEY) && !calmMotion() && innerWidth > 820 && !!document.querySelector('.side');
+      if (want && (!running || leaving)) { if (running && leaving) { leaving = false; think(); } else start(); }
+      else if (!want && running && !leaving) {
+        if (!desk && optOn(ROAM_KEY) && !calmMotion()) { leaving = true; mAt = -1e9; say && say.classList.remove('on'); }  // открыл раздел — кот убегает в меню
+        else stop();
+      }
+    }
+    return { sync, stop };
+  })();
+  // фото плывёт за мышкой (только на чистом экране) — переменные --px/--py, не чаще кадра
+  let pxRaf = 0;
+  addEventListener('mousemove', e => {
+    if (pxRaf || !document.documentElement.classList.contains('is-desk')) return;
+    pxRaf = requestAnimationFrame(() => {
+      pxRaf = 0;
+      const r = document.documentElement.style;
+      r.setProperty('--px', ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
+      r.setProperty('--py', ((e.clientY / innerHeight) * 2 - 1).toFixed(3));
+    });
+  }, { passive: true });
+
   // ---------- маршруты ----------
   const PAGES = { '/home': pageHome, '/': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
 
@@ -4018,6 +4222,8 @@
     const app = document.querySelector('.app');
     const wasDesk = app && app.classList.contains('on-desk');
     if (app) app.classList.toggle('on-desk', page === pageHome);
+    document.documentElement.classList.toggle('is-desk', page === pageHome);
+    roam.sync(page === pageHome);
     // раздел выезжает (с чистого экрана — заметно, между разделами — легко); суфлёр — без анимации, у него свой полный экран
     if (page !== pageHome && !path.startsWith('/prompter') && !path.startsWith('/remote')) view.classList.add(wasDesk ? 'slide-in' : 'fade-in');
     view.addEventListener('animationend', () => view.classList.remove('slide-in', 'fade-in'), { once: true });
@@ -4035,6 +4241,7 @@
     } catch (e) { showLogin(); return; }
     shell();
     if (deskOn() && !location.hash.replace(/^#\/?/, '')) history.replaceState(null, '', '#/home');  // открыл Студию — чистый экран
+    applyLive();
     route();
     loadLook();
   }
