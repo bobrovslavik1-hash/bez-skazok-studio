@@ -2388,10 +2388,10 @@
     const key = heard.join(' ');
     const confirmed = p => pend && pend.key !== key && p >= pend.p && p - pend.p <= 8;
     if ((VS.OP || []).some(([a, b]) => target >= a && target < b)) {
-      const p = pMatch(VS.MW, from, heard, 40, 0, true);
+      const p = pMatch(VS.MW, from, heard, 60, 0);
       if (p < 0) return { target, pend };
-      // начало следующих фактов (заголовок и первая фраза, до 15 слов) — сразу; дальше — только если подтвердит следующая фраза
-      return p - from <= 15 || confirmed(p) ? { target: Math.max(target, VS.MT[p]), pend: null } : { target, pend: { p, key } };
+      // начало следующих фактов (заголовок и первые фразы, до 20 слов) — сразу; дальше — только если подтвердит следующая фраза
+      return p - from <= 20 || confirmed(p) ? { target: Math.max(target, VS.MT[p]), pend: null } : { target, pend: { p, key } };
     }
     let p = pMatch(VS.MW, from, heard), backward = false;
     if (p < 0) { p = pMatch(VS.MW, from, heard, -2, 60); backward = p >= 0; }  // назад: перечитываешь фразу (дубль) или суфлёр убежал
@@ -2906,9 +2906,13 @@
     });
 
     // ---- управление ----
+    // кнопки не забирают фокус: иначе пробел/Enter ещё и «нажимают» последнюю кнопку (+ скорость, ▶▏ следующий раздел…)
+    el.querySelectorAll('button').forEach(b => b.setAttribute('tabindex', '-1'));
+    el.addEventListener('mousedown', ev => { if (ev.target.closest('button')) ev.preventDefault(); });
     bar.addEventListener('click', ev => {
       ev.stopPropagation();
       const b = ev.target.closest('button'); if (!b) return;
+      b.blur();
       const a = b.dataset.a;
       showBar();
       if (a === 'close') close();
@@ -2923,7 +2927,10 @@
     });
     // касание по тексту — пауза/пуск; тянуть пальцем — двигать текст
     let drag = null;
-    stage.addEventListener('pointerdown', ev => { drag = { y: ev.clientY, t0: t, moved: false }; stage.setPointerCapture(ev.pointerId); });
+    stage.addEventListener('pointerdown', ev => { if (ev.button !== 0) return; drag = { y: ev.clientY, t0: t, moved: false }; stage.setPointerCapture(ev.pointerId); });
+    // нажатие колёсика: пуск/пауза. Без этого Chrome включает «автопрокрутку», и текст улетает в конец
+    el.addEventListener('mousedown', ev => { if (ev.button === 1) { ev.preventDefault(); ev.stopPropagation(); } }, true);
+    el.addEventListener('auxclick', ev => { if (ev.button === 1) { ev.preventDefault(); ev.stopPropagation(); toggle(); showBar(); } }, true);
     stage.addEventListener('pointermove', ev => {
       if (!drag) return;
       const dy = ev.clientY - drag.y;
@@ -2936,7 +2943,12 @@
       if (!panel.classList.contains('hidden')) { panel.classList.add('hidden'); return; }
       if (!d.moved) toggle();
     });
-    stage.addEventListener('wheel', ev => { ev.preventDefault(); t = target = tAtY(yAt(t) + ev.deltaY); hold = 0; showBar(); }, { passive: false });
+    stage.addEventListener('wheel', ev => {
+      ev.preventDefault();
+      const d = ev.deltaY * (ev.deltaMode === 1 ? lineH : ev.deltaMode === 2 ? lineH * 3 : 1);
+      const step = Math.max(-lineH, Math.min(lineH, d));   // колесо: не больше строки за щелчок — не улетает в конец
+      t = target = tAtY(yAt(t) + step); hold = 0; vPend = null; showBar();
+    }, { passive: false });
     el.addEventListener('pointermove', () => showBar());
     function onKey(ev) {
       if (ev.target.closest && ev.target.closest('input,textarea')) return;
@@ -2959,6 +2971,8 @@
       showBar();
     }
     document.addEventListener('keydown', onKey, true);
+    const onKeyUp = ev => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); } };
+    document.addEventListener('keyup', onKeyUp, true);
     const onResize = () => measure();
     window.addEventListener('resize', onResize);
     // экран не гаснет, пока открыт суфлёр
@@ -3004,6 +3018,7 @@
       voiceStop();
       if (lock) lock.release().catch(() => {});
       document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('keyup', onKeyUp, true);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('resize', onResize);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
