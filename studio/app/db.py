@@ -164,6 +164,14 @@ CREATE TABLE IF NOT EXISTS studio_stats (
   comments_data JSONB,
   checked_at TIMESTAMPTZ DEFAULT now(),
   PRIMARY KEY (workspace_id, episode_id, platform));
+-- архив статистики (03.12): что нужно, чтобы показывать и обновлять числа выпуска и после его удаления из Студии —
+-- название, направление, куда опубликован (dests: id и ссылки площадок). deleted_at — когда выпуск удалили (числа остаются)
+CREATE TABLE IF NOT EXISTS studio_stats_eps (
+  workspace_id TEXT NOT NULL DEFAULT 'main',
+  episode_id TEXT NOT NULL,
+  direction_id TEXT, title TEXT, dests JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ, published_at TIMESTAMPTZ, deleted_at TIMESTAMPTZ, updated_at TIMESTAMPTZ DEFAULT now(),
+  PRIMARY KEY (workspace_id, episode_id));
 -- оформление: своя картинка для обоев (фото кота и т. п.). В копию базы не входит — это не данные конвейера
 CREATE TABLE IF NOT EXISTS studio_assets (
   workspace_id TEXT NOT NULL DEFAULT 'main', key TEXT NOT NULL, mime TEXT NOT NULL, data BYTEA NOT NULL, size INT NOT NULL,

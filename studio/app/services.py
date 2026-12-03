@@ -444,7 +444,7 @@ def _dir_size(p: str) -> int:
 def delete_episode(eid: str, actor: str = 'owner') -> dict:
     """Удалить выпуск или сценарий целиком: запись в базе, вставки и файлы на сервере.
 
-    Остаются: расходы (деньги уже потрачены) и отметка «файл с Диска уже обработан» — иначе монтаж принял бы
+    Остаются: статистика (просмотры, лайки — в архиве статистики, и дальше обновляются), расходы (деньги уже потрачены) и отметка «файл с Диска уже обработан» — иначе монтаж принял бы
     исходник на Google Диске за новый и собрал бы его заново. Сам исходник на Диске не трогаем.
     """
     if not re.fullmatch(r'[A-Za-z0-9_-]{3,80}', eid or ''):
@@ -466,6 +466,8 @@ def delete_episode(eid: str, actor: str = 'owner') -> dict:
     except httpx.HTTPError as e:
         log.warning('удаление файлов %s: %s', eid, e)
     left = _dir_size(folder) if os.path.isdir(folder) else 0
+    from . import stats  # статистика выпуска остаётся: перед удалением запоминаем, куда он опубликован (03.12)
+    stats.forget_episode(eid)
     if db.table_exists('k_inserts'):
         db.x('DELETE FROM k_inserts WHERE episode_id = %s', (eid,))
     db.x('DELETE FROM k_episodes WHERE id = %s', (eid,))

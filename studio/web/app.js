@@ -433,22 +433,29 @@
     try { applyLook(await api('/api/appearance', { noAuthRedirect: true })); } catch (e) { /* остаются последние известные */ }
   }
   // своё фото: браузер уменьшает до 1920 точек и пересохраняет в JPEG — так из снимка уходят и данные камеры, и место съёмки
-  function shrinkPhoto(file) {
-    return new Promise((ok, fail) => {
-      if (!/^image\//.test(file.type || '')) { fail(new Error('Нужна картинка: JPEG, PNG или WebP')); return; }
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        const k = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        ok(c.toDataURL('image/jpeg', 0.84));
-      };
-      img.onerror = () => { URL.revokeObjectURL(url); fail(new Error('Не получилось открыть картинку')); };
-      img.src = url;
-    });
+  // (03.12) раньше картинка открывалась через blob:-адрес, а защита сайта (CSP img-src) его не пускает — фото не грузилось вовсе.
+  // Теперь: createImageBitmap прямо из файла, запасной ход — чтение в data:-адрес (его CSP разрешает)
+  function readAsData(file) {
+    return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => fail(r.error); r.readAsDataURL(file); });
+  }
+  async function decodePhoto(file) {
+    if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) { /* запасной ход ниже */ } }
+    const src = await readAsData(file);
+    return await new Promise((ok, fail) => { const img = new Image(); img.onload = () => ok(img); img.onerror = fail; img.src = src; });
+  }
+  async function shrinkPhoto(file) {
+    const name = (file.name || '').toLowerCase();
+    if (/heic|heif/.test(file.type || '') || /\.(heic|heif)$/.test(name)) throw new Error('Это фото с айфона (HEIC) — браузер его не открывает. Сохрани как JPEG или сделай скриншот и загрузи его');
+    if (!/^image\//.test(file.type || '') && !/\.(jpe?g|png|webp|gif|bmp|avif)$/.test(name)) throw new Error('Нужна картинка: JPEG, PNG или WebP');
+    let img;
+    try { img = await decodePhoto(file); } catch (e) { throw new Error('Не получилось открыть картинку — попробуй JPEG или PNG'); }
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    const k = Math.min(1, 1920 / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    if (img.close) img.close();
+    return c.toDataURL('image/jpeg', 0.84);
   }
   function openLook() {
     const a = state.look || { wall: 'cats', mascot: true };
@@ -1753,7 +1760,7 @@
     const yt = x => { const p = (x.platforms || []).find(q => q.platform === 'youtube'); return p ? statExtra(p) : ''; };
     $('#st-eps', view).outerHTML = eps.length ? `<div class="card st-table-wrap"><table class="st-table">
         <thead><tr><th>Выпуск</th>${used.map(pl => `<th class="st-c"><span class="conn-ic ${pl}">${(PLAT_ICON[pl] || (() => ''))()}</span>${LBL[pl]}</th>`).join('')}</tr></thead>
-        <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}</span>${yt(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
+        <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}${x.status === 'deleted' ? ' · выпуск удалён из Студии, числа ведутся дальше' : ''}</span>${yt(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
       </table></div>`
       : `<div class="card"><div class="empty"><b>У направления «${esc(g.name)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`;
   }

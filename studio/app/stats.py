@@ -68,8 +68,8 @@ def _title(r: dict) -> str:
     return sc.get('yt_title') or sc.get('title') or (r.get('meta') or {}).get('title') or r['id']
 
 
-def _published(ws: str):
-    """Выпуски, которые куда-то опубликованы, новые сверху."""
+def _live(ws: str):
+    """Живые выпуски (ещё есть в Студии), которые куда-то опубликованы, новые сверху."""
     if not db.table_exists('k_episodes'):
         return []
     rows = db.q("SELECT id, direction_id, status, script, meta, youtube_id, created_at, updated_at FROM k_episodes "
@@ -80,6 +80,70 @@ def _published(ws: str):
         if d:
             out.append({'row': r, 'dests': d})
     return out
+
+
+# ---------- архив статистики (03.12): удалённый выпуск остаётся в статистике, и его числа дальше собираются ----------
+
+def remember(items: list, ws: str = config.WORKSPACE) -> int:
+    """Запомнить в архиве, куда опубликованы выпуски (название, направление, площадки). Повтор — просто обновляет."""
+    if not items or not db.table_exists('studio_stats_eps'):
+        return 0
+    from psycopg.types.json import Jsonb
+    n = 0
+    for it in items:
+        r = it['row']
+        try:
+            db.x('INSERT INTO studio_stats_eps (workspace_id, episode_id, direction_id, title, dests, created_at, published_at, updated_at) '
+                 'VALUES (%s, %s, %s, %s, %s, %s, %s, now()) ON CONFLICT (workspace_id, episode_id) DO UPDATE SET '
+                 'direction_id = EXCLUDED.direction_id, title = EXCLUDED.title, dests = EXCLUDED.dests, '
+                 'created_at = COALESCE(studio_stats_eps.created_at, EXCLUDED.created_at), published_at = EXCLUDED.published_at, updated_at = now()',
+                 (ws, r['id'], r.get('direction_id'), _title(r), Jsonb(it['dests']), r.get('created_at'), r.get('updated_at')))
+            n += 1
+        except Exception as e:  # архив — подстраховка: не вышло — статистика живых выпусков работает как раньше
+            log.warning('архив статистики %s: %s', r.get('id'), e)
+    return n
+
+
+def forget_episode(eid: str, ws: str = config.WORKSPACE) -> bool:
+    """Выпуск удаляют из Студии: перед этим запоминаем его в архиве и ставим отметку «удалён». Числа (studio_stats) не трогаем."""
+    try:
+        live = [it for it in _live(ws) if it['row']['id'] == eid]
+        remember(live, ws)
+        if db.table_exists('studio_stats_eps'):
+            return db.x('UPDATE studio_stats_eps SET deleted_at = now() WHERE workspace_id = %s AND episode_id = %s', (ws, eid)) > 0
+    except Exception as e:
+        log.warning('архив статистики при удалении %s: %s', eid, e)
+    return False
+
+
+def _archived(ws: str, skip: set):
+    """Выпуски из архива, которых в Студии уже нет — в том же виде, что и живые."""
+    if not db.table_exists('studio_stats_eps'):
+        return []
+    out = []
+    for a in db.q('SELECT episode_id, direction_id, title, dests, created_at, published_at FROM studio_stats_eps WHERE workspace_id = %s', (ws,)):
+        if a['episode_id'] in skip or not a.get('dests'):
+            continue
+        row = {'id': a['episode_id'], 'direction_id': a.get('direction_id'), 'status': 'deleted', 'script': {'title': a.get('title') or a['episode_id']},
+               'meta': {}, 'youtube_id': (a['dests'].get('youtube') or {}).get('id'), 'created_at': a.get('created_at') or a.get('published_at'),
+               'updated_at': a.get('published_at') or a.get('created_at')}
+        out.append({'row': row, 'dests': a['dests']})
+    return out
+
+
+def _published(ws: str):
+    """Все опубликованные выпуски для статистики: живые + удалённые из Студии (из архива), новые сверху."""
+    live = _live(ws)
+    try:
+        arch = _archived(ws, {it['row']['id'] for it in live})
+    except Exception as e:
+        log.warning('архив статистики: %s', e)
+        arch = []
+    if not arch:
+        return live
+    import datetime as _dt
+    far = _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
+    return sorted(live + arch, key=lambda it: it['row'].get('updated_at') or far, reverse=True)
 
 
 def _nums(ws: str) -> dict:
@@ -303,6 +367,7 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
     Защищено: сбой одной площадки не мешает другим."""
     import datetime as _dt
     from . import meta, vault
+    remember(_live(ws), ws)  # архив статистики: всё опубликованное запомнено, даже если выпуск потом удалят
     pub = _published(ws)
     if fresh_hours:
         cut = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=fresh_hours)
