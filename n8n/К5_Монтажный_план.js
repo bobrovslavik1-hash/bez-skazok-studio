@@ -408,6 +408,7 @@ const cutMs = (full[1] - full[0]) - total;
 const brand = { brand_color: dir.brand_color || '#111111', accent_color: dir.accent_color || '#E53935', logo_url: dir.logo_url || '', channel: dir.name || '', title: String(script.title || script.yt_title || '').slice(0, 90) };
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
+  file_check: FXN('fx_file_check'),   // проверка готового файла FFmpeg на сервере монтажа (03.12, 10д п. 3)
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };

@@ -12,7 +12,7 @@ import re
 import time
 from zoneinfo import ZoneInfo
 
-from . import config, db
+from . import config, db, filecheck
 
 log = logging.getLogger('studio.schedule')
 TZ = ZoneInfo('Europe/Sofia')  # то же время, что в Студии и в номерах выпусков
@@ -160,6 +160,12 @@ def fire_due(now: dt.datetime | None = None) -> list:
             if r['status'] not in ('publish_requested', 'publishing', 'published'):
                 db.notify(f'🗓 «{r["title"]}» не вышел по расписанию: выпуск сейчас «{services.STATUS.get(r["status"], r["status"])}». '
                           'Расписание снято.', 'episode')
+            continue
+        bad = filecheck.stopped(m)
+        if bad:  # проверка файла нашла серьёзное: по расписанию не выпускаем, решает человек
+            out.append({'id': eid, 'skipped': 'file_check'})
+            db.notify(f'⛔ «{r["title"]}» не вышел по расписанию: проверка файла — {"; ".join(bad)[:300]}. '
+                      'Посмотри ролик: всё в порядке — «Опубликовать» на странице выпуска; нет — «Пересобрать».', 'episode')
             continue
         try:
             services.episode_action(eid, 'publish', 'расписание')

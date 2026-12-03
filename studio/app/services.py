@@ -385,6 +385,7 @@ def _video(meta: dict, preview_url: str | None) -> dict | None:
         'credits': meta.get('credits') or [],
         'social': _social(meta),
         'rev': meta.get('montage_rev'),
+        'file_check': meta.get('file_check') if isinstance(meta.get('file_check'), dict) else None,
     }
 
 

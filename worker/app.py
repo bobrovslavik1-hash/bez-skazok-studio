@@ -2008,9 +2008,114 @@ def do_render(ep, edl):
     dur = probe(final)['duration']
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
-    return {'final_url': pub(final), 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
+    fc = None
+    if edl.get('file_check') and not edl.get('only_shorts'):  # проверка готового файла; не получилась сама проверка — ролик всё равно отдаём, с пометкой
+        t0 = time.time()
+        try:
+            fc = file_check(final, vtotal,
+                            [{'name': x['name'], 'path': os.path.join(out, x['name'] + '.mp4')} for x in shorts], len(speed_win),
+                            bool(zinfo is not None and zinfo > .25))
+            fc['secs'] = int(time.time() - t0)
+        except Exception as e:
+            print('проверка файла не сработала:', e, flush=True)
+            fc = {'error': str(e)[:300]}
+    return {'final_url': pub(final), 'file_check': fc, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'speedups': len(speed_win), 'shorts_fit': short_fit, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
+
+
+# ---------- проверка готового файла до публикации (03.12, edl.file_check, переключатель «Проверка файла» у направления) ----------
+def _mmss(t):
+    t = int(max(0, t))
+    return '%d:%02d' % (t // 60, t % 60)
+
+
+def _spans(txt, start_re, end_re):
+    """Пары (начало, конец) из журнала фильтров FFmpeg: blackdetect, silencedetect, freezedetect."""
+    out, st = [], None
+    for line in txt.splitlines():
+        m = re.search(start_re, line)
+        if m:
+            st = float(m.group(1))
+            continue
+        m = re.search(end_re, line)
+        if m and st is not None:
+            out.append((st, float(m.group(1))))
+            st = None
+    return out, st
+
+
+def file_check(final, expect_s, shorts=(), speedups=0, screen=False):
+    """Готовый ролик глазами FFmpeg, без Claude: потоки и длина (ffprobe), чёрный кадр, замёрзший кадр, тишина, громкость (ebur128).
+    Один проход по ролику на маленькой картинке (5 кадров в секунду) — 1–3 минуты процессора на 30 минут видео.
+    stop — серьёзное (ролик битый: нет звука или картинки, другая длина, долгая чернота или тишина) — публиковать нельзя, пока не посмотришь;
+    warn — «проверь» (короткая чернота, долгая тишина или стоп-кадр, громкость мимо −14 LUFS)."""
+    stop, warn, info = [], [], {}
+    p = probe(final)
+    dur = p['duration']
+    info.update(duration_s=round(dur, 1), width=p['width'], height=p['height'])
+    if not p['video']:
+        stop.append('в файле нет картинки')
+    if not p['audio']:
+        stop.append('в файле нет звука')
+    if expect_s and abs(dur - expect_s) > max(2.0, expect_s * 0.01):
+        stop.append('длина %s вместо %s по плану' % (_mmss(dur), _mmss(expect_s)))
+    if p['video'] and p['audio'] and dur > 1:
+        g = ('[0:v]fps=5,scale=320:-2,blackdetect=d=1.5:pix_th=0.10,freezedetect=n=0.003:d=20[v];'
+             '[0:a]silencedetect=n=-45dB:d=4,ebur128=peak=true:framelog=verbose[a]')
+        r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-v', 'info', '-i', final, '-filter_complex', g,
+                            '-map', '[v]', '-map', '[a]', '-f', 'null', '-'], capture_output=True, text=True, timeout=1800)
+        log = r.stderr or ''
+        if r.returncode:
+            raise RuntimeError('ffmpeg: ' + log.strip()[-300:])
+        black = [(float(a), float(b)) for a, b in re.findall(r'black_start:\s*([\d.]+)\s+black_end:\s*([\d.]+)', log)]
+        sil, sil_open = _spans(log, r'silence_start:\s*(-?[\d.]+)', r'silence_end:\s*([\d.]+)')
+        if sil_open is not None:
+            sil.append((sil_open, dur))
+        frz, frz_open = _spans(log, r'freeze_start:\s*([\d.]+)', r'freeze_end:\s*([\d.]+)')
+        if frz_open is not None:
+            frz.append((frz_open, dur))
+        m_i = re.findall(r'^\s*I:\s*(-?[\d.]+|-inf)\s*LUFS', log, re.M)
+        m_p = re.findall(r'^\s*Peak:\s*(-?[\d.]+|-inf)\s*dBFS', log, re.M)
+        lufs = float(m_i[-1]) if m_i and m_i[-1] != '-inf' else -99.0
+        peak = float(m_p[-1]) if m_p and m_p[-1] != '-inf' else -99.0
+        tb = sum(b - a for a, b in black)
+        ts = sum(b - a for a, b in sil)
+        tf = sum(b - a for a, b in frz)
+        info.update(lufs=round(lufs, 1), peak_db=round(peak, 1), black_s=round(tb, 1), silence_s=round(ts, 1), freeze_s=round(tf, 1))
+        lst = lambda xs: ', '.join('%s–%s' % (_mmss(a), _mmss(b)) for a, b in xs[:5]) + (' и ещё %d' % (len(xs) - 5) if len(xs) > 5 else '')
+        # картинка
+        long_black = [x for x in black if x[1] - x[0] >= 10]
+        if long_black or tb >= dur * 0.2:
+            stop.append('чёрный кадр: ' + lst(long_black or black))
+        elif black:
+            warn.append('чёрный кадр: ' + lst(black))
+        if not screen and (tf >= dur * 0.4 or any(b - a >= 60 for a, b in frz)):   # запись экрана может долго стоять — там только «проверь»
+            stop.append('картинка стоит (стоп-кадр): ' + lst(frz))
+        elif frz:
+            warn.append('стоп-кадр дольше 20 с: ' + lst(frz))
+        # звук
+        if lufs < -45:
+            stop.append('звука почти нет (громкость %s LUFS)' % ('−∞' if lufs <= -99 else '%.0f' % lufs))
+        elif ts >= dur * 0.5:
+            stop.append('тишина больше половины ролика')
+        else:
+            lim = 9 if speedups else 4   # ускорение ×3 идёт без звука — до 8 с тишины там нормально
+            long_sil = [x for x in sil if x[1] - x[0] >= lim]
+            if long_sil:
+                warn.append('тишина дольше %d с: %s' % (lim, lst(long_sil)))
+            if lufs > -99 and not (-17 <= lufs <= -11):
+                warn.append('громкость %.1f LUFS (норма около −14)' % lufs)
+            if peak > -0.1:
+                warn.append('пики звука до %.1f dBFS — может хрипеть' % peak)
+    for sh_ in shorts or ():
+        try:
+            q = probe(sh_['path'])
+            if not (q['video'] and q['audio']) or q['duration'] < 3:
+                warn.append('шортс %s: %s' % (sh_['name'], 'нет звука' if not q['audio'] else 'нет картинки' if not q['video'] else 'короче 3 с'))
+        except Exception as e:
+            warn.append('шортс %s не читается: %s' % (sh_['name'], str(e)[:80]))
+    return {'stop': stop, 'warn': warn, 'info': info}
 
 
 def plan_chunks(keep, chunk_s):

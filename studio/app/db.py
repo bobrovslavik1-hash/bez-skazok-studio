@@ -105,6 +105,10 @@ UPDATE studio_directions SET fx_own_opinion = CASE WHEN id = 'news' THEN 'TRUE' 
 -- Переключатель fx_speech_report у направления: разбор и списки «твои обороты» / «не писать» в промпте К3. У новостей включён
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_speech_report TEXT;
 UPDATE studio_directions SET fx_speech_report = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_speech_report IS NULL;
+-- проверка готового файла FFmpeg до публикации (03.12, 10д п. 3): сервер монтажа после сборки смотрит потоки, длину, черноту,
+-- стоп-кадр, тишину и громкость; серьёзное — выпуск не уходит по расписанию. У новостей включено, у остальных — выключено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_file_check TEXT;
+UPDATE studio_directions SET fx_file_check = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_file_check IS NULL;
 CREATE TABLE IF NOT EXISTS studio_speech (
   episode_id TEXT PRIMARY KEY,
   direction_id TEXT NOT NULL,

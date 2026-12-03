@@ -1529,7 +1529,12 @@
     const acts = (e.actions || []).filter(a => EP_ACT[a] && !(newPub && a === 'publish'));
     const rev = v && v.rev ? '?v=' + v.rev : '';  // метка пересборки с монтажного стола
     const mj = (e.meta && e.meta.montage_job) || {};
+    const fck = (v && v.file_check) || {};
     const review = v ? [
+      ...(fck.stop || []).map(x => `<li><span class="dot err"></span><div class="grow"><div class="title">Файл: ${esc(x)}</div>
+        <div class="meta">проверка готового файла — по расписанию не выйдет; посмотри ролик: в порядке — «Опубликовать», нет — «Пересобрать»</div></div></li>`),
+      ...(fck.warn || []).map(x => `<li><span class="dot warn"></span><div class="grow"><div class="title">Файл: ${esc(x)}</div>
+        <div class="meta">проверка готового файла — посмотри это место</div></div></li>`),
       ...(v.review || []).map(x => `<li><button class="btn small" data-seek="${x.at_ms || 0}">${tc(x.at_ms)}</button><div class="grow">
         <div class="title">Вставка ${esc(x.marker)} — проверь место</div><div class="meta">уверенность ${Math.round((x.conf || 0) * 100)}%</div></div>
         <button class="btn small" data-mt-fixm="${esc(x.marker)}" data-ms="${x.at_ms || 0}">Поправить</button></li>`),
@@ -2173,7 +2178,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2232,6 +2237,7 @@
         ${row('Карта-локатор', sw('fx_locator_map', v.fx_locator_map === true), 'настоящая карта: страна, точка города, название по-русски, наезд. Выключи — значок и название места')}
         ${row('Длина по времени чтения', sw('fx_read_time', v.fx_read_time === true), 'скрины, посты и цитаты держатся, пока их можно прочитать (10–16 с), фото — 8–12 с')}
         ${row('Вставки по смыслу', sw('fx_smart_inserts', v.fx_smart_inserts === true), 'сценарист: цитаты по-русски с пометкой «перевод», посты каналов карточкой, у каждой вставки роль, архивное фото человека — только с подписью имени, карта — только где место названо')}
+        ${row('Проверка файла', sw('fx_file_check', v.fx_file_check === true), 'после сборки FFmpeg проверяет готовый ролик: есть ли звук и картинка, длина, чёрный и замёрзший кадр, тишина, громкость. Серьёзное — выпуск не уйдёт по расписанию, причина придёт в Telegram; мелочи — «проверь». Около минуты на 30 минут видео')}
         ${row('Шортсы: экран целиком', sw('fx_shorts_fit', v.fx_shorts_fit !== false), 'только запись экрана: в шортсе экран целиком сверху, субтитры снизу; камера — как раньше')}
       </div></div>
       <div class="card"><div class="card-h"><h2>Публикация</h2></div><div class="card-b">

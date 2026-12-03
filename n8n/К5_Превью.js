@@ -10,8 +10,14 @@ const script = typeof ep.script === 'string' ? JSON.parse(ep.script || '{}') : (
 const mm = ms => Math.floor(ms / 60000) + ':' + String(Math.floor(ms % 60000 / 1000)).padStart(2, '0');
 const st = plan.stats;
 const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-let msg = '🎬 <b>Готово превью</b> · ' + esc(e.episode_id) + '\n'
+const fc = r.file_check;   // проверка готового файла (переключатель «Проверка файла»): stop — серьёзное, warn — «проверь»
+let msg = (fc && (fc.stop || []).length ? '⛔ <b>Файл с ошибкой — не публикуй, пока не посмотришь:</b> ' + esc(fc.stop.join('; ')) + '\n'
+  + 'По расписанию этот выпуск не уйдёт. В порядке — «Опубликовать»; нет — «Пересобрать».\n\n' : '')
+  + '🎬 <b>Готово превью</b> · ' + esc(e.episode_id) + '\n'
   + '⏱ ' + mm(st.total_ms) + ' (вырезано ' + mm(st.cut_ms) + ': паузы и дубли) · вставок: ' + st.inserts_placed + '\n';
+if (fc && fc.error) msg += '⚠️ Проверка файла не сработала — посмотри ролик сам.\n';
+else if (fc && (fc.warn || []).length) msg += '🔎 Проверь файл: ' + esc(fc.warn.join('; ')) + '\n';
+else if (fc && !(fc.stop || []).length) msg += '✅ Файл в порядке' + (fc.info && fc.info.lufs != null ? ' (громкость ' + fc.info.lufs + ' LUFS)' : '') + '\n';
 if (chk.mismatch) msg += 'ℹ️ Запись не совпала со сценарием ' + esc(e.script_id) + ' (' + chk.coverage + '%) — смонтировано как ролик без сценария.\n';
 else if (e.has_script) msg += '📝 По сценарию ' + esc(e.script_id) + ' (совпало ' + chk.coverage + '% предложений).\n';
 if (st.inserts_missed.length) msg += '⚠️ Не встали: ' + st.inserts_missed.map(x => x.marker + ' (' + esc(x.why) + ')').join('; ') + '\n';

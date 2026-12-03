@@ -28,7 +28,7 @@ import urllib.parse
 
 import httpx
 
-from . import config, db
+from . import config, db, filecheck
 
 log = logging.getLogger('studio.montage')
 
@@ -477,6 +477,9 @@ def poll_once() -> int:
         prev = job.get('prev_status') or 'preview_ready'
         if ok or partial:
             patch.update(stats=_new_stats(m, r.get('edl_next'), j.get('result') or {}, bool(job.get('revert'))), montage_rev=int(time.time()))
+            fc = (j.get('result') or {}).get('file_check')
+            if isinstance(fc, dict):  # проверка готового файла (переключатель у направления); шортсы отдельно — без неё, прежняя остаётся
+                patch['file_check'] = fc
             db.x("UPDATE k_episodes SET edl = COALESCE(edl_next, edl), edl_next = NULL, "
                  "status = CASE WHEN status IN ('rendering', 'error') THEN %s ELSE status END, meta = meta || %s::jsonb, updated_at = now() "
                  "WHERE id = %s", (prev, json.dumps(patch), r['id']))
@@ -484,8 +487,10 @@ def poll_once() -> int:
             db.x("UPDATE k_episodes SET edl_next = NULL, status = CASE WHEN status IN ('rendering', 'error') THEN %s ELSE status END, "
                  "meta = meta || %s::jsonb, updated_at = now() WHERE id = %s", (prev, json.dumps(patch), r['id']))
         if ok:
+            fct = filecheck.summary(patch.get('file_check'))
             db.notify((f'✅ Монтажный стол: «{r["title"]}» снова собран как было.' if job.get('revert') else
-                       f'✅ Монтажный стол: «{r["title"]}» пересобран с правками ({job.get("changes") or 0}). Посмотри в Студии перед публикацией.'), 'episode')
+                       f'✅ Монтажный стол: «{r["title"]}» пересобран с правками ({job.get("changes") or 0}). Посмотри в Студии перед публикацией.')
+                      + ('\n' + fct if fct else ''), 'episode')
         elif partial:
             db.notify(f'⚠️ Монтажный стол: «{r["title"]}» — видео пересобрано, но потом сервер споткнулся: {job["error"][:200]}. '
                       'Шортсы или обложка могли остаться старыми — посмотри в Студии.', 'episode')
