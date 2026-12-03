@@ -1752,11 +1752,15 @@
       <span class="sd-go">Выпуски ${I.chevR || '→'}</span></a>`;
   }
 
+  // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
+  const statModes = cur => `<nav class="seg-tabs st-mode">${[['plat', '#/stats', 'Площадки'], ['speech', '#/stats?speech=1', '🎙 Моя речь']].map(([k, h, t]) =>
+    `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
-    view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', refreshBtn) + loading();
+    view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
     let d;
+    const spP = api('/api/speech').catch(() => null);  // разбор речи — строкой у каждого выпуска (если есть)
     try { d = await api('/api/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const dirs = d.directions || [];
     bindRefresh(view);
@@ -1765,7 +1769,7 @@
     const g = dirs.find(x => x.id === did);
     const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(x => `<a href="#/stats?dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}"
         style="--dc:${esc(x.color || 'var(--faint)')}"><i class="sd-dot"></i>${esc(x.name)}</a>`).join('')}</nav>
-      <a class="btn small" href="#/stats?speech=1">🗣 Разбор речи</a></div>`;
+</div>`;
     const kpi = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v == null ? '—' : fmtN(v)}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
     view.lastElementChild.outerHTML = tabs + `<div class="st-kpis">${kpi('Выпусков', g.episodes_n, g.last ? 'последний ' + dt(g.last) : '')}
         ${kpi('Просмотры', g.has_counts ? g.views : null, 'все площадки')}${kpi('Лайки', g.has_counts ? g.likes : null)}${kpi('Комментарии', g.has_counts ? g.comments : null)}</div>
@@ -1785,9 +1789,18 @@
       return `<td class="st-c" data-pl="${LBL[pl]}">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="Открыть на площадке">${nums}</a>` : nums}</td>`;
     };
     const yt = x => { const p = (x.platforms || []).find(q => q.platform === 'youtube'); return p ? statExtra(p) : ''; };
+    const sp = await spP, SP = {};
+    for (const r of ((sp && sp.episodes) || [])) if (!r.error) SP[r.id] = r;
+    const spLine = x => {
+      const r = SP[x.id]; if (!r) return '';
+      const top = (r.fillers_top || [])[0];
+      const bits = [r.fillers_per_min != null ? `паразиты ${String(r.fillers_per_min).replace('.', ',')}/мин${top ? ` («${esc(top.w)}» ×${top.n})` : ''}` : '',
+        r.stops_n != null ? `остановок ${r.stops_n}` : '', r.facts_pct != null ? `по тексту ${String(r.facts_pct).replace('.', ',')}%` : ''].filter(Boolean);
+      return bits.length ? `<a class="st-sp" href="#/stats?speech=1&ep=${encodeURIComponent(r.id)}">🎙 ${bits.join(' · ')} →</a>` : '';
+    };
     $('#st-eps', view).outerHTML = eps.length ? `<div class="card st-table-wrap"><table class="st-table">
         <thead><tr><th>Выпуск</th>${used.map(pl => `<th class="st-c"><span class="conn-ic ${pl}">${(PLAT_ICON[pl] || (() => ''))()}</span>${LBL[pl]}</th>`).join('')}</tr></thead>
-        <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}${x.status === 'deleted' ? ' · выпуск удалён из Студии, числа ведутся дальше' : ''}</span>${yt(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
+        <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}${x.status === 'deleted' ? ' · выпуск удалён из Студии, числа ведутся дальше' : ''}</span>${yt(x)}${spLine(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
       </table></div>`
       : `<div class="card"><div class="empty"><b>У направления «${esc(g.name)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`;
   }
@@ -1853,40 +1866,68 @@
   }
 
   async function pageSpeech(view, params) {
-    const back = `<a class="btn" href="#/stats">← Статистика</a>`;
-    view.innerHTML = head('Разбор речи', 'Запись против сценария — считает код после монтажа, без Claude', back) + loading();
+    view.innerHTML = head('Моя речь', 'Как ты говоришь на записи: паразиты, остановки, запинки и насколько близко к сценарию. Считает код после монтажа — бесплатно, без Claude', statModes('speech')) + loading();
     let d;
     try { d = await api('/api/speech' + (params.get('dir') ? '?direction=' + encodeURIComponent(params.get('dir')) : '')); }
     catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const dir = d.direction || {}, eps = (d.episodes || []).filter(e => !e.error), L = d.lists || {};
     const pct = v => v == null ? '—' : String(Math.round(v * 10) / 10).replace('.', ',') + '%';
     const num = v => v == null ? '—' : String(Math.round(v * 100) / 100).replace('.', ',');
+    const int = v => v == null ? '—' : String(v);
     const mmss = s => s == null ? '—' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
-    const last = eps[0] || {};
-    const kpi = (title, sub, key, fmt, val) => `<div class="card sp-kpi"><div class="card-b">
+    const last = eps[0] || {}, lastV3 = eps.find(e => e.fillers_n != null) || {};
+    const kpi = (title, sub, key, fmt, val, cls = '') => `<div class="card sp-kpi ${cls}"><div class="card-b">
         <div class="label">${title}</div><div class="value num">${val}</div><div class="faint sp-sub">${sub}</div>${speechChart(eps, key, fmt)}</div></div>`;
+    const tm = (e, ms) => { const t = mmss((ms || 0) / 1000); return e.youtube_id ? `<a class="sp-tm" href="https://youtu.be/${encodeURIComponent(e.youtube_id)}?t=${Math.max(0, Math.floor((ms || 0) / 1000) - 2)}" target="_blank" rel="noopener" title="Открыть на YouTube на этом месте">▶ ${t}</a>` : `<span class="sp-tm">${t}</span>`; };
     const dirPick = (d.directions || []).length > 1 ? `<div class="sp-dirs">${d.directions.map(x =>
       `<a class="chip${x.id === dir.id ? ' on' : ''}" href="#/stats?speech=1&dir=${encodeURIComponent(x.id)}">${esc(x.name)}${x.on ? '' : ' · выкл'}</a>`).join('')}</div>` : '';
     const chips = (arr, kind) => (arr || []).length ? (arr || []).map(x => `<span class="sp-ph">${esc(x.p)}<small>${x.eps} зап.</small>
         <button class="sp-x" data-hide="${esc(x.p)}" title="Убрать из списка и из промпта сценария" aria-label="Убрать">✕</button></span>`).join('')
       : `<span class="faint">${kind === 'mine' ? 'появится, когда оборот повторится в 2 записях' : 'появится, когда оборот сценария пропущен в 2 записях'}</span>`;
-    const flagsOf = e => (e.flags || []).map(f => `<div class="sp-flag">⚑ сказал <b>«${esc(f.said)}»</b>, в сценарии <b>«${esc(f.script)}»</b> <span class="faint">· ${mmss((f.at_ms || 0) / 1000)} · …${esc(f.context)}…</span></div>`).join('');
-    const row = e => `<tr class="sp-row" data-ep="${esc(e.id)}"><td>${esc(dt(e.at) || '')}</td><td class="sp-t">${esc(e.title)}${e.has_opinion ? '' : ' <span class="faint">· мнение текстом</span>'}</td>
+    // самый частый паразит последней записи — крупно, с подсказкой
+    const ft = (lastV3.fillers_top || []);
+    const parasites = lastV3.fillers_n != null ? `<div class="card sp-par"><div class="card-b">
+        <div class="sp-par-h"><div><div class="label">Твои слова-паразиты</div><div class="faint sp-sub">последняя запись · ${esc(dt(lastV3.at) || '')} · только то, чего нет в сценарии</div></div>
+          <div class="sp-par-big"><b class="num">${lastV3.fillers_n}</b><span class="faint">за ${mmss((lastV3.minutes || 0) * 60)}</span></div></div>
+        <div class="sp-par-list">${ft.length ? ft.map((x, i) => `<span class="sp-pw${i === 0 ? ' top' : ''}" style="--w:${Math.max(.25, x.n / ft[0].n)}"><b>${esc(x.w)}</b><i>×${x.n}</i></span>`).join('') : '<span class="faint">паразитов не нашлось — чисто</span>'}</div>
+        ${ft[0] && ft[0].n >= 10 ? `<div class="sp-tip">💡 «${esc(ft[0].w)}» — ${ft[0].n} раз, примерно раз в ${Math.max(1, Math.round((lastV3.minutes || 0) * 60 / ft[0].n))} с. Совет дикторов: вместо паразита — короткая пауза. Монтаж её вырежет, а речь станет плотнее.</div>` : ''}
+        ${(d.fillers_all || []).length && eps.filter(e => e.fillers_n != null).length > 1 ? `<div class="faint sp-sub" style="margin-top:8px">За все записи: ${d.fillers_all.slice(0, 6).map(x => `«${esc(x.w)}» ×${x.n}`).join(' · ')}</div>` : ''}
+      </div></div>` : '';
+    const detail = e => {
+      const parts = [];
+      if ((e.fillers_at || []).length) parts.push(`<div class="sp-sec"><b>Паразиты · ${e.fillers_n}</b>${e.fillers_at.slice(0, 40).map(x => `<div class="sp-it">${tm(e, x.ms)} <span class="sp-q">«${esc(x.w)}»</span> <span class="faint">…${esc(x.ctx)}…</span></div>`).join('')}${e.fillers_n > 40 ? `<div class="faint">и ещё ${e.fillers_n - 40}</div>` : ''}</div>`);
+      if ((e.stops_top || []).length) parts.push(`<div class="sp-sec"><b>Остановки · ${e.stops_n}${e.stops_total_s ? ` · всего ${e.stops_total_s} с` : ''}</b><div class="faint" style="margin-bottom:4px">где монтаж вырезал паузу или перечитанное — самые длинные</div>${e.stops_top.map(x => `<div class="sp-it">${tm(e, x.ms)} <span class="sp-q">${String(x.s).replace('.', ',')} с</span>${x.kind === 'screen' ? ' <span class="faint">(ожидание на экране, ускорено)</span>' : ''} <span class="faint">…${esc(x.before)}</span> <span class="sp-gap">‖</span> <span class="faint">${esc(x.after)}…</span></div>`).join('')}</div>`);
+      if ((e.stumbles_at || []).length) parts.push(`<div class="sp-sec"><b>Запинки · ${e.stumbles_n}</b>${e.stumbles_at.slice(0, 20).map(x => `<div class="sp-it">${tm(e, x.ms)} <span class="sp-q">«${esc(x.text)}»</span> <span class="faint">…${esc(x.ctx)}…</span></div>`).join('')}</div>`);
+      if ((e.flags || []).length) parts.push(`<div class="sp-sec"><b>Цифры не как в сценарии · ${e.flags.length}</b>${e.flags.map(f => `<div class="sp-it">${tm(e, f.at_ms)} сказал <b>«${esc(f.said)}»</b>, в сценарии <b>«${esc(f.script)}»</b> <span class="faint">…${esc(f.context)}…</span></div>`).join('')}</div>`);
+      if ((e.added || []).length) parts.push(`<div class="sp-ln"><span class="faint">добавил сам:</span> ${e.added.map(x => esc(x.p) + ' ×' + x.n).join(' · ')}</div>`);
+      if ((e.skipped || []).length) parts.push(`<div class="sp-ln"><span class="faint">пропустил из сценария:</span> ${e.skipped.map(x => esc(x.p)).join(' · ')}</div>`);
+      if (e.fillers_n == null) parts.unshift(`<div class="faint">Паразиты, остановки и запинки появятся, когда n8n пересчитает эту запись (каждые 15 минут, по две записи)${e.deleted ? ' — у удалённых выпусков пересчёта не будет' : ''}.</div>`);
+      return parts.join('');
+    };
+    const row = e => `<tr class="sp-row" data-ep="${esc(e.id)}"><td>${esc(dt(e.at) || '')}</td><td class="sp-t">${esc(e.title)}${e.deleted ? ' <span class="faint">· удалён</span>' : ''}</td>
+        <td class="r num">${e.fillers_per_min == null ? '—' : num(e.fillers_per_min)}</td>
+        <td class="r num">${int(e.stops_n)}</td><td class="r num">${int(e.stumbles_n)}</td>
         <td class="r num">${pct(e.facts_pct)}</td>
-        <td class="r num">${e.numbers_flags ? `<span class="sp-warn">⚑ ${e.numbers_flags}</span>` : '✓'} <span class="faint">${e.numbers_ok ?? 0}/${e.numbers_total ?? 0}</span></td>
+        <td class="r num">${e.numbers_flags ? `<span class="sp-warn">⚑ ${e.numbers_flags}</span>` : '✓'}</td>
         <td class="r num">${e.opinion_blocks ? mmss(e.opinion_sec) + ' · ' + pct(e.opinion_own_pct) : '—'}</td>
-        <td class="r num">${num(e.retakes_per_min)}</td><td class="r num">${e.wpm ?? '—'}</td></tr>
-      ${(e.flags || []).length || (e.added || []).length || (e.skipped || []).length ? `<tr class="sp-more hidden" data-more="${esc(e.id)}"><td colspan="7">${flagsOf(e)}
-        ${(e.added || []).length ? `<div class="sp-ln"><span class="faint">добавил сам:</span> ${e.added.map(x => esc(x.p) + ' ×' + x.n).join(' · ')}</div>` : ''}
-        ${(e.skipped || []).length ? `<div class="sp-ln"><span class="faint">пропустил из сценария:</span> ${e.skipped.map(x => esc(x.p)).join(' · ')}</div>` : ''}</td></tr>` : ''}`;
+        <td class="r num">${e.wpm ?? '—'}</td></tr>
+      <tr class="sp-more hidden" data-more="${esc(e.id)}"><td colspan="9">${detail(e)}</td></tr>`;
     view.lastElementChild.outerHTML = dirPick + (dir.on ? '' : `<div class="note" style="margin-bottom:14px"><b>У направления «${esc(dir.name)}» разбор речи выключен</b>Включается в Направления → Сценарий → «Разбор речи».</div>`) +
-      (eps.length ? `<div class="grid sp-kpis">
+      (eps.length ? `${parasites}
+      <div class="sp-group">Как говоришь</div>
+      <div class="grid sp-kpis">
+        ${kpi('Паразиты в минуту', '«в принципе», «ну», «вот», «как бы»… — меньше лучше', 'fillers_per_min', num, num(lastV3.fillers_per_min))}
+        ${kpi('Остановки', 'замолчал или перечитал — монтаж вырезал. За запись', 'stops_n', int, int(lastV3.stops_n))}
+        ${kpi('Запинки', '«медуза медуза», оборванное слово. За запись', 'stumbles_n', int, int(lastV3.stumbles_n))}
+      </div>
+      <div class="sp-group">По сценарию</div>
+      <div class="grid sp-kpis">
         ${kpi('Точность фактов', 'сколько слов фактов сказано по тексту; цифры — отдельно в таблице', 'facts_pct', pct, pct(last.facts_pct))}
         ${kpi('Своих слов в мнении', 'доля слов не из тезисов, пока говоришь мнение', 'opinion_own_pct', pct, pct(last.opinion_own_pct))}
-        ${kpi('Дубли на минуту', 'перечитанные фразы, которые вырезал монтаж', 'retakes_per_min', num, num(last.retakes_per_min))}
+        ${kpi('Темп', 'слов в минуту без мнения; дикторы новостей — 120–150', 'wpm', int, int(last.wpm))}
       </div>
-      <div class="card" style="margin-top:16px"><div class="card-h"><h2>По записям</h2><span class="faint">нажми строку — флаги цифр и обороты</span></div>
-        <div class="card-b tbl-wrap"><table class="tbl sp-tbl"><thead><tr><th>Дата</th><th>Выпуск</th><th class="r">Факты</th><th class="r">Цифры</th><th class="r">Мнение · своих</th><th class="r">Дубли/мин</th><th class="r">Темп</th></tr></thead>
+      <div class="card" style="margin-top:16px"><div class="card-h"><h2>По записям</h2><span class="faint">нажми строку — все места со временем, ▶ откроет YouTube на этой секунде</span></div>
+        <div class="card-b tbl-wrap"><table class="tbl sp-tbl"><thead><tr><th>Дата</th><th>Выпуск</th><th class="r">Паразиты/мин</th><th class="r">Остановки</th><th class="r">Запинки</th><th class="r">Факты</th><th class="r">Цифры</th><th class="r">Мнение · своих</th><th class="r">Темп</th></tr></thead>
         <tbody>${eps.map(row).join('')}</tbody></table></div></div>`
       : `<div class="card"><div class="empty"><b>Разборов пока нет</b>Появятся после монтажа записи по сценарию — n8n разбирает её сам в течение 15 минут</div></div>`) +
       `<div class="grid two" style="margin-top:16px">
@@ -1894,8 +1935,10 @@
         <div class="card"><div class="card-h"><h2>Не писать</h2><span class="faint">из сценария ты их всегда пропускаешь</span></div><div class="card-b sp-list" data-list="skip">${chips(L.skip, 'skip')}</div></div>
       </div>
       ${(L.hidden || []).length ? `<div class="note" style="margin-top:12px"><b>Убрано из списков</b>${L.hidden.map(p => `<span class="sp-ph off">${esc(p)}<button class="sp-x" data-unhide="${esc(p)}" title="Вернуть">↺</button></span>`).join('')}</div>` : ''}
-      <div class="note" style="margin-top:12px">Без общей оценки — три показателя отдельно. Факты: слова сценария, сказанные по порядку (падежи не в счёт), без блоков мнения. Цифры: флаг, если на месте числа сценария прозвучало другое. Своих слов в мнении: слова не из тезисов. Дубли: перечитанные фразы, которые вырезал монтаж (считаются с 03.12). Обороты попадают в списки, когда повторились в 2 записях; в промпт — до 10.</div>`;
-    view.querySelectorAll('.sp-row').forEach(tr => tr.addEventListener('click', () => { const m = view.querySelector(`[data-more="${CSS.escape(tr.dataset.ep)}"]`); if (m) m.classList.toggle('hidden'); }));
+      <div class="note" style="margin-top:12px">Паразиты — слова и обороты, которых нет в сценарии на этом месте («в принципе», «ну», «вот», «как бы», «в общем», «то есть»…); «э-э» расшифровка не пишет, их не видно. Остановки — где монтаж вырезал паузу дольше 1,5 с или перечитанную фразу. Запинки — слово дважды подряд или оборванное. Время — в готовом видео, как на YouTube. Факты: слова сценария, сказанные по порядку (падежи не в счёт), без блоков мнения. Цифры: флаг, если на месте числа сценария прозвучало другое. Обороты попадают в списки, когда повторились в 2 записях; в промпт — до 10.</div>`;
+    view.querySelectorAll('.sp-row').forEach(tr => tr.addEventListener('click', ev => { if (ev.target.closest('a')) return; const m = view.querySelector(`[data-more="${CSS.escape(tr.dataset.ep)}"]`); if (m) m.classList.toggle('hidden'); }));
+    const want = params.get('ep');  // пришёл из «Площадок» по строке выпуска — сразу раскрыть его
+    if (want) { const m = view.querySelector(`[data-more="${CSS.escape(want)}"]`); if (m) { m.classList.remove('hidden'); m.previousElementSibling.scrollIntoView({ block: 'center' }); } }
     const act = async (phrase, on) => {
       try { await api('/api/speech/hide', { body: { direction: dir.id, phrase, on } }); toast(on ? 'Убрал: больше не пойдёт в промпт' : 'Вернул'); pageSpeech(view, params); }
       catch (e) { toast(e.message, true); }
@@ -1903,6 +1946,7 @@
     view.querySelectorAll('[data-hide]').forEach(b => b.addEventListener('click', () => act(b.dataset.hide, true)));
     view.querySelectorAll('[data-unhide]').forEach(b => b.addEventListener('click', () => act(b.dataset.unhide, false)));
   }
+
 
   async function pageConnections(view, params) {
     view.innerHTML = head('Подключения', 'Каналы и аккаунты, куда конвейер публикует: всё видно и настраивается здесь') + loading();

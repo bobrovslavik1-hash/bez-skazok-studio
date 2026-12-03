@@ -25,9 +25,15 @@ for (const [name, script] of [['мнение текстом', D.script], ['мн�
   console.log(`\n== ${name} (${Date.now() - t0} мс)${r.error ? ' ОШИБКА: ' + r.error : ''}`);
   console.log(`точность фактов ${r.facts_pct}% · цифр ${r.numbers_total}: совпало ${r.numbers_ok}, флагов ${r.numbers_flags} · мнение ${r.opinion_sec} с, своих слов ${r.opinion_own_pct}% · дубли/мин ${r.retakes_per_min} · темп ${r.wpm}`);
   r.data.flags.forEach(f => console.log(`  ⚑ сказал «${f.said}», в сценарии «${f.script}»`));
+  const F = r.data.fillers || {}, St = r.data.stumbles || {}, Sp = r.data.stops || {};
+  console.log(`  паразиты: ${F.n} (${F.per_min}/мин) — ` + (F.top || []).slice(0, 6).map(x => x.w + ' ×' + x.n).join(' · '));
+  console.log(`  запинки: ${St.n} — ` + (St.at || []).slice(0, 5).map(x => '«' + x.text + '»').join(' · '));
+  console.log(`  остановки: ${Sp.n}, всего ${Sp.total_s} с, долгих (4+ с) ${Sp.long}; самые: ` + (Sp.top || []).slice().sort((a, b) => b.s - a.s).slice(0, 3).map(x => x.s + ' с перед «' + x.after + '»').join(' · '));
+  if (!F.n || !(F.top || []).some(x => x.w === 'в принципе')) ok = false;   // на записи 01.12 «в принципе» — главный паразит
+  if (r.data.version !== 3) ok = false;
   console.log('  добавляет сам:', r.data.added.slice(0, 8).map(x => x.p + ' ×' + x.n).join(' · ') || '—');
   console.log('  пропускает:', r.data.skipped.slice(0, 8).map(x => x.p + ' ×' + x.n).join(' · ') || '—');
   if (r.error || !r.data.flags.some(f => /девят/.test(f.said) && /десят/.test(f.script))) ok = false;
   if (name === 'мнение текстом' && !r.data.skipped.some(x => x.p === 'мой разбор')) ok = false;
 }
-console.log(ok ? '\n✓ оговорка «девять/десять» найдена, «мой разбор» — в пропущенных' : '\n✗ что-то не так');
+console.log(ok ? '\n✓ оговорка «девять/десять» найдена, «мой разбор» — в пропущенных, паразиты и остановки посчитаны' : '\n✗ что-то не так');

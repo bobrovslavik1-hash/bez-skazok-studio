@@ -1569,3 +1569,29 @@ body { font-size: 14.5px; }
   #roam, #laser { display: none !important; }
   :root[data-wall="photo"] body::before { animation: none !important; translate: none !important; }
 }
+
+/* ===================== «Моя речь» (03.12): паразиты, остановки, запинки ===================== */
+.st-mode a { font-weight: 600; }
+.st-sp { display: block; margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.st-sp:hover { color: var(--accent); text-decoration: none; }
+.sp-group { margin: 20px 0 10px; font: 600 13px/1 var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.sp-par .sp-par-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.sp-par .label { font-weight: 600; font-size: 16px; }
+.sp-par-big { text-align: right; display: grid; }
+.sp-par-big b { font: 700 40px/1 var(--display); color: var(--accent); }
+.sp-par-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.sp-pw { position: relative; display: inline-flex; align-items: baseline; gap: 8px; padding: 8px 14px; border-radius: 12px; overflow: hidden;
+  background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line-2); font-size: calc(13px + var(--w) * 7px); }
+.sp-pw::before { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: calc(var(--w) * .16); }
+.sp-pw b { position: relative; font-weight: 700; }
+.sp-pw i { position: relative; font-style: normal; color: var(--muted); font-size: 13px; font-weight: 600; }
+.sp-pw.top { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.sp-tip { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); font-size: 13.5px; }
+.sp-sec { margin: 4px 0 12px; }
+.sp-sec > b { display: block; margin-bottom: 4px; }
+.sp-it { padding: 3px 0; font-size: 13px; line-height: 1.45; }
+.sp-tm { display: inline-block; min-width: 54px; font-variant-numeric: tabular-nums; font-weight: 600; }
+a.sp-tm { color: var(--accent); }
+.sp-q { font-weight: 600; }
+.sp-gap { color: var(--accent); font-weight: 700; }
+.sp-more td { background: var(--panel-2); }

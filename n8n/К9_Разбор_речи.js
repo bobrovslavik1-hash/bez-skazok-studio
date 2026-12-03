@@ -3,7 +3,9 @@
 // Ещё: сверка цифр (сказал 35%, в сценарии 44% — флаг), темп, обороты, которые ведущий добавляет сам, и обороты сценария, которые он пропускает.
 // Ошибка в одной записи не ломает остальные: строка сохраняется с error и больше не разбирается.
 // VERSION: поменял разбор — подними номер (и в запросе «Записи без разбора»): записи за 30 дней пересчитаются сами.
-const VERSION = 2;
+// v3 (03.12, вечер): ещё слова-паразиты («в принципе», «ну», «вот», «как бы»… — только не из сценария), запинки («медуза медуза», оборванное слово)
+// и остановки (где монтаж вырезал паузу или перечитанное: секунды и слова вокруг). Время — в готовом видео (как на YouTube).
+const VERSION = 3;
 function b64(o) { return Buffer.from(JSON.stringify(o), 'utf8').toString('base64'); }
 
 function analyze(r) {
@@ -18,7 +20,8 @@ function analyze(r) {
   const opMs = opR.reduce((a, x) => a + x.to_ms - x.from_ms, 0);
 
   // --- слова: как в К5 (числа словами и цифрами — одно и то же), у каждого токена — исходное слово и значение числа с дробью ---
-  const S = scriptTokens(segs), P = spokenTokens(W.filter(w => !inOp(w.s)));
+  const Wf = W.filter(w => !inOp(w.s));
+  const S = scriptTokens(segs), P = spokenTokens(Wf);
   const al = align(S.map(t => t.n), P.map(t => t.n));
   const matched = al.pairs.length;
   const facts_pct = S.length ? Math.round(matched / S.length * 1000) / 10 : null;
@@ -89,6 +92,54 @@ function analyze(r) {
   const added = top(addCnt, ([, n]) => n >= 2, 40);
   const skipped = top(skipCnt, ([p, n]) => n === (allCnt.get(p) || 0), 80);   // «всегда пропускает»: в этой записи ни разу не сказал; в «не писать» — из 2+ записей
 
+  // --- v3: слова-паразиты, запинки, остановки ---
+  const inScript = new Set(); for (const [, j] of al.pairs) inScript.add(Wf[P[j].ri]);   // слово записи совпало со словом сценария — не паразит
+  const cw = W.map(w => clean(w.w));
+  const near = (k, a, b) => W.slice(Math.max(0, k - a), k + b).map(w => w.w).join(' ');
+  const minutes = Math.max(.1, total / 60000);
+  const fill = []; const fCnt = new Map();
+  for (let k = 0; k < W.length; k++) {
+    for (const f of FILLERS) {
+      const n = f.length;
+      if (k + n > W.length) continue;
+      let ok = true; for (let q = 0; q < n; q++) if (cw[k + q] !== f[q] || inScript.has(W[k + q])) { ok = false; break; }
+      if (!ok) continue;
+      const key = f.join(' ');
+      if (key === 'значит' && /^(что|это|ли)$/.test(cw[k + 1] || '')) continue;   // «это значит, что» — не паразит
+      if (key === 'вот' && /^(так|такой|такая|такие|этот|эта|это|эти|почему|зачем|где|как|что|и)$/.test(cw[k + 1] || '')) continue;   // «вот так», «вот почему» — по делу
+      fill.push({ ms: W[k].s, w: key, ctx: near(k, 4, n + 4) }); fCnt.set(key, (fCnt.get(key) || 0) + 1);
+      k += n - 1; break;
+    }
+  }
+  const stum = [];
+  for (let k = 0; k + 1 < W.length; k++) {
+    const a = cw[k], b = cw[k + 1];
+    if (!a || !b) continue;
+    const frag = /^\.\.\.|\.\.\.$|^…|…$/.test(W[k + 1].w.trim()) || /\.\.\.$|…$/.test(W[k].w.trim());   // «...тарного» — оборванное слово
+    const rep = a === b && a.length >= 2 && !REPOK.has(a) && !(inScript.has(W[k]) && inScript.has(W[k + 1]));
+    const pre = a.length >= 2 && b.length >= a.length + 2 && b.startsWith(a) && !inScript.has(W[k]);   // «пре президент»
+    if (rep || pre || frag) { stum.push({ ms: W[k].s, text: W[k].w + ' ' + W[k + 1].w, ctx: near(k, 4, 6) }); k++; }
+  }
+  const K = (edl.keep || []).map(x => ({ a: Number(x.in_ms), b: Number(x.out_ms), sp: Number(x.speed) || 1 })).filter(x => x.b > x.a).sort((x, y) => x.a - y.a);
+  const stops = []; let outPos = 0;
+  const around = (ms) => {   // слова до и после места в готовом видео
+    let k = 0; while (k < W.length && W[k].s < ms - 30) k++;
+    return { before: W.slice(Math.max(0, k - 5), k).map(w => w.w).join(' '), after: W.slice(k, k + 4).map(w => w.w).join(' ') };
+  };
+  for (let k = 0; k < K.length; k++) {
+    const g0 = K[k];
+    if (g0.sp > 1 && g0.b - g0.a >= 1500) stops.push(Object.assign({ ms: Math.round(outPos), s: Math.round((g0.b - g0.a) / 100) / 10, kind: 'screen' }, around(outPos)));
+    outPos += (g0.b - g0.a) / g0.sp;
+    const nx = K[k + 1];
+    if (nx && nx.a - g0.b >= 1200) stops.push(Object.assign({ ms: Math.round(outPos), s: Math.round((nx.a - g0.b + 300) / 100) / 10, kind: 'cut' }, around(outPos)));
+  }
+  const stopsTop = stops.slice().sort((x, y) => y.s - x.s).slice(0, 20).sort((x, y) => x.ms - y.ms);
+  const speech = {
+    fillers: { n: fill.length, per_min: Math.round(fill.length / minutes * 100) / 100, top: [...fCnt].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([w, n]) => ({ w, n })), at: fill.slice(0, 60) },
+    stumbles: { n: stum.length, per_min: Math.round(stum.length / minutes * 100) / 100, at: stum.slice(0, 40) },
+    stops: { n: stops.length, total_s: Math.round(stops.reduce((x, y) => x + y.s, 0)), long: stops.filter(x => x.s >= 4).length, top: stopsTop }
+  };
+
   const rawMin = (total + cut) / 60000;
   const factsMs = Math.max(1, total - opMs);
   return {
@@ -100,7 +151,7 @@ function analyze(r) {
     wpm: Math.round(P.length / (factsMs / 60000)),
     has_opinion: segs.some(s => Array.isArray(s.opinion) && s.opinion.length),
     error: '',
-    data: { flags: flags.slice(0, 40), added, skipped, own_words: opWords, own_new: opOwn, cut_ms: cut, version: VERSION }
+    data: Object.assign({ flags: flags.slice(0, 40), added, skipped, own_words: opWords, own_new: opOwn, cut_ms: cut, version: VERSION }, speech)
   };
 }
 
@@ -244,6 +295,12 @@ var STOP = new Set('и а но в во на с со к ко по о об от д
 var SRC = /^(пишет|пишут|сообщает|сообщают|сообщил|сообщила|сообщили|заявил|заявила|заявили|передает|данным|утверждает|отмечает|ссылкой|источник|источники)$/;
 var HESIT = new Set('прощения простите извините извиняюсь оговорился оговорилась ошибся ошиблась повторю секунду секундочку знаю'.split(' '));
 var FILL = new Set('знаете понимаете принципе общем целом значит короче типа собственно скажем говоря итак наверное как-бы вообще-то это-самое довольно-таки какой-либо какая-либо какие-либо каких-либо как-либо каким-либо какую-либо'.split(' '));
+
+// слова-паразиты (v3): одно слово или оборот; считаются, только если этих слов нет в сценарии на этом месте. «Э-э» расшифровка не пишет
+var FILLERS = [['на', 'самом', 'деле'], ['в', 'принципе'], ['в', 'общем'], ['как', 'бы'], ['так', 'сказать'], ['скажем', 'так'], ['это', 'самое'],
+  ['то', 'есть'], ['как', 'говорится'], ['что', 'называется'], ['ну'], ['вот'], ['типа'], ['короче'], ['значит'], ['собственно'], ['блин'],
+  ['э'], ['ээ'], ['эээ'], ['эм'], ['мм'], ['ммм']];
+var REPOK = new Set('да нет очень ну вот так-так ещё еще все'.split(' '));   // «да-да», «очень-очень» — не запинка
 
 // ---------- запуск: по записи за раз (справочники выше уже заданы) ----------
 const out = [];
