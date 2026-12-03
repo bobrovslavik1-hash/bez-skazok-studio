@@ -65,6 +65,8 @@ def _human(desc: str, code) -> str:
         return 'Telegram не принял токен — скопируй его у @BotFather ещё раз (/mybots → бот → API Token)'
     if 'chat not found' in d:
         return 'Канал не найден — проверь адрес (например @имя_канала) и что бот добавлен в канал'
+    if 'member list is inaccessible' in d:  # getChatMember: канал нашёлся, но бот в нём не администратор
+        return 'Бот не администратор этого канала — добавь его: канал → «Управление каналом» → «Администраторы» → «Добавить администратора», право «Публикация сообщений»'
     if 'not a member' in d or 'administrator rights' in d or 'not enough rights' in d or 'have no rights' in d:
         return 'Бот не может публиковать в канале — сделай его администратором с правом «Публикация сообщений»'
     if code == 413 or 'too large' in d:
