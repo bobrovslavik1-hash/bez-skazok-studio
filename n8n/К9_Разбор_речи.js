@@ -25,7 +25,8 @@ function analyze(r) {
   const sMatch = new Int32Array(S.length).fill(-1), pMatch = new Int32Array(P.length).fill(-1);
   for (const [i, j] of al.pairs) { sMatch[i] = j; pMatch[j] = i; }
   const flags = []; let numsTotal = 0, numsOk = 0, numsUnknown = 0;
-  const ctx = (i) => S.slice(Math.max(0, i - 6), Math.min(S.length, i + 5)).map(t => t.raw).filter((x, k, a) => k === 0 || a[k - 1] !== x).join(' ');
+  const ctx = (i) => S.rawWords.slice(Math.max(0, S[i].ri - 6), S[i].ri + 6).join(' ');   // как в тексте сценария
+  const shown = (T, t) => (t.cut ? T.rawWords.slice(t.ri, t.ri + 2).join(' ') : t.raw);   // «400 тысяч», «тридцать пять» — число целиком
   for (let i = 0; i < S.length; i++) {
     if (!/^\d+$/.test(S[i].n)) continue;
     numsTotal++;
@@ -33,7 +34,7 @@ function analyze(r) {
     if (j >= 0) {
       const a = S[i].val, b = P[j].val;
       if (S[i].exact && P[j].exact && a !== b) {   // оба записаны цифрами и отличаются дробью (6,1 и 6,4); словами дробь не сверить
-        flags.push({ script: S[i].raw, said: P[j].raw, context: ctx(i), at_ms: P[j].s });
+        flags.push({ script: shown(S, S[i]), said: shown(P, P[j]), context: ctx(i), at_ms: P[j].s });
       } else numsOk++;
       continue;
     }
@@ -43,8 +44,11 @@ function analyze(r) {
     const j0 = i0 >= 0 ? sMatch[i0] + 1 : 0, j1 = i1 < S.length ? sMatch[i1] : P.length;
     const near = [];
     for (let j2 = j0; j2 < j1 && j2 < j0 + 12; j2++) if (pMatch[j2] < 0 && /^\d+$/.test(P[j2].n)) near.push(P[j2]);
-    const other = near.find(p => p.n !== S[i].n);
-    if (other && j1 - j0 <= 5 && i1 - i0 <= 5) flags.push({ script: S[i].raw, said: other.raw, context: ctx(i), at_ms: other.s });   // замена на месте, а не далёкое число
+    const year = (x, y) => x >= 1900 && x <= 2100 && y < 100 && x % 100 === y;   // «сорок третьего» = 1943
+    const eq = p => p.n === S[i].n || year(+S[i].n, +p.n) || year(+p.n, +S[i].n);
+    if (near.some(eq)) { numsOk++; continue; }   // то же число рядом, просто слова разошлись
+    const other = near[0];
+    if (other && j1 - j0 <= 5 && i1 - i0 <= 5) flags.push({ script: shown(S, S[i]), said: shown(P, other), context: ctx(i), at_ms: other.s });   // замена на месте, а не далёкое число
     else numsUnknown++;
   }
 
@@ -80,7 +84,7 @@ function analyze(r) {
   const allCnt = new Map(); grams(S, 0, S.length, allCnt, true);
   const top = (m, keep, lim) => [...m].filter(keep).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, lim).map(([p, n]) => ({ p, n }));
   const added = top(addCnt, ([, n]) => n >= 2, 40);
-  const skipped = top(skipCnt, ([p, n]) => n === (allCnt.get(p) || 0), 80);   // списки «не писать» берут только то, что пропущено в 2+ записях   // «всегда пропускает»: в этой записи — ни разу не сказал
+  const skipped = top(skipCnt, ([p, n]) => n === (allCnt.get(p) || 0), 80);   // «всегда пропускает»: в этой записи ни разу не сказал; в «не писать» — из 2+ записей
 
   const rawMin = (total + cut) / 60000;
   const factsMs = Math.max(1, total - opMs);
@@ -112,6 +116,10 @@ function tokenize(rawList) {
       T.push(Object.assign({}, x, { w: p, ri, val: dig ? Number(p.replace(',', '.')) : null, exact: dig, first: x.first && k === 0 }));
     });
   });
+  for (let k = 0; k + 1 < T.length; k++) {   // «400 000» в расшифровке — одно число: группы по три цифры отдельными словами
+    const a = T[k], b = T[k + 1];
+    if (a.exact && b.exact && a.ri !== b.ri && /^\d{3}$/.test(b.w) && /^\d{1,3}$/.test(a.w)) { a.val = a.val * 1000 + b.val; a.w = String(a.val); a.raw = a.raw + ' ' + b.raw; T.splice(k + 1, 1); k--; }
+  }
   const canon = canonNums(T.map(t => (t.exact ? String(Math.trunc(t.val)) : t.w)));
   for (let k = 0; k + 1 < canon.length; k++) {   // «четыре тысячи», «4 тысячи» = 4000; «млн», «миллиона» — одно слово
     if (/^\d+$/.test(canon[k]) && /^тысяч/.test(canon[k + 1] || '')) { canon[k] = String(Number(canon[k]) * 1000); canon[k + 1] = ''; if (T[k].val != null) T[k].val *= 1000; }
@@ -136,9 +144,9 @@ function scriptTokens(segs) {
       first = /[.!?…]["»”)]*$/.test(x);
     }
   }
-  return tokenize(raw);
+  const T = tokenize(raw); T.rawWords = raw.map(x => x.raw); return T;
 }
-function spokenTokens(ws) { return tokenize(ws.map(w => ({ raw: w.w, s: w.s, first: false, cap: false }))); }
+function spokenTokens(ws) { const raw = ws.map(w => ({ raw: w.w, s: w.s, first: false, cap: false })); const T = tokenize(raw); T.rawWords = raw.map(x => x.raw); return T; }
 
 // ---------- выравнивание: самая длинная общая подпоследовательность в полосе вокруг диагонали (память ~ n × полоса) ----------
 function same(a, b) { return a === b || (a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5) && !/\d/.test(a + b)); }
