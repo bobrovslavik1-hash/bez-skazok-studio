@@ -2,6 +2,8 @@
 // Три показателя, без общей «оценки»: точность фактов (сколько слов фактов сказано по тексту), доля своих слов в мнении, дубли на минуту.
 // Ещё: сверка цифр (сказал 35%, в сценарии 44% — флаг), темп, обороты, которые ведущий добавляет сам, и обороты сценария, которые он пропускает.
 // Ошибка в одной записи не ломает остальные: строка сохраняется с error и больше не разбирается.
+// VERSION: поменял разбор — подними номер (и в запросе «Записи без разбора»): записи за 30 дней пересчитаются сами.
+const VERSION = 2;
 function b64(o) { return Buffer.from(JSON.stringify(o), 'utf8').toString('base64'); }
 
 function analyze(r) {
@@ -75,6 +77,7 @@ function analyze(r) {
       if (ws.some(w => !w || /\d/.test(w)) || g.some(t => t.cut)) continue;
       if (script && g.some(t => t.cap && (!t.first || PROPER.has(stem(clean(t.raw)))))) continue;   // имена и названия — это факты, не обороты
       if (ws.some(w => SRC.test(w))) continue;   // «пишет», «сообщает», «по данным» — ссылки на источник, их не трогаем
+      if (ws.some(w => HESIT.has(w))) continue;   // «прошу прощения», «не знаю» — заминка, а не оборот
       if (!ws.some(w => !STOP.has(w) && !FILL.has(w) && w.length >= 3)) continue;
       const p = ws.join(' '); cnt.set(p, (cnt.get(p) || 0) + 1);
     }
@@ -97,7 +100,7 @@ function analyze(r) {
     wpm: Math.round(P.length / (factsMs / 60000)),
     has_opinion: segs.some(s => Array.isArray(s.opinion) && s.opinion.length),
     error: '',
-    data: { flags: flags.slice(0, 40), added, skipped, own_words: opWords, own_new: opOwn, cut_ms: cut, version: 1 }
+    data: { flags: flags.slice(0, 40), added, skipped, own_words: opWords, own_new: opOwn, cut_ms: cut, version: VERSION }
   };
 }
 
@@ -239,6 +242,7 @@ var NUMW = (() => {
 // служебные слова и слова-паразиты: оборот из одних таких — не оборот
 var STOP = new Set('и а но в во на с со к ко по о об от до из за у не ни же ли бы то это вот ну так как что он она оно они мы вы я его ее их там тут уже еще все да нет ведь просто тоже также этот эта эти тот та те был была были есть будет при для под над через про или чтобы если когда где кто чем мне нам вам им ему ей себя свой своя свои который которая которые'.split(' '));
 var SRC = /^(пишет|пишут|сообщает|сообщают|сообщил|сообщила|сообщили|заявил|заявила|заявили|передает|данным|утверждает|отмечает|ссылкой|источник|источники)$/;
+var HESIT = new Set('прощения простите извините извиняюсь оговорился оговорилась ошибся ошиблась повторю секунду секундочку знаю'.split(' '));
 var FILL = new Set('знаете понимаете принципе общем целом значит короче типа собственно скажем говоря итак наверное как-бы вообще-то это-самое довольно-таки какой-либо какая-либо какие-либо каких-либо как-либо каким-либо какую-либо'.split(' '));
 
 // ---------- запуск: по записи за раз (справочники выше уже заданы) ----------
@@ -248,7 +252,7 @@ for (const item of $input.all()) {
   const base = { episode_id: String(r.id), direction_id: String(r.direction_id || ''), script_id: String((r.meta && r.meta.script_id) || ''), recorded_at: r.created_at || null };
   let row;
   try { row = Object.assign(base, analyze(r)); }
-  catch (e) { row = Object.assign(base, { error: String(e && e.message || e).slice(0, 300), data: {} }); }
+  catch (e) { row = Object.assign(base, { error: String(e && e.message || e).slice(0, 300), data: { version: VERSION } }); }
   // в базу — одной строкой JSON (base64): так в запрос не попадают кавычки и пустые числа
   out.push({ json: { episode_id: row.episode_id, direction_id: row.direction_id, error: row.error, facts_pct: row.facts_pct, numbers_flags: row.numbers_flags, row_b64: b64(row) } });
 }
