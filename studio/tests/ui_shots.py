@@ -47,6 +47,9 @@ with sync_playwright() as p:
     for vw, (w, h) in (('pc', (1440, 900)), ('phone', (390, 844))):
         pg = b.new_page(viewport={'width': w, 'height': h}, device_scale_factor=1)
         pg.on('pageerror', lambda e, vw=vw: errs.append(f'{vw}: {e}'))
+        th = os.environ.get('THEME')
+        if th:
+            pg.add_init_script("localStorage.setItem('studio-theme', '%s')" % th)
         pg.route('http://studio.test/**', route)
         for path in ONLY:
             pg.goto('http://studio.test/#' + path)

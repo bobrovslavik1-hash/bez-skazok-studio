@@ -1378,3 +1378,51 @@ details.srv > summary.card-h { flex-wrap: wrap; }
   .subnav a { white-space: nowrap; flex: none; }
   .subnav a.on { background: var(--panel-2); }
 }
+
+/* ===================== дизайн v2, блок 2 (03.12): цвет и шрифт ===================== */
+/* Спокойная «редакция»: нейтральные серые, один фирменный красный канала для главных кнопок и активного пункта,
+   зелёный — готово, янтарь — внимание. Иконки меню — без цветных плашек. Обои еле заметны. Шрифт текста — Fira Sans
+   (строгий, хорошо читается), заголовки — Rubik. Темы «Студия», «День», «Котики» остаются в «Оформлении». */
+:root, :root[data-theme="dark"] {
+  --bg: #0e0f12; --panel: #16181d; --panel-2: #1c1f25; --line: #2b2f37; --line-2: #22252c; --field: #121418; --hi: rgba(255, 255, 255, .03);
+  --text: #f2f3f5; --muted: #a3a9b5; --faint: #6e7581;
+  --accent: #ff7a6e; --accent-fill: #e5392f; --accent-ink: #ffffff; --accent-soft: rgba(229, 57, 47, .16);
+  --brand: #e5392f;
+  --ok: #34c77b; --ok-soft: rgba(52, 199, 123, .13); --warn: #f0a83c; --warn-soft: rgba(240, 168, 60, .14); --err: #ff6b62; --err-soft: rgba(255, 107, 98, .14);
+  --info: #7aa7ff; --info-soft: rgba(122, 167, 255, .13); --gray-soft: #22252c;
+  --radius: 12px; --radius-sm: 8px;
+  --font: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+  --display: 'Rubik', 'Fira Sans', 'Segoe UI', Arial, sans-serif;
+  --card-sh: 0 1px 0 rgba(255, 255, 255, .025) inset;
+  --wall-o: .03; --scrim: rgba(14, 15, 18, .8);
+}
+:root[data-theme="light"] {
+  --bg: #f3f4f6; --panel: #ffffff; --panel-2: #f7f8fa; --line: #e1e4e9; --line-2: #eceef2; --field: #ffffff; --hi: rgba(255, 255, 255, .9);
+  --text: #111827; --muted: #4b5563; --faint: #9aa1ad;
+  --accent: #c8281f; --accent-fill: #e5392f; --accent-ink: #ffffff; --accent-soft: rgba(229, 57, 47, .09);
+  --brand: #e5392f;
+  --ok: #138a52; --ok-soft: rgba(19, 138, 82, .09); --warn: #b26a00; --warn-soft: rgba(240, 168, 60, .16); --err: #c8281f; --err-soft: rgba(200, 40, 31, .08);
+  --info: #2563eb; --info-soft: rgba(37, 99, 235, .08); --gray-soft: #eef0f3;
+  --font: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+  --display: 'Rubik', 'Fira Sans', 'Segoe UI', Arial, sans-serif;
+  --card-sh: 0 1px 2px rgba(17, 24, 39, .04), 0 4px 14px rgba(17, 24, 39, .04);
+  --wall-o: .025; --scrim: rgba(243, 244, 246, .82);
+}
+body { font-size: 14.5px; }
+/* меню: иконки без цветных плашек, активный пункт — красная метка и жирный текст */
+.nav a svg { width: 20px; height: 20px; padding: 0; border-radius: 0; background: none; color: var(--faint); }
+.nav a:hover svg { color: var(--text); }
+.nav a.on { background: var(--panel-2); box-shadow: none; color: var(--text); font-weight: 600; }
+.nav a.on svg { color: var(--brand); }
+.nav a.on::before { background: var(--brand); }
+:root[data-theme="light"] .nav a.on { background: var(--accent-soft); }
+/* главная кнопка — фирменный красный, без свечения */
+.btn.primary, a.btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); box-shadow: none; }
+.btn.primary:hover { filter: none; background: color-mix(in srgb, var(--accent-fill) 88%, #000); }
+/* карточки — ровные, с тонкой рамкой */
+.card { box-shadow: var(--card-sh); }
+/* заголовки страниц — плотнее */
+.head h1 { letter-spacing: -.01em; }
+/* значок раздела у заголовка страницы — без яркой плашки */
+.head h1 .h-ic { display: none; }
+.head h1 { font-size: 28px; }
