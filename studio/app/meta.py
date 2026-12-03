@@ -773,10 +773,14 @@ def _run(eid: str) -> None:
                   'Открой его в Студии → «Выпуски» → «Публикация» и нажми кнопку у площадки.', 'meta')
         return
     db.x("UPDATE k_episodes SET meta = meta || jsonb_build_object('social_tries', %s::int) WHERE id = %s", (r['n'] + 1, eid))
+    asked = (db.q1("SELECT COALESCE(meta->>'social_requested_at', '') AS at FROM k_episodes WHERE id = %s", (eid,)) or {}).get('at') or ''
     try:
         publish(eid)
     finally:
-        db.x("UPDATE k_episodes SET meta = meta || '{\"social_pending\": false}'::jsonb WHERE id = %s", (eid,))
+        # снимаем «в очереди», только если за время публикации не пришёл новый заказ (03.12: Алекс нажал Facebook, через 2 минуты
+        # К6 после YouTube заказал Facebook + Threads — и Threads потерялся). Пришёл — очередь запустит ещё раз: вышедшее не повторится
+        db.x("UPDATE k_episodes SET meta = meta || '{\"social_pending\": false}'::jsonb "
+             "WHERE id = %s AND COALESCE(meta->>'social_requested_at', '') = %s", (eid, asked))
 
 
 def queue_loop() -> None:
