@@ -1718,21 +1718,44 @@
       <span class="sd-go">Выпуски ${I.chevR || '→'}</span></a>`;
   }
 
+  // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
-    const did = params.get('dir');
-    if (did) return statsDirection(view, did);
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', refreshBtn) + loading();
     let d;
     try { d = await api('/api/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const dirs = d.directions || [];
-    view.lastElementChild.outerHTML = `<a class="card sp-teaser" href="#/stats?speech=1"><div class="card-b"><b>🗣 Разбор речи</b>
-        <span class="muted">как ты читаешь факты и говоришь мнение: запись против сценария, без Claude</span><span class="sp-go">→</span></div></a>` + (dirs.length
-      ? `<div class="grid stat-dirs">${dirs.map(statDirCard).join('')}</div>`
-      : emptyStats()) +
-      `<div class="note" style="margin-top:14px">Числа обновляются сами: YouTube — каждый час (n8n «К8 · Статистика YouTube»), Facebook и Threads — Студия, свежие выпуски каждый час, остальные раз в 6 часов.
-        Telegram — просмотры постов с открытой страницы канала (t.me/s/…), вместе с Facebook и Threads; у закрытого канала — только «опубликовано» и ссылка.</div>`;
     bindRefresh(view);
+    if (!dirs.length) { view.lastElementChild.outerHTML = emptyStats(); return; }
+    const did = params.get('dir') && dirs.some(g => g.id === params.get('dir')) ? params.get('dir') : dirs[0].id;
+    const g = dirs.find(x => x.id === did);
+    const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(x => `<a href="#/stats?dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}"
+        style="--dc:${esc(x.color || 'var(--faint)')}"><i class="sd-dot"></i>${esc(x.name)}</a>`).join('')}</nav>
+      <a class="btn small" href="#/stats?speech=1">🗣 Разбор речи</a></div>`;
+    const kpi = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v == null ? '—' : fmtN(v)}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
+    view.lastElementChild.outerHTML = tabs + `<div class="st-kpis">${kpi('Выпусков', g.episodes_n, g.last ? 'последний ' + dt(g.last) : '')}
+        ${kpi('Просмотры', g.has_counts ? g.views : null, 'все площадки')}${kpi('Лайки', g.has_counts ? g.likes : null)}${kpi('Комментарии', g.has_counts ? g.comments : null)}</div>
+      <div id="st-eps">${loading()}</div>
+      <div class="note" style="margin-top:14px">Числа обновляются сами: YouTube — каждый час, Facebook, Threads и Telegram — Студия: свежие выпуски каждый час, остальные раз в 6 часов. «—» — площадка ещё не отдала числа.</div>`;
+    let e;
+    try { e = await api('/api/stats/' + encodeURIComponent(did)); } catch (err) { $('#st-eps', view).outerHTML = failBox(err.message); return; }
+    const eps = e.episodes || [];
+    const PL = ['youtube', 'facebook', 'threads', 'telegram'];
+    const used = PL.filter(pl => eps.some(x => (x.platforms || []).some(p => p.platform === pl)));
+    const LBL = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', telegram: 'Telegram' };
+    const cell = (x, pl) => {
+      const p = (x.platforms || []).find(q => q.platform === pl);
+      if (!p) return `<td class="st-c st-none" data-pl="${LBL[pl]}"><span class="faint">не публиковали</span></td>`;
+      const nums = p.no_counts ? '<span class="faint">опубликовано</span>'
+        : `<b class="num">${p.views == null ? '—' : fmtN(p.views)}</b><small class="faint">${p.likes == null ? '' : '♥ ' + fmtN(p.likes)}${p.comments ? ' · 💬 ' + fmtN(p.comments) : ''}</small>`;
+      return `<td class="st-c" data-pl="${LBL[pl]}">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="Открыть на площадке">${nums}</a>` : nums}</td>`;
+    };
+    const yt = x => { const p = (x.platforms || []).find(q => q.platform === 'youtube'); return p ? statExtra(p) : ''; };
+    $('#st-eps', view).outerHTML = eps.length ? `<div class="card st-table-wrap"><table class="st-table">
+        <thead><tr><th>Выпуск</th>${used.map(pl => `<th class="st-c"><span class="conn-ic ${pl}">${(PLAT_ICON[pl] || (() => ''))()}</span>${LBL[pl]}</th>`).join('')}</tr></thead>
+        <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}</span>${yt(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
+      </table></div>`
+      : `<div class="card"><div class="empty"><b>У направления «${esc(g.name)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`;
   }
 
   // YouTube Analytics (К8, с 03.12): средний просмотр и % досмотра, часы просмотра, подписки, репосты; когда обновлено
