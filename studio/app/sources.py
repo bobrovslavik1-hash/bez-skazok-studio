@@ -65,22 +65,47 @@ def _state_of(s: dict) -> tuple[str, str]:
     return 'ok', 'работает'
 
 
+def _used_in_scripts() -> dict:
+    """Рейтинг источников (03.12, 10д п. 4): сколько материалов источника за 30 дней попало в сценарии (script.source_list —
+    источники, на которые сценарий ссылается) и в сколько сценариев. Не попало ничего при десятках материалов — кандидат
+    на выключение (решает человек, Студия сама ничего не выключает)."""
+    if not db.table_exists('k_episodes'):
+        return {}
+    try:
+        rows = db.q("""SELECT k.source_id, count(DISTINCT k.id)::int AS used, count(DISTINCT e.id)::int AS scripts
+            FROM k_episodes e
+            CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'source_list') = 'array'
+                                                         THEN e.script->'source_list' ELSE '[]'::jsonb END) x
+            JOIN k_items k ON k.direction_id = e.direction_id AND k.url = x->>'url'
+            WHERE e.created_at > now() - interval '30 days' AND k.source_id IS NOT NULL
+            GROUP BY k.source_id""")
+    except Exception as e:  # рейтинг — подсказка; не посчитался — список источников всё равно открывается
+        log.warning('рейтинг источников: %s', e)
+        return {}
+    return {r['source_id']: r for r in rows}
+
+
 def list_sources(ws: str = config.WORKSPACE) -> list:
     stats = ensure_k_items()
     if stats:
-        rows = db.q("""SELECT s.*, coalesce(st.d1, 0) AS d1, coalesce(st.d7, 0) AS d7, coalesce(st.total, 0) AS total, st.last_item_at
+        rows = db.q("""SELECT s.*, coalesce(st.d1, 0) AS d1, coalesce(st.d7, 0) AS d7, coalesce(st.d30, 0) AS d30, coalesce(st.total, 0) AS total, st.last_item_at
             FROM studio_sources s LEFT JOIN LATERAL (
               SELECT count(*) FILTER (WHERE k.collected_at > now() - interval '24 hours')::int AS d1,
                      count(*) FILTER (WHERE k.collected_at > now() - interval '7 days')::int AS d7,
+                     count(*) FILTER (WHERE k.collected_at > now() - interval '30 days')::int AS d30,
                      count(*)::int AS total, max(k.collected_at) AS last_item_at
               FROM k_items k WHERE k.source_id = s.id) st ON true
             WHERE s.workspace_id = %s ORDER BY s.enabled DESC, s.weight DESC, lower(s.name)""", (ws,))
+        used = _used_in_scripts()
     else:
-        rows = db.q("""SELECT s.*, 0 AS d1, 0 AS d7, 0 AS total, NULL::timestamptz AS last_item_at
+        rows = db.q("""SELECT s.*, 0 AS d1, 0 AS d7, 0 AS d30, 0 AS total, NULL::timestamptz AS last_item_at
             FROM studio_sources s WHERE s.workspace_id = %s ORDER BY s.enabled DESC, s.weight DESC, lower(s.name)""", (ws,))
+        used = {}
     out = []
     for s in rows:
         tone, text = _state_of(s)
+        u = used.get(s['id']) or {}
+        s.update(used30=int(u.get('used') or 0), scripts30=int(u.get('scripts') or 0))
         s.update(state=tone, state_text=text, type_label=feeds.TYPE_LABEL.get(s['type'], s['type']),
                  weight_label=WEIGHT_LABEL.get(s['weight'], str(s['weight'])), takes=content.WHAT_WE_TAKE.get(s['type'], ''),
                  role_label=ROLES.get(s.get('role') or '', ('Без группы', ''))[0])

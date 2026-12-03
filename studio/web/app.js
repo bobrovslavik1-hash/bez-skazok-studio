@@ -2178,7 +2178,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2207,6 +2207,7 @@
         ${row('Темп чтения, слов в минуту', num('words_per_min', v.words_per_min, 60, 250, 5), 'по нему считается длина текста и скорость суфлёра')}
         ${row('Шортсов', num('shorts', v.shorts, 0, 5))}
         ${row('Собирать новости из источников', sw('sources_on', v.sources_on), 'для режима «Новости из источников»')}
+        ${row('Умный отбор источников', sw('fx_smart_sources', v.fx_smart_sources === true), 'перед выбором сюжетов одинаковые новости склеиваются в одну строку («пишут ещё 7: …» — сразу видно, что важно), у каждой группы источников гарантированное место в списке, материалов до 1200 вместо 600. Код, без Claude. Выключи — как раньше')}
         ${row('Подача', sel('delivery', d.delivery || { opinion: 'Новости с моим мнением', facts: 'Только новости, без мнения' }, v.delivery || 'opinion'),
           'для новостей. С мнением — после фактов разбор и вывод ведущего, как у Наки. Только новости — факты и почему это важно, без оценок. Действует на новые сценарии')}
         ${row('Мнение своими словами', sw('fx_own_opinion', v.fx_own_opinion === true), 'сценарий без «Мой разбор» и «Почему это важно» вслух, переходы и даты — как в разговоре. Мнение — 3–4 тезиса в конце сюжета: в суфлёре другим цветом, говоришь своими словами; монтаж не считает это ошибкой. Выключи — мнение снова сплошным текстом, как раньше')}
@@ -3251,6 +3252,8 @@
   function srcRow(s, dirs, roles) {
     const st = s.enabled && (s.state === 'ok' || s.state === 'warn')
       ? `<span>${s.d1} за сутки · ${s.d7} за неделю${s.last_item_at ? ' · последний ' + when(s.last_item_at) : ''}</span>` : '';
+    // рейтинг (03.12): сколько материалов источника за 30 дней попало в сценарии
+    const used = s.enabled && s.d30 ? `<span title="материалов источника за 30 дней, на которые ссылались сценарии">в сценариях: ${s.used30 || 0} из ${s.d30}${s.scripts30 ? ` (${s.scripts30} выпуск.)` : ''}</span>` : '';
     const sel = `<select class="inline-sel" data-move="${s.id}" aria-label="Группа источника «${esc(s.name)}»" title="Перенести в другую группу">${roleOptions(roles, s.role || 'none')}</select>`;
     const tip = !s.role && s.role_guess
       ? `<div class="guess"><span>Подходит группа <b>«${esc(s.role_guess_label)}»</b>${s.role_guess_why ? ' — ' + esc(s.role_guess_why) : ''}</span>
@@ -3261,7 +3264,7 @@
         <div class="title">${esc(s.name)}</div>
         <div class="meta"><a href="${esc(s.site_url || s.url)}" target="_blank" rel="noopener">${esc(hostOf(s))}</a><span>${esc(s.type_label)}</span>
           <span>${esc(s.weight_label)}</span>${dirs.length > 1 ? `<span>${esc(s.direction_id)}</span>` : ''}<span class="grp">группа: ${sel}</span></div>
-        <div class="meta"><span class="st ${SRC_TONE[s.state] || ''}">${esc(s.state_text)}</span>${st}</div>
+        <div class="meta"><span class="st ${SRC_TONE[s.state] || ''}">${esc(s.state_text)}</span>${st}${used}</div>
         <div class="meta"><span>Берём: ${esc(s.takes || '—')}</span>${s.total ? `<a href="#/sources?src=${s.id}">материалы (${s.total}) →</a>` : ''}</div>
         ${tip}
       </div>

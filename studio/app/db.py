@@ -109,6 +109,10 @@ UPDATE studio_directions SET fx_speech_report = CASE WHEN id = 'news' THEN 'TRUE
 -- стоп-кадр, тишину и громкость; серьёзное — выпуск не уходит по расписанию. У новостей включено, у остальных — выключено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_file_check TEXT;
 UPDATE studio_directions SET fx_file_check = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_file_check IS NULL;
+-- умный отбор источников (03.12, 10д п. 4): К3 «Промпт отбора» — до 1200 материалов вместо 600, одинаковые новости склеены
+-- кодом («пишут ещё N»), квоты групп источников. Только у направлений с источниками; у новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_smart_sources TEXT;
+UPDATE studio_directions SET fx_smart_sources = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_smart_sources IS NULL;
 CREATE TABLE IF NOT EXISTS studio_speech (
   episode_id TEXT PRIMARY KEY,
   direction_id TEXT NOT NULL,
