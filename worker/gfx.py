@@ -324,9 +324,12 @@ def card_html(d, T):
 
 
 def map_html(d, T):
-    body = (f"<div class=kick style='{an('left', 0)}'>Место события</div><div style='display:flex;align-items:center;gap:56px'>"
-            f"<div style='{an('pop', .1, .5)}'>{icon_svg('map-pin', 230, T['acc'], 1.6, .15)}</div>"
-            f"<div style='font-size:{size_for(d.get('place'), [(10, 160), (18, 120), (999, 90)])}px;font-weight:900;line-height:1;{an('left', .3)}'>{e(d.get('place'))}</div></div>")
+    # 04.12: без значка-булавки и «Место события» — название крупно, под ним область и страна (если сценарий их дал)
+    sub_ = ' · '.join(x for x in (str(d.get('region') or '').strip(), str(d.get('country') or '').strip()) if x)
+    body = (f"<div style='display:flex;align-items:center;gap:44px'>"
+            f"<div style='width:46px;height:46px;border-radius:50%;background:{T['acc']};box-shadow:0 0 0 14px {rgba(T['acc'], .22)};{an('pop', .1, .5)}'></div>"
+            f"<div style='font-size:{size_for(d.get('place'), [(10, 160), (18, 120), (999, 90)])}px;font-weight:900;line-height:1;{an('left', .3)}'>{e(d.get('place'))}</div></div>"
+            + (f"<div style='margin-top:34px;margin-left:90px;font-size:44px;font-weight:700;opacity:.75;{an('left', .5)}'>{e(sub_)}</div>" if sub_ else ''))
     return body, ''
 
 
@@ -814,7 +817,7 @@ def locator(d, geo, brand, seconds=8.0):
         start_span = min(end_span * 2.4, 90.0)
         fx = 0.5
     else:
-        end_span = max(4.5, min(cw * 0.45, 10.0))
+        end_span = max(4.5, min(cw * 0.45, 10.0)) if cw < 40 else 17.0   # 04.12: в большой стране (Россия) при 10° кадр пустой — шире, видны Москва и границы
         start_span = max(end_span * 3.2, min(cw * 1.6, 60.0))
         fx = 0.42
     cy = _my(lat)
@@ -892,8 +895,105 @@ def locator(d, geo, brand, seconds=8.0):
            f"@keyframes ring{{0%{{opacity:.9;transform:scale(.3)}}100%{{opacity:0;transform:scale(1.6)}}}}"
            f"@keyframes labin{{from{{opacity:0;transform:translate(-30px,-50%)}}to{{opacity:1;transform:translate(0,-50%)}}}}")
     point = '' if is_country else "<div class=ring></div><div class=dot></div>"
-    lab = (f"<div class=lab><div class=kick>{'Где это' if is_country else 'Место события'}</div><div class=nm>{e(name)}</div>"
+    # 04.12: без надписи «Место события» (Алекс: «и так понятно») — сверху область/край, если известна, снизу страна
+    region = str(geo.get('region') or d.get('region') or '').strip()
+    kick = '' if is_country or not region or region == name else region
+    lab = (f"<div class=lab>{f'<div class=kick>{e(kick)}</div>' if kick else ''}<div class=nm>{e(name)}</div>"
            + (f"<div class=sub>{e(sub)}</div>" if sub else '') + "</div>")
+    grid = ''.join("<path class=gr d='M%d,%.3f L%d,%.3f'/>" % (int(lon) - 60, -_my(gy), int(lon) + 60, -_my(gy)) for gy in range(int(lat) - 30, int(lat) + 31, 5) if -80 < gy < 80) + \
+        ''.join("<path class=gr d='M%d,%.3f L%d,%.3f'/>" % (gx, -_my(max(-80, lat - 30)), gx, -_my(min(80, lat + 30))) for gx in range(int(lon) // 5 * 5 - 60, int(lon) + 61, 5))
+    css += '.gr{fill:none;stroke:rgba(255,255,255,.05);stroke-width:1}'
     return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body>"
-            f"<svg width={W} height={H} viewBox='0 0 {W} {H}'><g id=w>{''.join(paths)}</g></svg><div class=vg></div>"
+            f"<svg width={W} height={H} viewBox='0 0 {W} {H}'><g id=w>{grid}{''.join(paths)}</g></svg><div class=vg></div>"
             f"{''.join(labels)}{''.join(refs)}{point}{lab}</body></html>")
+
+
+def km_between(a, b):
+    import math
+    p1, p2 = math.radians(a['lat']), math.radians(b['lat'])
+    dl, dp = math.radians(b['lon'] - a['lon']), p2 - p1
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(h))
+
+
+def locator_route(d, geo, orig, brand, seconds=8.0):
+    """Карта «расстояние» (04.12, удары и атаки): страна с соседями, дуга от точки отсчёта (обычно Киев) до цели рисуется,
+    у цели пульсирующая точка и название, над дугой — «≈ 990 км от Киева». geo/orig — lat, lon, name (+ region, country)."""
+    ac = hexc(brand.get('accent_color'), '#E53935')
+    la1, lo1, la2, lo2 = float(orig['lat']), float(orig['lon']), float(geo['lat']), float(geo['lon'])
+    km = km_between({'lat': la1, 'lon': lo1}, {'lat': la2, 'lon': lo2})
+    y1, y2 = _my(la1), _my(la2)
+    cx, cy = (lo1 + lo2) / 2, (y1 + y2) / 2
+    span = max(5.0, abs(lo2 - lo1) * 1.9, abs(y2 - y1) * 1.9 * W / H)
+    k = W / span
+    S0 = span * 1.12   # запас по краям при отборе стран
+
+    def mat(sp):
+        kk = W / sp
+        return 'matrix(%.5f,0,0,%.5f,%.3f,%.3f)' % (kk, kk, W / 2 - cx * kk, H / 2 + cy * kk)
+
+    def pt(lo, yy):
+        return W / 2 + (lo - cx) * k, H / 2 - (yy - cy) * k
+    hw = S0 * .75
+    paths = []
+    cs = countries()
+    cc = str(geo.get('cc') or '').upper()
+    for c in cs:
+        bx0, by0, bx1, by1 = _bbox(c)
+        if bx1 < cx - hw or bx0 > cx + hw or by1 < min(la1, la2) - hw or by0 > max(la1, la2) + hw:
+            continue
+        dd = ' '.join('M' + ' L'.join('%.3f,%.3f' % (x, -_my(y)) for x, y in r) + 'Z' for r in c['p'])
+        tgt = bool(cc) and str(c.get('a2') or '').upper() == cc
+        paths.append(f"<path class='{'t' if tgt else 'l'}' d='{dd}'/>")
+    ax, ay = pt(lo1, y1)
+    bx, by = pt(lo2, y2)
+    mx, my = (ax + bx) / 2, (ay + by) / 2
+    dx, dy = bx - ax, by - ay
+    ln = max(1.0, (dx * dx + dy * dy) ** .5)
+    nx, ny = -dy / ln, dx / ln
+    if ny > 0:   # дуга выгибается вверх
+        nx, ny = -nx, -ny
+    qx, qy = mx + nx * ln * .28, my + ny * ln * .28
+    tx, ty = (ax + 2 * qx + bx) / 4, (ay + 2 * qy + by) / 4   # вершина дуги — место для километров
+    oname = str(orig.get('name') or '').strip()
+    name = str(geo.get('name') or d.get('place') or '').strip()
+    sub_ = ' · '.join(x for x in (str(geo.get('region') or d.get('region') or '').strip(), str(geo.get('country') or d.get('country') or '').strip()) if x and x != name)
+    km_n = '{:,}'.format(int(round(km / 10.0) * 10)).replace(',', '\u202f')
+    og = str(orig.get('from_gen') or d.get('from_gen') or oname).strip()
+    km_txt = ('≈ %s км от %s' % (km_n, og)) if og else ('≈ %s км' % km_n)
+    css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:#0c131d}}"
+           f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased}}"
+           f"svg{{position:absolute;inset:0;opacity:0;animation:fade .5s ease-out 0s forwards}}#w{{transform:{mat(span)};transform-origin:0 0}}"
+           f"path{{vector-effect:non-scaling-stroke;stroke-linejoin:round}}.l{{fill:#1d2733;stroke:#3a4757;stroke-width:1.4}}"
+           f".t{{fill:{rgba(ac, .10)};stroke:{rgba(ac, .7)};stroke-width:2}}"
+           f".arc{{fill:none;stroke:{ac};stroke-width:7;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.5s cubic-bezier(.5,0,.2,1) .5s forwards}}"
+           f".vg{{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,transparent 50%,rgba(5,9,14,.7) 100%)}}"
+           f".p{{position:absolute;border-radius:50%;transform:translate(-50%,-50%)}}"
+           f".o{{width:26px;height:26px;background:#5b8def;border:5px solid #fff;opacity:0;animation:fade .4s ease-out .3s both}}"
+           f".g{{width:34px;height:34px;background:{ac};border:6px solid #fff;opacity:0;animation:pop .45s cubic-bezier(.3,1.6,.5,1) 1.9s both}}"
+           f".ring{{width:120px;height:120px;border:5px solid {ac};opacity:0;animation:ring 1.3s ease-out 2.2s 3 both}}"
+           f".lb{{position:absolute;white-space:nowrap;opacity:0}}"
+           f".on{{font-size:40px;font-weight:700;color:#c9d2dd;animation:fade .4s ease-out .4s forwards}}"
+           f".gn{{font-size:{size_for(name, [(9, 96), (14, 80), (999, 60)])}px;font-weight:900;color:#fff;line-height:1;text-shadow:0 4px 24px rgba(0,0,0,.6);animation:fade .5s ease-out 2.1s forwards}}"
+           f".gs{{font-size:34px;font-weight:700;color:#aeb8c5;margin-top:10px}}"
+           f".km{{position:absolute;transform:translate(-50%,-100%);background:{ac};color:#fff;font-size:46px;font-weight:900;padding:14px 28px;border-radius:10px;"
+           f"white-space:nowrap;opacity:0;animation:kin .5s cubic-bezier(.2,.8,.2,1) 1.8s forwards}}"
+           f"@keyframes zoom{{from{{transform:{mat(S0)}}}to{{transform:{mat(span)}}}}}"
+           f"@keyframes draw{{to{{stroke-dashoffset:0}}}}@keyframes fade{{to{{opacity:1}}}}"
+           f"@keyframes pop{{from{{opacity:0;transform:translate(-50%,-50%) scale(.2)}}to{{opacity:1;transform:translate(-50%,-50%) scale(1)}}}}"
+           f"@keyframes ring{{0%{{opacity:.9;transform:translate(-50%,-50%) scale(.3)}}100%{{opacity:0;transform:translate(-50%,-50%) scale(1.6)}}}}"
+           f"@keyframes kin{{from{{opacity:0;transform:translate(-50%,-80%)}}to{{opacity:1;transform:translate(-50%,-100%)}}}}")
+    # подписи: точка отсчёта — с той стороны, где нет дуги; цель — справа (или слева, если у правого края)
+    on_left = ax < bx
+    above = by > ay   # цель ниже точки отсчёта — подпись отсчёта сверху, чтобы не попасть под дугу и километры
+    olab = (f"<div class='lb on' style='left:{ax + (-24 if on_left else 24):.0f}px;top:{ay + (-86 if above else 34):.0f}px;"
+            f"transform:translateX({'-100%' if on_left else '0'})'>{e(oname)}</div>") if oname else ''
+    right_ok = bx + 560 < W
+    glab = (f"<div class='lb gn' style='left:{bx + (-30 if right_ok else 40):.0f}px;top:{by + 56:.0f}px;transform:translateX({'0' if right_ok else '-100%'});text-align:{'left' if right_ok else 'right'}'>"
+            f"{e(name)}" + (f"<div class=gs>{e(sub_)}</div>" if sub_ else '') + "</div>")
+    return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body>"
+            f"<svg width={W} height={H} viewBox='0 0 {W} {H}'><g id=w>{''.join(paths)}</g>"
+            f"<path class=arc pathLength=1 d='M{ax:.1f} {ay:.1f} Q{qx:.1f} {qy:.1f} {bx:.1f} {by:.1f}'/></svg><div class=vg></div>"
+            f"<div class='p o' style='left:{ax:.0f}px;top:{ay:.0f}px'></div>{olab}"
+            f"<div class='p ring' style='left:{bx:.0f}px;top:{by:.0f}px'></div><div class='p g' style='left:{bx:.0f}px;top:{by:.0f}px'></div>{glab}"
+            f"<div class=km style='left:{tx:.0f}px;top:{ty - 26:.0f}px'>{e(km_txt)}</div></body></html>")

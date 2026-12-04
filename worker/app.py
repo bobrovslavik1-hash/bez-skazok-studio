@@ -541,6 +541,24 @@ def geocode(place):
     return res
 
 
+KYIV = {'lat': 50.4501, 'lon': 30.5234, 'name': 'Киев', 'from_gen': 'Киева'}
+
+
+def geo_from(d, pfx=''):
+    """Координаты места из данных вставки (их пишет сценарий): {lat, lon, name, region, country, cc, type} или None."""
+    try:
+        lat, lon = float(d.get(pfx + 'lat')), float(d.get(pfx + 'lon'))
+    except (TypeError, ValueError):
+        return None
+    if not (-85 <= lat <= 85 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
+        return None
+    name = str(d.get(pfx + 'place') or (d.get('place') if not pfx else '') or '').strip()
+    return {'lat': lat, 'lon': lon, 'name': name, 'region': '' if pfx else str(d.get('region') or ''),
+            'country': '' if pfx else str(d.get('country') or ''), 'cc': '' if pfx else str(d.get('cc') or '').upper()[:2],
+            'type': 'country' if (not pfx and str(d.get('place_type') or '') == 'country') else 'city',
+            'from_gen': str(d.get('from_gen') or '') if pfx else ''}
+
+
 @app.post('/graphic')
 async def graphic(req: Request):
     """Карточка-вставка: анимированный ролик (mp4) на весь кадр. Тема и раскладка зависят от номера вставки —
@@ -584,10 +602,18 @@ async def graphic(req: Request):
     if str(b.get('variant')) in ('0', '1'):
         variant = int(b['variant'])
     page_html = ''
-    if kind == 'map' and d.get('locator'):  # карта-локатор (переключатель у направления); не нашлось место — старая карточка
-        geo = await bg(geocode, d.get('place'))
+    if kind == 'map' and d.get('locator'):  # карта-локатор (переключатель у направления); не нашлось место — запасная карточка
+        # 04.12: координаты даёт сценарий (lat/lon) — внешний геокодер не нужен; с нашего сервера он не отвечал, и вместо карты
+        # выходила карточка со значком. Нет координат — как раньше, геокодер
+        geo = geo_from(d) or await bg(geocode, d.get('place'))
         if geo:
-            page_html = gfx.locator(d, geo, brand, seconds)
+            # удар/атака — карта «расстояние»: от места пуска, если сценарий его дал; иначе от Киева, но только для целей вне Украины
+            in_ua = geo.get('cc') == 'UA' or 'украин' in str(geo.get('country') or '').lower()
+            orig = geo_from(d, 'from_') or (dict(KYIV) if d.get('strike') and not in_ua else None)
+            if d.get('strike') and d.get('route', True) and orig and gfx.km_between(orig, geo) >= 60:
+                page_html = gfx.locator_route(d, geo, orig, brand, seconds)
+            else:
+                page_html = gfx.locator(d, geo, brand, seconds)
     page_html = page_html or gfx.card(kind, d, brand, th, variant)
     out = os.path.join(ins_dir, name + '.mp4')
     try:
@@ -1827,11 +1853,12 @@ def do_render(ep, edl):
                               "setpts=N/%d/TB,format=yuva420p[km%d]" % (vI, cw, ch, cw, ch, nf, FPS, k))
                 else:  # фото: внутри карточки медленный наезд. Запас ×4 (было ×2): zoompan ставит кадр по целым точкам — при ×2 картинка
                     # заметно «дрожала» на полпикселя (замер 04.12: ×2 — 0,47 px, ×4 — 0,24 px); ×4 дольше на ~2–3 с на фото
-                    zs = 4 if cw * 4 <= 6400 else 3
+                    # 04.12 вечер: переменная называлась zs — как список наездов камеры выше; сборка падала «cannot access local variable 'zs'»
+                    sup = 4 if cw * 4 <= 6400 else 3
                     args += IN1 + ['-i', it['path']]
                     fl.append(("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,"
                                "zoompan=z='1+0.07*on/%d':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,format=yuva420p[km%d]")
-                              % (vI, cw * zs, ch * zs, cw * zs, ch * zs, nf, nf, cw, ch, FPS, k))
+                              % (vI, cw * sup, ch * sup, cw * sup, ch * sup, nf, nf, cw, ch, FPS, k))
                 fl.append('[%d:v]format=gray,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[kk%d]' % (mI, nf, FPS, k))
                 fl.append('[km%d][kk%d]alphamerge[kc%d]' % (k, k, k))
                 fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[ks%d]' % (sI, nf, FPS, k))
