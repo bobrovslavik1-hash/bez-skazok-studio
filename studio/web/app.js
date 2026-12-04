@@ -1784,6 +1784,11 @@
     const cell = (x, pl) => {
       const p = (x.platforms || []).find(q => q.platform === pl);
       if (!p) return `<td class="st-c st-none" data-pl="${LBL[pl]}"><span class="faint">не публиковали</span></td>`;
+      const ex = p.extra || {};
+      if (ex.err && p.views == null && p.likes == null) {  // площадка не отдала числа — пишем почему, а не «—»
+        const perm = /permission|scope|insights|OAuthException|#10\b|#200\b/i.test(ex.err);
+        return `<td class="st-c" data-pl="${LBL[pl]}"><a href="#/connections" title="${esc(ex.err)}"><span class="st-err">${perm ? 'нет доступа к цифрам' : 'не ответила'}</span><small class="faint">${perm ? 'переподключи ' + LBL[pl] : 'подробнее — наведи'}</small></a></td>`;
+      }
       const nums = p.no_counts ? '<span class="faint">опубликовано</span>'
         : `<b class="num">${p.views == null ? '—' : fmtN(p.views)}</b><small class="faint">${p.likes == null ? '' : '♥ ' + fmtN(p.likes)}${p.comments ? ' · 💬 ' + fmtN(p.comments) : ''}</small>`;
       return `<td class="st-c" data-pl="${LBL[pl]}">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="Открыть на площадке">${nums}</a>` : nums}</td>`;

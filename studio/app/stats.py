@@ -271,15 +271,15 @@ def _threads_stats(post_id: str, token: str) -> dict | None:
     from . import meta
     try:
         rows = meta._call('GET', meta.THREADS + f'/v1.0/{post_id}/insights', {'metric': 'views,likes,replies,reposts,quotes', 'access_token': token}).get('data') or []
-    except Exception as e:
+    except Exception as e:  # чаще всего — у входа в Threads нет права threads_manage_insights: причина видна в «Статистике»
         log.info('Threads статистика %s: %s', post_id, e)
-        return None
+        return {'views': None, 'likes': None, 'comments': None, 'extra': {'err': str(e)[:280]}}
     val = {}
     for m in rows:
         v = m.get('values') or []
         val[m.get('name')] = (v[0].get('value') if v else None) if isinstance(v, list) else m.get('total_value', {}).get('value')
     return {'views': val.get('views'), 'likes': val.get('likes'), 'comments': val.get('replies'),
-            'extra': {k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}}
+            'extra': dict({k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}, err='')}
 
 
 # ---------- просмотры Telegram с веб-страницы публичного канала (без бота и ключей) ----------
