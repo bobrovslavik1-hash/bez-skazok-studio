@@ -65,7 +65,29 @@ def youtube_check(force: bool = False) -> dict:
     return data
 
 
+_N8N_CACHE: dict = {}
+
+
+def _cached(name: str, fn, ttl: int = 60):
+    """(04.12) Ответы n8n (входы, процессы) — на минуту: страница «Подключения» открывается сразу, а не через 5 секунд."""
+    now = time.time()
+    hit = _N8N_CACHE.get(name)
+    if hit and hit[0] > now - ttl:
+        return hit[1]
+    val = fn()
+    _N8N_CACHE[name] = (now, val)
+    return val
+
+
+def _creds() -> list:
+    return _cached('creds', n8n.credentials)
+
+
 def _usage() -> dict:
+    return _cached('usage', _usage_now)
+
+
+def _usage_now() -> dict:
     """id входа → процессы n8n, которые им пользуются."""
     out = {}
     for wid, w in n8n.workflows().items():
@@ -98,14 +120,14 @@ def directions_summary(ws: str = config.WORKSPACE) -> list:
     if not db.table_exists('studio_directions'):
         return []
     try:
-        creds, usage = n8n.credentials(), _usage()
+        creds, usage = _creds(), _usage()
     except n8n.N8nError:
         creds, usage = [], {}
     k6 = _k6_youtube(creds, usage)
     out = []
     for d in db.q("SELECT * FROM studio_directions WHERE workspace_id = %s ORDER BY sort, id", (ws,)):
         st = meta.status(ws, d['id'])
-        out.append({'id': d['id'], 'name': d['name'], 'enabled': d['enabled'] == 'TRUE',
+        out.append({'id': d['id'], 'name': d['name'], 'enabled': d['enabled'] == 'TRUE', 'color': d.get('accent_color') or '',
                     'youtube': bool(_dir_yt(d, k6)), 'facebook': st['facebook']['connected'], 'threads': st['threads']['connected'],
                     'telegram': telegram.status(ws, d['id']).get('connected', False)})
     return out
@@ -143,7 +165,7 @@ def overview(ws: str = config.WORKSPACE, did: str = '') -> dict:
     did = meta.norm_dir(did)
     err = None
     try:
-        creds = n8n.credentials()
+        creds = _creds()
         usage = _usage()
     except n8n.N8nError as e:
         creds, usage, err = [], {}, str(e)
