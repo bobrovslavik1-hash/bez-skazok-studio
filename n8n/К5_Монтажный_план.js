@@ -127,6 +127,40 @@ for (const s of sentences) {
   if (CUT_RETAKES && r.pick.p > r.first.p) { cuts.push([W[r.first.p].s - 120, W[r.pick.p].s - 120]); retakes.push(cuts[cuts.length - 1]); }
   cur = r.pick.p + 1;
 }
+// --- повторы вне сценария (04.12, разбор выпуска Алексом): «перед этим наступлением, перед этим наступлением» и брошенное начало
+// «И, знаете, люди… И знаете, люди…». Сверка со сценарием их не видит: оговорка внутри фразы, свои слова, мнение. Оставляем последнюю попытку.
+// Переключатель — тот же «Резать дубли» (cut_retakes).
+const repeats = [];
+if (CUT_RETAKES) {
+  const T = WT0, isWord = (x) => !!x && x.length >= 4;
+  const startOk = (i) => i === 0 || /[.?!…,:;»"]$/.test(String(W[i - 1].t).trim()) || (W[i].s - W[i - 1].e) >= 250;
+  for (let i = 0; i < T.length; i++) {   // 1) 2–6 слов подряд сказаны дважды (не «меньше и меньше»: нужно 2+ полных слова)
+    for (let n = 6; n >= 2; n--) {
+      if (i + 2 * n > T.length) continue;
+      let ok = true; for (let k = 0; k < n; k++) if (!T[i + k] || T[i + k] !== T[i + n + k]) { ok = false; break; }
+      if (!ok || T.slice(i, i + n).filter(isWord).length < 2 || W[i + n].s - W[i].s > 8000) continue;
+      const c = [W[i].s - 80, W[i + n].s - 80]; cuts.push(c); retakes.push(c);
+      repeats.push({ at: W[i].s, kind: 'повтор', text: W.slice(i, i + 2 * n).map(w => w.t).join(' ') });
+      i += n - 1; break;
+    }
+  }
+  for (let i = 0; i < T.length - 3; i++) {   // 2) начал фразу заново: те же 3 первых слова через 4–30 слов, и попытки похожи (40%+ общих слов)
+    if (!startOk(i) || !T[i] || !T[i + 1] || !T[i + 2] || ![T[i], T[i + 1], T[i + 2]].some(isWord)) continue;
+    for (let j = i + 4; j <= Math.min(T.length - 3, i + 30); j++) {
+      if (T[j] !== T[i] || T[j + 1] !== T[i + 1] || T[j + 2] !== T[i + 2] || !startOk(j)) continue;
+      if (W[j].s - W[i].s <= 15000) {
+        const a = T.slice(i + 3, j), bs = new Set(T.slice(j + 3, j + 3 + Math.max(4, j - i - 3)));
+        const share = a.length ? a.filter(x => bs.has(x)).length / a.length : 1;
+        if (share >= 0.4) {
+          const c = [W[i].s - 80, W[j].s - 80]; cuts.push(c); retakes.push(c);
+          repeats.push({ at: W[i].s, kind: 'заново', text: W.slice(i, j + 3).map(w => w.t).join(' ') });
+          i = j - 1;
+        }
+      }
+      break;
+    }
+  }
+}
 if (CUT_PAUSES) for (let i = 0; i < W.length - 1; i++) { const gap = W[i + 1].s - W[i].e; if (gap > PAUSE_MS) { cuts.push([W[i].e + KEEP_MS, W[i + 1].s - KEEP_MS]); pauses.push(cuts[cuts.length - 1]); } }
 const full = [Math.max(0, W[0].s - 250), W[W.length - 1].e + 400];
 cuts.sort((a, b) => a[0] - b[0]);
@@ -341,6 +375,12 @@ for (const r of OPR) for (const p of placed) {
   else if (p.at_ms < r.a_ms && p.at_ms + p.dur_ms > r.a_ms - 300) { p.dur_ms = Math.max(0, Math.round(r.a_ms) - 300 - p.at_ms); if (p.dur_ms < 2000) p.why = 'в мнении — ведущий в кадре'; }
 }
 const inserts = placed.filter(p => p.dur_ms >= 2000);
+// 04.12 «Ведущий в окошке 60/40» (fx_pip_mix): по порядку в ролике 3 вставки из 5 — ведущий в окошке в углу поверх вставки,
+// 2 из 5 — вставка на весь кадр (раньше — по типу: фото/видео с места всегда без окошка, остальное — с окошком)
+if (FXN('fx_pip_mix') && HOST_CAM) {
+  let n = 0;
+  for (const p of inserts) { if (p.kind === 'chapter' || p.kind === 'lower' || p.kind === 'callout') continue; const k = n++ % 5; p.layout = (k === 2 || k === 4) ? 'full' : 'full_pip'; }
+}
 for (const p of placed) if (p.dur_ms < 2000) missed.push({ marker: p.marker, why: p.why || 'слишком близко к соседней вставке' });
 // --- слова в новом времени (для субтитров) ---
 const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.e)) }));
@@ -427,12 +467,15 @@ const cutMs = (full[1] - full[0]) - total;
 const brand = { brand_color: dir.brand_color || '#111111', accent_color: dir.accent_color || '#E53935', logo_url: dir.logo_url || '', channel: dir.name || '', title: String(script.title || script.yt_title || '').slice(0, 90) };
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
+  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
+  soft_cuts: FX('fx_soft_cuts'),   // мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс
   file_check: FXN('fx_file_check'),   // проверка готового файла FFmpeg на сервере монтажа (03.12, 10д п. 3)
   chunk_cache: FXN('fx_fast_redo'),   // пересборка только изменённых кусков (03.12): после проверки кадров и с монтажного стола
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
-stats.retakes = retakes.length;   // дубли (перечитанные фразы) — для разбора речи
+stats.retakes = retakes.length;
+stats.repeats = repeats.map(r => ({ at_ms: Math.round(toOut(r.at)), kind: r.kind, text: r.text.slice(0, 100) }));   // повторы вне сценария (04.12)   // дубли (перечитанные фразы) — для разбора речи
 if (OPS.length) { stats.opinion = OPR.map(r => ({ seg: r.seg + 1, from_ms: Math.round(r.a_ms), to_ms: Math.round(r.b_ms) })); stats.opinion_missed = OPS.length - OPR.length; }
 const credits = [...new Set(ins.filter(r => inserts.some(p => p.marker === String(r.marker))).map(r => r.note).filter(Boolean))];
 const meta = { stats, chapters_text: chaptersText, credits, shorts: shorts.map(x => Object.assign({ name: x.name, title: x.title },

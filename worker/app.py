@@ -1002,10 +1002,39 @@ def seg_len(k):
     return (b - a) / sp
 
 
-def cut_audio(expr, denoise=False):
-    """Звук по плану; denoise — чистка голоса: срез гула ниже 70 Гц и шумодав (afftdn) перед выравниванием громкости."""
-    return ("aresample=48000,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,%sloudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
-            % (expr, 'highpass=f=70,afftdn=nr=10:nf=-40:tn=1,' if denoise else ''))
+SOFT_CUT_S = 0.015  # мягкая склейка: звук уходит и возвращается за 15 мс с каждой стороны (без щелчка и «обрыва»)
+
+
+def soft_cut_chain(bounds):
+    """Склейки в новом времени (секунды) → громкость с короткой «ямкой» на каждой склейке. Пусто — без изменений.
+    Звук режется кусками по 1/30 с, на стыке двух кусков бывает щелчок; ямка 2×15 мс его убирает, на слух — плавный стык."""
+    bs = [b for b in bounds if b > SOFT_CUT_S]
+    if not bs:
+        return ''
+    terms = '*'.join('min(1,abs(t-%.4f)/%.3f)' % (b, SOFT_CUT_S) for b in bs)
+    return "asetnsamples=n=48:p=0,volume=volume='%s':eval=frame," % terms
+
+
+def cut_audio(expr, denoise=False, bounds=None):
+    """Звук по плану; denoise — чистка голоса: срез гула ниже 70 Гц и шумодав (afftdn) перед выравниванием громкости.
+    bounds — склейки в новом времени: на каждой мягкий переход (edl.soft_cuts)."""
+    return ("aresample=48000,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,%s%sloudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+            % (expr, soft_cut_chain(bounds or []), 'highpass=f=70,afftdn=nr=10:nf=-40:tn=1,' if denoise else ''))
+
+
+def cut_bounds(keep):
+    """Где в готовом ролике стыки кусков (секунды) — ровно так, как их отбирает aselect: кадрами по 1/30 с."""
+    out, t, prev_b = [], 0, None
+    for k in keep:
+        a, b, sp = seg(k)
+        n = max(0, int(round(grid(b) * FPS)) - int(round(grid(a) * FPS)))
+        if n <= 0:
+            continue
+        if prev_b is not None and abs(grid(a) - prev_b) > 1e-6:   # стык только там, где действительно что-то вырезано
+            out.append(t / float(FPS))
+        t += (n + sp - 1) // sp
+        prev_b = grid(b)
+    return out
 
 
 CHUNK_S = 240.0  # монтаж по кускам: секунд ролика в одном куске (edl.chunk_s = 0 — одним заходом, как раньше)
@@ -1771,7 +1800,7 @@ def do_render(ep, edl):
             # горизонтальное видео — на весь кадр, своя графика — как есть
             as_card = kind not in gfx.CARD_KINDS and (not is_video or (mw and mh and mw / float(mh) < 1.5))
             # документ (скрин статьи, пост) — ведущий в окошке в углу, карточка левее (переключатель «Ведущий в окошке на документах»)
-            pip_doc = bool(edl.get('pip_docs')) and kind == 'screenshot' and it.get('layout', 'full_pip') != 'full'
+            pip_doc = bool(edl.get('pip_docs')) and (kind == 'screenshot' or bool(edl.get('pip_mix'))) and it.get('layout', 'full_pip') != 'full'
             if as_card:
                 cw, ch, cx, cy = card_geom(mw, mh, pip_doc)
                 nf = max(1, int(round(du * FPS)))
@@ -1792,11 +1821,17 @@ def do_render(ep, edl):
                     args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
                     fl.append("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
                               % (vI, FPS, cw, ch, cw, ch, k))
-                else:  # фото: внутри карточки медленный наезд
+                elif kind == 'screenshot':  # документ (скрин статьи, пост): без наезда — текст стоит ровно, не «дрожит» (04.12)
+                    args += IN1 + ['-i', it['path']]
+                    fl.append("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,loop=loop=%d:size=1:start=0,"
+                              "setpts=N/%d/TB,format=yuva420p[km%d]" % (vI, cw, ch, cw, ch, nf, FPS, k))
+                else:  # фото: внутри карточки медленный наезд. Запас ×4 (было ×2): zoompan ставит кадр по целым точкам — при ×2 картинка
+                    # заметно «дрожала» на полпикселя (замер 04.12: ×2 — 0,47 px, ×4 — 0,24 px); ×4 дольше на ~2–3 с на фото
+                    zs = 4 if cw * 4 <= 6400 else 3
                     args += IN1 + ['-i', it['path']]
                     fl.append(("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,"
                                "zoompan=z='1+0.07*on/%d':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,format=yuva420p[km%d]")
-                              % (vI, cw * 2, ch * 2, cw * 2, ch * 2, nf, nf, cw, ch, FPS, k))
+                              % (vI, cw * zs, ch * zs, cw * zs, ch * zs, nf, nf, cw, ch, FPS, k))
                 fl.append('[%d:v]format=gray,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[kk%d]' % (mI, nf, FPS, k))
                 fl.append('[km%d][kk%d]alphamerge[kc%d]' % (k, k, k))
                 fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[ks%d]' % (sI, nf, FPS, k))
@@ -1889,7 +1924,8 @@ def do_render(ep, edl):
 
     def agraph(args, fl, nin, mixed):
         """Звук: куски по плану, писк на мате и на «×3», тишина под энд-карту, звуки монтажа одной дорожкой."""
-        fl.append('[0:a]' + cut_audio(expr, bool(edl.get('denoise', True))) + mute_expr(bleeps + [w[:2] for w in speed_win]) + '[aout]')
+        fl.append('[0:a]' + cut_audio(expr, bool(edl.get('denoise', True)), cut_bounds(keep) if edl.get('soft_cuts') else None)
+                  + mute_expr(bleeps + [w[:2] for w in speed_win]) + '[aout]')
         alast = 'aout'
         if has_bump:
             fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)

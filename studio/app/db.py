@@ -96,6 +96,15 @@ UPDATE studio_directions SET fx_exit = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'F
 UPDATE studio_directions SET fx_locator_map = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_locator_map IS NULL;
 UPDATE studio_directions SET fx_read_time = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_read_time IS NULL;
 UPDATE studio_directions SET fx_smart_inserts = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_smart_inserts IS NULL;
+-- 04.12 (вечер, разбор выпуска Алексом): «ведущий в окошке 60/40» — 3 вставки из 5 с ведущим в углу, 2 из 5 на весь кадр (у новостей включено);
+-- «мягкие склейки» — короткий переход звука на каждой склейке вместо обрыва (включено у всех)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_pip_mix TEXT;
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_soft_cuts TEXT;
+UPDATE studio_directions SET fx_pip_mix = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_pip_mix IS NULL;
+UPDATE studio_directions SET fx_soft_cuts = 'TRUE' WHERE fx_soft_cuts IS NULL;
+-- 04.12: Алекс — «почему я так близко в кадре»: у новостей смена плана на склейках (+12 %) выключается один раз; включить снова — «Наезды» в Студии
+UPDATE studio_directions SET fx_zoom = 'FALSE' WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_zoom_off_0412');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_zoom_off_0412', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- мнение ведущего своими словами (03.12, план 10г): К3 пишет мнение тезисами (segments[].opinion), суфлёр показывает их
 -- отдельно, К5 не считает мнение ошибкой. У новостей включено, у остальных — выключено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_own_opinion TEXT;
