@@ -1592,8 +1592,9 @@
     const paOn = v && pa && paLeft.length && !pa.busy && ((e.actions || []).includes('publish') || e.youtube_id);
     const paAsk = paOn ? (paLeft.includes('youtube')
       ? `Опубликовать везде: ${paLeft.map(k => PLN[k]).join(', ')}?\nСначала YouTube (доступ — как в направлении), сразу после него остальное — для всех. Итог придёт в Telegram.`
-      : `Опубликовать остальное: ${paLeft.map(k => PLN[k]).join(', ')}?\nВыйдет сразу, для всех. Итог придёт в Telegram.`) : '';
-    const paHTML = paOn ? `<div class="pub-all"><button class="btn primary pub-all-btn" data-pub-all data-ask="${esc(paAsk)}">🚀 ${paLeft.includes('youtube') ? 'Опубликовать везде' : 'Опубликовать остальное'}</button>
+      : `Опубликовать: ${paLeft.map(k => PLN[k]).join(', ')}?\nВыйдет сразу, для всех. Итог придёт в Telegram.`) : '';
+    const paAll = paOn && paLeft.length === (pa.targets || []).length;   // ещё ничего не вышло — «везде», иначе «остальное»
+    const paHTML = paOn ? `<div class="pub-all"><button class="btn primary pub-all-btn" data-pub-all data-ask="${esc(paAsk)}">🚀 ${paAll ? 'Опубликовать везде' : 'Опубликовать остальное'}</button>
       <span class="faint">${(pa.targets || []).map(k => paLeft.includes(k) ? PLN[k] : PLN[k] + ' ✓').join(' → ')}</span></div>` : '';
     const mj = (e.meta && e.meta.montage_job) || {};
     const fck = (v && v.file_check) || {};
