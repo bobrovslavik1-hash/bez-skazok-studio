@@ -1728,10 +1728,10 @@
       '«Роли в приложении» → «Роли» → «Добавить людей» → «Тестировщик Threads» → твой аккаунт Threads. Приглашение прими на threads.com: Настройки → «Ещё настройки» → «Разрешения для сайтов» → «Приглашения».',
       'Впиши номер и секрет Threads сюда кнопкой ниже и нажми «Подключить».'],
     instagram: ['Сначала в Instagram: аккаунт должен быть профессиональным — ☰ → «Тип аккаунта и инструменты» → «Переключиться на профессиональный» → «Автор» или «Бизнес».',
-      'developers.facebook.com → то же приложение → «Сценарии использования» → «Добавить» → «Управлять сообщениями и контентом в Instagram» (Instagram API) → «Настроить» → «Настройка API со входом через Instagram».',
-      'Там же «Настроить вход для бизнеса в Instagram»: адрес возврата (ниже) — в «Действительные URI перенаправления OAuth», Enter; адреса Deauthorize и Data deletion — в свои поля; «Сохранить». «Идентификатор приложения Instagram» и «Секрет приложения Instagram» — свои, не как у Facebook и Threads.',
-      'Пока приложение не «Опубликовано»: «Роли в приложении» → «Роли» → «Добавить людей» → «Тестировщик Instagram» → твой Instagram; приглашение прими в Instagram на сайте: Настройки → «Приложения и сайты» → «Приглашения тестировщиков».',
-      'Впиши номер и секрет Instagram сюда кнопкой ниже и нажми «Подключить». Публикуются Reels из шортсов выпуска — включается в «Направлениях» → «Instagram вместе с YouTube».'],
+      'Приложение Meta — то же, что у Facebook (приложение должно быть в бизнес-портфолио). developers.facebook.com → «Сценарии использования» → «Добавить сценарии использования» → «Управление сообщениями и контентом в Instagram» → «Настроить» → «API setup with Unified login».',
+      'Там «Создать новую конфигурацию» → «Создать из шаблона»; «Редактировать разрешения» → отметь instagram_content_publish и instagram_manage_insights. В «URL переадресации» зарегистрируй адрес возврата (ниже) и выбери его.',
+      'Пока приложение в разработке: «Роли в приложении» → «Роли» → «Добавить людей» → «Тестировщик Instagram» → твой Instagram; приглашение прими на instagram.com: Настройки → «Приложения и сайты» → «Приглашения тестировщиков».',
+      'Нажми «Подключить», войди через Facebook и отметь нужный Instagram. Ключ бессрочный. Публикуются Reels из шортсов выпуска — включается в «Направлениях» → «Instagram вместе с YouTube».'],
   };
   async function copyText(t) {
     try { await navigator.clipboard.writeText(t); toast('Скопировано'); } catch (e) { window.prompt('Скопируй адрес:', t); }
@@ -2083,7 +2083,7 @@
       return `<div class="card conn" id="conn-${pid}"><div class="card-h"><h2><span class="conn-ic ${pid}">${PLAT_ICON[pid]()}</span>${esc(p.title || pid)}</h2>${badge(st, tone)}</div>
         <div class="card-b">
           <div class="faint conn-what">${esc(p.what || '')}</div>
-          ${!MAIN && isMeta ? `<div class="faint" style="margin-bottom:8px">${pid === 'threads' ? 'Свой аккаунт Threads у «' + esc(CUR.name) + '». Перед «Подключить» выйди на threads.net из аккаунта новостей и войди в нужный — Meta берёт тот, что открыт в браузере.' : pid === 'instagram' ? 'Свой Instagram у «' + esc(CUR.name) + '» (профессиональный). Вход откроется на instagram.com — войди именно в него. Публикуются Reels из шортсов выпуска.' : 'Своя страница Facebook у «' + esc(CUR.name) + '»: после входа выбери именно её. Приложение Meta — общее для всех направлений.'}</div>` : ''}
+          ${!MAIN && isMeta ? `<div class="faint" style="margin-bottom:8px">${pid === 'threads' ? 'Свой аккаунт Threads у «' + esc(CUR.name) + '». Перед «Подключить» выйди на threads.net из аккаунта новостей и войди в нужный — Meta берёт тот, что открыт в браузере.' : pid === 'instagram' ? 'Свой Instagram у «' + esc(CUR.name) + '» (профессиональный). Вход идёт через Facebook: на шаге выбора отметь именно этот Instagram. Публикуются Reels из шортсов выпуска.' : 'Своя страница Facebook у «' + esc(CUR.name) + '»: после входа выбери именно её. Приложение Meta — общее для всех направлений.'}</div>` : ''}
           ${!MAIN && isTg ? `<div class="faint" style="margin-bottom:8px">Свой канал у «${esc(CUR.name)}». Бот может быть тот же, что у новостей: добавь его администратором в новый канал.</div>` : ''}
           ${isTg ? tgBlock() : isMeta ? metaBlock(pid) : (p.accounts.length ? accs : (MAIN ? '' : ytPick()) || `<div class="note"><b>Как подключить</b><ol class="conn-steps">${HOWTO_YT.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>`)}
           ${!MAIN && !isTg && !isMeta && p.accounts.length ? `<div class="actions"><button class="btn small danger" data-ytset="">Отвязать канал от «${esc(CUR.name)}»</button></div>` : ''}

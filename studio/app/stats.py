@@ -292,19 +292,20 @@ def _threads_stats(post_id: str, token: str) -> dict | None:
             'extra': dict({k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}, err='')}
 
 
-def _ig_stats(media_ids: list, token: str) -> dict | None:
+def _ig_stats(media_ids: list, token: str, host: str = '') -> dict | None:
     """Instagram: Reels выпуска — просмотры, лайки, комментарии (сумма по всем Reels)."""
     from . import meta
+    host = host or meta.IG_GRAPH + '/v21.0'
     tot = {'views': 0, 'likes': 0, 'comments': 0}
     seen = False
     for mid in media_ids[:10]:
         try:
-            r = meta._call('GET', meta.IG_GRAPH + f'/v21.0/{mid}', {'fields': 'like_count,comments_count', 'access_token': token})
+            r = meta._call('GET', host + f'/{mid}', {'fields': 'like_count,comments_count', 'access_token': token})
             tot['likes'] += int(r.get('like_count') or 0)
             tot['comments'] += int(r.get('comments_count') or 0)
             seen = True
             try:
-                ins = meta._call('GET', meta.IG_GRAPH + f'/v21.0/{mid}/insights', {'metric': 'views', 'access_token': token}).get('data') or []
+                ins = meta._call('GET', host + f'/{mid}/insights', {'metric': 'views', 'access_token': token}).get('data') or []
                 for m in ins:
                     v = m.get('values') or []
                     tot['views'] += int((v[0].get('value') if v else (m.get('total_value') or {}).get('value')) or 0)
@@ -424,9 +425,9 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
     def tokens_ig(did):
         try:
             ig = meta.conn('instagram', did or meta.MAIN_DIR, ws)
-            return vault.unseal(ig.get('enc')) if ig.get('enc') else None
+            return (vault.unseal(ig.get('enc')), meta.ig_host(ig)) if ig.get('enc') else (None, '')
         except Exception:  # noqa
-            return None
+            return None, ''
     for item in pub:
         eid, d = item['row']['id'], item['dests']
         fb_token, th_token = tokens(item['row'].get('direction_id'))
@@ -439,8 +440,8 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
                 except Exception:
                     done['errors'] += 1
         if 'instagram' in d:
-            ig_token = tokens_ig(item['row'].get('direction_id'))
-            s = _ig_stats(d['instagram'].get('reels') or [d['instagram']['id']], ig_token) if ig_token else None
+            ig_token, ig_host = tokens_ig(item['row'].get('direction_id'))
+            s = _ig_stats(d['instagram'].get('reels') or [d['instagram']['id']], ig_token, ig_host) if ig_token else None
             if s:
                 try:
                     ingest(eid, 'instagram', s, ws)

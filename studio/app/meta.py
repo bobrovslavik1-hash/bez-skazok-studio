@@ -42,6 +42,10 @@ IG_DIALOG = 'https://www.instagram.com/oauth/authorize'
 IG_API = 'https://api.instagram.com'
 IG_GRAPH = 'https://graph.instagram.com'
 IG_SCOPES = 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights'
+# С ноября 2026 Meta не даёт новым приложениям вход «только через Instagram»: Instagram подключается «единым входом»
+# (Facebook Login for Business + конфигурация с аккаунтом Instagram). Приложение и секрет — те же, что у Facebook;
+# ключ — бессрочный ключ системного пользователя, запросы идут на graph.facebook.com. Номер конфигурации — не секрет.
+IG_CONFIG_DEFAULT = '1931658324662604'
 FB_SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,business_management'  # без business_management Facebook прячет страницы бизнес-портфолио
 TH_SCOPES = 'threads_basic,threads_content_publish,threads_manage_replies,threads_manage_insights'  # ответы — для цепочки постов; insights — лайки и просмотры в «Статистике» (с 04.12)
 KINDS = ('facebook', 'threads', 'instagram')
@@ -170,7 +174,31 @@ def state_dir(state: str) -> str:
 
 
 # ---------- приложение Meta: номер (не секрет) и секрет (в vault) ----------
+def _ig_unified(ws: str = config.WORKSPACE) -> bool:
+    """Instagram через единый вход (приложение Facebook)? Да, если не вписано отдельное приложение Instagram со своим секретом."""
+    a = db.get_setting(APP_KEY['instagram'], {}, ws) or {}
+    return not (a.get('app_id') and not a.get('config_id') and vault.info(SECRET_KEY['instagram'], ws)['set'])
+
+
+def _app_kind(kind: str, ws: str) -> str:
+    """Чьё приложение (номер и секрет) использует площадка."""
+    return 'facebook' if kind == 'instagram' and _ig_unified(ws) else kind
+
+
+def _ig_config(ws: str) -> str:
+    a = db.get_setting(APP_KEY['instagram'], {}, ws) or {}
+    return str(a.get('config_id') or IG_CONFIG_DEFAULT)
+
+
+def ig_host(rec: dict) -> str:
+    """Адрес API для подключённого Instagram: единый вход — graph.facebook.com, старый вход — graph.instagram.com."""
+    return GRAPH if rec.get('api') == 'fb' else IG_GRAPH + '/v21.0'
+
+
 def app(kind: str, ws: str = config.WORKSPACE) -> dict:
+    if kind == 'instagram' and _ig_unified(ws):
+        f = app('facebook', ws)
+        return {'app_id': f['app_id'], 'config_id': _ig_config(ws), 'secret': f['secret'], 'unified': True}
     a = db.get_setting(APP_KEY[kind], {}, ws) or {}
     return {'app_id': a.get('app_id') or '', 'config_id': a.get('config_id') or '', 'secret': vault.info(SECRET_KEY[kind], ws)['set']}
 
@@ -226,6 +254,10 @@ def login_url(kind: str, base: str, ws: str = config.WORKSPACE, did: str = MAIN_
         else:
             q['scope'] = FB_SCOPES
         return FB_DIALOG + '?' + urllib.parse.urlencode(q)
+    if kind == 'instagram' and a.get('unified'):
+        q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'config_id': a['config_id'], 'response_type': 'code',
+             'override_default_response_type': 'true', 'state': _state(kind, did)}
+        return FB_DIALOG + '?' + urllib.parse.urlencode(q)
     if kind == 'instagram':
         q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'scope': IG_SCOPES, 'response_type': 'code', 'state': _state(kind, did),
              'enable_fb_login': '0', 'force_authentication': '1'}   # входим именно в Instagram, с выбором аккаунта
@@ -238,11 +270,33 @@ def finish(kind: str, code: str, state: str, base: str, actor: str = 'owner', ws
     """Обмен кода на долгий доступ. Возвращает короткий итог для человека."""
     did = _check_state(state, kind)
     dname = _dname(did, ws)
-    a = db.get_setting(APP_KEY[kind], {}, ws) or {}
-    secret = vault.get(SECRET_KEY[kind], ws)
+    ak = _app_kind(kind, ws)
+    a = db.get_setting(APP_KEY[ak], {}, ws) or {}
+    secret = vault.get(SECRET_KEY[ak], ws)
     if not a.get('app_id') or not secret:
         raise MetaError('Нет номера или секрета приложения Meta')
     redirect = base + f'/oauth/{kind}/callback'
+    if kind == 'instagram' and ak == 'facebook':   # единый вход: бессрочный ключ системного пользователя
+        tok = _call('GET', GRAPH + '/oauth/access_token', {'client_id': a['app_id'], 'redirect_uri': redirect, 'client_secret': secret,
+                                                          'code': str(code or '').split('#')[0]})['access_token']
+        accs = _call('GET', GRAPH + '/me/assigned_instagram_accounts', {'fields': 'id,username', 'access_token': tok}).get('data') or []
+        if not accs:
+            db.audit(actor, 'meta_connect_fail', {'kind': kind, 'direction': did, 'note': 'no_ig_accounts'}, ws)
+            raise MetaError('Meta не дала доступ ни к одному Instagram. При входе отметь нужный аккаунт Instagram; '
+                            'он должен быть профессиональным и добавлен тестировщиком Instagram в приложении Meta')
+        acc = accs[0]
+        name = acc.get('username') or ''
+        if not name:
+            try:
+                name = _call('GET', GRAPH + f"/{acc['id']}", {'fields': 'username', 'access_token': tok}).get('username') or ''
+            except MetaError:
+                pass
+        rec = {'user_id': str(acc['id']), 'username': name, 'api': 'fb', 'enc': vault.seal(tok), 'expires_at': None,
+               'accounts': [{'id': str(x['id']), 'username': x.get('username') or ''} for x in accs],
+               'connected_at': _now().isoformat(), 'by': actor}
+        db.set_setting(ckey(kind, did), rec, ws)
+        db.audit(actor, 'meta_connect', {'kind': kind, 'direction': did, 'username': name, 'api': 'fb'}, ws)
+        return f"«{dname}»: Instagram подключён — @{name or acc['id']}"
     if kind == 'facebook':
         short = _call('GET', GRAPH + '/oauth/access_token', {'client_id': a['app_id'], 'redirect_uri': redirect, 'client_secret': secret, 'code': code})
         lr = _call('GET', GRAPH + '/oauth/access_token', {'grant_type': 'fb_exchange_token', 'client_id': a['app_id'], 'client_secret': secret,
@@ -294,7 +348,7 @@ def finish(kind: str, code: str, state: str, base: str, actor: str = 'owner', ws
 
 def _signed(kind: str, signed: str, ws: str) -> dict:
     """Разобрать signed_request от Meta: подпись HMAC-SHA256 секретом приложения — подделать без секрета нельзя."""
-    secret = vault.get(SECRET_KEY[kind], ws)
+    secret = vault.get(SECRET_KEY[_app_kind(kind, ws)], ws)
     if not secret:
         raise MetaError('Приложение не настроено')
     try:
@@ -324,7 +378,7 @@ def revoke(kind: str, signed: str, deletion: bool, base: str, ws: str = config.W
         mine = True
         db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, ckey(kind, d)))
     if mine:
-        db.notify(f"⚠️ {'Threads' if kind == 'threads' else 'Facebook'}: доступ отозван в Meta — Студия забыла ключи и туда больше не публикует. "
+        db.notify(f"⚠️ {({'threads': 'Threads', 'instagram': 'Instagram'}).get(kind, 'Facebook')}: доступ отозван в Meta — Студия забыла ключи и туда больше не публикует. "
                   'Если это не ты — проверь аккаунт; подключить снова: Студия → Подключения.', 'meta', ws)
     code = secrets.token_hex(6)
     db.audit('meta', 'meta_delete' if deletion else 'meta_uninstall', {'kind': kind, 'ours': mine, 'code': code}, ws)
@@ -766,6 +820,7 @@ def _ig_publish(eid: str, ep: dict, ws: str) -> dict:
     token = vault.unseal(ig.get('enc')) if ig.get('enc') else None
     if not token:
         return {'ok': False, 'error': f'у направления «{_dname(did, ws)}» Instagram не подключён — Студия → Подключения'}
+    host = ig_host(ig)
     meta = ep.get('meta') or {}
     final = str(meta.get('final_url') or '')
     shorts = [x for x in (meta.get('shorts') or []) if isinstance(x, dict) and x.get('name')]
@@ -783,21 +838,21 @@ def _ig_publish(eid: str, ep: dict, ws: str) -> dict:
         tags = ' '.join(t if str(t).startswith('#') else '#' + str(t) for t in (ps.get('hashtags') or []) if str(t).strip())
         caption = '\n\n'.join(x for x in (str(ps.get('title') or sh.get('title') or ''), str(ps.get('description') or ''), tags) if x.strip())[:2100]
         try:
-            c = _call('POST', IG_GRAPH + f"/v21.0/{ig['user_id']}/media",
+            c = _call('POST', host + f"/{ig['user_id']}/media",
                       data={'media_type': 'REELS', 'video_url': base + name + '.mp4', 'caption': caption, 'share_to_feed': 'true', 'access_token': token}, timeout=60)
             for _ in range(36):   # Instagram скачивает и обрабатывает видео — ждём до 6 минут
                 time.sleep(10)
-                st = _call('GET', IG_GRAPH + f"/v21.0/{c['id']}", {'fields': 'status_code,status', 'access_token': token})
+                st = _call('GET', host + f"/{c['id']}", {'fields': 'status_code,status', 'access_token': token})
                 if st.get('status_code') == 'FINISHED':
                     break
                 if st.get('status_code') in ('ERROR', 'EXPIRED'):
                     raise MetaError('Instagram не принял видео: ' + clean(str(st.get('status') or st.get('status_code')))[:200])
             else:
                 raise MetaError('Instagram слишком долго обрабатывает видео — нажми «Опубликовать» ещё раз позже')
-            mid = str(_call('POST', IG_GRAPH + f"/v21.0/{ig['user_id']}/media_publish", data={'creation_id': c['id'], 'access_token': token})['id'])
+            mid = str(_call('POST', host + f"/{ig['user_id']}/media_publish", data={'creation_id': c['id'], 'access_token': token})['id'])
             url = ''
             try:
-                url = _call('GET', IG_GRAPH + f'/v21.0/{mid}', {'fields': 'permalink', 'access_token': token}).get('permalink') or ''
+                url = _call('GET', host + f'/{mid}', {'fields': 'permalink', 'access_token': token}).get('permalink') or ''
             except MetaError:
                 pass
             done[name] = {'id': mid, 'url': url}
