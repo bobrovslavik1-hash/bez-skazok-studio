@@ -21,7 +21,7 @@ STOCK = ('pixabay', 'coverr', 'wikimedia', 'openverse', 'nasa')
 
 FLAGS = ('enabled', 'sources_on', 'ai_images', 'publish_youtube', 'publish_telegram', 'publish_tiktok', 'cut_pauses', 'cut_retakes',
          'publish_facebook', 'publish_threads', 'publish_instagram', 'host_on_camera',
-         'fx_sfx', 'fx_bleep', 'fx_zoom', 'fx_denoise', 'fx_speedup', 'fx_shorts_fit', 'fx_long_inserts', 'fx_cover', 'fx_smart_anchors',
+         'fx_sfx', 'fx_bleep', 'fx_zoom', 'fx_denoise', 'fx_speedup', 'fx_shorts_fit', 'fx_long_inserts', 'fx_cover', 'fx_cover_pick', 'fx_smart_anchors',
          'fx_clean_shots', 'fx_pip_docs', 'fx_pip_mix', 'fx_soft_cuts', 'fx_exit', 'fx_locator_map', 'fx_map_route', 'fx_live_media', 'fx_read_time', 'fx_smart_inserts',
          'fx_own_opinion', 'fx_speech_report', 'fx_file_check', 'fx_smart_sources', 'fx_yt_captions', 'fx_ai_label', 'fx_anchor_order', 'fx_fast_redo')  # fx_anchor_order — вставки по месту в тексте (К5); fx_fast_redo — пересборка только изменённых кусков (К5, сервер монтажа); fx_ai_label — отметка «ИИ-контент» на YouTube (К6); fx_yt_captions — дорожка субтитров на YouTube (К6); fx_smart_sources — умный отбор источников (К3); fx_file_check — проверка готового файла FFmpeg (К5, сервер монтажа); fx_* — эффекты монтажа, читают К3/К4/К5; fx_own_opinion — мнение своими словами
          # (К3, суфлёр, К5); fx_speech_report — разбор речи после монтажа (К9) и списки оборотов в промпте К3

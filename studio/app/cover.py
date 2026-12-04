@@ -136,7 +136,11 @@ def _plan(r: dict, shift: int = 0) -> dict:
         pool = [c for c in cands if c['kind'] == 'source_media'] or cands
         start = (shift * 2) % len(pool)
         chosen = (pool[start:] + pool[:start])[:2]
-    return {'lines': lines, 'quote': str(cv.get('quote') or '').strip(), 'photos': chosen}
+    # все снимки выпуска для «Обложка: лучшие фото» (fx_cover_pick): сначала из сюжетов строк обложки, потом остальные по порядку
+    words = set(re.findall(r'\w{4,}', ' '.join(lines).lower()))
+    pool = sorted(cands, key=lambda c: (0 if words & set(re.findall(r'\w{4,}', (c['story'] + ' ' + c['about']).lower())) else 1,
+                                        PHOTO_KINDS.index(c['kind'])))
+    return {'lines': lines, 'quote': str(cv.get('quote') or '').strip(), 'photos': chosen, 'pool': pool}
 
 
 def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int | None = None, b64: bool = False) -> dict:
@@ -154,6 +158,11 @@ def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int
         d = _dir(r, ws)
         body = {'episode_id': eid, 'photos': [c['path'] for c in p['photos']], 'lines': p['lines'], 'quote': p['quote'],
                 'label': _label(d), 'date': _date(r), 'brand': {'accent_color': d.get('accent_color') or '#E53935'}, 'b64': b64}
+        # 04.12 «Обложка: лучшие фото»: Claude выбирает фото вслепую (видит только подписи) — 04.12 взял картинку-текст и флаг.
+        # Сервер монтажа смотрит на сами снимки: картинки-текст и флаги меняет на живые фото, одно — с лицом. «Другие фото» — как раньше
+        pick = str(d.get('fx_cover_pick') if d.get('fx_cover_pick') is not None else 'FALSE').upper() == 'TRUE'
+        if pick and not sh:
+            body['pool'] = [c['path'] for c in p['pool']]
         try:
             resp = httpx.post(config.WORKER_URL + '/cover', json=body, headers={'X-Worker-Key': config.WORKER_KEY}, timeout=120)
             res = resp.json() if resp.status_code == 200 else {}
@@ -161,8 +170,11 @@ def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int
             raise CoverError(f'сервер монтажа не ответил: {e.__class__.__name__}')
         if resp.status_code != 200 or not res.get('path'):
             raise CoverError(f'сервер монтажа не нарисовал обложку ({resp.status_code})')
+        by_path = {c['path']: c['marker'] for c in p['pool']}
+        used = [by_path[x] for x in (res.get('used') or []) if x in by_path] if body.get('pool') else []
         cov = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'by': actor, 'shift': sh, 'lines': p['lines'], 'quote': p['quote'],
-               'photos': [c['marker'] for c in p['photos']], 'bytes': res.get('bytes'), 'yt': old.get('yt') or {}}
+               'photos': used or [c['marker'] for c in p['photos']], 'bytes': res.get('bytes'), 'yt': old.get('yt') or {},
+               'picked': bool(used)}
         db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('cover', %s::jsonb), updated_at = now() WHERE id = %s",
              (json.dumps(cov, ensure_ascii=False), eid))
         db.audit(actor, 'cover_render', {'id': eid, 'photos': cov['photos'], 'shift': sh}, ws)

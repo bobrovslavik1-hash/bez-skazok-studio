@@ -684,6 +684,12 @@ FACE_MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models', 
 def face_point(im):
     """Где лицо (доли 0..1, чуть выше центра — на уровне глаз) самого крупного человека на фото, или None.
     Детектор YuNet (OpenCV, MIT) находит и мелкие лица, и в профиль; людей в новостях обложка режет по лицу."""
+    f = face_info(im)
+    return (f[0], f[1]) if f else None
+
+
+def face_info(im):
+    """Самое крупное лицо на фото: (x, y — доли кадра на уровне глаз, area — доля площади кадра) или None."""
     try:
         import cv2
         import numpy as np
@@ -700,20 +706,74 @@ def face_point(im):
         x, y, fw, fh = max(f, key=lambda r: r[2] * r[3])[:4]
         if fw * fh < 0.0015 * w * h:   # лицо-крошка в толпе — пусть решает общий «интерес» кадра
             return None
-        return round(float((x + fw / 2) / w), 3), round(float((y + fh * .42) / h), 3)
+        return round(float((x + fw / 2) / w), 3), round(float((y + fh * .42) / h), 3), round(float(fw * fh / (w * h)), 4)
     except Exception as e:
         print('лица на фото не искались:', e, flush=True)
         return None
 
 
-def cover_images(paths, ep):
+def photo_quality(im):
+    """Годится ли снимок на обложку (04.12: обложка вышла с картинкой-текстом «Медузы» и флагом — Алекс: «вчерашняя лучше»,
+    там пожарные и лицо). Считаем по копии 160 px: flat — доля 6 самых частых цветов (картинка-текст ≈0,95, живое фото ≈0,5),
+    smooth — доля соседних точек почти без перепада (флаг, плакат ≈0,8, живое фото 0,4–0,6), sat — насыщенность,
+    face — площадь самого крупного лица. graphic — картинка-текст, флаг, плакат: на обложку только если живых фото нет."""
+    import numpy as np
+    s = im.copy()
+    s.thumbnail((160, 160))
+    a = np.asarray(s.convert('RGB')).astype(int) >> 5
+    cnt = np.sort(np.bincount((a[..., 0] * 64 + a[..., 1] * 8 + a[..., 2]).ravel(), minlength=512))[::-1]
+    flat = float(cnt[:6].sum() / max(1, cnt.sum()))
+    g = np.asarray(s.convert('L')).astype(float)
+    smooth = float((np.abs(np.diff(g, axis=1)) < 4).mean()) if g.shape[1] > 1 else 1.0
+    sat = float(np.asarray(s.convert('HSV'))[..., 1].mean() / 255)
+    f = face_info(im)
+    face = f[2] if f else 0.0
+    # крупное лицо (портрет на ровном фоне) — не плакат, даже если фон гладкий
+    graphic = face < 0.015 and (flat > 0.8 or smooth > 0.78 or (sat > 0.65 and smooth > 0.65) or (sat < 0.04 and smooth > 0.6))
+    score = (1.2 if face >= 0.015 else 0.5 if face > 0.004 else 0.0) + (1 - smooth) + 0.4 * min(1.0, im.width / 1200) - (3 if graphic else 0)
+    return {'flat': round(flat, 3), 'smooth': round(smooth, 3), 'sat': round(sat, 3), 'face': face, 'graphic': graphic, 'score': round(score, 3)}
+
+
+def pick_cover(chosen, pool):
+    """Два фото на обложку (04.12, «Обложка: лучшие фото»). chosen — что выбрал Claude (он самих фото не видит), pool — все снимки
+    выпуска по порядку (сначала из сюжетов строк обложки). Выбор Claude оставляем, если это живое фото; картинку-текст и флаг меняем
+    на лучшее из pool (лицо, детали, размер; чем раньше в списке — тем ближе к теме). Нет лица ни на одном — одно меняем на фото с лицом.
+    Фото с лицом — справа. Каждый элемент: {'path', 'im', 'q'}."""
+    ok = [c for c in chosen if not c['q']['graphic']][:2]
+    used = {c['path'] for c in ok}
+    n = max(1, len(pool))
+    rest = sorted((c for c in pool if c['path'] not in used and not c['q']['graphic']),
+                  key=lambda c: -(c['q']['score'] + 0.6 * (1 - c['i'] / n)))
+    for c in rest:
+        if len(ok) >= 2:
+            break
+        ok.append(c)
+        used.add(c['path'])
+    if ok and not any(c['q']['face'] >= 0.015 for c in ok):
+        face = next((c for c in rest if c['path'] not in used and c['q']['face'] >= 0.015), None)
+        if face:
+            if len(ok) >= 2:
+                ok[min(range(len(ok)), key=lambda k: ok[k]['q']['score'])] = face
+            else:
+                ok.append(face)
+    if not ok:   # живых фото нет — как раньше, что выбрал Claude
+        ok = (chosen or pool)[:2]
+    if len(ok) == 2 and ok[0]['q']['face'] > ok[1]['q']['face']:
+        ok = [ok[1], ok[0]]
+    return ok
+
+
+def cover_images(paths, ep, pool=None):
     """Фото для обложки → data: URI. Берём только файлы с общего тома выпусков; видео — кадр на 1-й секунде.
-    Значки и аватарки (меньше 480 px по ширине) пропускаем. Нет ни одного фото — кадр самого выпуска (out/thumb.jpg)."""
+    Значки и аватарки (меньше 480 px по ширине) пропускаем. Нет ни одного фото — кадр самого выпуска (out/thumb.jpg).
+    pool — все снимки выпуска: тогда фото выбирает pick_cover (картинки-текст и флаги не берём, лицо — справа)."""
     from PIL import Image, ImageOps
     root = os.path.realpath(MEDIA)
     out, tmp = [], []
     cand = [p for p in (paths or []) if isinstance(p, str)][:3]
     thumb = os.path.join(epdir(ep, 'out'), 'thumb.jpg')
+    if pool:
+        return cover_pick_images(cand, [p for p in pool if isinstance(p, str)][:16], ep, root)
     for p in cand + ([thumb] if not cand else []):
         rp = os.path.realpath(p)
         if not rp.startswith(root + os.sep) or not os.path.isfile(rp):
@@ -744,6 +804,58 @@ def cover_images(paths, ep):
     return out
 
 
+def _open_cover_photo(p, ep, root, tmp):
+    """Снимок с общего тома как картинка PIL (видео — кадр на 1-й секунде), или None."""
+    from PIL import Image, ImageOps
+    rp = os.path.realpath(p)
+    if not rp.startswith(root + os.sep) or not os.path.isfile(rp):
+        return None
+    try:
+        if os.path.splitext(rp)[1].lower() in VIDEO_EXT:
+            fr = os.path.join(epdir(ep, 'out'), '_cover_%d.jpg' % len(tmp))
+            tmp.append(fr)
+            sh(['ffmpeg', '-y', '-v', 'error', '-ss', '1', '-i', rp, '-frames:v', '1', '-q:v', '2', fr], timeout=60)
+            rp = fr
+        im = ImageOps.exif_transpose(Image.open(rp)).convert('RGB')
+        return im if im.width >= 480 else None
+    except Exception as e:
+        print('фото для обложки не открылось:', p, e, flush=True)
+        return None
+
+
+def cover_pick_images(chosen, pool, ep, root):
+    from PIL import ImageFilter
+    tmp, seen, items = [], {}, []
+    for i, p in enumerate(list(chosen) + [x for x in pool if x not in chosen]):
+        im = _open_cover_photo(p, ep, root, tmp)
+        if im is None:
+            continue
+        im.thumbnail((1600, 1600))
+        c = {'path': p, 'im': im, 'q': photo_quality(im), 'i': pool.index(p) if p in pool else 0}
+        seen[p] = c
+        items.append(c)
+    for f in tmp:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    picked = pick_cover([seen[p] for p in chosen if p in seen], [c for c in items if c['path'] in pool])
+    print('обложка: выбор Claude %s → %s' % ([os.path.basename(p) for p in chosen],
+          [(os.path.basename(c['path']), c['q']) for c in picked]), flush=True)
+    out = []
+    for c in picked:
+        im = c['im']
+        if im.width < 1000:   # маленькое фото браузер растянет — чуть добавим резкости, чтобы не было мыла
+            im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=70, threshold=2))
+        buf = io.BytesIO()
+        im.save(buf, 'JPEG', quality=90)
+        f = face_info(im)
+        sx, sy = (f[0], f[1]) if f else salient(im)
+        out.append({'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height,
+                    'x': sx, 'y': sy, 'path': c['path']})
+    return out
+
+
 async def shoot_cover(page_html, out):
     """Снимок обложки, когда страница подобрала размер текста (data-ready). JPEG до 2 МБ — так требует YouTube."""
     async with SHOT:
@@ -771,12 +883,12 @@ async def cover(req: Request):
     ep = str(b.get('episode_id') or '')
     if not ep or clean(ep) != ep:
         return JSONResponse({'error': 'bad episode_id'}, status_code=400)
-    imgs = await bg(cover_images, b.get('photos') or [], ep)
+    imgs = await bg(cover_images, b.get('photos') or [], ep, b.get('pool') or None)
     d = {'photos': imgs, 'lines': [str(x)[:60] for x in (b.get('lines') or [])][:2], 'quote': str(b.get('quote') or '')[:90],
          'label': str(b.get('label') or '')[:30], 'date': str(b.get('date') or '')[:20]}
     out = os.path.join(epdir(ep, 'out'), 'cover.jpg')
     await shoot_cover(gfx.cover_html(d, b.get('brand') or {}), out)
-    res = {'path': out, 'bytes': os.path.getsize(out), 'photos': len(imgs)}
+    res = {'path': out, 'bytes': os.path.getsize(out), 'photos': len(imgs), 'used': [i.get('path') for i in imgs if i.get('path')]}
     if b.get('b64'):
         with open(out, 'rb') as f:
             res['b64'] = base64.b64encode(f.read()).decode()
