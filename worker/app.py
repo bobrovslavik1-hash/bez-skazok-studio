@@ -866,10 +866,42 @@ def do_media(ep, name, url, max_seconds):
     return out
 
 
+TG_POST = re.compile(r'^https://t\.me/(?:s/)?[A-Za-z0-9_]{4,}/\d+/?$')
+
+
+def do_post_video(ep, name, url, max_seconds):
+    """Видео из поста Telegram (04.12, «Больше живых кадров»). Лента даёт ссылку на превью-картинку поста, и раньше монтаж всегда
+    брал её — видео не вставлялось ни разу. Теперь сначала yt-dlp по ссылке на сам пост; в посте только фото или не скачалось — исключение,
+    дальше фото, как раньше."""
+    d = epdir(ep, 'inserts')
+    base = clean(name) + '_vid'
+    try:
+        sh(['yt-dlp', '--no-playlist', '--max-filesize', '200M', '--socket-timeout', '20', '-f', 'bv*[height<=1080]+ba/b[height<=1080]/b',
+            '--download-sections', '*0-%d' % int(max_seconds or 12), '-o', os.path.join(d, base + '.%(ext)s'), url], timeout=75)
+        files = sorted(f for f in os.listdir(d) if f.startswith(base) and not f.endswith('.part'))
+        if not files:
+            raise RuntimeError('в посте нет видео')
+        out = os.path.join(d, clean(name) + '.mp4')
+        to_clip(os.path.join(d, files[0]), out, max_seconds or 12)
+        return out
+    finally:
+        for f in os.listdir(d):
+            if f.startswith(base):
+                os.remove(os.path.join(d, f))
+
+
 @app.post('/media')
 async def media(req: Request):
     b = await req.json()
     url = safe_url(b.get('url'))
+    post = re.sub(r'^https://t\.me/s/', 'https://t.me/', str(b.get('post_url') or '').strip())   # yt-dlp понимает t.me/канал/номер
+    # видео из поста — только если просили (переключатель «Больше живых кадров») и в ленте лежит не само видео
+    if b.get('try_video') and TG_POST.match(post) and not re.search(r'\.(mp4|webm|mov)(\?|$)', url, re.I):
+        try:
+            out = await bg(do_post_video, b.get('episode_id'), b.get('name'), safe_url(post), b.get('max_seconds'))
+            return {'path': out, 'credit': 'Видео: ' + post.split('/')[-2], 'video': True}
+        except Exception as ex:  # запасной ход — фото из ленты
+            print('видео из поста не взял (%s): %s — беру фото' % (post, str(ex)[:300]), flush=True)
     out = await bg(do_media, b.get('episode_id'), b.get('name'), url, b.get('max_seconds'))
     return {'path': out, 'credit': 'Видео/фото: ' + domain(url)}
 
