@@ -634,6 +634,24 @@ def diagnose(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
         if th.get('user_id'):
             r = _raw('GET', THREADS + f"/v1.0/{th['user_id']}/threads_publishing_limit", {'fields': 'quota_usage,config', 'access_token': th_tok})
             t['publishing_limit'] = {'ok': True, 'data': (r['data'] or {}).get('data')} if r['ok'] else _brief(r)
+            # 04.12: возьмёт ли Threads обложку выпуска картинкой — создаём контейнер с картинкой, НЕ публикуем (сам истечёт через сутки)
+            ep = db.q1("SELECT id, meta FROM k_episodes WHERE meta->'cover'->>'at' IS NOT NULL AND meta->>'final_url' IS NOT NULL "
+                       "ORDER BY created_at DESC LIMIT 1")
+            img = _cover_url(ep['id'], ep.get('meta') or {}) if ep else ''
+            if img:
+                c = _raw('POST', THREADS + f"/v1.0/{th['user_id']}/threads",
+                         {'media_type': 'IMAGE', 'image_url': img, 'text': 'проверка обложки', 'access_token': th_tok})
+                if c['ok'] and (c['data'] or {}).get('id'):
+                    st = {}
+                    for _ in range(6):
+                        time.sleep(5)
+                        r = _raw('GET', THREADS + f"/v1.0/{c['data']['id']}", {'fields': 'status,error_message', 'access_token': th_tok})
+                        st = r['data'] if r['ok'] else _brief(r)
+                        if st.get('status') in ('FINISHED', 'ERROR', 'EXPIRED'):
+                            break
+                    t['cover_image_check'] = {'episode': ep['id'], 'container': st}
+                else:
+                    t['cover_image_check'] = {'episode': ep['id'], 'create': _brief(c)}
     out['threads'] = t
     return out
 
