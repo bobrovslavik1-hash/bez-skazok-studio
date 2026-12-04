@@ -357,7 +357,8 @@ def _social_todo(r: dict, video: dict | None) -> list:
         t = meta_mod.flag_targets(r['id'])
     except LookupError:
         return []
-    done = {'facebook': m.get('fb_video_id'), 'threads': m.get('threads_post_id'), 'telegram': (m.get('tg_post') or {}).get('message_id')}
+    done = {'facebook': m.get('fb_video_id'), 'threads': m.get('threads_post_id'), 'telegram': (m.get('tg_post') or {}).get('message_id'),
+            'instagram': bool(m.get('ig_reels')) and len(m.get('ig_reels') or {}) >= len(m.get('shorts') or [])}
     return [k for k in t if not done.get(k)]
 
 

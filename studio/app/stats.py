@@ -31,6 +31,7 @@ PLATFORMS = (
     ('youtube', 'YouTube'),
     ('facebook', 'Facebook'),
     ('threads', 'Threads'),
+    ('instagram', 'Instagram'),
     ('telegram', 'Telegram'),
 )
 PLATS = [p for p, _ in PLATFORMS]
@@ -49,6 +50,9 @@ def _dests(r: dict) -> dict:
         out['facebook'] = {'id': str(m['fb_video_id']), 'url': (soc.get('facebook') or {}).get('url') or m.get('fb_url') or ''}
     if m.get('threads_post_id'):
         out['threads'] = {'id': str(m['threads_post_id']), 'url': (soc.get('threads') or {}).get('url') or m.get('threads_url') or ''}
+    reels = [v for v in (m.get('ig_reels') or {}).values() if isinstance(v, dict) and v.get('id')]
+    if reels:  # (04.12) Instagram: Reels из шортсов — числа складываем по всем
+        out['instagram'] = {'id': str(reels[0]['id']), 'url': reels[0].get('url') or m.get('ig_url') or '', 'reels': [str(v['id']) for v in reels]}
     tp = m.get('tg_post') or {}
     if tp.get('message_id'):
         out['telegram'] = {'id': str(tp['message_id']), 'url': tp.get('url') or '',
@@ -288,6 +292,30 @@ def _threads_stats(post_id: str, token: str) -> dict | None:
             'extra': dict({k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}, err='')}
 
 
+def _ig_stats(media_ids: list, token: str) -> dict | None:
+    """Instagram: Reels выпуска — просмотры, лайки, комментарии (сумма по всем Reels)."""
+    from . import meta
+    tot = {'views': 0, 'likes': 0, 'comments': 0}
+    seen = False
+    for mid in media_ids[:10]:
+        try:
+            r = meta._call('GET', meta.IG_GRAPH + f'/v21.0/{mid}', {'fields': 'like_count,comments_count', 'access_token': token})
+            tot['likes'] += int(r.get('like_count') or 0)
+            tot['comments'] += int(r.get('comments_count') or 0)
+            seen = True
+            try:
+                ins = meta._call('GET', meta.IG_GRAPH + f'/v21.0/{mid}/insights', {'metric': 'views', 'access_token': token}).get('data') or []
+                for m in ins:
+                    v = m.get('values') or []
+                    tot['views'] += int((v[0].get('value') if v else (m.get('total_value') or {}).get('value')) or 0)
+            except Exception:  # noqa — просмотры могут быть недоступны: лайки и комментарии всё равно есть
+                pass
+        except Exception as e:  # noqa
+            log.info('Instagram статистика %s: %s', mid, e)
+            return {'views': None, 'likes': None, 'comments': None, 'extra': {'err': str(e)[:280]}} if not seen else None
+    return dict(tot, extra={'reels': len(media_ids), 'err': ''}) if seen else None
+
+
 # ---------- просмотры Telegram с веб-страницы публичного канала (без бота и ключей) ----------
 TG_POST = re.compile(r'^https://t\.me/([A-Za-z0-9_]{4,64})/(\d+)$')
 
@@ -393,6 +421,12 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
                 log.warning('ключи направления %s: %s', did, e)
                 keys[did] = (None, None)
         return keys[did]
+    def tokens_ig(did):
+        try:
+            ig = meta.conn('instagram', did or meta.MAIN_DIR, ws)
+            return vault.unseal(ig.get('enc')) if ig.get('enc') else None
+        except Exception:  # noqa
+            return None
     for item in pub:
         eid, d = item['row']['id'], item['dests']
         fb_token, th_token = tokens(item['row'].get('direction_id'))
@@ -402,6 +436,15 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
                 try:
                     ingest(eid, 'facebook', s, ws)
                     done['facebook'] += 1
+                except Exception:
+                    done['errors'] += 1
+        if 'instagram' in d:
+            ig_token = tokens_ig(item['row'].get('direction_id'))
+            s = _ig_stats(d['instagram'].get('reels') or [d['instagram']['id']], ig_token) if ig_token else None
+            if s:
+                try:
+                    ingest(eid, 'instagram', s, ws)
+                    done['instagram'] = done.get('instagram', 0) + 1
                 except Exception:
                     done['errors'] += 1
         if 'threads' in d and th_token:

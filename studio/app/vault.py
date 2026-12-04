@@ -11,7 +11,8 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from . import config, db
 
-SERVICES = {'apify': 'Apify', 'meta_app_secret': 'Meta (Facebook) — секрет приложения', 'threads_app_secret': 'Threads — секрет приложения'}
+SERVICES = {'apify': 'Apify', 'meta_app_secret': 'Meta (Facebook) — секрет приложения', 'threads_app_secret': 'Threads — секрет приложения',
+            'instagram_app_secret': 'Instagram — секрет приложения'}
 
 
 def _fernet() -> Fernet:

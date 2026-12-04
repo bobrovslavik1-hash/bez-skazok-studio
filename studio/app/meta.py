@@ -36,13 +36,19 @@ GRAPH = 'https://graph.facebook.com/v26.0'        # и для загрузки �
 THREADS = 'https://graph.threads.net'
 FB_DIALOG = 'https://www.facebook.com/v26.0/dialog/oauth'
 TH_DIALOG = 'https://threads.net/oauth/authorize'
+# (04.12) Instagram — «Instagram API со входом через Instagram»: свой вход, как Threads; страница Facebook не нужна.
+# Аккаунт — профессиональный (автор или бизнес). Публикуем Reels из шортсов выпуска (видео Instagram забирает по ссылке с медиасервера)
+IG_DIALOG = 'https://www.instagram.com/oauth/authorize'
+IG_API = 'https://api.instagram.com'
+IG_GRAPH = 'https://graph.instagram.com'
+IG_SCOPES = 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights'
 FB_SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,business_management'  # без business_management Facebook прячет страницы бизнес-портфолио
 TH_SCOPES = 'threads_basic,threads_content_publish,threads_manage_replies,threads_manage_insights'  # ответы — для цепочки постов; insights — лайки и просмотры в «Статистике» (с 04.12)
-KINDS = ('facebook', 'threads')
+KINDS = ('facebook', 'threads', 'instagram')
 SOCIAL = KINDS + ('telegram',)   # очередь публикаций: Meta и Telegram-канал (telegram.py)
-APP_KEY = {'facebook': 'meta_app', 'threads': 'threads_app'}
-SECRET_KEY = {'facebook': 'meta_app_secret', 'threads': 'threads_app_secret'}
-CONN_KEY = {'facebook': 'key:meta_fb', 'threads': 'key:meta_threads'}  # key: — не уходит в копию базы
+APP_KEY = {'facebook': 'meta_app', 'threads': 'threads_app', 'instagram': 'instagram_app'}
+SECRET_KEY = {'facebook': 'meta_app_secret', 'threads': 'threads_app_secret', 'instagram': 'instagram_app_secret'}
+CONN_KEY = {'facebook': 'key:meta_fb', 'threads': 'key:meta_threads', 'instagram': 'key:meta_instagram'}  # key: — не уходит в копию базы
 # (04.12) подключения — у каждого направления свои: аккаунты разных направлений не пересекаются.
 # Новости (MAIN_DIR) — под прежними ключами, ничего не переезжает; другое направление — ключ «…@id». Нет своего — туда не публикуем.
 MAIN_DIR = 'news'
@@ -220,6 +226,10 @@ def login_url(kind: str, base: str, ws: str = config.WORKSPACE, did: str = MAIN_
         else:
             q['scope'] = FB_SCOPES
         return FB_DIALOG + '?' + urllib.parse.urlencode(q)
+    if kind == 'instagram':
+        q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'scope': IG_SCOPES, 'response_type': 'code', 'state': _state(kind, did),
+             'enable_fb_login': '0', 'force_authentication': '1'}   # входим именно в Instagram, с выбором аккаунта
+        return IG_DIALOG + '?' + urllib.parse.urlencode(q)
     q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'scope': TH_SCOPES, 'response_type': 'code', 'state': _state(kind, did)}
     return TH_DIALOG + '?' + urllib.parse.urlencode(q)
 
@@ -257,6 +267,19 @@ def finish(kind: str, code: str, state: str, base: str, actor: str = 'owner', ws
         db.set_setting(ckey(kind, did), rec, ws)
         db.audit(actor, 'meta_connect', {'kind': kind, 'direction': did, 'pages': [p['name'] for p in rec['pages']]}, ws)
         return f'«{dname}»: Facebook подключён' + (f': страница «{pages[0].get("name")}»' if rec['page_id'] else ' — выбери страницу')
+    if kind == 'instagram':
+        code = str(code or '').split('#')[0]   # Instagram дописывает к коду «#_»
+        short = _call('POST', IG_API + '/oauth/access_token', data={'client_id': a['app_id'], 'client_secret': secret, 'grant_type': 'authorization_code',
+                                                                  'redirect_uri': redirect, 'code': code})
+        lr = _call('GET', IG_GRAPH + '/access_token', {'grant_type': 'ig_exchange_token', 'client_secret': secret, 'access_token': short['access_token']})
+        me = _call('GET', IG_GRAPH + '/v21.0/me', {'fields': 'user_id,username,account_type', 'access_token': lr['access_token']})
+        rec = {'user_id': str(me.get('user_id') or short.get('user_id') or ''), 'username': me.get('username') or '',
+               'account_type': me.get('account_type') or '', 'enc': vault.seal(lr['access_token']),
+               'expires_at': (_now() + dt.timedelta(seconds=int(lr.get('expires_in') or 5184000))).isoformat(),
+               'refreshed_at': _now().isoformat(), 'connected_at': _now().isoformat(), 'by': actor}
+        db.set_setting(ckey(kind, did), rec, ws)
+        db.audit(actor, 'meta_connect', {'kind': kind, 'direction': did, 'username': rec['username']}, ws)
+        return f"«{dname}»: Instagram подключён — @{rec['username']}"
     short = _call('POST', THREADS + '/oauth/access_token', data={'client_id': a['app_id'], 'client_secret': secret, 'grant_type': 'authorization_code',
                                                                  'redirect_uri': redirect, 'code': code})
     lr = _call('GET', THREADS + '/access_token', {'grant_type': 'th_exchange_token', 'client_secret': secret, 'access_token': short['access_token']})
@@ -296,7 +319,7 @@ def revoke(kind: str, signed: str, deletion: bool, base: str, ws: str = config.W
     mine = False
     for d in dir_ids(ws):   # этот аккаунт может быть подключён к любому направлению (или к нескольким)
         rec = conn(kind, d, ws)
-        if not uid or uid != str(rec.get('user_id' if kind == 'threads' else 'fb_user_id') or ''):
+        if not uid or uid != str(rec.get('fb_user_id' if kind == 'facebook' else 'user_id') or ''):
             continue
         mine = True
         db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, ckey(kind, d)))
@@ -400,6 +423,7 @@ def _dname(did: str, ws: str) -> str:
 def status(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
     fb = conn('facebook', did, ws)
     th = conn('threads', did, ws)
+    ig = conn('instagram', did, ws)
     page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
     base = config.PUBLIC_URL or ''
     return {
@@ -413,6 +437,11 @@ def status(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
                     'redirect_uri': base and base + '/oauth/threads/callback', 'privacy_url': base and base + '/privacy',
                     'uninstall_url': base and base + '/oauth/threads/uninstall', 'delete_url': base and base + '/oauth/threads/delete',
                     'expires_at': th.get('expires_at'), 'connected_at': th.get('connected_at')},
+        'instagram': {'app': app('instagram', ws), 'connected': bool(ig.get('enc')), 'username': ig.get('username') or '',
+                      'account_type': ig.get('account_type') or '',
+                      'redirect_uri': base and base + '/oauth/instagram/callback', 'privacy_url': base and base + '/privacy',
+                      'uninstall_url': base and base + '/oauth/instagram/uninstall', 'delete_url': base and base + '/oauth/instagram/delete',
+                      'expires_at': ig.get('expires_at'), 'connected_at': ig.get('connected_at')},
     }
 
 
@@ -420,13 +449,29 @@ def refresh_threads(ws: str = config.WORKSPACE) -> bool:
     """Продлить доступ Threads у всех направлений. Ошибка одного не мешает другим; первая ошибка — наружу (уведомление)."""
     done, err = False, None
     for d in dir_ids(ws):
-        try:
-            done = _refresh_threads_one(ws, d) or done
-        except Exception as e:  # noqa
-            err = err or e
+        for fn in (_refresh_threads_one, _refresh_instagram_one):
+            try:
+                done = fn(ws, d) or done
+            except Exception as e:  # noqa
+                err = err or e
     if err:
         raise err
     return done
+
+
+def _refresh_instagram_one(ws: str, did: str) -> bool:
+    """Долгий доступ Instagram тоже ~60 дней — продлеваем за 20 дней до конца."""
+    ig = conn('instagram', did, ws)
+    token = vault.unseal(ig.get('enc')) if ig.get('enc') else None
+    if not token or not ig.get('expires_at'):
+        return False
+    if dt.datetime.fromisoformat(ig['expires_at']) - _now() > dt.timedelta(days=20):
+        return False
+    r = _call('GET', IG_GRAPH + '/refresh_access_token', {'grant_type': 'ig_refresh_token', 'access_token': token})
+    ig.update(enc=vault.seal(r['access_token']), refreshed_at=_now().isoformat(),
+              expires_at=(_now() + dt.timedelta(seconds=int(r.get('expires_in') or 5184000))).isoformat())
+    db.set_setting(ckey('instagram', did), ig, ws)
+    return True
 
 
 def _refresh_threads_one(ws: str, did: str) -> bool:
@@ -454,7 +499,7 @@ def loop() -> None:
             log.warning('Threads: продлить доступ не вышло: %s', e)
             last = (db.get_setting('meta_refresh_alert', {}) or {}).get('at')
             if not last or (_now() - dt.datetime.fromisoformat(last)).total_seconds() > 86400:
-                db.notify('⚠️ Threads: не получилось продлить доступ. Открой Студию → Подключения → Threads → «Переподключить».', 'meta')
+                db.notify('⚠️ Threads или Instagram: не получилось продлить доступ. Открой Студию → Подключения → «Переподключить».', 'meta')
                 db.set_setting('meta_refresh_alert', {'at': _now().isoformat()})
         time.sleep(6 * 3600)
 
@@ -713,6 +758,59 @@ def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, 
     return out
 
 
+def _ig_publish(eid: str, ep: dict, ws: str) -> dict:
+    """Шортсы выпуска → Reels в Instagram направления. Видео Instagram скачивает сам по ссылке медиасервера.
+    Уже вышедшие (meta.ig_reels) второй раз не идут. Своего Instagram у направления нет — не публикуем."""
+    did = ep.get('direction_id') or MAIN_DIR
+    ig = conn('instagram', did, ws)
+    token = vault.unseal(ig.get('enc')) if ig.get('enc') else None
+    if not token:
+        return {'ok': False, 'error': f'у направления «{_dname(did, ws)}» Instagram не подключён — Студия → Подключения'}
+    meta = ep.get('meta') or {}
+    final = str(meta.get('final_url') or '')
+    shorts = [x for x in (meta.get('shorts') or []) if isinstance(x, dict) and x.get('name')]
+    if not final.endswith('/final.mp4') or not shorts:
+        return {'ok': False, 'error': 'у выпуска нет шортсов для Reels'}
+    base = final[:-len('final.mp4')]
+    pub = meta.get('pub') if isinstance(meta.get('pub'), dict) else {}
+    done = dict(meta.get('ig_reels') or {})
+    err, urls = '', []
+    for sh in shorts:
+        name = ''.join(ch for ch in str(sh['name']) if ch.isalnum() or ch in '-_')
+        if name in done:
+            continue
+        ps = (pub.get('shorts') or {}).get(sh['name']) or {}
+        tags = ' '.join(t if str(t).startswith('#') else '#' + str(t) for t in (ps.get('hashtags') or []) if str(t).strip())
+        caption = '\n\n'.join(x for x in (str(ps.get('title') or sh.get('title') or ''), str(ps.get('description') or ''), tags) if x.strip())[:2100]
+        try:
+            c = _call('POST', IG_GRAPH + f"/v21.0/{ig['user_id']}/media",
+                      data={'media_type': 'REELS', 'video_url': base + name + '.mp4', 'caption': caption, 'share_to_feed': 'true', 'access_token': token}, timeout=60)
+            for _ in range(36):   # Instagram скачивает и обрабатывает видео — ждём до 6 минут
+                time.sleep(10)
+                st = _call('GET', IG_GRAPH + f"/v21.0/{c['id']}", {'fields': 'status_code,status', 'access_token': token})
+                if st.get('status_code') == 'FINISHED':
+                    break
+                if st.get('status_code') in ('ERROR', 'EXPIRED'):
+                    raise MetaError('Instagram не принял видео: ' + clean(str(st.get('status') or st.get('status_code')))[:200])
+            else:
+                raise MetaError('Instagram слишком долго обрабатывает видео — нажми «Опубликовать» ещё раз позже')
+            mid = str(_call('POST', IG_GRAPH + f"/v21.0/{ig['user_id']}/media_publish", data={'creation_id': c['id'], 'access_token': token})['id'])
+            url = ''
+            try:
+                url = _call('GET', IG_GRAPH + f'/v21.0/{mid}', {'fields': 'permalink', 'access_token': token}).get('permalink') or ''
+            except MetaError:
+                pass
+            done[name] = {'id': mid, 'url': url}
+            urls.append(url)
+        except MetaError as e:
+            err = str(e)
+            break
+    out = {'ok': not err and len(done) >= len(shorts), 'reels': done, 'url': next((v['url'] for v in done.values() if v.get('url')), '')}
+    if err:
+        out['error'] = f'вышло {len(done)} из {len(shorts)} Reels: {err}'
+    return out
+
+
 def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
     ep = db.q1('SELECT id, direction_id, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
     if not ep:
@@ -747,6 +845,13 @@ def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
             if r.get('chain'):
                 patch.update(threads_post_id=r['chain'][0], threads_chain=r['chain'], threads_total=max(len(posts), len(r['chain'])),
                              threads_url=r.get('url') or meta.get('threads_url') or '')
+    if 'instagram' in tg:  # Reels из шортсов; после Facebook и Threads — их ссылки не ждут Instagram
+        r = _ig_publish(eid, ep, ws)
+        if r.get('ok') and r.get('reels') == (meta.get('ig_reels') or {}):
+            r['again'] = True   # всё уже вышло раньше — в итоге не повторяем
+        if r.get('reels') and r['reels'] != (meta.get('ig_reels') or {}):
+            patch.update(ig_reels=r['reels'], ig_url=r.get('url') or meta.get('ig_url') or '')
+        out['instagram'] = r
     if out:
         soc = {k: {'ok': v['ok'], 'url': v.get('url') or '', 'error': v.get('error') or '', 'at': _now().isoformat()} for k, v in out.items()}
         # social сливаем с тем, что уже записано (другие площадки и Telegram пишут туда сами), а не затираем
@@ -759,7 +864,7 @@ def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
         except (telegram.TgError, LookupError) as e:
             out['telegram'] = {'ok': False, 'error': str(e)}
     lines = []
-    for k, label in (('facebook', '📘 Facebook'), ('threads', '🧵 Threads'), ('telegram', '✈️ Telegram')):
+    for k, label in (('facebook', '📘 Facebook'), ('threads', '🧵 Threads'), ('instagram', '📸 Instagram'), ('telegram', '✈️ Telegram')):
         r = out.get(k)
         if not r or r.get('again'):
             continue
@@ -784,7 +889,8 @@ def flag_targets(eid: str, ws: str = config.WORKSPACE) -> list:
     ep = db.q1('SELECT direction_id FROM k_episodes WHERE id = %s', (eid,))
     if not ep:
         raise LookupError('Нет такого выпуска')
-    d = db.q1('SELECT publish_facebook, publish_threads, publish_telegram FROM studio_directions WHERE workspace_id = %s AND id = %s',
+    d = db.q1("SELECT publish_facebook, publish_threads, publish_telegram, coalesce(to_jsonb(studio_directions)->>'publish_instagram', 'FALSE') AS publish_instagram "
+              'FROM studio_directions WHERE workspace_id = %s AND id = %s',
               (ws, ep['direction_id'])) or {}
     return [k for k in SOCIAL if d.get('publish_' + k) == 'TRUE']
 

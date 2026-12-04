@@ -1,7 +1,7 @@
 # Проверка подключений по направлениям (04.12): у новостей — прежние аккаунты, у другого направления — свои, чужие не берутся.
 #   STUDIO_TEST_DSN='postgresql://postgres@/postgres?host=/tmp/pgtest&port=55432&application_name=test' python studio/tests/conns_check.py
 # База целиком стирается!
-import os, sys, time
+import os, sys, time, json
 dsn = os.environ.get('STUDIO_TEST_DSN', '')
 if 'test' not in dsn:
     sys.exit('Нужна тестовая база: STUDIO_TEST_DSN со словом test в адресе (база будет стёрта)')
@@ -93,4 +93,31 @@ check(sm['news']['youtube'] and sm[A]['youtube'] and sm[A]['telegram'] and not s
 check(sorted(d['id'] for d in stats.directions()['directions']) == sorted(['news', A]), 'статистика: вкладка у каждого направления')
 dm = directions.meta()
 check(dm['connected_by']['news']['facebook'] and not dm['connected_by'][A]['facebook'], 'форма направления: «подключено» — своё у каждого')
+# Instagram (04.12): у направления свой; Reels из шортсов; без входа — в сеть не ходим
+check(not meta.status(did=A)['instagram']['connected'] and not meta.status()['instagram']['connected'], 'Instagram: нигде не подключён')
+db.x("UPDATE k_episodes SET meta = %s WHERE id = 'ep_avto1'", (json.dumps({'final_url': 'https://media.x/m/T/ep_avto1/out/final.mp4', 'shorts': [{'name': 'short_1', 'title': 'Бот за вечер'}, {'name': 'short_2', 'title': 'n8n'}]}),))
+ep = db.q1("SELECT id, direction_id, meta FROM k_episodes WHERE id = 'ep_avto1'")
+calls.clear()
+r = meta._ig_publish('ep_avto1', ep, 'main')
+check(not r['ok'] and 'Автоматизация' in r['error'] and not calls, 'Instagram: без своего входа выпуск никуда не уходит')
+db.set_setting(meta.ckey('instagram', A), {'user_id': 'IG1', 'username': 'karkas_systems', 'enc': vault.seal('igtoken'), 'expires_at': '2099-01-01T00:00:00+00:00'})
+seen = []
+def fake(method, url, params=None, data=None, timeout=30, **k):
+    seen.append((method, url.split('/v21.0/')[-1], (data or {}).get('video_url')))
+    if url.endswith('/media') and method == 'POST':
+        return {'id': 'C%d' % len(seen)}
+    if url.endswith('/media_publish'):
+        return {'id': 'M%d' % len(seen)}
+    if 'fields' in (params or {}) and params['fields'].startswith('status'):
+        return {'status_code': 'FINISHED'}
+    return {'permalink': 'https://www.instagram.com/reel/X/'}
+meta._call = fake
+meta.time.sleep = lambda s: None
+r = meta._ig_publish('ep_avto1', ep, 'main')
+vids = [v for _, _, v in seen if v]
+check(r['ok'] and len(r['reels']) == 2 and vids == ['https://media.x/m/T/ep_avto1/out/short_1.mp4', 'https://media.x/m/T/ep_avto1/out/short_2.mp4'], 'Instagram: 2 шортса → 2 Reels, видео по ссылке медиасервера')
+seen.clear(); ep['meta']['ig_reels'] = r['reels']
+r2 = meta._ig_publish('ep_avto1', ep, 'main')
+check(r2['ok'] and not seen, 'Instagram: повтор не публикует второй раз')
+check(meta.status()['instagram']['connected'] is False and meta.status(did=A)['instagram']['username'] == 'karkas_systems', 'Instagram автоматизации — свой, у новостей пусто')
 print('ИТОГ: ВСЁ ОК' if ok else 'ИТОГ: ЕСТЬ ОШИБКИ')

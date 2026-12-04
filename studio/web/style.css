@@ -1599,3 +1599,4 @@ a.sp-tm { color: var(--accent); }
 /* подключения по направлениям (04.12): «скоро» — Instagram и TikTok */
 .conn-sum .cs.soon { opacity: .55; cursor: default; }
 .conn-sum .cs.soon .conn-ic { display: grid; place-items: center; font-weight: 700; background: var(--panel-2); }
+.conn-ic.instagram { background: linear-gradient(135deg, #f58529, #dd2a7b 50%, #8134af); color: #fff; }

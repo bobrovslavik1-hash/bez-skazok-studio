@@ -37,6 +37,7 @@
     plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3"/><path d="M6 7h12v4a6 6 0 0 1-12 0V7z"/><path d="M12 17v4"/></svg>',
     fb: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 8h3V4h-3c-2.8 0-4.5 1.8-4.5 4.6V11H7v4h2.5v8h4v-8h3l.5-4h-3.5V8.8c0-.5.3-.8.5-.8z"/></svg>',
     tg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21.4 4.3 2.9 11.4c-1.3.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.4-1.5zM9.9 14.2l-.4 4.2-1.4-4.6 10-6.3-8.2 6.7z"/></svg>',
+    instagram: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r=".6" fill="currentColor"/></svg>',
     threads: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M16.5 11.2c-.3-2.6-1.9-3.9-4.3-3.9-2.6 0-4.2 1.9-4.2 4.7s1.6 4.8 4.4 4.8c2 0 3.6-1.1 3.6-3 0-2.4-2.6-3-4.6-2.6"/><path d="M19.5 8.5C18.3 5.2 15.6 3.5 12 3.5c-5 0-8 3.4-8 8.5s3 8.5 8 8.5c3.9 0 6.6-2 7.4-5.2"/></svg>',
     dirs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 7.5l9 4.5 9-4.5L12 3z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>',
     play: '<svg viewBox="0 0 16 16" fill="#fff"><path d="M3 1.8v12.4c0 .6.7 1 1.2.7l10-6.2c.5-.3.5-1.1 0-1.4l-10-6.2C3.7.8 3 1.2 3 1.8z"/></svg>',
@@ -1697,7 +1698,7 @@
   // ---------- Подключения ----------
   // Каналы и аккаунты, куда публикует конвейер. YouTube входит через n8n (Credentials) — Студия секретов не видит.
   // Facebook и Threads подключаются здесь же кнопкой (вход Meta): ключи доступа Студия хранит зашифрованными и не показывает.
-  const PLAT_ICON = { youtube: () => I.yt, facebook: () => I.fb, threads: () => I.threads, telegram: () => I.tg };
+  const PLAT_ICON = { youtube: () => I.yt, facebook: () => I.fb, threads: () => I.threads, instagram: () => I.instagram, telegram: () => I.tg };
   // Telegram-канал: бот — администратор канала; токен вписывается только сюда
   const HOWTO_TG = ['В Telegram открой @BotFather → /mybots → бот конвейера (или новый: /newbot) → «API Token» → скопируй токен.',
     'Открой свой канал → «Управление каналом» → «Администраторы» → «Добавить администратора» → найди бота → оставь право «Публикация сообщений» → «Сохранить».',
@@ -1726,6 +1727,11 @@
       'Там же «Настройки»: адрес возврата (ниже) — в поле перенаправления, Enter; адреса Uninstall и Delete — в свои поля; «Сохранить». «Идентификатор приложения Threads» и «Секрет приложения Threads» — свои, не как у Facebook.',
       '«Роли в приложении» → «Роли» → «Добавить людей» → «Тестировщик Threads» → твой аккаунт Threads. Приглашение прими на threads.com: Настройки → «Ещё настройки» → «Разрешения для сайтов» → «Приглашения».',
       'Впиши номер и секрет Threads сюда кнопкой ниже и нажми «Подключить».'],
+    instagram: ['Сначала в Instagram: аккаунт должен быть профессиональным — ☰ → «Тип аккаунта и инструменты» → «Переключиться на профессиональный» → «Автор» или «Бизнес».',
+      'developers.facebook.com → то же приложение → «Сценарии использования» → «Добавить» → «Управлять сообщениями и контентом в Instagram» (Instagram API) → «Настроить» → «Настройка API со входом через Instagram».',
+      'Там же «Настроить вход для бизнеса в Instagram»: адрес возврата (ниже) — в «Действительные URI перенаправления OAuth», Enter; адреса Deauthorize и Data deletion — в свои поля; «Сохранить». «Идентификатор приложения Instagram» и «Секрет приложения Instagram» — свои, не как у Facebook и Threads.',
+      'Пока приложение не «Опубликовано»: «Роли в приложении» → «Роли» → «Добавить людей» → «Тестировщик Instagram» → твой Instagram; приглашение прими в Instagram на сайте: Настройки → «Приложения и сайты» → «Приглашения тестировщиков».',
+      'Впиши номер и секрет Instagram сюда кнопкой ниже и нажми «Подключить». Публикуются Reels из шортсов выпуска — включается в «Направлениях» → «Instagram вместе с YouTube».'],
   };
   async function copyText(t) {
     try { await navigator.clipboard.writeText(t); toast('Скопировано'); } catch (e) { window.prompt('Скопируй адрес:', t); }
@@ -1779,9 +1785,9 @@
     let e;
     try { e = await api('/api/stats/' + encodeURIComponent(did)); } catch (err) { $('#st-eps', view).outerHTML = failBox(err.message); return; }
     const eps = e.episodes || [];
-    const PL = ['youtube', 'facebook', 'threads', 'telegram'];
+    const PL = ['youtube', 'facebook', 'threads', 'instagram', 'telegram'];
     const used = PL.filter(pl => eps.some(x => (x.platforms || []).some(p => p.platform === pl)));
-    const LBL = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', telegram: 'Telegram' };
+    const LBL = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram', telegram: 'Telegram' };
     const cell = (x, pl) => {
       const p = (x.platforms || []).find(q => q.platform === pl);
       if (!p) return `<td class="st-c st-none" data-pl="${LBL[pl]}"><span class="faint">не публиковали</span></td>`;
@@ -1966,9 +1972,10 @@
     let d;
     try { d = await api('/api/connections?direction=' + DQ); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const DIRS = d.directions || [], CUR = DIRS.find(x => x.id === did) || { id: did, name: did }, MAIN = did === 'news';
-    const cnt = x => ['youtube', 'facebook', 'threads', 'telegram'].filter(k => x[k]).length;
+    const PIDS = ['youtube', 'facebook', 'threads', 'instagram', 'telegram'];
+    const cnt = x => PIDS.filter(k => x[k]).length;
     const dirTabs = DIRS.length > 1 ? `<div class="st-bar"><nav class="seg-tabs">${DIRS.map(x => `<a href="#/connections?dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}">
-        ${esc(x.name)}<small class="faint" style="margin-left:6px">${cnt(x)}/4${x.enabled ? '' : ' · выкл'}</small></a>`).join('')}</nav></div>` : '';
+        ${esc(x.name)}<small class="faint" style="margin-left:6px">${cnt(x)}/${PIDS.length}${x.enabled ? '' : ' · выкл'}</small></a>`).join('')}</nav></div>` : '';
     const P = d.platforms || {};
     const M = d.meta || {};
     const PRIV = { private: 'ограниченный доступ', unlisted: 'по ссылке', public: 'открытый доступ' };
@@ -1991,12 +1998,12 @@
             urlBox('Инструкции по удалению данных («Основное»)', privacy + '#delete') +
             urlBox('Деавторизация URL обратного вызова', m.uninstall_url || location.origin + '/oauth/facebook/uninstall') +
             urlBox('URL запроса на удаление данных', m.delete_url || location.origin + '/oauth/facebook/delete')
-          : urlBox('Uninstall Callback URL', m.uninstall_url || location.origin + '/oauth/threads/uninstall') +
-            urlBox('Delete Callback URL', m.delete_url || location.origin + '/oauth/threads/delete')}`;
+          : urlBox(pid === 'instagram' ? 'Deauthorize callback URL' : 'Uninstall Callback URL', m.uninstall_url || location.origin + '/oauth/' + pid + '/uninstall') +
+            urlBox(pid === 'instagram' ? 'Data deletion request URL' : 'Delete Callback URL', m.delete_url || location.origin + '/oauth/' + pid + '/delete')}`;
       const appBtn = (t, tone = '') => `<button class="btn ${tone || 'small'}" data-mapp="${pid}">${t}</button>`;
       if (m.connected) {
         const name = pid === 'facebook' ? m.page.name : '@' + m.username;
-        const link = pid === 'facebook' ? m.page.link : 'https://www.threads.net/@' + encodeURIComponent(m.username);
+        const link = pid === 'facebook' ? m.page.link : pid === 'instagram' ? 'https://www.instagram.com/' + encodeURIComponent(m.username) : 'https://www.threads.net/@' + encodeURIComponent(m.username);
         const pages = pid === 'facebook' && m.pages.length > 1 ? `<label class="conn-page">Страница <select class="input" data-mpage>${m.pages.map(x =>
           `<option value="${esc(x.id)}"${x.id === m.page.id ? ' selected' : ''}>${esc(x.name)}${x.can_post ? '' : ' (нет права публиковать)'}</option>`).join('')}</select></label>` : '';
         return `<div class="conn-acc"><div class="conn-acc-t"><span class="dot ok"></span><b>${esc(name)}</b>
@@ -2047,7 +2054,7 @@
     const card = (pid) => {
       const p = P[pid] || { accounts: [], directions: [], publications: [] };
       const isTg = pid === 'telegram';
-      const isMeta = pid === 'facebook' || pid === 'threads';
+      const isMeta = pid === 'facebook' || pid === 'threads' || pid === 'instagram';
       const ytOk = p.accounts.some(a => a.check && a.check.state === 'ok');
       const [st, tone] = isTg ? (T.connected ? (T.can_post ? ['подключено', 'ok'] : ['не может публиковать', 'err']) : ['не подключено', ''])
         : isMeta ? metaState(pid) : ytOk ? ['подключено', 'ok'] : p.accounts.length ? ['нужно войти', 'warn'] : ['не подключено', ''];
@@ -2076,7 +2083,7 @@
       return `<div class="card conn" id="conn-${pid}"><div class="card-h"><h2><span class="conn-ic ${pid}">${PLAT_ICON[pid]()}</span>${esc(p.title || pid)}</h2>${badge(st, tone)}</div>
         <div class="card-b">
           <div class="faint conn-what">${esc(p.what || '')}</div>
-          ${!MAIN && isMeta ? `<div class="faint" style="margin-bottom:8px">${pid === 'threads' ? 'Свой аккаунт Threads у «' + esc(CUR.name) + '». Перед «Подключить» выйди на threads.net из аккаунта новостей и войди в нужный — Meta берёт тот, что открыт в браузере.' : 'Своя страница Facebook у «' + esc(CUR.name) + '»: после входа выбери именно её. Приложение Meta — общее для всех направлений.'}</div>` : ''}
+          ${!MAIN && isMeta ? `<div class="faint" style="margin-bottom:8px">${pid === 'threads' ? 'Свой аккаунт Threads у «' + esc(CUR.name) + '». Перед «Подключить» выйди на threads.net из аккаунта новостей и войди в нужный — Meta берёт тот, что открыт в браузере.' : pid === 'instagram' ? 'Свой Instagram у «' + esc(CUR.name) + '» (профессиональный). Вход откроется на instagram.com — войди именно в него. Публикуются Reels из шортсов выпуска.' : 'Своя страница Facebook у «' + esc(CUR.name) + '»: после входа выбери именно её. Приложение Meta — общее для всех направлений.'}</div>` : ''}
           ${!MAIN && isTg ? `<div class="faint" style="margin-bottom:8px">Свой канал у «${esc(CUR.name)}». Бот может быть тот же, что у новостей: добавь его администратором в новый канал.</div>` : ''}
           ${isTg ? tgBlock() : isMeta ? metaBlock(pid) : (p.accounts.length ? accs : (MAIN ? '' : ytPick()) || `<div class="note"><b>Как подключить</b><ol class="conn-steps">${HOWTO_YT.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>`)}
           ${!MAIN && !isTg && !isMeta && p.accounts.length ? `<div class="actions"><button class="btn small danger" data-ytset="">Отвязать канал от «${esc(CUR.name)}»</button></div>` : ''}
@@ -2088,18 +2095,18 @@
     const sumState = pid => {
       const p = P[pid] || { accounts: [] };
       if (pid === 'telegram') return T.connected ? (T.can_post ? 'ok' : 'err') : '';
-      if (pid === 'facebook' || pid === 'threads') return metaState(pid)[1];
+      if (pid === 'facebook' || pid === 'threads' || pid === 'instagram') return metaState(pid)[1];
       return p.accounts.some(a => a.check && a.check.state === 'ok') ? 'ok' : p.accounts.length ? 'warn' : '';
     };
     const SUM_T = { ok: 'подключено', warn: 'нужно действие', err: 'не публикует', '': 'не подключено' };
-    const summary = `<div class="conn-sum">${['youtube', 'facebook', 'threads', 'telegram'].map(pid => {
+    const summary = `<div class="conn-sum">${PIDS.map(pid => {
       const st = sumState(pid);
       return `<button type="button" class="cs ${st || 'none'}" data-goto="conn-${pid}"><span class="conn-ic ${pid}">${PLAT_ICON[pid]()}</span><span class="grow"><b>${esc((P[pid] || {}).title || pid)}</b>
         <span>${SUM_T[st]}</span></span><span class="dot ${st}"></span></button>`;
-    }).join('')}${[['Instagram', 'Reels'], ['TikTok', 'видео и шортсы']].map(([t, w]) => `<div class="cs none soon" title="Подключу, когда заведёшь аккаунт: скажи Claude">
+    }).join('')}${[['TikTok', 'видео и шортсы']].map(([t, w]) => `<div class="cs none soon" title="Подключу, когда заведёшь аккаунт: скажи Claude">
         <span class="conn-ic">+</span><span class="grow"><b>${t}</b><span>скоро · ${w}</span></span></div>`).join('')}</div>`;
     view.lastElementChild.outerHTML = dirTabs + (d.error ? failBox('Не получилось спросить n8n: ' + d.error) : '') + summary +
-      `<div class="grid conns">${['youtube', 'facebook', 'threads', 'telegram'].map(card).join('')}</div>
+      `<div class="grid conns">${PIDS.map(card).join('')}</div>
        <div class="note" style="margin-top:16px">Пароли сюда не вводятся. YouTube входит через n8n — статус здесь проверяется по-настоящему: «подключено» только когда вход в Google выполнен. Facebook и Threads — кнопкой «Подключить»: входишь на сайте Meta, а Студия получает доступ и хранит его зашифрованным, никому не показывая. Telegram — бот-администратор канала: токен бота вписываешь сам, Студия хранит его зашифрованным. Куда публикует каждое направление — в «Направлениях». У каждого направления свои каналы: выпуск уходит только в аккаунты своего направления, чужие не берёт.</div>`;
     view.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy)));
     const ytSet = async (cid) => {
@@ -2134,12 +2141,12 @@
     }));
     // приложение Meta: номер не секрет, секрет вписывается только сюда и назад не показывается
     view.querySelectorAll('[data-mapp]').forEach(b => b.addEventListener('click', () => {
-      const pid = b.dataset.mapp, fb = pid === 'facebook';
+      const pid = b.dataset.mapp, fb = pid === 'facebook', NM = { facebook: '', threads: 'Threads', instagram: 'Instagram' }[pid];
       const ap = (M[pid] || {}).app || {};
-      const dlg = drawer(fb ? 'Приложение Meta для Facebook' : 'Приложение Meta для Threads', '', `<div class="conn-form">
-          <label>${fb ? 'Идентификатор приложения (App ID)' : 'Идентификатор приложения Threads (Threads app ID)'}
+      const dlg = drawer('Приложение Meta для ' + (fb ? 'Facebook' : NM), '', `<div class="conn-form">
+          <label>${fb ? 'Идентификатор приложения (App ID)' : `Идентификатор приложения ${NM} (${NM} app ID)`}
             <input class="input" id="mid" inputmode="numeric" autocomplete="off" maxlength="25" value="${esc(ap.app_id || '')}" placeholder="только цифры"></label>
-          <label>${fb ? 'Секрет приложения (App Secret)' : 'Секрет приложения Threads (Threads app secret)'}
+          <label>${fb ? 'Секрет приложения (App Secret)' : `Секрет приложения ${NM} (${NM} app secret)`}
             <input class="input" id="msec" type="password" autocomplete="new-password" spellcheck="false" maxlength="64"
               placeholder="${ap.secret ? 'сохранён — впиши, только если меняешь' : 'нажми «Показать» в Meta, скопируй и вставь сюда'}"></label>
           ${fb ? `<label>Номер конфигурации («Вход через Facebook для бизнеса» → «Конфигурации»)
@@ -2196,7 +2203,7 @@
     view.querySelectorAll('[data-mpage]').forEach(s => s.addEventListener('change', () => setPage(s.value)));
     view.querySelectorAll('[data-mdisc]').forEach(b => b.addEventListener('click', async () => {
       const pid = b.dataset.mdisc;
-      if (!confirm(`Отключить ${pid === 'facebook' ? 'Facebook' : 'Threads'}? Студия забудет доступ, публикации туда остановятся. Подключить снова — одной кнопкой.`)) return;
+      if (!confirm(`Отключить ${{ facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram' }[pid] || pid}? Студия забудет доступ, публикации туда остановятся. Подключить снова — одной кнопкой.`)) return;
       try { await api('/api/meta/' + pid + '?direction=' + DQ, { method: 'DELETE' }); toast('Отключено'); route(); } catch (e) { toast(e.message, true); }
     }));
   }
@@ -2238,7 +2245,7 @@
     const PRIV = { private: 'ограниченный', unlisted: 'по ссылке', public: 'открытый' };
     const one = (on, ic, t, sub) => `<span class="dp ${on ? 'on' : ''}" title="${esc(t + (on ? '' : ' — выключено'))}">${ic}<span>${esc(sub || t)}</span></span>`;
     return `<div class="dir-pub">${one(x.publish_youtube, I.yt, 'YouTube', x.publish_youtube ? PRIV[x.youtube_privacy] || x.youtube_privacy : 'YouTube')}
-      ${one(x.publish_facebook, I.fb, 'Facebook вместе с YouTube', 'Facebook')}${one(x.publish_threads, I.threads, 'Threads вместе с YouTube', 'Threads')}
+      ${one(x.publish_facebook, I.fb, 'Facebook вместе с YouTube', 'Facebook')}${one(x.publish_threads, I.threads, 'Threads вместе с YouTube', 'Threads')}${one(x.publish_instagram, I.instagram, 'Instagram (Reels) вместе с YouTube', 'Instagram')}
       ${one(x.publish_telegram, I.tg, 'Telegram вместе с YouTube', 'Telegram')}
       ${(x.publish_slots || []).length ? `<span class="dp on" title="Окна публикации по расписанию">${I.cal}<span>${esc(x.publish_slots.join(', '))}</span></span>` : ''}</div>`;
   }
@@ -2327,7 +2334,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_exit: false, fx_locator_map: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2405,6 +2412,8 @@
           cn.facebook ? 'включено — после YouTube выпуск сам уйдёт и сюда, сразу для всех; выключено — только кнопкой на странице выпуска' : 'сначала подключи страницу в <a href="#/connections">«Подключениях»</a>')}
         ${row('Threads вместе с YouTube', sw('publish_threads', v.publish_threads, !cn.threads && !v.publish_threads),
           cn.threads ? 'включено — после YouTube цепочка выйдет сама, сразу для всех; выключено — только кнопкой на странице выпуска' : 'сначала подключи в <a href="#/connections">«Подключениях»</a>')}
+        ${row('Instagram вместе с YouTube', sw('publish_instagram', v.publish_instagram, !cn.instagram && !v.publish_instagram),
+          cn.instagram ? 'включено — после YouTube шортсы выпуска сами уйдут в Instagram как Reels; выключено — не публикуются' : 'сначала подключи Instagram в <a href="#/connections">«Подключениях»</a>')}
         ${row('Telegram вместе с YouTube', sw('publish_telegram', v.publish_telegram, !cn.telegram && !v.publish_telegram),
           cn.telegram ? 'включено — после YouTube пост с обложкой и ссылкой сам уйдёт в канал; выключено — только кнопкой на странице выпуска' : 'сначала подключи канал в <a href="#/connections">«Подключениях»</a>')}
         <div class="note">На странице выпуска у каждой площадки своя кнопка «Опубликовать»: Facebook, Threads и Telegram выходят сразу, YouTube — с доступом, как выше. Включённые здесь Facebook, Threads и Telegram выйдут ещё и сами, следом за YouTube.</div>

@@ -20,6 +20,7 @@ PLATFORMS = {
     'youtube': {'title': 'YouTube', 'what': 'длинные видео и шортсы', 'types': ('youTubeOAuth2Api',)},
     'facebook': {'title': 'Facebook', 'what': 'длинные видео на страницу', 'types': ('facebookGraphApi', 'facebookGraphAppApi')},
     'threads': {'title': 'Threads', 'what': 'новости текстом', 'types': ()},
+    'instagram': {'title': 'Instagram', 'what': 'Reels из шортсов выпуска', 'types': ()},  # вход — в Студии (meta.py), как Threads
     'telegram': {'title': 'Telegram', 'what': 'канал: пост с обложкой и ссылкой, шортсы видео', 'types': ()},  # входа в n8n нет: бот канала — в Студии
 }
 
@@ -128,7 +129,7 @@ def directions_summary(ws: str = config.WORKSPACE) -> list:
     for d in db.q("SELECT * FROM studio_directions WHERE workspace_id = %s ORDER BY sort, id", (ws,)):
         st = meta.status(ws, d['id'])
         out.append({'id': d['id'], 'name': d['name'], 'enabled': d['enabled'] == 'TRUE', 'color': d.get('accent_color') or '',
-                    'youtube': bool(_dir_yt(d, k6)), 'facebook': st['facebook']['connected'], 'threads': st['threads']['connected'],
+                    'youtube': bool(_dir_yt(d, k6)), 'facebook': st['facebook']['connected'], 'threads': st['threads']['connected'], 'instagram': st['instagram']['connected'],
                     'telegram': telegram.status(ws, d['id']).get('connected', False)})
     return out
 
@@ -181,7 +182,7 @@ def overview(ws: str = config.WORKSPACE, did: str = '') -> dict:
                 "FROM k_episodes WHERE youtube_id IS NOT NULL AND youtube_id <> '' AND direction_id = %s ORDER BY updated_at DESC LIMIT 5", (did,)) if has_eps else []
     social = {k: db.q(f"SELECT id, {title}, meta->>'{u}' AS url, updated_at FROM k_episodes WHERE meta->>'{i}' IS NOT NULL AND direction_id = %s "
                       "ORDER BY updated_at DESC LIMIT 5", (did,)) if has_eps else []
-              for k, i, u in (('facebook', 'fb_video_id', 'fb_url'), ('threads', 'threads_post_id', 'threads_url'))}
+              for k, i, u in (('facebook', 'fb_video_id', 'fb_url'), ('threads', 'threads_post_id', 'threads_url'), ('instagram', 'ig_url', 'ig_url'))}
     social['telegram'] = db.q(f"SELECT id, {title}, meta->'tg_post'->>'url' AS url, updated_at FROM k_episodes WHERE meta ? 'tg_post' AND direction_id = %s "
                               "ORDER BY updated_at DESC LIMIT 5", (did,)) if has_eps else []
     out = {}

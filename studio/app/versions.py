@@ -50,7 +50,7 @@ DIR_LABELS = {
     'accent_color': 'Цвет канала', 'logo_url': 'Логотип', 'style_prompt': 'Стиль сценария', 'publish_youtube': 'YouTube',
     'publish_telegram': 'Telegram вместе с YouTube', 'publish_tiktok': 'TikTok', 'youtube_privacy': 'Доступ на YouTube',
     'stock_sources': 'Сток', 'cut_pauses': 'Вырезать паузы', 'pause_cut_ms': 'Паузы длиннее, мс', 'pause_keep_ms': 'Оставлять от паузы, мс',
-    'cut_retakes': 'Убирать дубли', 'publish_facebook': 'Facebook вместе с YouTube', 'publish_threads': 'Threads вместе с YouTube',
+    'cut_retakes': 'Убирать дубли', 'publish_facebook': 'Facebook вместе с YouTube', 'publish_threads': 'Threads вместе с YouTube', 'publish_instagram': 'Instagram (Reels) вместе с YouTube',
     'hashtags': 'Хэштеги', 'delivery': 'Подача', 'publish_slots': 'Окна публикации', 'insert_brief': 'Бриф вставок',
     'host_on_camera': 'Ведущий в кадре', 'sort': 'Порядок', 'fx_sfx': 'Звуки монтажа', 'fx_bleep': 'Запикивать мат', 'fx_zoom': 'Наезды',
     'fx_denoise': 'Чистка голоса', 'fx_speedup': 'Ускорять ожидание ×3', 'fx_shorts_fit': 'Шортсы: экран целиком',
