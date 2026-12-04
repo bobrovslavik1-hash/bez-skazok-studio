@@ -715,7 +715,8 @@ def face_info(im):
 def photo_quality(im):
     """Годится ли снимок на обложку (04.12: обложка вышла с картинкой-текстом «Медузы» и флагом — Алекс: «вчерашняя лучше»,
     там пожарные и лицо). Считаем по копии 160 px: flat — доля 6 самых частых цветов (картинка-текст ≈0,95, живое фото ≈0,5),
-    smooth — доля соседних точек почти без перепада (флаг, плакат ≈0,8, живое фото 0,4–0,6), sat — насыщенность,
+    smooth — доля соседних точек почти без перепада (флаг, плакат ≈0,8, живое фото 0,4–0,6), sat — насыщенность, hot — доля очень ярких
+    точек (флаг ≈0,9: 04.12 флаг Литвы с облаками прошёл по smooth — ловим по яркости),
     face — площадь самого крупного лица. graphic — картинка-текст, флаг, плакат: на обложку только если живых фото нет."""
     import numpy as np
     s = im.copy()
@@ -725,13 +726,16 @@ def photo_quality(im):
     flat = float(cnt[:6].sum() / max(1, cnt.sum()))
     g = np.asarray(s.convert('L')).astype(float)
     smooth = float((np.abs(np.diff(g, axis=1)) < 4).mean()) if g.shape[1] > 1 else 1.0
-    sat = float(np.asarray(s.convert('HSV'))[..., 1].mean() / 255)
+    hsv = np.asarray(s.convert('HSV')).astype(float) / 255
+    # hot — доля светлых и очень насыщенных точек: у флага ≈0,9, у живого фото 0,15–0,25; тёмные точки не считаем (ночной пожар — не флаг)
+    sat, hot = float(hsv[..., 1].mean()), float(((hsv[..., 1] > 0.55) & (hsv[..., 2] > 0.35)).mean())
     f = face_info(im)
     face = f[2] if f else 0.0
     # крупное лицо (портрет на ровном фоне) — не плакат, даже если фон гладкий
-    graphic = face < 0.015 and (flat > 0.8 or smooth > 0.78 or (sat > 0.65 and smooth > 0.65) or (sat < 0.04 and smooth > 0.6))
+    graphic = face < 0.015 and (flat > 0.8 or smooth > 0.78 or hot > 0.6 or (sat > 0.65 and smooth > 0.65) or (sat < 0.04 and smooth > 0.6))
     score = (1.2 if face >= 0.015 else 0.5 if face > 0.004 else 0.0) + (1 - smooth) + 0.4 * min(1.0, im.width / 1200) - (3 if graphic else 0)
-    return {'flat': round(flat, 3), 'smooth': round(smooth, 3), 'sat': round(sat, 3), 'face': face, 'graphic': graphic, 'score': round(score, 3)}
+    return {'flat': round(flat, 3), 'smooth': round(smooth, 3), 'sat': round(sat, 3), 'hot': round(hot, 3), 'face': face, 'graphic': graphic,
+            'score': round(score, 3)}
 
 
 def pick_cover(chosen, pool):
