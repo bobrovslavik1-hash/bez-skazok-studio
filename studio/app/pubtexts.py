@@ -389,7 +389,7 @@ def view(eid: str, ws: str = config.WORKSPACE) -> dict:
     pub = meta.get('pub') if isinstance(meta.get('pub'), dict) else None
     files = {x['name']: x for x in (meta.get('shorts') or []) if isinstance(x, dict) and x.get('name')}
     from . import telegram
-    tg = telegram.status(ws)
+    tg = telegram.status(ws, r.get('direction_id'))  # канал направления выпуска (04.12)
     lk = telegram.links(r, _privacy(r, ws))
     return {
         'texts': pub, 'channel_tags': channel_tags(d), 'limits': LIM,

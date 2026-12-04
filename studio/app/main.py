@@ -643,12 +643,31 @@ def _src_errors(fn, *a, **kw):
         raise HTTPException(400, str(e))
 
 
+def _dir(v) -> str:
+    try:
+        return meta.norm_dir(v)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get('/api/connections')
-def connections_list(recheck: bool = False, user=Depends(auth.current_user)):
+def connections_list(recheck: bool = False, direction: str = '', user=Depends(auth.current_user)):
+    """(04.12) Подключения одного направления: у каждого — свои YouTube, Facebook, Threads, Telegram. Без direction — новости."""
     if recheck:  # «Проверить вход» — спросить YouTube сейчас, не дожидаясь 10 минут
         connections.youtube_check(force=True)
-    return {**connections.overview(user['workspace_id']), 'meta': meta.status(user['workspace_id']), 'telegram': telegram.status(user['workspace_id']),
+    ws, did = user['workspace_id'], _dir(direction)
+    return {**connections.overview(ws, did), 'meta': meta.status(ws, did), 'telegram': telegram.status(ws, did),
+            'direction': did, 'directions': connections.directions_summary(ws),
             'n8n_credentials_url': (config.N8N_PUBLIC_URL + '/home/credentials') if config.N8N_PUBLIC_URL else ''}
+
+
+@app.put('/api/connections/youtube')
+async def connections_youtube(request: Request, user=Depends(auth.current_user)):
+    """Какой вход YouTube (из n8n) — канал этого направления. Пусто — у направления нет своего канала."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    return _src_errors(connections.set_youtube, _dir(b.get('direction')), str(b.get('credential_id') or ''), user['login'], user['workspace_id'])
 
 
 # ---------- Telegram-канал: бот-админ канала; токен вписывает человек, Студия хранит его зашифрованным ----------
@@ -669,21 +688,22 @@ async def telegram_connect(request: Request, user=Depends(auth.current_user)):
     auth.require_write(request)
     _owner(user)
     b = await _body(request)
-    return await run_in_threadpool(_tg_errors, telegram.connect, str(b.get('token') or ''), str(b.get('channel') or ''), user['login'], user['workspace_id'])
+    return await run_in_threadpool(_tg_errors, telegram.connect, str(b.get('token') or ''), str(b.get('channel') or ''), user['login'], user['workspace_id'],
+                                   _dir(b.get('direction')))
 
 
 @app.post('/api/telegram/check')
-async def telegram_check(request: Request, user=Depends(auth.current_user)):
+async def telegram_check(request: Request, direction: str = '', user=Depends(auth.current_user)):
     auth.require_write(request)
     _owner(user)
-    return await run_in_threadpool(_tg_errors, telegram.recheck, user['login'], user['workspace_id'])
+    return await run_in_threadpool(_tg_errors, telegram.recheck, user['login'], user['workspace_id'], _dir(direction))
 
 
 @app.delete('/api/telegram')
-def telegram_disconnect(request: Request, user=Depends(auth.current_user)):
+def telegram_disconnect(request: Request, direction: str = '', user=Depends(auth.current_user)):
     auth.require_write(request)
     _owner(user)
-    return _tg_errors(telegram.disconnect, user['login'], user['workspace_id'])
+    return _tg_errors(telegram.disconnect, user['login'], user['workspace_id'], _dir(direction))
 
 
 # ---------- Facebook и Threads: вход через Meta прямо из Студии ----------
@@ -720,14 +740,14 @@ async def meta_page(request: Request, user=Depends(auth.current_user)):
     auth.require_write(request)
     _owner(user)
     b = await _body(request)
-    return _meta_errors(meta.choose_page, str(b.get('page_id') or ''), user['login'], user['workspace_id'])
+    return _meta_errors(meta.choose_page, str(b.get('page_id') or ''), user['login'], user['workspace_id'], _dir(b.get('direction')))
 
 
 @app.delete('/api/meta/{kind}')
-def meta_disconnect(kind: str, request: Request, user=Depends(auth.current_user)):
+def meta_disconnect(kind: str, request: Request, direction: str = '', user=Depends(auth.current_user)):
     auth.require_write(request)
     _owner(user)
-    return _meta_errors(meta.disconnect, kind, user['login'], user['workspace_id'])
+    return _meta_errors(meta.disconnect, kind, user['login'], user['workspace_id'], _dir(direction))
 
 
 @app.post('/api/episodes/{eid}/social')
@@ -741,14 +761,15 @@ def episode_social(eid: str, request: Request, user=Depends(auth.current_user)):
 
 
 @app.get('/oauth/{kind}/start')
-def meta_start(kind: str, request: Request, user=Depends(auth.current_user)):
+def meta_start(kind: str, request: Request, dir: str = '', user=Depends(auth.current_user)):
     if kind not in meta.KINDS:
         raise HTTPException(404, 'Неизвестная площадка')
     _owner(user)
+    did = _dir(dir)   # (04.12) вход — для этого направления: ключи лягут к нему, к другим направлениям не попадут
     try:
-        return Response(status_code=302, headers={'Location': meta.login_url(kind, _base(request), user['workspace_id'])})
+        return Response(status_code=302, headers={'Location': meta.login_url(kind, _base(request), user['workspace_id'], did)})
     except meta.MetaError as e:
-        return Response(status_code=302, headers={'Location': '/#/connections?err=' + urllib.parse.quote(str(e))})
+        return Response(status_code=302, headers={'Location': f'/#/connections?dir={did}&err=' + urllib.parse.quote(str(e))})
 
 
 @app.get('/oauth/{kind}/callback')
@@ -759,12 +780,12 @@ async def meta_callback(kind: str, request: Request, user=Depends(auth.current_u
     q = request.query_params
     if q.get('error'):
         msg = 'Вход отменён' if q.get('error') in ('access_denied', 'user_denied') else 'Meta не дала доступ: ' + meta.clean((q.get('error_description') or q.get('error'))[:150])
-        return Response(status_code=302, headers={'Location': '/#/connections?err=' + urllib.parse.quote(msg)})
+        return Response(status_code=302, headers={'Location': f'/#/connections?dir={meta.state_dir(q.get("state", ""))}&err=' + urllib.parse.quote(msg)})
     try:
         msg = await run_in_threadpool(meta.finish, kind, q.get('code', ''), q.get('state', ''), _base(request), user['login'], user['workspace_id'])
-        return Response(status_code=302, headers={'Location': '/#/connections?ok=' + urllib.parse.quote(msg)})
+        return Response(status_code=302, headers={'Location': f'/#/connections?dir={meta.state_dir(q.get("state", ""))}&ok=' + urllib.parse.quote(msg)})
     except meta.MetaError as e:
-        return Response(status_code=302, headers={'Location': '/#/connections?err=' + urllib.parse.quote(meta.clean(str(e)))})
+        return Response(status_code=302, headers={'Location': f'/#/connections?dir={meta.state_dir(q.get("state", ""))}&err=' + urllib.parse.quote(meta.clean(str(e)))})
 
 
 @app.post('/oauth/{kind}/uninstall')

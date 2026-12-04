@@ -106,8 +106,16 @@ def _chat_ref(raw: str) -> str:
     raise ValueError('Впиши адрес канала: @имя или ссылку t.me/имя')
 
 
-def _conn(ws: str) -> dict:
-    return db.get_setting(CONN_KEY, {}, ws) or {}
+# (04.12) канал — у каждого направления свой: новости — прежний ключ, другое направление — «key:telegram@id».
+# Своего канала нет — туда не публикуем (канал новостей не берём). Бот может быть тот же.
+def _key(did=None) -> str:
+    from . import meta
+    d = meta.norm_dir(did)
+    return CONN_KEY if d == meta.MAIN_DIR else f'{CONN_KEY}@{d}'
+
+
+def _conn(ws: str, did=None) -> dict:
+    return db.get_setting(_key(did), {}, ws) or {}
 
 
 def _msg_link(chat: dict, message_id) -> str:
@@ -117,8 +125,8 @@ def _msg_link(chat: dict, message_id) -> str:
     return f'https://t.me/c/{cid[4:]}/{message_id}' if cid.startswith('-100') else ''
 
 
-def status(ws: str = config.WORKSPACE) -> dict:
-    c = _conn(ws)
+def status(ws: str = config.WORKSPACE, did=None) -> dict:
+    c = _conn(ws, did)
     if not c.get('enc'):
         return {'connected': False}
     chat, bot = c.get('chat') or {}, c.get('bot') or {}
@@ -144,24 +152,35 @@ def _verify(token: str, chat_ref: str) -> dict:
             'chat': {'id': chat['id'], 'title': chat.get('title') or '', 'username': chat.get('username') or '', 'type': chat['type']}}
 
 
-def connect(token: str, channel: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
-    """Проверить бота и канал и сохранить. Пустой токен — оставить прежний (меняем только канал)."""
+def connect(token: str, channel: str, actor: str = 'owner', ws: str = config.WORKSPACE, did=None) -> dict:
+    """Проверить бота и канал и сохранить. Пустой токен — оставить прежний (меняем только канал);
+    у нового направления пустой токен — тот же бот, что у новостей (бот может вести несколько каналов)."""
     token = str(token or '').strip()
-    old = _conn(ws)
+    old = _conn(ws, did)
     if not token and old.get('enc'):
         token = vault.unseal(old['enc']) or ''
+    if not token:
+        main = _conn(ws)
+        if main.get('enc'):
+            token = vault.unseal(main['enc']) or ''
     if not TOKEN_RE.fullmatch(token):
         raise ValueError('Это не похоже на токен бота — он выглядит так: 123456789:AA… (у @BotFather: /mybots → бот → API Token)')
     info = _verify(token, _chat_ref(channel))
     now = _now()
-    db.set_setting(CONN_KEY, dict(info, enc=vault.seal(token), can_post=True, error='', connected_at=now, connected_by=actor, checked_at=now), ws)
-    db.audit(actor, 'telegram_connect', {'bot': '@' + info['bot']['username'], 'chat': info['chat']['title'] or info['chat']['username']}, ws)
-    return status(ws)
+    from . import meta
+    for d in meta.dir_ids(ws):  # один канал — одному направлению: иначе выпуски разных направлений смешаются
+        oc = (_conn(ws, d).get('chat') or {}) if d != meta.norm_dir(did) else {}
+        if oc.get('id') and str(oc['id']) == str(info['chat']['id']):
+            raise TgError(f'Этот канал уже подключён к направлению «{meta._dname(d, ws)}» — у каждого направления свой канал')
+    db.set_setting(_key(did), dict(info, enc=vault.seal(token), can_post=True, error='', connected_at=now, connected_by=actor, checked_at=now), ws)
+    db.audit(actor, 'telegram_connect', {'bot': '@' + info['bot']['username'], 'chat': info['chat']['title'] or info['chat']['username'],
+                                         'direction': meta.norm_dir(did)}, ws)
+    return status(ws, did)
 
 
-def recheck(actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+def recheck(actor: str = 'owner', ws: str = config.WORKSPACE, did=None) -> dict:
     """«Проверить»: бот всё ещё админ канала и может публиковать?"""
-    c = _conn(ws)
+    c = _conn(ws, did)
     token = vault.unseal(c.get('enc')) if c.get('enc') else None
     if not token:
         raise TgError('Telegram не подключён — нажми «Подключить»')
@@ -170,14 +189,14 @@ def recheck(actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
     except TgError as e:
         c.update(can_post=False, error=str(e))
     c['checked_at'] = _now()
-    db.set_setting(CONN_KEY, c, ws)
-    return status(ws)
+    db.set_setting(_key(did), c, ws)
+    return status(ws, did)
 
 
-def disconnect(actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
-    db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, CONN_KEY))
-    db.audit(actor, 'telegram_disconnect', {}, ws)
-    return status(ws)
+def disconnect(actor: str = 'owner', ws: str = config.WORKSPACE, did=None) -> dict:
+    db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, _key(did)))
+    db.audit(actor, 'telegram_disconnect', {'direction': str(did or '')}, ws)
+    return status(ws, did)
 
 
 # ---------- публикация ----------
@@ -270,11 +289,12 @@ def _save(eid: str, patch: dict, social: dict | None = None, nested: str | None 
              "WHERE id = %s", (json.dumps(social, ensure_ascii=False), eid))
 
 
-def _token_chat(ws: str) -> tuple:
-    c = _conn(ws)
+def _token_chat(ws: str, did=None) -> tuple:
+    c = _conn(ws, did)   # канал направления выпуска; своего нет — не публикуем
     token = vault.unseal(c.get('enc')) if c.get('enc') else None
     if not token or not (c.get('chat') or {}).get('id'):
-        raise TgError('Telegram не подключён — Студия → Подключения → Telegram')
+        from . import meta
+        raise TgError(f'у направления «{meta._dname(meta.norm_dir(did), ws)}» Telegram-канал не подключён — Студия → Подключения → Telegram')
     return token, c['chat']
 
 
@@ -289,7 +309,7 @@ def publish_post(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner', qui
         if done.get('message_id'):  # уже в канале — второй раз не отправляем
             return {'ok': True, 'again': True, 'url': done.get('url') or ''}
         from . import pubtexts
-        token, chat = _token_chat(ws)
+        token, chat = _token_chat(ws, ep.get('direction_id'))
         t = pubtexts.for_telegram(ep, ws)
         link = pick_link(t['link'], links(ep, t['privacy']))
         thumb = _out(eid, 'cover.jpg') or _out(eid, 'thumb.jpg')   # обложка выпуска, если нарисована, иначе кадр
@@ -336,7 +356,7 @@ def publish_short(eid: str, name: str, ws: str = config.WORKSPACE, actor: str = 
         if size > VIDEO_MAX:
             raise TgError(f'Шортс весит {size // 1048576} МБ, а бот отправляет видео до 50 МБ — выложи его сам: «Скачать» у шортса')
         from . import pubtexts
-        token, chat = _token_chat(ws)
+        token, chat = _token_chat(ws, ep.get('direction_id'))
         t = pubtexts.for_telegram_short(ep, name, ws)
         link = pick_link(t['link'], links(ep, t['privacy']))
         with open(path, 'rb') as f:

@@ -240,9 +240,12 @@ def create(did: str, data: dict, copy_from: str | None = None, actor: str = 'own
 def meta() -> dict:
     """Справочники для формы."""
     from . import meta, telegram  # подключены ли Facebook, Threads и Telegram — чтобы в форме не включить публикацию «в никуда»
-    st = meta.status()
+    by = {}  # (04.12) подключения у каждого направления свои
+    for did in meta.dir_ids():
+        st = meta.status(did=did)
+        by[did] = {'facebook': st['facebook']['connected'], 'threads': st['threads']['connected'], 'telegram': telegram.status(did=did)['connected']}
     return {'kinds': KINDS, 'modes': MODES, 'privacy': PRIVACY, 'langs': LANGS, 'delivery': DELIVERY, 'stock': list(STOCK),
-            'connected': {'facebook': st['facebook']['connected'], 'threads': st['threads']['connected'], 'telegram': telegram.status()['connected']}}
+            'connected': by.get(meta.MAIN_DIR, {}), 'connected_by': by}
 
 
 # ---------- папка на Google Диске: видит ли её монтаж и что в ней лежит ----------

@@ -194,8 +194,14 @@ def directions(ws: str = config.WORKSPACE) -> dict:
                 if isinstance(st.get(n), int):
                     g[n] += st[n]
                     g['has_counts'] = True
-    order = {d['id']: i for i, d in enumerate(db.q('SELECT id FROM studio_directions WHERE workspace_id = %s ORDER BY sort, created_at, id', (ws,)))} \
-        if db.table_exists('studio_directions') else {}
+    # (04.12) вкладка у каждого включённого направления — даже без выпусков (пустая: «появятся, когда опубликуешь»)
+    rows = db.q("SELECT id, name, accent_color, enabled FROM studio_directions WHERE workspace_id = %s ORDER BY sort, created_at, id", (ws,)) \
+        if db.table_exists('studio_directions') else []
+    for r in rows:
+        if r['id'] not in by and r.get('enabled') == 'TRUE':
+            by[r['id']] = {'id': r['id'], 'name': r['name'], 'color': r.get('accent_color') or '', 'episodes_n': 0, 'views': 0, 'likes': 0,
+                           'comments': 0, 'last': None, 'has_counts': False}
+    order = {r['id']: i for i, r in enumerate(rows)}
     dirs = sorted(by.values(), key=lambda g: order.get(g['id'], 999))
     return {'directions': dirs, 'platforms': [{'id': p, 'label': t} for p, t in PLATFORMS]}
 
@@ -373,13 +379,23 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
         cut = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=fresh_hours)
         pub = [p for p in pub if p['row'].get('created_at') and p['row']['created_at'] >= cut]
     done = {'facebook': 0, 'threads': 0, 'telegram': 0, 'errors': 0, 'episodes': len(pub)}
-    fb = db.get_setting(meta.CONN_KEY['facebook'], {}, ws) or {}
-    page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
-    fb_token = vault.unseal(page['enc']) if page and page.get('enc') else None
-    th = db.get_setting(meta.CONN_KEY['threads'], {}, ws) or {}
-    th_token = vault.unseal(th.get('enc')) if th.get('enc') else None
+    keys: dict = {}  # (04.12) ключи — направления выпуска: у каждого направления свои аккаунты
+
+    def tokens(did):
+        did = did or meta.MAIN_DIR
+        if did not in keys:
+            try:
+                fb = meta.conn('facebook', did, ws)
+                page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
+                th = meta.conn('threads', did, ws)
+                keys[did] = (vault.unseal(page['enc']) if page and page.get('enc') else None, vault.unseal(th.get('enc')) if th.get('enc') else None)
+            except Exception as e:  # noqa — направление с кривым id: просто без чисел
+                log.warning('ключи направления %s: %s', did, e)
+                keys[did] = (None, None)
+        return keys[did]
     for item in pub:
         eid, d = item['row']['id'], item['dests']
+        fb_token, th_token = tokens(item['row'].get('direction_id'))
         if 'facebook' in d and fb_token:
             s = _fb_stats(d['facebook']['id'], fb_token)
             if s:

@@ -121,6 +121,8 @@ UPDATE studio_directions SET fx_anchor_order = 'TRUE' WHERE fx_anchor_order IS N
 -- 4-минутные куски, остальные берёт готовыми. Включено у всех направлений
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_fast_redo TEXT;
 UPDATE studio_directions SET fx_fast_redo = 'TRUE' WHERE fx_fast_redo IS NULL;
+-- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- дорожка субтитров на YouTube (03.12, 10д п. 6): К6 после загрузки выпуска грузит subs.srt (captions.insert, русский).
 -- Не получилось — выпуск всё равно опубликован, в итоге публикации строка «субтитры не загрузились». У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_captions TEXT;

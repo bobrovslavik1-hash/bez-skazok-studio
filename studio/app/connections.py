@@ -78,7 +78,69 @@ def _usage() -> dict:
     return out
 
 
-def overview(ws: str = config.WORKSPACE) -> dict:
+def _k6_youtube(creds: list, usage: dict) -> str:
+    """Вход YouTube, которым публикует К6 (канал новостей): его же берут новости, если у них не отмечено иное."""
+    for c in creds:
+        if _platform(c) == 'youtube' and any(str(n).startswith('К6') for n in usage.get(c['id'], [])):
+            return c['id']
+    return ''
+
+
+def _dir_yt(d: dict, k6: str) -> str:
+    from . import meta
+    own = str((d or {}).get('yt_credential_id') or '')
+    return own or (k6 if (d or {}).get('id') == meta.MAIN_DIR else '')
+
+
+def directions_summary(ws: str = config.WORKSPACE) -> list:
+    """(04.12) Вкладки страницы «Подключения»: у каждого направления — что подключено именно у него."""
+    from . import meta, telegram
+    if not db.table_exists('studio_directions'):
+        return []
+    try:
+        creds, usage = n8n.credentials(), _usage()
+    except n8n.N8nError:
+        creds, usage = [], {}
+    k6 = _k6_youtube(creds, usage)
+    out = []
+    for d in db.q("SELECT * FROM studio_directions WHERE workspace_id = %s ORDER BY sort, id", (ws,)):
+        st = meta.status(ws, d['id'])
+        out.append({'id': d['id'], 'name': d['name'], 'enabled': d['enabled'] == 'TRUE',
+                    'youtube': bool(_dir_yt(d, k6)), 'facebook': st['facebook']['connected'], 'threads': st['threads']['connected'],
+                    'telegram': telegram.status(ws, d['id']).get('connected', False)})
+    return out
+
+
+def set_youtube(did: str, credential_id: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+    """Канал YouTube направления = вход n8n. Один вход — одному направлению: каналы не пересекаются.
+    Канал новостей здесь не меняется: его публикует К6 (защита от «случайно отключил YouTube у новостей»)."""
+    from . import meta
+    if did == meta.MAIN_DIR:
+        raise ValueError('YouTube новостей публикует К6 — его вход меняется только в n8n (скажи Claude)')
+    d = db.q1('SELECT id, name FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, did))
+    if not d:
+        raise LookupError('Нет такого направления')
+    cid = str(credential_id or '').strip()
+    if cid:
+        creds = n8n.credentials()
+        usage = _usage()
+        c = next((x for x in creds if x['id'] == cid), None)
+        if not c or _platform(c) != 'youtube':
+            raise ValueError('Нет такого входа YouTube в n8n')
+        k6 = _k6_youtube(creds, usage)
+        taken = [x for x in db.q("SELECT id, name, yt_credential_id FROM studio_directions WHERE workspace_id = %s AND id <> %s", (ws, did))
+                 if _dir_yt(x, k6) == cid]
+        if taken:
+            raise ValueError(f'Этот канал уже у направления «{taken[0]["name"]}» — у каждого направления свой YouTube')
+    db.x('UPDATE studio_directions SET yt_credential_id = %s, updated_at = now() WHERE workspace_id = %s AND id = %s', (cid or None, ws, did))
+    db.audit(actor, 'direction_youtube', {'direction': did, 'credential_id': cid}, ws)
+    return overview(ws, did)
+
+
+def overview(ws: str = config.WORKSPACE, did: str = '') -> dict:
+    """Подключения направления did (пусто — новости): аккаунты, кто туда публикует, последние публикации — только этого направления."""
+    from . import meta
+    did = meta.norm_dir(did)
     err = None
     try:
         creds = n8n.credentials()
@@ -86,23 +148,28 @@ def overview(ws: str = config.WORKSPACE) -> dict:
     except n8n.N8nError as e:
         creds, usage, err = [], {}, str(e)
     saved = {r['credential_id']: r for r in db.q('SELECT * FROM studio_accounts WHERE workspace_id = %s', (ws,))}
-    dirs = db.q("SELECT id, name, enabled, publish_youtube, youtube_privacy, publish_facebook, publish_threads, publish_telegram FROM studio_directions "
-                "WHERE workspace_id = %s ORDER BY sort, id", (ws,)) if db.table_exists('studio_directions') else []
+    dirs = db.q("SELECT * FROM studio_directions WHERE workspace_id = %s AND id = %s", (ws, did)) if db.table_exists('studio_directions') else []
+    k6 = _k6_youtube(creds, usage)
+    my_yt = _dir_yt(dirs[0] if dirs else {'id': did}, k6)
+    taken_yt = {_dir_yt(x, k6): x['name'] for x in db.q("SELECT * FROM studio_directions WHERE workspace_id = %s AND id <> %s", (ws, did))} \
+        if db.table_exists('studio_directions') else {}
     has_eps = db.table_exists('k_episodes')
     title = "coalesce(script->>'yt_title', script->>'title', id) AS title"
     pubs = db.q(f"SELECT id, {title}, youtube_id, meta->'yt_shorts' AS shorts, updated_at "
-                "FROM k_episodes WHERE youtube_id IS NOT NULL AND youtube_id <> '' ORDER BY updated_at DESC LIMIT 5") if has_eps else []
-    social = {k: db.q(f"SELECT id, {title}, meta->>'{u}' AS url, updated_at FROM k_episodes WHERE meta->>'{i}' IS NOT NULL "
-                      "ORDER BY updated_at DESC LIMIT 5") if has_eps else []
+                "FROM k_episodes WHERE youtube_id IS NOT NULL AND youtube_id <> '' AND direction_id = %s ORDER BY updated_at DESC LIMIT 5", (did,)) if has_eps else []
+    social = {k: db.q(f"SELECT id, {title}, meta->>'{u}' AS url, updated_at FROM k_episodes WHERE meta->>'{i}' IS NOT NULL AND direction_id = %s "
+                      "ORDER BY updated_at DESC LIMIT 5", (did,)) if has_eps else []
               for k, i, u in (('facebook', 'fb_video_id', 'fb_url'), ('threads', 'threads_post_id', 'threads_url'))}
-    social['telegram'] = db.q(f"SELECT id, {title}, meta->'tg_post'->>'url' AS url, updated_at FROM k_episodes WHERE meta ? 'tg_post' "
-                              "ORDER BY updated_at DESC LIMIT 5") if has_eps else []
+    social['telegram'] = db.q(f"SELECT id, {title}, meta->'tg_post'->>'url' AS url, updated_at FROM k_episodes WHERE meta ? 'tg_post' AND direction_id = %s "
+                              "ORDER BY updated_at DESC LIMIT 5", (did,)) if has_eps else []
     out = {}
     yt = youtube_check() if any(_platform(c) == 'youtube' for c in creds) else None
     for pid, p in PLATFORMS.items():
         accounts = []
         for c in creds:
             if _platform(c) != pid:
+                continue
+            if pid == 'youtube' and c['id'] != my_yt:  # YouTube: только канал этого направления (остальные — в выборе ниже)
                 continue
             s = saved.get(c['id']) or {}
             check = None
@@ -120,6 +187,11 @@ def overview(ws: str = config.WORKSPACE) -> dict:
             publications = [{'id': r['id'], 'title': r['title'], 'url': r['url'] or '', 'shorts': 0, 'at': r['updated_at'].isoformat()}
                             for r in social[pid]]
         out[pid] = {'title': p['title'], 'what': p['what'], 'accounts': accounts, 'directions': targets, 'publications': publications}
+    # YouTube направления: какие входы n8n можно выбрать (свободные — не занятые другим направлением)
+    out['youtube']['own'] = my_yt
+    out['youtube']['main'] = did == meta.MAIN_DIR
+    out['youtube']['choices'] = [{'id': c['id'], 'name': c['name'], 'taken_by': taken_yt.get(c['id'], '')}
+                                 for c in creds if _platform(c) == 'youtube']
     return {'platforms': out, 'error': err}
 
 

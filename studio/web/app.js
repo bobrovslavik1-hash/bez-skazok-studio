@@ -1753,19 +1753,20 @@
   }
 
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
-  const statModes = cur => `<nav class="seg-tabs st-mode">${[['plat', '#/stats', 'Площадки'], ['speech', '#/stats?speech=1', '🎙 Моя речь']].map(([k, h, t]) =>
+  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь']].map(([k, h, t]) =>
     `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
     let d;
-    const spP = api('/api/speech').catch(() => null);  // разбор речи — строкой у каждого выпуска (если есть)
+    let spP = null;  // разбор речи — строкой у каждого выпуска (если есть), по направлению вкладки
     try { d = await api('/api/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const dirs = d.directions || [];
     bindRefresh(view);
     if (!dirs.length) { view.lastElementChild.outerHTML = emptyStats(); return; }
     const did = params.get('dir') && dirs.some(g => g.id === params.get('dir')) ? params.get('dir') : dirs[0].id;
+    spP = api('/api/speech?direction=' + encodeURIComponent(did)).catch(() => null);
     const g = dirs.find(x => x.id === did);
     const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(x => `<a href="#/stats?dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}"
         style="--dc:${esc(x.color || 'var(--faint)')}"><i class="sd-dot"></i>${esc(x.name)}</a>`).join('')}</nav>
@@ -1871,7 +1872,7 @@
   }
 
   async function pageSpeech(view, params) {
-    view.innerHTML = head('Моя речь', 'Как ты говоришь на записи: паразиты, остановки, запинки и насколько близко к сценарию. Считает код после монтажа — бесплатно, без Claude', statModes('speech')) + loading();
+    view.innerHTML = head('Моя речь', 'Как ты говоришь на записи: паразиты, остановки, запинки и насколько близко к сценарию. Считает код после монтажа — бесплатно, без Claude', statModes('speech', params.get('dir'))) + loading();
     let d;
     try { d = await api('/api/speech' + (params.get('dir') ? '?direction=' + encodeURIComponent(params.get('dir')) : '')); }
     catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
@@ -1954,13 +1955,20 @@
 
 
   async function pageConnections(view, params) {
-    view.innerHTML = head('Подключения', 'Каналы и аккаунты, куда конвейер публикует: всё видно и настраивается здесь') + loading();
+    // (04.12) у каждого направления свои соцсети: вкладка направления → его YouTube, Facebook, Threads, Telegram. Аккаунты не пересекаются
+    const did = (params && params.get('dir')) || 'news';
+    const DQ = encodeURIComponent(did);
+    view.innerHTML = head('Подключения', 'Куда публикует каждое направление: у каждого свои каналы и аккаунты, они не пересекаются') + loading();
     if (params && (params.get('ok') || params.get('err'))) {  // вернулись со входа Meta
       toast(params.get('ok') || params.get('err'), !params.get('ok'));
-      history.replaceState(null, '', '#/connections');
+      history.replaceState(null, '', '#/connections?dir=' + DQ);
     }
     let d;
-    try { d = await api('/api/connections'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    try { d = await api('/api/connections?direction=' + DQ); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const DIRS = d.directions || [], CUR = DIRS.find(x => x.id === did) || { id: did, name: did }, MAIN = did === 'news';
+    const cnt = x => ['youtube', 'facebook', 'threads', 'telegram'].filter(k => x[k]).length;
+    const dirTabs = DIRS.length > 1 ? `<div class="st-bar"><nav class="seg-tabs">${DIRS.map(x => `<a href="#/connections?dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}">
+        ${esc(x.name)}<small class="faint" style="margin-left:6px">${cnt(x)}/4${x.enabled ? '' : ' · выкл'}</small></a>`).join('')}</nav></div>` : '';
     const P = d.platforms || {};
     const M = d.meta || {};
     const PRIV = { private: 'ограниченный доступ', unlisted: 'по ссылке', public: 'открытый доступ' };
@@ -1997,7 +2005,7 @@
             <div class="faint">все увидят публикации, когда приложение Meta в режиме «Опубликовано» (Live)</div>`
             : `<div class="faint">подключено ${when(m.connected_at)} · доступ продлевается сам${m.expires_at ? ', сейчас до ' + dt(m.expires_at) : ''}</div>`}
           ${pages}
-          <div class="actions"><a class="btn small" href="/oauth/${pid}/start">Переподключить</a>${appBtn('Приложение')}
+          <div class="actions"><a class="btn small" href="/oauth/${pid}/start?dir=${DQ}">Переподключить</a>${appBtn('Приложение')}
             <button class="btn small danger" data-mdisc="${pid}">Отключить</button></div></div>`;
       }
       if (pid === 'facebook' && (m.pages || []).length) {
@@ -2006,7 +2014,7 @@
       }
       if (ap.app_id && ap.secret) {
         return `<div class="faint">Приложение Meta № ${esc(ap.app_id)} · секрет сохранён</div>
-          <div class="actions"><a class="btn primary" href="/oauth/${pid}/start">Подключить</a>${appBtn('Изменить приложение')}</div>
+          <div class="actions"><a class="btn primary" href="/oauth/${pid}/start?dir=${DQ}">Подключить</a>${appBtn('Изменить приложение')}</div>
           <details class="conn-more"><summary>Шаги и адрес возврата</summary>${steps}</details>`;
       }
       return `<div class="note"><b>Один раз — приложение Meta</b>${steps}</div>
@@ -2023,6 +2031,18 @@
         <div class="faint">подключено ${when(T.connected_at)}${T.checked_at && T.checked_at !== T.connected_at ? ' · проверено ' + when(T.checked_at) : ''}</div>
         <div class="actions"><button class="btn small" data-tgcheck>Проверить</button><button class="btn small" data-tgset>Изменить</button>
           <button class="btn small danger" data-tgoff>Отключить</button></div></div>`;
+    };
+    // свой YouTube у направления: выбрать вход из n8n (каждый вход — одному направлению) + как завести новый
+    const ytPick = () => {
+      const Y = P.youtube || {}, free = (Y.choices || []).filter(c => !c.taken_by);
+      const n8nLink = d.n8n_credentials_url ? `<a href="${esc(d.n8n_credentials_url)}" target="_blank" rel="noopener">n8n → Credentials</a>` : 'n8n → Credentials';
+      return `<div class="note"><b>Свой YouTube-канал у «${esc(CUR.name)}»</b><ol class="conn-steps">
+          <li>Создай канал на YouTube (можно на той же почте: YouTube → «Создать канал»).</li>
+          <li>Открой ${n8nLink} → «Add credential» → YouTube OAuth2 API → «Sign in with Google» → выбери новый канал. Назови вход «YouTube — ${esc(CUR.name)}».</li>
+          <li>Вернись сюда и выбери его ниже. Потом скажи Claude «подключи YouTube автоматизации» — он сделает отдельный процесс публикации под этот канал.</li></ol>
+        ${free.length ? `<div class="conn-page" style="margin-top:8px"><select class="input" id="ytsel">${free.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>
+          <button class="btn primary" data-ytpick>Это канал «${esc(CUR.name)}»</button></div>` : '<div class="faint">Свободных входов YouTube в n8n пока нет — заведи по шагам выше.</div>'}
+        <div class="faint" style="margin-top:6px">Пока своего канала нет, выпуски «${esc(CUR.name)}» на YouTube не уходят — в канал новостей они не попадут.</div></div>`;
     };
     const card = (pid) => {
       const p = P[pid] || { accounts: [], directions: [], publications: [] };
@@ -2056,7 +2076,10 @@
       return `<div class="card conn" id="conn-${pid}"><div class="card-h"><h2><span class="conn-ic ${pid}">${PLAT_ICON[pid]()}</span>${esc(p.title || pid)}</h2>${badge(st, tone)}</div>
         <div class="card-b">
           <div class="faint conn-what">${esc(p.what || '')}</div>
-          ${isTg ? tgBlock() : isMeta ? metaBlock(pid) : (p.accounts.length ? accs : `<div class="note"><b>Как подключить</b><ol class="conn-steps">${HOWTO_YT.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>`)}
+          ${!MAIN && isMeta ? `<div class="faint" style="margin-bottom:8px">${pid === 'threads' ? 'Свой аккаунт Threads у «' + esc(CUR.name) + '». Перед «Подключить» выйди на threads.net из аккаунта новостей и войди в нужный — Meta берёт тот, что открыт в браузере.' : 'Своя страница Facebook у «' + esc(CUR.name) + '»: после входа выбери именно её. Приложение Meta — общее для всех направлений.'}</div>` : ''}
+          ${!MAIN && isTg ? `<div class="faint" style="margin-bottom:8px">Свой канал у «${esc(CUR.name)}». Бот может быть тот же, что у новостей: добавь его администратором в новый канал.</div>` : ''}
+          ${isTg ? tgBlock() : isMeta ? metaBlock(pid) : (p.accounts.length ? accs : (MAIN ? '' : ytPick()) || `<div class="note"><b>Как подключить</b><ol class="conn-steps">${HOWTO_YT.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>`)}
+          ${!MAIN && !isTg && !isMeta && p.accounts.length ? `<div class="actions"><button class="btn small danger" data-ytset="">Отвязать канал от «${esc(CUR.name)}»</button></div>` : ''}
           <details class="conn-more2"><summary>Кто сюда публикует и что вышло${p.publications.length ? ` · ${p.publications.length}` : ''}</summary>
             <div class="section-t">Кто сюда публикует</div><div class="conn-dirs">${dirs}</div>
             <div class="section-t">Последние публикации</div>${pubs}</details>
@@ -2073,11 +2096,18 @@
       const st = sumState(pid);
       return `<button type="button" class="cs ${st || 'none'}" data-goto="conn-${pid}"><span class="conn-ic ${pid}">${PLAT_ICON[pid]()}</span><span class="grow"><b>${esc((P[pid] || {}).title || pid)}</b>
         <span>${SUM_T[st]}</span></span><span class="dot ${st}"></span></button>`;
-    }).join('')}</div>`;
-    view.lastElementChild.outerHTML = (d.error ? failBox('Не получилось спросить n8n: ' + d.error) : '') + summary +
+    }).join('')}${[['Instagram', 'Reels'], ['TikTok', 'видео и шортсы']].map(([t, w]) => `<div class="cs none soon" title="Подключу, когда заведёшь аккаунт: скажи Claude">
+        <span class="conn-ic">+</span><span class="grow"><b>${t}</b><span>скоро · ${w}</span></span></div>`).join('')}</div>`;
+    view.lastElementChild.outerHTML = dirTabs + (d.error ? failBox('Не получилось спросить n8n: ' + d.error) : '') + summary +
       `<div class="grid conns">${['youtube', 'facebook', 'threads', 'telegram'].map(card).join('')}</div>
-       <div class="note" style="margin-top:16px">Пароли сюда не вводятся. YouTube входит через n8n — статус здесь проверяется по-настоящему: «подключено» только когда вход в Google выполнен. Facebook и Threads — кнопкой «Подключить»: входишь на сайте Meta, а Студия получает доступ и хранит его зашифрованным, никому не показывая. Telegram — бот-администратор канала: токен бота вписываешь сам, Студия хранит его зашифрованным. Куда публикует каждое направление — в «Направлениях».</div>`;
+       <div class="note" style="margin-top:16px">Пароли сюда не вводятся. YouTube входит через n8n — статус здесь проверяется по-настоящему: «подключено» только когда вход в Google выполнен. Facebook и Threads — кнопкой «Подключить»: входишь на сайте Meta, а Студия получает доступ и хранит его зашифрованным, никому не показывая. Telegram — бот-администратор канала: токен бота вписываешь сам, Студия хранит его зашифрованным. Куда публикует каждое направление — в «Направлениях». У каждого направления свои каналы: выпуск уходит только в аккаунты своего направления, чужие не берёт.</div>`;
     view.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy)));
+    const ytSet = async (cid) => {
+      try { await api('/api/connections/youtube', { method: 'PUT', body: { direction: did, credential_id: cid } }); toast(cid ? 'Канал привязан к «' + CUR.name + '»' : 'Канал отвязан'); route(); }
+      catch (e) { toast(e.message, true); }
+    };
+    view.querySelectorAll('[data-ytpick]').forEach(b => b.addEventListener('click', () => ytSet(view.querySelector('#ytsel').value)));
+    view.querySelectorAll('[data-ytset]').forEach(b => b.addEventListener('click', () => { if (confirm('Отвязать YouTube-канал от направления? Выпуски перестанут туда уходить.')) ytSet(''); }));
     view.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => {
       const el = document.getElementById(b.dataset.goto);
       if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
@@ -2134,7 +2164,7 @@
           ${T.connected ? '' : `<ol class="conn-steps">${HOWTO_TG.slice(0, 2).map(x => `<li>${esc(x)}</li>`).join('')}</ol>`}
           <label>Токен бота
             <input class="input" id="tgtok" type="password" autocomplete="new-password" spellcheck="false" maxlength="80"
-              placeholder="${T.connected ? 'сохранён — впиши, только если меняешь бота' : '123456789:AA… — у @BotFather'}"></label>
+              placeholder="${T.connected ? 'сохранён — впиши, только если меняешь бота' : MAIN ? '123456789:AA… — у @BotFather' : 'пусто — тот же бот, что у новостей; или токен другого бота'}"></label>
           <label>Канал<input class="input" id="tgch" autocomplete="off" maxlength="80" value="${esc(ch.username ? '@' + ch.username : '')}"
               placeholder="@имя_канала или ссылка t.me/имя_канала"></label>
           <div class="faint">Студия проверит, что бот — администратор канала и может публиковать. Ничего в канал при этом не отправит.</div>
@@ -2143,7 +2173,7 @@
       dlg.querySelector('#tgsave').addEventListener('click', async (ev) => {
         ev.target.disabled = true;
         try {
-          await api('/api/telegram', { method: 'PUT', body: { token: dlg.querySelector('#tgtok').value, channel: dlg.querySelector('#tgch').value } });
+          await api('/api/telegram', { method: 'PUT', body: { token: dlg.querySelector('#tgtok').value, channel: dlg.querySelector('#tgch').value, direction: did } });
           dlg.querySelector('#tgtok').value = '';
           toast('Telegram подключён — бот может публиковать в канал'); closeDrawer(); route();
         } catch (e) { toast(e.message, true); ev.target.disabled = false; }
@@ -2151,15 +2181,15 @@
     }));
     view.querySelectorAll('[data-tgcheck]').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true;
-      try { const r = await api('/api/telegram/check', { body: {} }); toast(r.can_post ? 'Проверил: бот может публиковать' : r.error, !r.can_post); route(); }
+      try { const r = await api('/api/telegram/check?direction=' + DQ, { body: {} }); toast(r.can_post ? 'Проверил: бот может публиковать' : r.error, !r.can_post); route(); }
       catch (e) { toast(e.message, true); b.disabled = false; }
     }));
     view.querySelectorAll('[data-tgoff]').forEach(b => b.addEventListener('click', async () => {
       if (!confirm('Отключить Telegram-канал? Студия забудет токен бота, публикации в канал остановятся. Сам бот и канал не изменятся.')) return;
-      try { await api('/api/telegram', { method: 'DELETE' }); toast('Отключено'); route(); } catch (e) { toast(e.message, true); }
+      try { await api('/api/telegram?direction=' + DQ, { method: 'DELETE' }); toast('Отключено'); route(); } catch (e) { toast(e.message, true); }
     }));
     const setPage = async (id) => {
-      try { await api('/api/meta/facebook/page', { method: 'PUT', body: { page_id: id } }); toast('Страница выбрана'); route(); }
+      try { await api('/api/meta/facebook/page', { method: 'PUT', body: { page_id: id, direction: did } }); toast('Страница выбрана'); route(); }
       catch (e) { toast(e.message, true); }
     };
     view.querySelectorAll('[data-mpick]').forEach(b => b.addEventListener('click', () => setPage(b.dataset.mpick)));
@@ -2167,7 +2197,7 @@
     view.querySelectorAll('[data-mdisc]').forEach(b => b.addEventListener('click', async () => {
       const pid = b.dataset.mdisc;
       if (!confirm(`Отключить ${pid === 'facebook' ? 'Facebook' : 'Threads'}? Студия забудет доступ, публикации туда остановятся. Подключить снова — одной кнопкой.`)) return;
-      try { await api('/api/meta/' + pid, { method: 'DELETE' }); toast('Отключено'); route(); } catch (e) { toast(e.message, true); }
+      try { await api('/api/meta/' + pid + '?direction=' + DQ, { method: 'DELETE' }); toast('Отключено'); route(); } catch (e) { toast(e.message, true); }
     }));
   }
 
@@ -2301,7 +2331,7 @@
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
-    const cn = d.connected || {};
+    const cn = (x && (d.connected_by || {})[x.id]) || (isNew ? {} : d.connected || {});   // подключения — у каждого направления свои (04.12)
     const row = (label, inner, hint) => `<div class="df"><div class="df-l">${label}${hint ? `<div class="faint">${hint}</div>` : ''}</div><div class="df-i">${inner}</div></div>`;
     const sel = (k, opts, v) => `<select class="input" data-k="${k}">${Object.entries(opts).map(([o, t]) => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
     const num = (k, v, min, max, step = 1) => `<input class="input df-num" type="number" data-k="${k}" value="${v}" min="${min}" max="${max}" step="${step}">`;

@@ -43,6 +43,37 @@ SOCIAL = KINDS + ('telegram',)   # очередь публикаций: Meta и 
 APP_KEY = {'facebook': 'meta_app', 'threads': 'threads_app'}
 SECRET_KEY = {'facebook': 'meta_app_secret', 'threads': 'threads_app_secret'}
 CONN_KEY = {'facebook': 'key:meta_fb', 'threads': 'key:meta_threads'}  # key: — не уходит в копию базы
+# (04.12) подключения — у каждого направления свои: аккаунты разных направлений не пересекаются.
+# Новости (MAIN_DIR) — под прежними ключами, ничего не переезжает; другое направление — ключ «…@id». Нет своего — туда не публикуем.
+MAIN_DIR = 'news'
+_DIR_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
+
+
+def norm_dir(did) -> str:
+    d = str(did or '').strip() or MAIN_DIR
+    if not _DIR_RE.match(d):
+        raise ValueError('Неизвестное направление')
+    return d
+
+
+def ckey(kind: str, did=None) -> str:
+    d = norm_dir(did)
+    return CONN_KEY[kind] if d == MAIN_DIR else f'{CONN_KEY[kind]}@{d}'
+
+
+def conn(kind: str, did=None, ws: str = config.WORKSPACE) -> dict:
+    return db.get_setting(ckey(kind, did), {}, ws) or {}
+
+
+def dir_ids(ws: str = config.WORKSPACE) -> list:
+    ids = [r['id'] for r in db.q('SELECT id FROM studio_directions WHERE workspace_id = %s ORDER BY sort, id', (ws,))] \
+        if db.table_exists('studio_directions') else []
+    return ids if MAIN_DIR in ids else [MAIN_DIR] + ids
+
+
+def ep_dir(eid: str) -> str:
+    r = db.q1('SELECT direction_id FROM k_episodes WHERE id = %s', (eid,)) or {}
+    return r.get('direction_id') or MAIN_DIR
 
 
 class MetaError(Exception):
@@ -105,19 +136,31 @@ def _explain(err: dict, msg: str) -> str:
 
 
 # ---------- состояние входа: подписано секретом сервера, живёт 15 минут ----------
-def _state(kind: str) -> str:
-    payload = f'{kind}.{int(time.time())}.{secrets.token_urlsafe(8)}'
+def _state(kind: str, did: str = MAIN_DIR) -> str:
+    payload = f'{kind}:{norm_dir(did)}.{int(time.time())}.{secrets.token_urlsafe(8)}'   # направление — внутри подписи: подменить нельзя
     return payload + '.' + hmac.new(config.SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
 
 
-def _check_state(state: str, kind: str) -> None:
+def _check_state(state: str, kind: str) -> str:
+    """Проверить подпись и срок; вернуть направление, для которого входили."""
     parts = str(state or '').split('.')
     if len(parts) != 4:
         raise MetaError('Ссылка входа устарела — нажми «Подключить» ещё раз')
     payload = '.'.join(parts[:3])
     good = hmac.new(config.SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
-    if parts[0] != kind or not hmac.compare_digest(good, parts[3]) or time.time() - int(parts[1] or 0) > 900:
+    k, _, d = parts[0].partition(':')
+    if k != kind or not hmac.compare_digest(good, parts[3]) or time.time() - int(parts[1] or 0) > 900:
         raise MetaError('Ссылка входа устарела — нажми «Подключить» ещё раз')
+    return norm_dir(d or MAIN_DIR)
+
+
+def state_dir(state: str) -> str:
+    """Направление из ссылки входа — только чтобы вернуть человека на нужную вкладку (подпись проверяет finish)."""
+    head = str(state or '').split('.')[0]
+    try:
+        return norm_dir(head.partition(':')[2] or MAIN_DIR)
+    except ValueError:
+        return MAIN_DIR
 
 
 # ---------- приложение Meta: номер (не секрет) и секрет (в vault) ----------
@@ -155,33 +198,36 @@ def save_app(kind: str, app_id: str, secret: str, actor: str = 'owner', ws: str 
         vault.put(SECRET_KEY[kind], secret, actor, ws)
     db.set_setting(APP_KEY[kind], {'app_id': app_id, 'config_id': cfg, 'set_by': actor, 'set_at': _now().isoformat()}, ws)
     db.audit(actor, 'meta_app_set', {'kind': kind, 'app_id': app_id, 'changed': changed}, ws)
-    if changed and db.get_setting(CONN_KEY[kind], None, ws):
-        # ключи доступа выданы старым приложением — публикации через них видны не всем; нужен новый вход
-        db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, CONN_KEY[kind]))
-        db.audit(actor, 'meta_disconnect', {'kind': kind, 'why': 'app_changed'}, ws)
+    if changed:
+        # ключи доступа выданы старым приложением — публикации через них видны не всем; нужен новый вход (у всех направлений)
+        for d in dir_ids(ws):
+            if db.get_setting(ckey(kind, d), None, ws):
+                db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, ckey(kind, d)))
+                db.audit(actor, 'meta_disconnect', {'kind': kind, 'why': 'app_changed', 'direction': d}, ws)
     return status(ws)
 
 
 # ---------- вход ----------
-def login_url(kind: str, base: str, ws: str = config.WORKSPACE) -> str:
+def login_url(kind: str, base: str, ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> str:
     a = app(kind, ws)
     if not a['app_id'] or not a['secret']:
         raise MetaError('Сначала впиши номер и секрет приложения Meta')
     redirect = base + f'/oauth/{kind}/callback'
     if kind == 'facebook':
-        q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'state': _state(kind), 'response_type': 'code'}
+        q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'state': _state(kind, did), 'response_type': 'code'}
         if a.get('config_id'):
             q['config_id'] = a['config_id']
         else:
             q['scope'] = FB_SCOPES
         return FB_DIALOG + '?' + urllib.parse.urlencode(q)
-    q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'scope': TH_SCOPES, 'response_type': 'code', 'state': _state(kind)}
+    q = {'client_id': a['app_id'], 'redirect_uri': redirect, 'scope': TH_SCOPES, 'response_type': 'code', 'state': _state(kind, did)}
     return TH_DIALOG + '?' + urllib.parse.urlencode(q)
 
 
 def finish(kind: str, code: str, state: str, base: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> str:
     """Обмен кода на долгий доступ. Возвращает короткий итог для человека."""
-    _check_state(state, kind)
+    did = _check_state(state, kind)
+    dname = _dname(did, ws)
     a = db.get_setting(APP_KEY[kind], {}, ws) or {}
     secret = vault.get(SECRET_KEY[kind], ws)
     if not a.get('app_id') or not secret:
@@ -208,9 +254,9 @@ def finish(kind: str, code: str, state: str, base: str, actor: str = 'owner', ws
                                                      'tasks': p.get('tasks') or [], 'enc': vault.seal(p['access_token'])} for p in pages],
                'page_id': str(pages[0]['id']) if len(pages) == 1 else '', 'connected_at': _now().isoformat(), 'by': actor, 'fb_user_id': str(me.get('id') or ''),
                'user_enc': vault.seal(long), 'user_expires_at': (_now() + dt.timedelta(seconds=int(lr.get('expires_in') or 5184000))).isoformat()}
-        db.set_setting(CONN_KEY[kind], rec, ws)
-        db.audit(actor, 'meta_connect', {'kind': kind, 'pages': [p['name'] for p in rec['pages']]}, ws)
-        return 'Facebook подключён' + (f': страница «{pages[0].get("name")}»' if rec['page_id'] else ' — выбери страницу')
+        db.set_setting(ckey(kind, did), rec, ws)
+        db.audit(actor, 'meta_connect', {'kind': kind, 'direction': did, 'pages': [p['name'] for p in rec['pages']]}, ws)
+        return f'«{dname}»: Facebook подключён' + (f': страница «{pages[0].get("name")}»' if rec['page_id'] else ' — выбери страницу')
     short = _call('POST', THREADS + '/oauth/access_token', data={'client_id': a['app_id'], 'client_secret': secret, 'grant_type': 'authorization_code',
                                                                  'redirect_uri': redirect, 'code': code})
     lr = _call('GET', THREADS + '/access_token', {'grant_type': 'th_exchange_token', 'client_secret': secret, 'access_token': short['access_token']})
@@ -218,9 +264,9 @@ def finish(kind: str, code: str, state: str, base: str, actor: str = 'owner', ws
     rec = {'user_id': str(me.get('id') or short.get('user_id') or ''), 'username': me.get('username') or '', 'enc': vault.seal(lr['access_token']),
            'expires_at': (_now() + dt.timedelta(seconds=int(lr.get('expires_in') or 5184000))).isoformat(),
            'refreshed_at': _now().isoformat(), 'connected_at': _now().isoformat(), 'by': actor}
-    db.set_setting(CONN_KEY[kind], rec, ws)
-    db.audit(actor, 'meta_connect', {'kind': kind, 'username': rec['username']}, ws)
-    return f"Threads подключён: @{rec['username']}"
+    db.set_setting(ckey(kind, did), rec, ws)
+    db.audit(actor, 'meta_connect', {'kind': kind, 'direction': did, 'username': rec['username']}, ws)
+    return f"«{dname}»: Threads подключён — @{rec['username']}"
 
 
 def _signed(kind: str, signed: str, ws: str) -> dict:
@@ -247,10 +293,14 @@ def revoke(kind: str, signed: str, deletion: bool, base: str, ws: str = config.W
         raise LookupError('Неизвестная площадка')
     data = _signed(kind, signed, ws)
     uid = str(data.get('user_id') or '')
-    rec = db.get_setting(CONN_KEY[kind], {}, ws) or {}
-    mine = bool(uid) and uid == str(rec.get('user_id' if kind == 'threads' else 'fb_user_id') or '')
+    mine = False
+    for d in dir_ids(ws):   # этот аккаунт может быть подключён к любому направлению (или к нескольким)
+        rec = conn(kind, d, ws)
+        if not uid or uid != str(rec.get('user_id' if kind == 'threads' else 'fb_user_id') or ''):
+            continue
+        mine = True
+        db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, ckey(kind, d)))
     if mine:
-        db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, CONN_KEY[kind]))
         db.notify(f"⚠️ {'Threads' if kind == 'threads' else 'Facebook'}: доступ отозван в Meta — Студия забыла ключи и туда больше не публикует. "
                   'Если это не ты — проверь аккаунт; подключить снова: Студия → Подключения.', 'meta', ws)
     code = secrets.token_hex(6)
@@ -319,22 +369,22 @@ def _grant_note(user_token: str, listed: int) -> str:
     return s + '. Нажми «Подключить» ещё раз и на шагах входа отметь свою страницу и бизнес-портфолио.'
 
 
-def choose_page(page_id: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
-    rec = db.get_setting(CONN_KEY['facebook'], {}, ws) or {}
+def choose_page(page_id: str, actor: str = 'owner', ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
+    rec = conn('facebook', did, ws)
     if not any(p['id'] == str(page_id) for p in rec.get('pages') or []):
         raise LookupError('Нет такой страницы среди подключённых')
     rec['page_id'] = str(page_id)
-    db.set_setting(CONN_KEY['facebook'], rec, ws)
-    db.audit(actor, 'meta_page', {'page_id': page_id}, ws)
-    return status(ws)
+    db.set_setting(ckey('facebook', did), rec, ws)
+    db.audit(actor, 'meta_page', {'page_id': page_id, 'direction': norm_dir(did)}, ws)
+    return status(ws, did)
 
 
-def disconnect(kind: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+def disconnect(kind: str, actor: str = 'owner', ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
     if kind not in KINDS:
         raise LookupError('Неизвестная площадка')
-    db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, CONN_KEY[kind]))
-    db.audit(actor, 'meta_disconnect', {'kind': kind}, ws)
-    return status(ws)
+    db.x('DELETE FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, ckey(kind, did)))
+    db.audit(actor, 'meta_disconnect', {'kind': kind, 'direction': norm_dir(did)}, ws)
+    return status(ws, did)
 
 
 def _can_post(p: dict) -> bool:
@@ -342,9 +392,14 @@ def _can_post(p: dict) -> bool:
     return not tasks or 'CREATE_CONTENT' in tasks or 'MANAGE' in tasks
 
 
-def status(ws: str = config.WORKSPACE) -> dict:
-    fb = db.get_setting(CONN_KEY['facebook'], {}, ws) or {}
-    th = db.get_setting(CONN_KEY['threads'], {}, ws) or {}
+def _dname(did: str, ws: str) -> str:
+    r = db.q1('SELECT name FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, did)) if db.table_exists('studio_directions') else None
+    return (r or {}).get('name') or did
+
+
+def status(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
+    fb = conn('facebook', did, ws)
+    th = conn('threads', did, ws)
     page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
     base = config.PUBLIC_URL or ''
     return {
@@ -362,8 +417,21 @@ def status(ws: str = config.WORKSPACE) -> dict:
 
 
 def refresh_threads(ws: str = config.WORKSPACE) -> bool:
+    """Продлить доступ Threads у всех направлений. Ошибка одного не мешает другим; первая ошибка — наружу (уведомление)."""
+    done, err = False, None
+    for d in dir_ids(ws):
+        try:
+            done = _refresh_threads_one(ws, d) or done
+        except Exception as e:  # noqa
+            err = err or e
+    if err:
+        raise err
+    return done
+
+
+def _refresh_threads_one(ws: str, did: str) -> bool:
     """Долгий доступ Threads живёт ~60 дней — продлеваем заранее (за 20 дней до конца)."""
-    th = db.get_setting(CONN_KEY['threads'], {}, ws) or {}
+    th = conn('threads', did, ws)
     token = vault.unseal(th.get('enc')) if th.get('enc') else None
     if not token or not th.get('expires_at'):
         return False
@@ -373,7 +441,7 @@ def refresh_threads(ws: str = config.WORKSPACE) -> bool:
     r = _call('GET', THREADS + '/refresh_access_token', {'grant_type': 'th_refresh_token', 'access_token': token})
     th.update(enc=vault.seal(r['access_token']), refreshed_at=_now().isoformat(),
               expires_at=(_now() + dt.timedelta(seconds=int(r.get('expires_in') or 5184000))).isoformat())
-    db.set_setting(CONN_KEY['threads'], th, ws)
+    db.set_setting(ckey('threads', did), th, ws)
     return True
 
 
@@ -412,11 +480,11 @@ def _brief(r: dict) -> dict:
     return {k: v for k, v in r.items() if k != 'data'}
 
 
-def diagnose(ws: str = config.WORKSPACE) -> dict:
+def diagnose(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
     """Проверка Facebook и Threads по шагам: приложение, ключ человека, ключ страницы, ключ Threads.
     Для каждого шага — ответ Meta (код, подкод, текст). Ключи доступа наружу не уходят."""
     out = {}
-    fb = db.get_setting(CONN_KEY['facebook'], {}, ws) or {}
+    fb = conn('facebook', did, ws)
     a = db.get_setting(APP_KEY['facebook'], {}, ws) or {}
     secret = vault.get(SECRET_KEY['facebook'], ws)
     app_tok = f"{a.get('app_id')}|{secret}" if a.get('app_id') and secret else ''
@@ -448,7 +516,7 @@ def diagnose(ws: str = config.WORKSPACE) -> dict:
         f['page_read'] = _brief(_raw('GET', GRAPH + f"/{page['id']}", {'fields': 'id,name', 'access_token': page_tok}))
         f['page_videos'] = _brief(_raw('GET', GRAPH + f"/{page['id']}/videos", {'fields': 'id', 'limit': 1, 'access_token': page_tok}))
     out['facebook'] = f
-    th = db.get_setting(CONN_KEY['threads'], {}, ws) or {}
+    th = conn('threads', did, ws)
     th_tok = vault.unseal(th['enc']) if th.get('enc') else ''
     t = {'app_id': (db.get_setting(APP_KEY['threads'], {}, ws) or {}).get('app_id') or '', 'username': th.get('username') or '',
          'expires_at': th.get('expires_at'), 'connected_at': th.get('connected_at')}
@@ -558,10 +626,11 @@ def _fb_resumable(app_id: str, user_token: str, page_id: str, page_token: str, p
 
 
 def _fb_publish(eid: str, title: str, description: str, ws: str) -> dict:
-    fb = db.get_setting(CONN_KEY['facebook'], {}, ws) or {}
+    did = ep_dir(eid)   # страница направления выпуска; своей нет — не публикуем (чужую не берём)
+    fb = conn('facebook', did, ws)
     page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
     if not page:
-        return {'ok': False, 'error': 'Facebook не подключён — Студия → Подключения'}
+        return {'ok': False, 'error': f'у направления «{_dname(did, ws)}» Facebook не подключён — Студия → Подключения'}
     path = _final_path(eid)
     if not path:
         return {'ok': False, 'error': 'нет файла выпуска на сервере (уже убран?)'}
@@ -606,13 +675,13 @@ def _threads_post(th: dict, token: str, text: str, link: str = '', reply_to: str
 _LINK_ERR = re.compile(r'lien|link|ссылк|enlace|collegament|verknüpf', re.I)   # Meta пишет ошибку на языке аккаунта
 
 
-def _threads_publish(posts: list, link: str, ws: str, done: list | None = None) -> dict:
+def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, did: str = MAIN_DIR) -> dict:
     """Цепочка: первый пост — со ссылкой на видео, каждый следующий — ответом на предыдущий.
     done — посты, которые уже вышли: повтор продолжает с места, вышедшее второй раз не идёт."""
-    th = db.get_setting(CONN_KEY['threads'], {}, ws) or {}
+    th = conn('threads', did, ws)   # аккаунт направления выпуска; своего нет — не публикуем
     token = vault.unseal(th.get('enc')) if th.get('enc') else None
     if not token:
-        return {'ok': False, 'error': 'Threads не подключён — Студия → Подключения', 'chain': list(done or [])}
+        return {'ok': False, 'error': f'у направления «{_dname(did, ws)}» Threads не подключён — Студия → Подключения', 'chain': list(done or [])}
     chain, err = list(done or []), ''
     try:
         for i in range(len(chain), len(posts)):
@@ -674,7 +743,7 @@ def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
                 link = 'https://youtu.be/' + ep['youtube_id']
             elif patch.get('fb_url') or meta.get('fb_url'):
                 link = patch.get('fb_url') or meta.get('fb_url')
-            out['threads'] = r = _threads_publish(posts, link, ws, chain)
+            out['threads'] = r = _threads_publish(posts, link, ws, chain, ep.get('direction_id') or MAIN_DIR)
             if r.get('chain'):
                 patch.update(threads_post_id=r['chain'][0], threads_chain=r['chain'], threads_total=max(len(posts), len(r['chain'])),
                              threads_url=r.get('url') or meta.get('threads_url') or '')
