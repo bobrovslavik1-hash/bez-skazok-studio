@@ -76,11 +76,26 @@ def _human(desc: str, code) -> str:
     return 'Telegram: ' + clean(desc)[:200]
 
 
+NET_RETRY = (httpx.ConnectError, httpx.ConnectTimeout)   # до Telegram не достучались — сообщение точно не ушло, можно повторить
+NET_WAIT = (3, 10, 30)
+
+
 def _call(token: str, method: str, data: dict | None = None, files: dict | None = None, timeout: float = 30):
-    try:
-        r = httpx.post(f'{API}/bot{token}/{method}', data={k: str(v) for k, v in (data or {}).items()}, files=files, timeout=timeout)
-    except httpx.HTTPError as e:  # в тексте исключения — адрес с токеном: наружу только вид ошибки
-        raise TgError('Telegram не отвечает (' + e.__class__.__name__ + ')')
+    # 04.12: пост о выпуске не ушёл — сервер на минуту не достучался до Telegram (ConnectError), повтора не было.
+    # Теперь при обрыве соединения ДО отправки пробуем ещё 3 раза (3, 10, 30 с); оборванный ответ не повторяем — сообщение могло уйти
+    for n in range(len(NET_WAIT) + 1):
+        try:
+            r = httpx.post(f'{API}/bot{token}/{method}', data={k: str(v) for k, v in (data or {}).items()}, files=files, timeout=timeout)
+            break
+        except NET_RETRY as e:
+            if n == len(NET_WAIT):
+                raise TgError('Telegram не отвечает (' + e.__class__.__name__ + ')')
+            time.sleep(NET_WAIT[n])
+            for f in (files or {}).values():   # файл перечитываем с начала
+                if isinstance(f, tuple) and len(f) > 1 and hasattr(f[1], 'seek'):
+                    f[1].seek(0)
+        except httpx.HTTPError as e:  # в тексте исключения — адрес с токеном: наружу только вид ошибки
+            raise TgError('Telegram не отвечает (' + e.__class__.__name__ + ')')
     try:
         body = r.json()
     except ValueError:
@@ -219,7 +234,7 @@ def _out(eid: str, name: str) -> str | None:
 _YT_OPEN: dict = {}   # номер видео → (когда спросили, открыто ли)
 
 
-def yt_is_open(vid: str, privacy: str = '') -> bool:
+def yt_is_open(vid: str, privacy: str = '', fresh: bool = False) -> bool:
     """Открыт ли выпуск на YouTube всем (публичный или по ссылке). Направление говорит лишь, с каким доступом К6 его загрузил,
     а человек мог открыть видео потом в YouTube Studio (30.11 так и было: загружено закрытым, открыто вручную) — тогда спрашиваем
     у YouTube: oEmbed без ключа отвечает 200 только на видео, которое может посмотреть любой. Ответ помним 5 минут."""
@@ -228,7 +243,7 @@ def yt_is_open(vid: str, privacy: str = '') -> bool:
     if privacy in ('public', 'unlisted'):
         return True
     hit = _YT_OPEN.get(vid)
-    if hit and time.time() - hit[0] < 300:
+    if hit and time.time() - hit[0] < 300 and not (fresh and not hit[1]):   # fresh — «закрыто» переспросить сразу
         return hit[1]
     try:
         r = httpx.get('https://www.youtube.com/oembed', params={'url': 'https://www.youtube.com/watch?v=' + vid, 'format': 'json'}, timeout=8)
@@ -334,6 +349,31 @@ def publish_post(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner', qui
         return {'ok': True, 'url': url}
     finally:
         lk.release()
+
+
+RETRY_MAX, RETRY_EVERY, RETRY_WINDOW = 6, '10 minutes', '12 hours'
+
+
+def retry_failed(ws: str = config.WORKSPACE) -> int:
+    """Пост о выпуске не ушёл из-за сети («Telegram не отвечает») — пробуем ещё раз сами: раз в 10 минут, до 6 раз,
+    пока с первой ошибки не прошло 12 часов. Другие ошибки (нет прав, канал не подключён) не повторяем — их чинит человек.
+    Зовёт очередь публикации (meta.queue_loop) раз в минуту. Возвращает, сколько постов ушло."""
+    rows = db.q("SELECT id, COALESCE(meta->>'tg_first_fail', meta->'social'->'telegram'->>'at') AS first FROM k_episodes "
+                "WHERE meta->'social'->'telegram'->>'ok' = 'false' AND meta->'social'->'telegram'->>'error' LIKE %s "
+                "AND NOT (COALESCE(meta, '{}'::jsonb) ? 'tg_post') AND COALESCE((meta->>'tg_retries')::int, 0) < %s "
+                "AND COALESCE(meta->>'tg_first_fail', meta->'social'->'telegram'->>'at')::timestamptz > now() - %s::interval "
+                "AND COALESCE((meta->>'tg_retry_at')::timestamptz, 'epoch'::timestamptz) < now() - %s::interval "
+                "ORDER BY updated_at LIMIT 3", ('Telegram не отвечает%', RETRY_MAX, RETRY_WINDOW, RETRY_EVERY))
+    sent = 0
+    for r in rows:
+        db.x("UPDATE k_episodes SET meta = meta || jsonb_build_object('tg_retries', COALESCE((meta->>'tg_retries')::int, 0) + 1, "
+             "'tg_retry_at', now()::text, 'tg_first_fail', %s::text) WHERE id = %s", (r['first'], r['id']))
+        try:
+            if publish_post(r['id'], ws, 'auto-retry').get('ok'):
+                sent += 1
+        except (TgError, LookupError) as e:
+            log.warning('Telegram: повтор поста %s не вышел: %s', r['id'], e)
+    return sent
 
 
 def publish_short(eid: str, name: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> dict:

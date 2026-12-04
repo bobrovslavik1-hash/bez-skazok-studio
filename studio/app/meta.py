@@ -754,29 +754,45 @@ def _fb_publish(eid: str, title: str, description: str, ws: str) -> dict:
     return {'ok': True, 'id': vid, 'url': f"https://www.facebook.com/{page['id']}/videos/{vid}"}
 
 
-def _threads_post(th: dict, token: str, text: str, link: str = '', reply_to: str = '') -> str:
-    q = {'media_type': 'TEXT', 'text': text, 'access_token': token}
-    if link:
+def _threads_post(th: dict, token: str, text: str, link: str = '', reply_to: str = '', image: str = '') -> str:
+    """Один пост Threads. link — карточка-ссылка (только у текстового поста); image — адрес картинки: тогда пост с картинкой,
+    ссылку кладём в текст (у поста с картинкой карточки-ссылки не бывает)."""
+    q = {'media_type': 'IMAGE', 'image_url': image, 'text': text, 'access_token': token} if image \
+        else {'media_type': 'TEXT', 'text': text, 'access_token': token}
+    if link and not image:
         q['link_attachment'] = link
     if reply_to:
         q['reply_to_id'] = reply_to
     c = _call('POST', THREADS + f"/v1.0/{th['user_id']}/threads", data=q)
-    for n in range(3):  # контейнеру нужно мгновение, прежде чем его можно опубликовать
+    tries = 5 if image else 3   # картинку Threads сначала скачивает — ждём дольше
+    for n in range(tries):  # контейнеру нужно мгновение, прежде чем его можно опубликовать
         time.sleep(3 * (n + 1))
         try:
             return str(_call('POST', THREADS + f"/v1.0/{th['user_id']}/threads_publish", data={'creation_id': c['id'], 'access_token': token})['id'])
         except MetaError:
-            if n == 2:
+            if n == tries - 1:
                 raise
     raise MetaError('Threads не опубликовал пост')
+
+
+def _with_link(text: str, link: str, limit: int = 500) -> str:
+    """Текст поста + ссылка строкой в конце; не влезает в 500 знаков — укорачиваем текст, ссылку оставляем."""
+    if not link:
+        return text[:limit]
+    tail = '\n\n▶️ ' + link
+    room = limit - len(tail)
+    body = text if len(text) <= room else text[:max(0, room - 1)].rstrip() + '…'
+    return body + tail
 
 
 _LINK_ERR = re.compile(r'lien|link|ссылк|enlace|collegament|verknüpf', re.I)   # Meta пишет ошибку на языке аккаунта
 
 
-def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, did: str = MAIN_DIR) -> dict:
+def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, did: str = MAIN_DIR, image: str = '') -> dict:
     """Цепочка: первый пост — со ссылкой на видео, каждый следующий — ответом на предыдущий.
-    done — посты, которые уже вышли: повтор продолжает с места, вышедшее второй раз не идёт."""
+    done — посты, которые уже вышли: повтор продолжает с места, вышедшее второй раз не идёт.
+    image — обложка выпуска: первый пост выходит картинкой, ссылка — текстом (когда ссылка не на YouTube: карточка Facebook
+    в Threads выходит без картинки — 04.12 так и было)."""
     th = conn('threads', did, ws)   # аккаунт направления выпуска; своего нет — не публикуем
     token = vault.unseal(th.get('enc')) if th.get('enc') else None
     if not token:
@@ -785,6 +801,12 @@ def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, 
     try:
         for i in range(len(chain), len(posts)):
             lk = link if i == 0 else ''
+            if i == 0 and image:
+                try:
+                    chain.append(_threads_post(th, token, _with_link(posts[0], lk), '', '', image))
+                    continue
+                except MetaError as e:   # картинку Threads не взял — как раньше, текст с карточкой-ссылкой
+                    log.warning('Threads: пост с обложкой не вышел (%s) — публикую текстом со ссылкой', e)
             try:
                 chain.append(_threads_post(th, token, posts[i], lk, chain[-1] if chain else ''))
             except MetaError as e:
@@ -866,6 +888,15 @@ def _ig_publish(eid: str, ep: dict, ws: str) -> dict:
     return out
 
 
+def _cover_url(eid: str, meta: dict) -> str:
+    """Открытый адрес обложки выпуска на медиасервере (рядом с final.mp4), если она нарисована; иначе пусто."""
+    from . import telegram
+    final = str(meta.get('final_url') or '')
+    if not final.endswith('/final.mp4') or not telegram._out(eid, 'cover.jpg'):
+        return ''
+    return final[:-len('final.mp4')] + 'cover.jpg'
+
+
 def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
     ep = db.q1('SELECT id, direction_id, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
     if not ep:
@@ -891,12 +922,20 @@ def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
         else:
             # ссылка — туда, где выпуск открыт для всех: YouTube (загружен открытым или открыт потом вручную), иначе Facebook
             from . import telegram
-            link = ''
-            if ep.get('youtube_id') and telegram.yt_is_open(ep['youtube_id'], d.get('youtube_privacy') or ''):
-                link = 'https://youtu.be/' + ep['youtube_id']
-            elif patch.get('fb_url') or meta.get('fb_url'):
-                link = patch.get('fb_url') or meta.get('fb_url')
-            out['threads'] = r = _threads_publish(posts, link, ws, chain, ep.get('direction_id') or MAIN_DIR)
+            link, image, yt, priv = '', '', ep.get('youtube_id'), d.get('youtube_privacy') or ''
+            if yt and not chain and not telegram.yt_is_open(yt, priv):
+                # 04.12: видео только что загружено, YouTube его ещё обрабатывает и «открытым» не отдаёт — Threads ушёл со ссылкой
+                # на Facebook, без обложки. Ждём до 6 минут: откроется — будет карточка YouTube с обложкой, как 03.12
+                for _ in range(12):
+                    time.sleep(30)
+                    if telegram.yt_is_open(yt, priv, fresh=True):
+                        break
+            if yt and telegram.yt_is_open(yt, priv):
+                link = 'https://youtu.be/' + yt
+            else:
+                link = patch.get('fb_url') or meta.get('fb_url') or ''
+                image = _cover_url(eid, meta)   # карточка не на YouTube — обложку ставим картинкой
+            out['threads'] = r = _threads_publish(posts, link, ws, chain, ep.get('direction_id') or MAIN_DIR, image)
             if r.get('chain'):
                 patch.update(threads_post_id=r['chain'][0], threads_chain=r['chain'], threads_total=max(len(posts), len(r['chain'])),
                              threads_url=r.get('url') or meta.get('threads_url') or '')
@@ -1025,5 +1064,10 @@ def queue_loop() -> None:
                     db.notify(f'⚠️ Facebook/Threads: выпуск {r["id"]} — ошибка Студии: {str(e)[:200]}', 'meta')
         except Exception as e:
             log.warning('очередь Facebook/Threads: %s', e)
+        try:   # 04.12: пост в Telegram не ушёл из-за сети — повторяем сами (telegram.retry_failed)
+            from . import telegram
+            telegram.retry_failed()
+        except Exception as e:
+            log.warning('повтор постов Telegram: %s', e)
         _wake.wait(60)
         _wake.clear()
