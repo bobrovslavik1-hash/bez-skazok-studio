@@ -4,6 +4,8 @@ const plan = $('Монтажный план').first().json;
 const r = $('Рендер готов').last().json.result || {};
 let qcRan = false, qcOk = false, qc = [];
 try { const q = $('Итог проверки').last().json; qcRan = true; qcOk = !!q.qc_ok; qc = q.bad || []; } catch (x) { qcRan = false; }
+// первая проверка: что убрала и была ли из-за неё вторая сборка (для журнала вставок)
+let qc0 = null; try { qc0 = $('Итог проверки').first().json; } catch (x) { qc0 = null; }
 let chk = {}; try { chk = $('Сверка со сценарием').first().json || {}; } catch (x) { chk = {}; }
 const ep = $('Загрузить эпизод').first().json;
 const script = typeof ep.script === 'string' ? JSON.parse(ep.script || '{}') : (ep.script || {});
@@ -20,7 +22,15 @@ else if (fc && (fc.warn || []).length) msg += '🔎 Проверь файл: ' +
 else if (fc && !(fc.stop || []).length) msg += '✅ Файл в порядке' + (fc.info && fc.info.lufs != null ? ' (громкость ' + fc.info.lufs + ' LUFS)' : '') + '\n';
 if (chk.mismatch) msg += 'ℹ️ Запись не совпала со сценарием ' + esc(e.script_id) + ' (' + chk.coverage + '%) — смонтировано как ролик без сценария.\n';
 else if (e.has_script) msg += '📝 По сценарию ' + esc(e.script_id) + ' (совпало ' + chk.coverage + '% предложений).\n';
-if (st.inserts_missed.length) msg += '⚠️ Не встали: ' + st.inserts_missed.map(x => x.marker + ' (' + esc(x.why) + ')').join('; ') + '\n';
+// 04.12: понятный список «не встали N из M»: номер (№), вид вставки, о чём она и почему. Раньше «Не встали: 28 (…); 44 (…)» читалось как «28 штук».
+const KIND = { source_media: 'фото/видео источника', screenshot: 'скрин', card: 'карточка', quote: 'цитата', post: 'пост', number: 'цифра', map: 'карта', diagram: 'схема', stock: 'сток', wikimedia: 'архивное фото', ai_image: 'картинка', lower: 'плашка', callout: 'надпись', chapter: 'заставка главы' };
+const sIns = {}; (script.inserts || []).forEach(x => { sIns[String(x.marker)] = x; });
+const segOf = {}; (script.segments || []).forEach((sg, i) => { for (const m of String(sg.text || '').matchAll(/\[(\d+)\]/g)) segOf[m[1]] = i; });
+const what = (m) => { const x = sIns[String(m)] || {}; const t = String(x.label || x.quote || x.number || x.place || x.person || x.query || x.anchor || '').replace(/\s+/g, ' ').trim(); return (KIND[x.kind] || x.kind || 'вставка') + (t ? ' «' + (t.length > 40 ? t.slice(0, 40) + '…' : t) + '»' : ''); };
+const missed = st.inserts_missed || [];
+const missBySeg = {}; missed.forEach(x => { const g = segOf[String(x.marker)]; if (g !== undefined) missBySeg[g] = (missBySeg[g] || 0) + 1; });
+const whyOf = (x) => { const g = segOf[String(x.marker)]; if (/не найдена/.test(x.why || '') && g !== undefined && missBySeg[g] >= 2) return 'кусок сюжета «' + String((script.segments[g] || {}).heading || '').slice(0, 40) + '», похоже, не прочитан'; if (/не найдена/.test(x.why || '')) return 'фразу сказал по-другому или пропустил'; return x.why || ''; };
+if (missed.length) msg += '⚠️ <b>Не встали ' + missed.length + ' из ' + (st.inserts_placed + missed.length) + ':</b>\n' + missed.slice(0, 8).map(x => '• №' + esc(x.marker) + ' ' + esc(what(x.marker)) + ' — ' + esc(whyOf(x))).join('\n') + (missed.length > 8 ? '\n…ещё ' + (missed.length - 8) : '') + '\n';
 if ((st.low_conf || []).length) msg += '🎯 Проверь место вставок: ' + st.low_conf.map(x => x.marker + ' на ' + mm(x.at_ms)).join(', ') + '\n';
 if ((st.opinion || []).length) msg += '💬 Мнение своими словами: ' + st.opinion.length + ' бл., ' + mm(st.opinion.reduce((s, x) => s + (x.to_ms - x.from_ms), 0)) + ' — там ты в кадре, без вставок' + (st.opinion_missed ? '; у ' + st.opinion_missed + ' бл. границы не нашлись' : '') + '\n';
 else if (st.opinion_missed) msg += '💬 Мнение своими словами: границы в записи не нашлись — вставки стоят как без него\n';
@@ -35,4 +45,23 @@ msg += '\n\n<b>Заголовок:</b> ' + esc(script.yt_title || script.title |
 if (script.yt_description) msg += '\n<b>Описание:</b> ' + esc(String(script.yt_description).slice(0, 400));
 if ((script.source_list || []).length) msg += '\n<b>Источников в описании:</b> ' + script.source_list.length;
 if (plan.chapters_text) msg += '\n<b>Главы:</b>\n' + esc(plan.chapters_text);
-return [{ json: { text: msg.slice(0, 4000), episode_id: e.episode_id } }];
+// 04.12: журнал вставок выпуска (лёгкий JSON в meta.insert_log): где встала каждая вставка, какие не встали и почему,
+// что убрала проверка кадров, была ли вторая сборка. Из таких журналов — статистика «монтаж с первого раза» и частые причины.
+const removedSet = new Set(((qc0 && qc0.fix) ? (qc0.bad || []) : []).map(b => String(b.marker)));
+const placed = {}; ((plan.edl || {}).inserts || []).forEach(x => { placed[String(x.marker)] = x; });
+const lowSet = new Set((st.low_conf || []).map(x => String(x.marker)));
+const missWhy = {}; missed.forEach(x => { missWhy[String(x.marker)] = whyOf(x); });
+const items = (script.inserts || []).filter(x => x && x.marker != null).map(x => {
+  const m = String(x.marker), p = placed[m];
+  const row = { m, k: x.kind || '' };
+  if (removedSet.has(m)) { row.st = 'убрана проверкой'; row.why = String(((qc0.bad || []).find(b => String(b.marker) === m) || {}).why || '').slice(0, 200); }
+  else if (p) { row.st = lowSet.has(m) ? 'проверь место' : 'встала'; row.at = mm(p.at_ms); if (p.conf != null && p.conf < 1) row.conf = p.conf; }
+  else if (missWhy[m] !== undefined) { row.st = 'не встала'; row.why = missWhy[m]; }
+  else if (x.kind === 'chapter') { row.st = 'не поставлена'; }   // первая глава совпадает с началом — её закрывает интро
+  else { row.st = 'нет файла'; }
+  return row;
+});
+const cnt = (v) => items.filter(r => r.st === v).length;
+const insert_log = { v: 1, at: new Date().toISOString(), total: items.length, placed: cnt('встала') + cnt('проверь место'), missed: cnt('не встала'), no_file: cnt('нет файла'),
+  removed_by_check: cnt('убрана проверкой'), low_conf: cnt('проверь место'), rebuilt: !!(qc0 && qc0.fix), qc_ok: qcOk, items };
+return [{ json: { text: msg.slice(0, 4000), episode_id: e.episode_id, insert_log } }];

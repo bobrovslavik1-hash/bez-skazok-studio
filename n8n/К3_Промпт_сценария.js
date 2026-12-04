@@ -77,5 +77,7 @@ const system = 'Ты — главный редактор и сценарист �
 const user = 'МАТЕРИАЛЫ (номер источника в квадратных скобках):\n\n' + m.materials;
 // Opus 5.5 думает всегда, и размышления входят в max_tokens: на уровне medium 30-минутный выпуск съел все 32000 на размышления без текста.
 // effort low — короткие размышления (материалы уже собраны, нужно написать текст); 64000 — запас на размышления + текст.
-const body = { model: 'claude-opus-5-5', max_tokens: 64000, output_config: { effort: 'low' }, system, messages: [{ role: 'user', content: user }] };
+// 04.12: половинки эмодзи от обрезки текста ломают JSON для Anthropic — убираем
+const safe = s => String(s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+const body = { model: 'claude-opus-5-5', max_tokens: 64000, output_config: { effort: 'low' }, system: safe(system), messages: [{ role: 'user', content: safe(user) }] };
 return [{ json: { body, sources: m.sources } }];
