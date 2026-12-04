@@ -1093,6 +1093,13 @@ def _done(k: str, m: dict) -> bool:
     return False
 
 
+def _yt_on(eid: str, ws: str) -> bool:
+    """YouTube включён у направления выпуска («Направления» → Публикация → YouTube). Выключен — «везде» без YouTube
+    (у «Автоматизации» своего канала пока нет — чужой канал не трогаем)."""
+    d = db.q1('SELECT publish_youtube FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, ep_dir(eid))) or {}
+    return str(d.get('publish_youtube') or '').upper() == 'TRUE'
+
+
 def all_view(r: dict, ws: str = config.WORKSPACE) -> dict:
     """Для кнопки под видео: куда пойдёт, что ещё не вышло, идёт ли публикация сейчас."""
     m = r.get('meta') or {}
@@ -1101,9 +1108,10 @@ def all_view(r: dict, ws: str = config.WORKSPACE) -> dict:
     except Exception as e:  # noqa — подключения не прочитались: кнопка всё равно опубликует YouTube
         log.warning('«Опубликовать везде»: подключения направления не прочитались: %s', e)
         targets = []
-    left = ([] if r.get('youtube_id') else ['youtube']) + [k for k in targets if not _done(k, m)]
+    yt = _yt_on(r['id'], ws)
+    left = ([] if r.get('youtube_id') or not yt else ['youtube']) + [k for k in targets if not _done(k, m)]
     busy = r.get('status') in ('publish_requested', 'publishing') or bool(m.get('social_pending'))
-    return {'targets': ['youtube'] + targets, 'left': left, 'busy': busy}
+    return {'targets': (['youtube'] if yt else []) + targets, 'left': left, 'busy': busy}
 
 
 def publish_all(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> dict:
@@ -1118,9 +1126,9 @@ def publish_all(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> d
     pa = {'at': _now().isoformat(), 'by': actor, 'targets': t}
     db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('publish_all', %s::jsonb) WHERE id = %s",
          (json.dumps(pa), eid))
-    if r.get('youtube_id'):
+    if r.get('youtube_id') or not _yt_on(eid, ws):
         q = request_publish(eid, ws, t) if t else {'targets': []}
-        return {'ok': True, 'youtube': 'уже там', 'targets': q.get('targets') or []}
+        return {'ok': True, 'youtube': 'уже там' if r.get('youtube_id') else 'выключен', 'targets': q.get('targets') or []}
     from . import services
     services.episode_action(eid, 'publish', actor)   # YouTube — К6; после загрузки К6 позовёт request_publish, а он возьмёт publish_all
     return {'ok': True, 'youtube': 'загружается', 'targets': t}
