@@ -614,6 +614,14 @@ def diagnose(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
     if page_tok and page:
         f['page_read'] = _brief(_raw('GET', GRAPH + f"/{page['id']}", {'fields': 'id,name', 'access_token': page_tok}))
         f['page_videos'] = _brief(_raw('GET', GRAPH + f"/{page['id']}/videos", {'fields': 'id', 'limit': 1, 'access_token': page_tok}))
+        # 04.12: видео выпуска «опубликовано», а на странице его нет — смотрим, что с последними видео (обработка, публикация, ошибки)
+        r = _raw('GET', GRAPH + f"/{page['id']}/videos", {'fields': 'id,title,created_time,length,published,status,permalink_url',
+                                                          'limit': 6, 'access_token': page_tok})
+        f['recent_videos'] = (r['data'] or {}).get('data') if r['ok'] else _brief(r)
+        for v in (db.q("SELECT id, meta->>'fb_video_id' AS v FROM k_episodes WHERE meta ? 'fb_video_id' ORDER BY created_at DESC LIMIT 3") or []):
+            r = _raw('GET', GRAPH + f"/{v['v']}", {'fields': 'id,title,created_time,length,published,status,permalink_url,backdated_time,'
+                                                             'universal_video_id', 'access_token': page_tok})
+            f.setdefault('episode_videos', {})[v['id']] = r['data'] if r['ok'] else _brief(r)
     out['facebook'] = f
     th = conn('threads', did, ws)
     th_tok = vault.unseal(th['enc']) if th.get('enc') else ''
