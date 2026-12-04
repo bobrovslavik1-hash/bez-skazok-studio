@@ -704,7 +704,7 @@ def _final_path(eid: str) -> str | None:
     return p if p.startswith(root + os.sep) and os.path.isfile(p) else None
 
 
-def _fb_chunked(page_id: str, token: str, path: str, title: str, description: str) -> str:
+def _fb_chunked(page_id: str, token: str, path: str, title: str, description: str, thumb: str = '') -> str:
     """Загрузка частями по ключу страницы: start → transfer (сколько попросит Meta) → finish. Видео до ~45 минут."""
     url = GRAPH + f'/{page_id}/videos'
     try:
@@ -727,8 +727,15 @@ def _fb_chunked(page_id: str, token: str, path: str, title: str, description: st
                         raise
                     time.sleep(10 * (n + 1))
             start, end = int(r['start_offset']), int(r['end_offset'])
-    _call('POST', url, data={'upload_phase': 'finish', 'upload_session_id': sid, 'title': title, 'description': description,
-                             'access_token': token}, timeout=180)
+    fin = {'upload_phase': 'finish', 'upload_session_id': sid, 'title': title, 'description': description, 'access_token': token}
+    if thumb:   # 04.12: обложка выпуска — превью сразу при публикации (иначе Facebook берёт первый кадр — красную или тёмную заставку)
+        try:
+            with open(thumb, 'rb') as tf:
+                _call('POST', url, data=fin, files={'thumb': ('cover.jpg', tf.read(), 'image/jpeg')}, timeout=180)
+            return vid
+        except MetaError as e:
+            log.warning('Facebook: обложка при публикации не принята (%s) — публикую без неё', e)
+    _call('POST', url, data=fin, timeout=180)
     return vid
 
 
@@ -762,9 +769,13 @@ def _fb_publish(eid: str, title: str, description: str, ws: str) -> dict:
     if not path:
         return {'ok': False, 'error': 'нет файла выпуска на сервере (уже убран?)'}
     token = vault.unseal(page['enc']) or ''
+    from . import telegram
+    d = db.q1("SELECT upper(COALESCE(to_jsonb(d)->>'fx_fb_thumb', 'TRUE')) AS flag FROM studio_directions d WHERE d.workspace_id = %s AND d.id = %s",
+              (ws, did)) or {}
+    thumb = (telegram._out(eid, 'cover.jpg') or '') if d.get('flag', 'TRUE') == 'TRUE' else ''
     try:
         try:
-            vid = _fb_chunked(page['id'], token, path, title, description)
+            vid = _fb_chunked(page['id'], token, path, title, description, thumb)
         except _StartRejected as e1:
             user_token = vault.unseal(fb['user_enc']) if fb.get('user_enc') else None
             app_id = (db.get_setting(APP_KEY['facebook'], {}, ws) or {}).get('app_id')
@@ -1115,49 +1126,8 @@ def publish_all(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> d
     return {'ok': True, 'youtube': 'загружается', 'targets': t}
 
 
-# ---------- обложка выпуска — превью видео в Facebook (04.12) ----------
-def _fb_thumb(vid: str, token: str, path: str) -> None:
-    with open(path, 'rb') as f:
-        data = f.read()
-    _call('POST', GRAPH + f'/{vid}/thumbnails', data={'is_preferred': 'true', 'access_token': token},
-          files={'source': ('cover.jpg', data, 'image/jpeg')}, timeout=120)
-
-
-def fb_thumbs(ws: str = config.WORKSPACE) -> int:
-    """Facebook показывает у видео первый кадр — у нас это красная или тёмная заставка (04.12, Алекс: «заставки там нету»).
-    Ставим обложку выпуска превью видео: выпуски за 7 дней с видео в Facebook и нарисованной обложкой, у которых превью ещё
-    не ставили или обложку перерисовали после. Facebook ещё обрабатывает видео — повтор через 5, 10, 15… минут, до 6 раз.
-    Переключатель у направления — fx_fb_thumb («Обложка в Facebook»). Зовёт очередь публикации раз в минуту."""
-    from . import telegram
-    rows = db.q("SELECT e.id, e.direction_id, e.meta->>'fb_video_id' AS vid, e.meta->'cover'->>'at' AS cat, e.meta->'fb_thumb' AS st "
-                "FROM k_episodes e LEFT JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id "
-                "WHERE e.meta ? 'fb_video_id' AND e.meta->'cover'->>'at' IS NOT NULL AND e.created_at > now() - interval '7 days' "
-                "AND upper(COALESCE(to_jsonb(d)->>'fx_fb_thumb', 'TRUE')) = 'TRUE' "
-                "AND COALESCE(e.meta->'fb_thumb'->>'cover_at', '') <> e.meta->'cover'->>'at' "
-                "AND COALESCE((e.meta->'fb_thumb'->>'tries')::int, 0) < 6 "
-                "AND COALESCE((e.meta->'fb_thumb'->>'next')::timestamptz, 'epoch'::timestamptz) < now() "
-                "ORDER BY e.created_at DESC LIMIT 3", (ws,))
-    done = 0
-    for r in rows:
-        st = r['st'] if isinstance(r.get('st'), dict) else {}
-        path = telegram._out(r['id'], 'cover.jpg')
-        fb = conn('facebook', norm_dir(r.get('direction_id')), ws)
-        page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
-        token = vault.unseal(page['enc']) if page else ''
-        if not path or not token:
-            continue
-        try:
-            _fb_thumb(r['vid'], token, path)
-            new = {'ok': True, 'at': _now().isoformat(), 'cover_at': r['cat'], 'tries': 0}
-            done += 1
-        except MetaError as e:
-            n = int(st.get('tries') or 0) + 1
-            new = {'ok': False, 'error': str(e)[:300], 'at': _now().isoformat(), 'cover_at': st.get('cover_at') or '', 'tries': n,
-                   'next': (_now() + dt.timedelta(minutes=5 * n)).isoformat()}
-            log.warning('Facebook: обложка видео %s не встала (%s), попытка %d', r['vid'], e, n)
-        db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('fb_thumb', %s::jsonb) WHERE id = %s",
-             (json.dumps(new), r['id']))
-    return done
+# Обложка выпуска — превью видео в Facebook (04.12): только при загрузке (_fb_chunked, поле thumb). Ставить её уже вышедшему видео
+# (POST /{video}/thumbnails) пробовали 04.12: Facebook отвечает «ок», но у видео-Reels превью не меняет — в очередь не включаем.
 
 
 def _run(eid: str) -> None:
@@ -1204,9 +1174,5 @@ def queue_loop() -> None:
             telegram.retry_failed()
         except Exception as e:
             log.warning('повтор постов Telegram: %s', e)
-        try:   # 04.12: обложка выпуска — превью видео в Facebook
-            fb_thumbs()
-        except Exception as e:
-            log.warning('обложки видео Facebook: %s', e)
         _wake.wait(60)
         _wake.clear()

@@ -114,7 +114,7 @@ UPDATE studio_directions SET fx_live_media = CASE WHEN id = 'news' THEN 'TRUE' E
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cover_pick TEXT;
 UPDATE studio_directions SET fx_cover_pick = 'TRUE' WHERE fx_cover_pick IS NULL;
 -- 04.12 (вечер, Алекс: «в Facebook заставки нету» — Facebook показывает первый кадр, красный или тёмный): «Обложка в Facebook» —
--- обложка выпуска ставится превью видео в Facebook (meta.fb_thumbs, очередь публикации). Включено у всех
+-- обложка выпуска уходит превью вместе с видео при загрузке в Facebook (meta._fb_chunked, поле thumb). Включено у всех
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_fb_thumb TEXT;
 UPDATE studio_directions SET fx_fb_thumb = 'TRUE' WHERE fx_fb_thumb IS NULL;
 -- 04.12: Алекс — «почему я так близко в кадре»: у новостей смена плана на склейках (+12 %) выключается один раз; включить снова — «Наезды» в Студии
