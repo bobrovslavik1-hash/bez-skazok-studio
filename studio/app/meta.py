@@ -759,6 +759,22 @@ def _fb_resumable(app_id: str, user_token: str, page_id: str, page_token: str, p
     return str(r['id'])
 
 
+def _fb_version(eid: str) -> str | None:
+    """04.12 «Facebook: обложка первым кадром» (fx_fb_intro): сервер монтажа делает out/final_fb.mp4 — обложка первой секундой,
+    дальше ролик без пережатия (2–4 минуты на 25-минутный выпуск). Не вышло — None, грузим обычный ролик."""
+    try:
+        r = httpx.post(config.WORKER_URL + '/fb_version', json={'episode_id': eid, 'seconds': 1.0},
+                       headers={'X-Worker-Key': config.WORKER_KEY}, timeout=1800)
+        if r.status_code != 200:
+            raise MetaError(f'сервер монтажа ответил {r.status_code}')
+    except (httpx.HTTPError, MetaError) as e:
+        log.warning('Facebook: версия с обложкой первым кадром не вышла (%s) — гружу обычный ролик', e)
+        return None
+    root = os.path.realpath(config.MEDIA_DIR)
+    p = os.path.realpath(os.path.join(root, eid, 'out', 'final_fb.mp4'))
+    return p if p.startswith(root + os.sep) and os.path.isfile(p) else None
+
+
 def _fb_publish(eid: str, title: str, description: str, ws: str) -> dict:
     did = ep_dir(eid)   # страница направления выпуска; своей нет — не публикуем (чужую не берём)
     fb = conn('facebook', did, ws)
@@ -770,9 +786,11 @@ def _fb_publish(eid: str, title: str, description: str, ws: str) -> dict:
         return {'ok': False, 'error': 'нет файла выпуска на сервере (уже убран?)'}
     token = vault.unseal(page['enc']) or ''
     from . import telegram
-    d = db.q1("SELECT upper(COALESCE(to_jsonb(d)->>'fx_fb_thumb', 'TRUE')) AS flag FROM studio_directions d WHERE d.workspace_id = %s AND d.id = %s",
-              (ws, did)) or {}
+    d = db.q1("SELECT upper(COALESCE(to_jsonb(d)->>'fx_fb_thumb', 'TRUE')) AS flag, upper(COALESCE(to_jsonb(d)->>'fx_fb_intro', 'TRUE')) AS intro "
+              "FROM studio_directions d WHERE d.workspace_id = %s AND d.id = %s", (ws, did)) or {}
     thumb = (telegram._out(eid, 'cover.jpg') or '') if d.get('flag', 'TRUE') == 'TRUE' else ''
+    if d.get('intro', 'TRUE') == 'TRUE' and telegram._out(eid, 'cover.jpg'):
+        path = _fb_version(eid) or path   # обложка первой секундой — Facebook берёт превью с первого кадра
     try:
         try:
             vid = _fb_chunked(page['id'], token, path, title, description, thumb)

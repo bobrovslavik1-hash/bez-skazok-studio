@@ -54,7 +54,7 @@ DIR_LABELS = {
     'hashtags': 'Хэштеги', 'delivery': 'Подача', 'publish_slots': 'Окна публикации', 'insert_brief': 'Бриф вставок',
     'host_on_camera': 'Ведущий в кадре', 'sort': 'Порядок', 'fx_sfx': 'Звуки монтажа', 'fx_bleep': 'Запикивать мат', 'fx_zoom': 'Наезды',
     'fx_denoise': 'Чистка голоса', 'fx_speedup': 'Ускорять ожидание ×3', 'fx_shorts_fit': 'Шортсы: экран целиком',
-    'fx_long_inserts': 'Источники подольше', 'fx_cover': 'Обложка выпуска', 'fx_cover_pick': 'Обложка: лучшие фото', 'fx_fb_thumb': 'Обложка в Facebook', 'fx_smart_anchors': 'Вставки по смыслу речи',
+    'fx_long_inserts': 'Источники подольше', 'fx_cover': 'Обложка выпуска', 'fx_cover_pick': 'Обложка: лучшие фото', 'fx_fb_thumb': 'Обложка в Facebook', 'fx_fb_intro': 'Facebook: обложка первым кадром', 'fx_smart_anchors': 'Вставки по смыслу речи',
     'fx_clean_shots': 'Чистые скрины', 'fx_pip_docs': 'Ведущий в окошке на документах', 'fx_pip_mix': 'Ведущий в окошке 60/40', 'fx_soft_cuts': 'Мягкие склейки', 'fx_exit': 'Уход вставки',
     'fx_locator_map': 'Карта-локатор', 'fx_map_route': 'Карта удара с расстоянием', 'fx_live_media': 'Больше живых кадров', 'fx_read_time': 'Длина по времени чтения', 'fx_smart_inserts': 'Вставки по смыслу',
     'fx_own_opinion': 'Мнение своими словами', 'fx_speech_report': 'Разбор речи',

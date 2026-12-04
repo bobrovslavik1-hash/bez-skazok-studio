@@ -899,6 +899,57 @@ async def cover(req: Request):
     return res
 
 
+def do_fb_version(ep, seconds=1.0):
+    """Версия выпуска для Facebook (04.12): обложка первой секундой, дальше ролик как есть. Facebook показывает длинные видео как
+    Reels, а превью берёт с первого кадра — у нас это красная или тёмная заставка. Видео ролика не пережимаем: заставка кодируется
+    так же, как куски монтажа (VENC, тот же размер, частота и шкала времени), и склеивается без пережатия; звук — тишина + звук ролика.
+    Готово — out/final_fb.mp4 (пересобирается, если ролик или обложка новее)."""
+    out = epdir(ep, 'out')
+    src, cov, dst = os.path.join(out, 'final.mp4'), os.path.join(out, 'cover.jpg'), os.path.join(out, 'final_fb.mp4')
+    if not os.path.isfile(src) or not os.path.isfile(cov):
+        raise RuntimeError('нет ролика или обложки')
+    if os.path.isfile(dst) and os.path.getmtime(dst) > max(os.path.getmtime(src), os.path.getmtime(cov)):
+        return dst
+    j = json.loads(sh(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate,time_base',
+                       '-of', 'json', src]))['streams'][0]
+    w, h = int(j['width']), int(j['height'])
+    fps = j.get('r_frame_rate') or '%d/1' % FPS
+    ts = str(j.get('time_base') or '1/15360').split('/')[-1]
+    s = '%.3f' % float(seconds or 1.0)
+    intro, vonly, aud, lst = (os.path.join(out, x) for x in ('_fb_intro.mp4', '_fb_video.mp4', '_fb_audio.m4a', '_fb_parts.txt'))
+    try:
+        sh(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-framerate', fps, '-i', cov, '-t', s, '-vf',
+            'scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p' % (w, h, w, h),
+            '-r', fps, '-an'] + VENC + ['-video_track_timescale', ts, intro], timeout=120)
+        sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-map', '0:v:0', '-c', 'copy', vonly], timeout=900)
+        sh(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-t', s, '-i', 'anullsrc=r=48000:cl=stereo', '-i', src, '-filter_complex',
+            '[0:a]aformat=sample_rates=48000:channel_layouts=stereo[s];[1:a:0]aformat=sample_rates=48000:channel_layouts=stereo[m];'
+            '[s][m]concat=n=2:v=0:a=1[a]', '-map', '[a]', '-c:a', 'aac', '-b:a', '160k', aud], timeout=900)
+        with open(lst, 'w', encoding='utf-8') as f:
+            f.write("file '_fb_intro.mp4'\nfile '_fb_video.mp4'\n")
+        sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-i', aud, '-map', '0:v', '-map', '1:a',
+            '-c', 'copy', '-movflags', '+faststart', dst + '.tmp.mp4'], timeout=1800)
+        d0, d1 = probe(src)['duration'], probe(dst + '.tmp.mp4')['duration']
+        if abs(d1 - d0 - float(s)) > 1.0:
+            raise RuntimeError('версия для Facebook вышла другой длины: %.1f с вместо %.1f' % (d1, d0 + float(s)))
+        os.replace(dst + '.tmp.mp4', dst)
+    finally:
+        for x in (intro, vonly, aud, lst, dst + '.tmp.mp4'):
+            if os.path.exists(x):
+                os.remove(x)
+    return dst
+
+
+@app.post('/fb_version')
+async def fb_version(req: Request):
+    b = await req.json()
+    ep = str(b.get('episode_id') or '')
+    if not ep or clean(ep) != ep:
+        return JSONResponse({'error': 'bad episode_id'}, status_code=400)
+    out = await bg(do_fb_version, ep, b.get('seconds') or 1.0)
+    return {'path': out, 'bytes': os.path.getsize(out)}
+
+
 # ---------- вставки: скачивание, медиа из постов, сохранение ----------
 EXT = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov'}
 VIDEO_EXT = ('.mp4', '.webm', '.mov', '.mkv')
