@@ -622,6 +622,8 @@ def diagnose(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
             r = _raw('GET', GRAPH + f"/{v['v']}", {'fields': 'id,title,created_time,length,published,status,permalink_url,backdated_time,'
                                                              'universal_video_id', 'access_token': page_tok})
             f.setdefault('episode_videos', {})[v['id']] = r['data'] if r['ok'] else _brief(r)
+            t = _raw('GET', GRAPH + f"/{v['v']}/thumbnails", {'fields': 'id,is_preferred,uri,width,height', 'access_token': page_tok})
+            f.setdefault('episode_thumbs', {})[v['id']] = (t['data'] or {}).get('data') if t['ok'] else _brief(t)
     out['facebook'] = f
     th = conn('threads', did, ws)
     th_tok = vault.unseal(th['enc']) if th.get('enc') else ''
