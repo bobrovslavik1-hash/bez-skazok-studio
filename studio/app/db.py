@@ -102,6 +102,13 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_pip_mix TEXT;
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_soft_cuts TEXT;
 UPDATE studio_directions SET fx_pip_mix = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_pip_mix IS NULL;
 UPDATE studio_directions SET fx_soft_cuts = 'TRUE' WHERE fx_soft_cuts IS NULL;
+-- 04.12 (вечер, Алекс: «карта — полный шлак», «видео ни разу не вставлялось»): «Карта удара с расстоянием» — у ударов и атак линия
+-- от места пуска (или от Киева) до цели и «≈ N км»; «Больше живых кадров» — сценарист ставит 2+ фото/видео источников на сюжет,
+-- фабрика сначала пробует скачать видео из поста Telegram, не вышло — фото, как раньше. У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_map_route TEXT;
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_live_media TEXT;
+UPDATE studio_directions SET fx_map_route = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_map_route IS NULL;
+UPDATE studio_directions SET fx_live_media = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_live_media IS NULL;
 -- 04.12: Алекс — «почему я так близко в кадре»: у новостей смена плана на склейках (+12 %) выключается один раз; включить снова — «Наезды» в Студии
 UPDATE studio_directions SET fx_zoom = 'FALSE' WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_zoom_off_0412');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_zoom_off_0412', 'true'::jsonb) ON CONFLICT DO NOTHING;
