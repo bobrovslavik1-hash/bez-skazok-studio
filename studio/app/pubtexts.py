@@ -399,6 +399,7 @@ def view(eid: str, ws: str = config.WORKSPACE) -> dict:
                      'auto': 'youtube' if lk['youtube'] and lk['youtube_open'] else 'facebook' if lk['facebook'] else 'none'},
         'shorts': [{'name': s['name'], 'title': s['title'], 'file': s['name'] in files} for s in sh],
         'cover': _cover_view(r, ws),
+        'all': _all_view(r, ws),   # кнопка «Опубликовать везде» под видео (04.12)
         'can_write': bool(script.get('segments') or meta.get('final_url')),
         'video_ready': bool(meta.get('final_url')),
         'published': {
@@ -411,6 +412,15 @@ def view(eid: str, ws: str = config.WORKSPACE) -> dict:
                          'shorts': {k: v.get('url') or '' for k, v in (meta.get('tg_shorts') or {}).items() if isinstance(v, dict)}},
         },
     }
+
+
+def _all_view(r: dict, ws: str) -> dict:
+    from . import meta as metamod
+    try:
+        return metamod.all_view(r, ws)
+    except Exception as e:  # кнопка не должна ломать страницу выпуска
+        log.warning('«Опубликовать везде» %s: %s', r.get('id'), e)
+        return {'targets': [], 'left': [], 'busy': False}
 
 
 def _cover_view(r: dict, ws: str) -> dict:

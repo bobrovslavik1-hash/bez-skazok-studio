@@ -1169,6 +1169,17 @@
         openEpisode(id);
       } catch (err) { toast(err.message, true); b.disabled = false; if (pl === 'telegram') openEpisode(id); }
     }));
+    const paBtn = box.querySelector('[data-pub-all]');
+    if (paBtn) paBtn.addEventListener('click', async () => {
+      if (!confirm(paBtn.dataset.ask)) return;
+      paBtn.disabled = true;
+      try {
+        if (root.dataset.dirty) await save();
+        const r = await api(base + '/publish_all', { body: {} });
+        toast(r.youtube === 'загружается' ? 'Отправил: сначала YouTube, потом остальное — итог придёт в Telegram' : 'Публикую остальное — итог придёт в Telegram');
+        openEpisode(id);
+      } catch (err) { toast(err.message, true); paBtn.disabled = false; }
+    });
     const sched = async (body, btn) => {
       if (btn) btn.disabled = true;
       try {
@@ -1575,6 +1586,15 @@
     const newPub = !!(e.pub && e.pub.texts);  // есть тексты публикации — публикуем кнопками у площадок
     const acts = (e.actions || []).filter(a => EP_ACT[a] && !(newPub && a === 'publish'));
     const rev = v && v.rev ? '?v=' + v.rev : '';  // метка пересборки с монтажного стола
+    // «Опубликовать везде» (04.12): одна кнопка под видео — YouTube, потом Facebook, Threads, Instagram, Telegram (что подключено)
+    const pa = (newPub && e.pub.all) || null, paLeft = (pa && pa.left) || [];
+    const PLN = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram', telegram: 'Telegram' };
+    const paOn = v && pa && paLeft.length && !pa.busy && ((e.actions || []).includes('publish') || e.youtube_id);
+    const paAsk = paOn ? (paLeft.includes('youtube')
+      ? `Опубликовать везде: ${paLeft.map(k => PLN[k]).join(', ')}?\nСначала YouTube (доступ — как в направлении), сразу после него остальное — для всех. Итог придёт в Telegram.`
+      : `Опубликовать остальное: ${paLeft.map(k => PLN[k]).join(', ')}?\nВыйдет сразу, для всех. Итог придёт в Telegram.`) : '';
+    const paHTML = paOn ? `<div class="pub-all"><button class="btn primary pub-all-btn" data-pub-all data-ask="${esc(paAsk)}">🚀 ${paLeft.includes('youtube') ? 'Опубликовать везде' : 'Опубликовать остальное'}</button>
+      <span class="faint">${(pa.targets || []).map(k => paLeft.includes(k) ? PLN[k] : PLN[k] + ' ✓').join(' → ')}</span></div>` : '';
     const mj = (e.meta && e.meta.montage_job) || {};
     const fck = (v && v.file_check) || {};
     const review = v ? [
@@ -1591,6 +1611,7 @@
       ${stepperHTML(e)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">${epTags(e)}</div>
       ${v ? `<video class="ep-video" controls preload="metadata" playsinline poster="${esc(v.thumb_url + rev)}" src="${esc(v.final_url + rev)}"></video>` : ''}
+      ${paHTML}
       <div class="actions" style="margin:12px 0 6px">
         ${acts.map(a => `<button class="btn ${EP_ACT[a].tone}" data-act="${a}">${EP_ACT[a].label}</button>`).join('')}
         ${v ? `<a class="btn" href="${esc(v.final_url)}" target="_blank" rel="noopener">Открыть видео</a>`
@@ -2334,7 +2355,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2406,6 +2427,7 @@
       <div class="card"><div class="card-h"><h2>Публикация</h2></div><div class="card-b">
         ${row('YouTube', sw('publish_youtube', v.publish_youtube), 'выпуск и шортсы')}
         ${row('Обложка выпуска', sw('fx_cover', v.fx_cover !== false), 'после монтажа Студия рисует обложку: фото из источников и две строки крупного текста; на YouTube ставится сама. Выключи — YouTube возьмёт свой кадр')}
+        ${row('Обложка в Facebook', sw('fx_fb_thumb', v.fx_fb_thumb !== false), 'Facebook показывает у видео первый кадр (у нас — красная или тёмная заставка). Студия ставит видео обложку выпуска; перерисуешь обложку — поставит новую. Выключи — останется первый кадр')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}
         ${row('Отметка «ИИ-контент»', sw('fx_ai_label', v.fx_ai_label !== false), 'если в выпуске стоят картинки ИИ, после загрузки YouTube получает отметку «изменённый или синтетический контент» — так требуют правила YouTube. Без картинок ИИ ничего не делает')}

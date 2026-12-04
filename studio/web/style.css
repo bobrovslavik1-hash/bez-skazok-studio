@@ -479,6 +479,8 @@ body.pp-open { overflow: hidden; }
 .btn.danger:hover { background: var(--err-soft, color-mix(in srgb, var(--err) 8%, transparent)); }
 .btn:disabled { opacity: .55; cursor: default; }
 .ep-video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: var(--radius-sm); }
+.pub-all { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0 2px; }
+.pub-all .pub-all-btn { font-size: 16px; padding: 12px 22px; }
 .ep-shorts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 /* монтажный стол: вставки списком — превью, время, правки */
 details.mt { margin-top: 6px; }

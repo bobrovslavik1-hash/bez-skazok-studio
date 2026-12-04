@@ -113,6 +113,10 @@ UPDATE studio_directions SET fx_live_media = CASE WHEN id = 'news' THEN 'TRUE' E
 -- и флаги меняет на живые фото, одно — с лицом. Включено у всех (обложка у всех направлений одна и та же)
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cover_pick TEXT;
 UPDATE studio_directions SET fx_cover_pick = 'TRUE' WHERE fx_cover_pick IS NULL;
+-- 04.12 (вечер, Алекс: «в Facebook заставки нету» — Facebook показывает первый кадр, красный или тёмный): «Обложка в Facebook» —
+-- обложка выпуска ставится превью видео в Facebook (meta.fb_thumbs, очередь публикации). Включено у всех
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_fb_thumb TEXT;
+UPDATE studio_directions SET fx_fb_thumb = 'TRUE' WHERE fx_fb_thumb IS NULL;
 -- 04.12: Алекс — «почему я так близко в кадре»: у новостей смена плана на склейках (+12 %) выключается один раз; включить снова — «Наезды» в Студии
 UPDATE studio_directions SET fx_zoom = 'FALSE' WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_zoom_off_0412');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_zoom_off_0412', 'true'::jsonb) ON CONFLICT DO NOTHING;

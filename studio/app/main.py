@@ -373,6 +373,16 @@ async def episode_pub_save(eid: str, request: Request, user=Depends(auth.current
     return await run_in_threadpool(_pub_errors, pubtexts.save, eid, b, user['login'], user['workspace_id'])
 
 
+@app.post('/api/episodes/{eid}/publish_all')
+async def episode_publish_all(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Кнопка «Опубликовать везде» под видео (04.12): YouTube, потом Facebook, Threads, Instagram, Telegram — что подключено."""
+    auth.require_write(request)
+    _owner(user)
+    r = await run_in_threadpool(_src_errors, meta.publish_all, eid, user['workspace_id'], user['login'])
+    db.audit(user['login'], 'episode_publish_all', {'id': eid, 'targets': r.get('targets')}, user['workspace_id'])
+    return r
+
+
 @app.post('/api/episodes/{eid}/publish/{platform}')
 async def episode_publish_to(eid: str, platform: str, request: Request, user=Depends(auth.current_user)):
     """Кнопка «Опубликовать» у площадки на странице выпуска. Facebook и Threads — сразу (в фоне), YouTube — через К6."""

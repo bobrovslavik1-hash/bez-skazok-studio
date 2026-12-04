@@ -615,7 +615,7 @@ def diagnose(ws: str = config.WORKSPACE, did: str = MAIN_DIR) -> dict:
         f['page_read'] = _brief(_raw('GET', GRAPH + f"/{page['id']}", {'fields': 'id,name', 'access_token': page_tok}))
         f['page_videos'] = _brief(_raw('GET', GRAPH + f"/{page['id']}/videos", {'fields': 'id', 'limit': 1, 'access_token': page_tok}))
         # 04.12: видео выпуска «опубликовано», а на странице его нет — смотрим, что с последними видео (обработка, публикация, ошибки)
-        r = _raw('GET', GRAPH + f"/{page['id']}/videos", {'fields': 'id,title,created_time,length,published,status,permalink_url',
+        r = _raw('GET', GRAPH + f"/{page['id']}/videos", {'fields': 'id,title,created_time,length,published,status,permalink_url,picture',
                                                           'limit': 6, 'access_token': page_tok})
         f['recent_videos'] = (r['data'] or {}).get('data') if r['ok'] else _brief(r)
         for v in (db.q("SELECT id, meta->>'fb_video_id' AS v FROM k_episodes WHERE meta ? 'fb_video_id' ORDER BY created_at DESC LIMIT 3") or []):
@@ -1020,6 +1020,9 @@ def request_publish(eid: str, ws: str = config.WORKSPACE, only: list | None = No
             raise ValueError('Неизвестная площадка')
     want = set(only) if only else set(flag_targets(eid, ws))
     m = ep.get('meta') or {}
+    pa = m.get('publish_all') if isinstance(m.get('publish_all'), dict) else {}
+    if only is None and isinstance(pa.get('targets'), list):   # «Опубликовать везде»: после YouTube — все площадки, что нажал человек
+        want |= {k for k in pa['targets'] if k in SOCIAL}
     if m.get('social_pending') and isinstance(m.get('social_targets'), list):
         want |= set(m['social_targets'])
     t = [k for k in SOCIAL if k in want]
@@ -1031,6 +1034,110 @@ def request_publish(eid: str, ws: str = config.WORKSPACE, only: list | None = No
              "'social_requested_at', now()::text, 'social_targets', %s::jsonb) WHERE id = %s", (json.dumps(t), eid))
         _wake.set()
     return {'ok': True, 'targets': t, 'queued': bool(t)}
+
+
+# ---------- «Опубликовать везде» (04.12): одна кнопка под видео вместо четырёх ----------
+def all_targets(eid: str, ws: str = config.WORKSPACE) -> list:
+    """Куда опубликует «Опубликовать везде», кроме YouTube: всё, что подключено у направления выпуска (Facebook, Threads,
+    Instagram — Reels из шортсов, Telegram-канал), по порядку очереди."""
+    from . import telegram
+    did = ep_dir(eid)
+    st = status(ws, did)
+    on = {k for k in KINDS if st[k]['connected']}
+    if telegram.status(ws, did).get('connected'):
+        on.add('telegram')
+    return [k for k in SOCIAL if k in on]
+
+
+def _done(k: str, m: dict) -> bool:
+    if k == 'facebook':
+        return bool(m.get('fb_video_id'))
+    if k == 'threads':
+        ch = m.get('threads_chain') or []
+        return bool(ch) and len(ch) >= int(m.get('threads_total') or len(ch))
+    if k == 'instagram':
+        return bool(m.get('ig_reels')) and len(m['ig_reels']) >= len([x for x in (m.get('shorts') or []) if isinstance(x, dict)])
+    if k == 'telegram':
+        return bool((m.get('tg_post') or {}).get('message_id'))
+    return False
+
+
+def all_view(r: dict, ws: str = config.WORKSPACE) -> dict:
+    """Для кнопки под видео: куда пойдёт, что ещё не вышло, идёт ли публикация сейчас."""
+    m = r.get('meta') or {}
+    try:
+        targets = all_targets(r['id'], ws)
+    except Exception as e:  # noqa — подключения не прочитались: кнопка всё равно опубликует YouTube
+        log.warning('«Опубликовать везде»: подключения направления не прочитались: %s', e)
+        targets = []
+    left = ([] if r.get('youtube_id') else ['youtube']) + [k for k in targets if not _done(k, m)]
+    busy = r.get('status') in ('publish_requested', 'publishing') or bool(m.get('social_pending'))
+    return {'targets': ['youtube'] + targets, 'left': left, 'busy': busy}
+
+
+def publish_all(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> dict:
+    """«Опубликовать везде»: YouTube (через К6), после него — Facebook, Threads, Instagram, Telegram (очередь, по порядку).
+    Выпуск уже на YouTube — сразу остальное. Уже вышедшее второй раз не идёт."""
+    r = db.q1('SELECT id, status, youtube_id, meta FROM k_episodes WHERE id = %s', (eid,))
+    if not r:
+        raise LookupError('Нет такого выпуска')
+    if not (r.get('meta') or {}).get('final_url'):
+        raise ValueError('Сначала нужен готовый выпуск — кнопка заработает после монтажа')
+    t = all_targets(eid, ws)
+    pa = {'at': _now().isoformat(), 'by': actor, 'targets': t}
+    db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('publish_all', %s::jsonb) WHERE id = %s",
+         (json.dumps(pa), eid))
+    if r.get('youtube_id'):
+        q = request_publish(eid, ws, t) if t else {'targets': []}
+        return {'ok': True, 'youtube': 'уже там', 'targets': q.get('targets') or []}
+    from . import services
+    services.episode_action(eid, 'publish', actor)   # YouTube — К6; после загрузки К6 позовёт request_publish, а он возьмёт publish_all
+    return {'ok': True, 'youtube': 'загружается', 'targets': t}
+
+
+# ---------- обложка выпуска — превью видео в Facebook (04.12) ----------
+def _fb_thumb(vid: str, token: str, path: str) -> None:
+    with open(path, 'rb') as f:
+        data = f.read()
+    _call('POST', GRAPH + f'/{vid}/thumbnails', data={'is_preferred': 'true', 'access_token': token},
+          files={'source': ('cover.jpg', data, 'image/jpeg')}, timeout=120)
+
+
+def fb_thumbs(ws: str = config.WORKSPACE) -> int:
+    """Facebook показывает у видео первый кадр — у нас это красная или тёмная заставка (04.12, Алекс: «заставки там нету»).
+    Ставим обложку выпуска превью видео: выпуски за 7 дней с видео в Facebook и нарисованной обложкой, у которых превью ещё
+    не ставили или обложку перерисовали после. Facebook ещё обрабатывает видео — повтор через 5, 10, 15… минут, до 6 раз.
+    Переключатель у направления — fx_fb_thumb («Обложка в Facebook»). Зовёт очередь публикации раз в минуту."""
+    from . import telegram
+    rows = db.q("SELECT e.id, e.direction_id, e.meta->>'fb_video_id' AS vid, e.meta->'cover'->>'at' AS cat, e.meta->'fb_thumb' AS st "
+                "FROM k_episodes e LEFT JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id "
+                "WHERE e.meta ? 'fb_video_id' AND e.meta->'cover'->>'at' IS NOT NULL AND e.created_at > now() - interval '7 days' "
+                "AND upper(COALESCE(to_jsonb(d)->>'fx_fb_thumb', 'TRUE')) = 'TRUE' "
+                "AND COALESCE(e.meta->'fb_thumb'->>'cover_at', '') <> e.meta->'cover'->>'at' "
+                "AND COALESCE((e.meta->'fb_thumb'->>'tries')::int, 0) < 6 "
+                "AND COALESCE((e.meta->'fb_thumb'->>'next')::timestamptz, 'epoch'::timestamptz) < now() "
+                "ORDER BY e.created_at DESC LIMIT 3", (ws,))
+    done = 0
+    for r in rows:
+        st = r['st'] if isinstance(r.get('st'), dict) else {}
+        path = telegram._out(r['id'], 'cover.jpg')
+        fb = conn('facebook', norm_dir(r.get('direction_id')), ws)
+        page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
+        token = vault.unseal(page['enc']) if page else ''
+        if not path or not token:
+            continue
+        try:
+            _fb_thumb(r['vid'], token, path)
+            new = {'ok': True, 'at': _now().isoformat(), 'cover_at': r['cat'], 'tries': 0}
+            done += 1
+        except MetaError as e:
+            n = int(st.get('tries') or 0) + 1
+            new = {'ok': False, 'error': str(e)[:300], 'at': _now().isoformat(), 'cover_at': st.get('cover_at') or '', 'tries': n,
+                   'next': (_now() + dt.timedelta(minutes=5 * n)).isoformat()}
+            log.warning('Facebook: обложка видео %s не встала (%s), попытка %d', r['vid'], e, n)
+        db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('fb_thumb', %s::jsonb) WHERE id = %s",
+             (json.dumps(new), r['id']))
+    return done
 
 
 def _run(eid: str) -> None:
@@ -1077,5 +1184,9 @@ def queue_loop() -> None:
             telegram.retry_failed()
         except Exception as e:
             log.warning('повтор постов Telegram: %s', e)
+        try:   # 04.12: обложка выпуска — превью видео в Facebook
+            fb_thumbs()
+        except Exception as e:
+            log.warning('обложки видео Facebook: %s', e)
         _wake.wait(60)
         _wake.clear()
