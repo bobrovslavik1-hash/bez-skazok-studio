@@ -895,8 +895,15 @@ async def media(req: Request):
     b = await req.json()
     url = safe_url(b.get('url'))
     post = re.sub(r'^https://t\.me/s/', 'https://t.me/', str(b.get('post_url') or '').strip())   # yt-dlp понимает t.me/канал/номер
-    # видео из поста — только если просили (переключатель «Больше живых кадров») и в ленте лежит не само видео
-    if b.get('try_video') and TG_POST.match(post) and not re.search(r'\.(mp4|webm|mov)(\?|$)', url, re.I):
+    # видео из поста — только если просили (переключатель «Больше живых кадров»). Лента иногда даёт само видео (…mp4?token=…),
+    # но ссылка с токеном к монтажу может протухнуть — тогда видео берём со страницы поста; не вышло — фото из ленты, как раньше
+    if b.get('try_video') and TG_POST.match(post):
+        if re.search(r'\.(mp4|webm|mov)(\?|$)', url, re.I):
+            try:
+                return {'path': await bg(do_media, b.get('episode_id'), b.get('name'), url, b.get('max_seconds')),
+                        'credit': 'Видео: ' + post.split('/')[-2], 'video': True}
+            except Exception as ex:
+                print('видео из ленты не скачалось (%s): %s — пробую пост' % (url[:80], str(ex)[:200]), flush=True)
         try:
             out = await bg(do_post_video, b.get('episode_id'), b.get('name'), safe_url(post), b.get('max_seconds'))
             return {'path': out, 'credit': 'Видео: ' + post.split('/')[-2], 'video': True}
