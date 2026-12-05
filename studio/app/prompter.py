@@ -9,6 +9,8 @@
       {"short_end": 1}                     — здесь он кончается
   {"type": "opinion", "theses": ["тезис", ...], "short": 2, "title": "…"} — мнение «своими словами» (03.12, fx_own_opinion):
       тезисы-подсказки, ведущий говорит их своими словами; short — весь блок идёт шортсом № 2
+      voice: true — вместо тезисов слова ведущего из голосового боту (05.12, fx_voice_opinion; К2 пишет в meta.voice_op),
+      plan — прежние тезисы
 Разметка своего текста: «# Заголовок» — раздел, пустая строка — новый абзац, «//» — пауза, «> тезис» — мнение своими словами.
 """
 import re
@@ -145,8 +147,32 @@ def insert_cue(it: dict) -> tuple:
     return cue.strip(' ·')[:40], det[:220], k in SOURCE_KINDS
 
 
-def script_blocks(script: dict) -> tuple:
-    """(блоки, шортсы с найденным местом). Метки [n] становятся вставками, якоря шортсов — границами."""
+def voice_lines(text: str) -> list:
+    """Мнение из голосового → строки по предложениям (как тезисы, чтобы читалось с экрана)."""
+    t = ' '.join(str(text or '').split())
+    if not t:
+        return []
+    parts = [x.strip() for x in re.split(r'(?<=[.!?…])\s+', t) if x.strip()]
+    return parts[:40]
+
+
+def voice_of(meta) -> dict:
+    """Мнения из голосовых: номер сюжета → текст (meta.voice_op, пишет К2 «Пульт»)."""
+    vo = (meta or {}).get('voice_op') if isinstance(meta, dict) else None
+    out = {}
+    for k, v in (vo or {}).items() if isinstance(vo, dict) else []:
+        txt = (v or {}).get('text') if isinstance(v, dict) else None
+        try:
+            if txt and str(txt).strip():
+                out[int(k)] = str(txt)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def script_blocks(script: dict, voice: dict | None = None) -> tuple:
+    """(блоки, шортсы с найденным местом). Метки [n] становятся вставками, якоря шортсов — границами.
+    voice — мнения из голосовых {номер сюжета: текст}: встают на место тезисов этого сюжета."""
     segs = script.get('segments') if isinstance(script, dict) else None
     if not isinstance(segs, list):
         return [], []
@@ -212,6 +238,9 @@ def script_blocks(script: dict) -> tuple:
         theses = opinion_of(seg)
         if theses:  # мнение — в конце сюжета, как его пишет К3
             ob = {'type': 'opinion', 'theses': theses}
+            vl = voice_lines((voice or {}).get(si, ''))
+            if vl:  # мнение уже наговорено голосовым — на экране твои слова, тезисы остаются планом
+                ob = {'type': 'opinion', 'theses': vl, 'voice': True, 'plan': theses}
             if si in op_short:
                 ob.update(short=op_short[si], title=titles.get(op_short[si], ''))
             blocks.append(ob)
@@ -288,12 +317,16 @@ def listing(ws: str = 'main', limit: int = 30) -> dict:
 def script(eid: str) -> dict | None:
     if not db.table_exists('k_episodes'):
         return None
-    r = db.q1("SELECT id, direction_id, mode, minutes, status, created_at, script FROM k_episodes WHERE id = %s AND mode = ANY(%s)",
+    r = db.q1("SELECT id, direction_id, mode, minutes, status, created_at, script, meta FROM k_episodes WHERE id = %s AND mode = ANY(%s)",
               (eid, list(SCRIPT_MODES)))
     if not r or not isinstance(r.get('script'), dict):
         return None
     sc = r['script']
-    blocks, shorts = script_blocks(sc)
+    try:
+        voice = voice_of(r.get('meta'))
+    except Exception:  # мнения из голосовых не должны ломать суфлёр
+        voice = {}
+    blocks, shorts = script_blocks(sc, voice)
     return {'kind': 'script', 'id': r['id'], 'title': sc.get('yt_title') or sc.get('title') or r['id'], 'subtitle': sc.get('title') or '',
             'direction': r['direction_id'], 'minutes': r['minutes'], 'status': r['status'],
             'status_label': services.STATUS.get(r['status'], r['status']), 'created_at': _iso(r['created_at']),

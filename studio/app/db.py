@@ -175,6 +175,10 @@ UPDATE studio_directions SET fx_stinger = CASE WHEN id = 'news' THEN 'TRUE' ELSE
 -- (место под вопросом, сомнение проверки кадров после сборки), у каждой причина, «Посмотреть место» и «Норм». У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_doubts TEXT;
 UPDATE studio_directions SET fx_doubts = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_doubts IS NULL;
+-- мнение голосом (05.12): голосовое боту-продюсеру (К2) → Whisper → в суфлёре на месте мнения темы твои слова (meta.voice_op).
+-- По порядку тем; ответ голосовым на подтверждение бота — заменить мнение этой темы. У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_voice_opinion TEXT;
+UPDATE studio_directions SET fx_voice_opinion = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_voice_opinion IS NULL;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)

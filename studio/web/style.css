@@ -1622,3 +1622,5 @@ a.sp-tm { color: var(--accent); }
 .st-up { color: #2e7d32; font-weight: 600; }
 .st-down { color: #c62828; font-weight: 600; }
 .mt-row[hidden] { display: none; }
+.pp-op.voice .pp-op-t { padding-left: 0; display: inline; }
+.pp-op.voice .pp-op-t::before { content: none; }

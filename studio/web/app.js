@@ -2480,7 +2480,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2512,6 +2512,7 @@
         ${row('Умный отбор источников', sw('fx_smart_sources', v.fx_smart_sources === true), 'перед выбором сюжетов одинаковые новости склеиваются в одну строку («пишут ещё 7: …» — сразу видно, что важно), у каждой группы источников гарантированное место в списке, материалов до 1200 вместо 600. Код, без Claude. Выключи — как раньше')}
         ${row('Подача', sel('delivery', d.delivery || { opinion: 'Новости с моим мнением', facts: 'Только новости, без мнения' }, v.delivery || 'opinion'),
           'для новостей. С мнением — после фактов разбор и вывод ведущего, как у Наки. Только новости — факты и почему это важно, без оценок. Действует на новые сценарии')}
+        ${row('Мнение голосом', sw('fx_voice_opinion', v.fx_voice_opinion === true), 'прочитал тему — отправь боту голосовое со своим мнением: расшифровка встанет в суфлёр на место мнения этой темы (по порядку тем). Заменить — ответь голосовым на сообщение бота об этой теме. Обнови суфлёр, чтобы увидеть. Нет голосового — тезисы, как раньше')}
         ${row('Мнение своими словами', sw('fx_own_opinion', v.fx_own_opinion === true), 'сценарий без «Мой разбор» и «Почему это важно» вслух, переходы и даты — как в разговоре. Мнение — 3–4 тезиса в конце сюжета: в суфлёре другим цветом, говоришь своими словами; монтаж не считает это ошибкой. Выключи — мнение снова сплошным текстом, как раньше')}
         ${row('Разбор речи', sw('fx_speech_report', v.fx_speech_report === true), 'после монтажа код (без Claude) сравнивает запись со сценарием: точность фактов и цифр, своих слов в мнении, дубли на минуту — Статистика → Разбор речи. Обороты, которые ты сам добавляешь и которые всегда пропускаешь, сами идут в промпт сценария')}
         ${row('Стиль', `<textarea class="input df-area" data-k="style_prompt" rows="5" placeholder="Как писать: тон, структура, чего избегать">${esc(v.style_prompt || '')}</textarea>`, 'это читает сценарист (Claude) перед каждым текстом')}
@@ -2805,7 +2806,7 @@
         continue;
       }
       if (b.type === 'opinion') {  // мнение своими словами: тезисы-подсказки, весь блок может быть шортсом
-        html += `<div class="pp-op${b.short ? ' sh' : ''}" data-op-at="${wi}"><div class="pp-op-h">💬 своими словами${b.short ? ` <span class="pp-shs" title="${esc(b.title || '')}">▶ шортс ${b.short} — весь блок</span>` : ''}</div>`;
+        html += `<div class="pp-op${b.short ? ' sh' : ''}${b.voice ? ' voice' : ''}" data-op-at="${wi}"><div class="pp-op-h">${b.voice ? '🎙 твоё мнение — из голосового' : '💬 своими словами'}${b.short ? ` <span class="pp-shs" title="${esc(b.title || '')}">▶ шортс ${b.short} — весь блок</span>` : ''}</div>`;
         for (const th of b.theses || []) {
           html += '<div class="pp-op-t">';
           for (const x of String(th).split(/\s+/)) {
@@ -2849,8 +2850,10 @@
     for (const b of blocks || []) {
       if (b.type === 'section') { out.push(cur); cur = { title: b.text, at: wi, words: 0, pause: secHold && wi > 0 ? 1.5 : 0 }; continue; }
       if (b.type === 'opinion') {  // мнение: тезисы говорятся своими словами — время по числу тезисов, слова в «читать» не входят
-        cur.theses = (cur.theses || 0) + (b.theses || []).length; cur.pause += (b.theses || []).length * OP_SEC;
-        for (const th of b.theses || []) for (const x of String(th).split(/\s+/)) if (pNorm(x)) wi++;
+        const ow = (b.theses || []).reduce((n, th) => n + String(th).split(/\s+/).filter(x => pNorm(x)).length, 0);
+        if (b.voice) cur.pause += ow / (wpm || 130) * 60;   // мнение из голосового: время по словам
+        else { cur.theses = (cur.theses || 0) + (b.theses || []).length; cur.pause += (b.theses || []).length * OP_SEC; }
+        wi += ow;
         continue;
       }
       for (const it of b.items || []) {
