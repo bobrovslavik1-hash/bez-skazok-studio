@@ -3071,7 +3071,7 @@ async def cleanup(req: Request):
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
-            'light_stream', 'insert_frames', 'stinger')
+            'light_stream', 'insert_frames', 'stinger', 'gaps', 'reuse_fetched')
 
 
 @app.get('/health')
