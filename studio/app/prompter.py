@@ -156,18 +156,41 @@ def voice_lines(text: str) -> list:
     return parts[:40]
 
 
+# Whisper на тишине и в конце записи иногда дописывает подписи из обучающих субтитров — убираем
+_HALLU = re.compile(r'(?:субтитры|редактор субтитров|корректор)\s+(?:сделал|создавал|подготовил)?[^.!?]*$|продолжение следует\.*\s*$', re.I)
+SKIP = '\x00skip'   # мнение темы пропущено: блока мнения в суфлёре нет
+
+
 def voice_of(meta) -> dict:
-    """Мнения из голосовых: номер сюжета → текст (meta.voice_op, пишет К2 «Пульт»)."""
+    """Мнения из голосовых: номер сюжета → текст как сказан (raw, без чистки «ну/э» — просьба Алекса 05.12) или SKIP.
+    meta.voice_op пишет К2 «Пульт»; skip — тема без мнения (ставит Студия)."""
     vo = (meta or {}).get('voice_op') if isinstance(meta, dict) else None
     out = {}
     for k, v in (vo or {}).items() if isinstance(vo, dict) else []:
-        txt = (v or {}).get('text') if isinstance(v, dict) else None
+        if not isinstance(v, dict):
+            continue
+        txt = ' '.join(str(v.get('raw') or v.get('text') or '').split())
+        txt = _HALLU.sub('', txt).strip()
         try:
-            if txt and str(txt).strip():
-                out[int(k)] = str(txt)
+            if v.get('skip'):
+                out[int(k)] = SKIP
+            elif txt:
+                out[int(k)] = txt
         except (TypeError, ValueError):
             continue
     return out
+
+
+def set_voice_skip(eid: str, si: int, skip: bool = True) -> dict:
+    """Убрать мнение темы из суфлёра (или вернуть): meta.voice_op[si].skip."""
+    r = db.q1("SELECT id, script FROM k_episodes WHERE id = %s AND mode = ANY(%s)", (eid, list(SCRIPT_MODES)))
+    segs = ((r or {}).get('script') or {}).get('segments') if r else None
+    if not isinstance(segs, list) or not 0 <= int(si) < len(segs):
+        raise LookupError('Нет такой темы')
+    db.q1("UPDATE k_episodes SET meta = jsonb_set(COALESCE(meta, '{}'::jsonb) || jsonb_build_object('voice_op', COALESCE(meta->'voice_op', '{}'::jsonb)), "
+          "ARRAY['voice_op', %s], COALESCE(meta->'voice_op'->%s, '{}'::jsonb) || jsonb_build_object('skip', %s::boolean)) WHERE id = %s RETURNING id",
+          (str(int(si)), str(int(si)), bool(skip), eid))
+    return {'ok': True, 'si': int(si), 'skip': bool(skip)}
 
 
 def script_blocks(script: dict, voice: dict | None = None) -> tuple:
@@ -238,6 +261,8 @@ def script_blocks(script: dict, voice: dict | None = None) -> tuple:
         theses = opinion_of(seg)
         if theses:  # мнение — в конце сюжета, как его пишет К3
             ob = {'type': 'opinion', 'theses': theses}
+            if (voice or {}).get(si) == SKIP:  # мнение этой темы ведущий пропускает
+                continue
             vl = voice_lines((voice or {}).get(si, ''))
             if vl:  # мнение уже наговорено голосовым — на экране твои слова, тезисы остаются планом
                 ob = {'type': 'opinion', 'theses': vl, 'voice': True, 'plan': theses}

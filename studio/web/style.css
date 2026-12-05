@@ -1624,3 +1624,14 @@ a.sp-tm { color: var(--accent); }
 .mt-row[hidden] { display: none; }
 .pp-op.voice .pp-op-t { padding-left: 0; display: inline; }
 .pp-op.voice .pp-op-t::before { content: none; }
+/* 05.12: мнение в суфлёре — красным, чтобы видеть заранее (просьба Алекса) */
+.pp-op { border-left-color: #e5484d; }
+.pp-op-h, .pp-op-k { color: #ff6b6b; }
+.pp-op-t::before { color: #e5484d; }
+.pp-track .pp-op { border-left-color: #e5484d; background: rgba(229, 72, 77, .08); }
+.pp-track .pp-op.wait { background: rgba(229, 72, 77, .2); border-left-color: #ff8a8a; box-shadow: 0 0 0 2px rgba(255, 107, 107, .35); }
+.pp-track .pp-op-h { color: #ff8a8a; }
+.pp-track .pp-op .w { color: #ff8f8f; }
+.pp-track .pp-op .w.past { color: #7a3f41; }
+.pp-track .pp-op .w.sh { color: #ffc2c2; }
+.pp-track .pp-op-t::before { color: #e5484d; }

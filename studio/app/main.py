@@ -532,6 +532,18 @@ def prompter_script(eid: str, user=Depends(auth.current_user)):
     return s
 
 
+@app.post('/api/prompter/script/{eid}/voice')
+async def prompter_voice_skip(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Мнение голосом: убрать мнение темы из суфлёра (skip=true) или вернуть (skip=false)."""
+    auth.require_write(request)
+    _montage_owner(user)
+    b = await _body(request)
+    try:
+        return await run_in_threadpool(prompter.set_voice_skip, eid, int(b.get('si')), b.get('skip') is not False)
+    except (LookupError, TypeError, ValueError) as e:
+        raise HTTPException(400, str(e) or 'Неверный запрос')
+
+
 @app.get('/api/prompter/texts/{tid}')
 def prompter_text(tid: int, user=Depends(auth.current_user)):
     t = prompter.text(tid, user['workspace_id'])
