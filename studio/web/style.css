@@ -1437,7 +1437,7 @@ body { font-size: 14.5px; }
 .seg-tabs a:hover { color: var(--text); text-decoration: none; }
 .seg-tabs a.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .12), inset 0 0 0 1px var(--line-2); }
 .sd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dc); font-style: normal; }
-.st-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.st-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .st-kpi { display: grid; gap: 2px; padding: 14px 16px; }
 .st-kpi > span { font-size: 12.5px; }
 .st-kpi b { font: 700 28px/1.1 var(--display); }
@@ -1602,15 +1602,9 @@ a.sp-tm { color: var(--accent); }
 .conn-sum .cs.soon { opacity: .55; cursor: default; }
 .conn-sum .cs.soon .conn-ic { display: grid; place-items: center; font-weight: 700; background: var(--panel-2); }
 .conn-ic.instagram { background: linear-gradient(135deg, #f58529, #dd2a7b 50%, #8134af); color: #fff; }
-/* (05.12) подписчики направления в «Статистике» */
-.st-fol { margin-bottom: 14px; }
-.st-fol h3 { margin: 0 0 10px; }
-.st-fol-now { display: flex; flex-wrap: wrap; gap: 10px 22px; }
-.st-fol-p { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 8px; }
-.st-fol-p .num { grid-column: 1 / -1; font-size: 1.5em; }
-.st-fol-p small { grid-column: 1 / -1; }
-.st-fol-days { margin-top: 12px; }
-.st-fol-days summary { cursor: pointer; color: var(--faint); }
+/* (05.12) подписчики — пятая карточка «Статистики», нажатие открывает их по дням */
+.st-kpi-link { color: inherit; text-decoration: none; cursor: pointer; }
+.st-kpi-link:hover, .st-kpi-link.on { outline: 2px solid var(--accent, #E53935); }
+.st-fol-sum td { background: rgba(0,0,0,.03); }
 .st-up { color: #2e7d32; font-weight: 600; }
 .st-down { color: #c62828; font-weight: 600; }
-

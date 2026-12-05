@@ -294,7 +294,7 @@ def _fb_stats(video_id: str, token: str) -> dict | None:
             'comments': ((r.get('comments') or {}).get('summary') or {}).get('total_count')}
 
 
-def _threads_stats(post_id: str, token: str) -> dict | None:
+def _threads_stats(post_id: str, token: str, chain: list | None = None, own: str = '') -> dict | None:
     from . import meta
     try:
         rows = meta._call('GET', meta.THREADS + f'/v1.0/{post_id}/insights', {'metric': 'views,likes,replies,reposts,quotes', 'access_token': token}).get('data') or []
@@ -305,8 +305,28 @@ def _threads_stats(post_id: str, token: str) -> dict | None:
     for m in rows:
         v = m.get('values') or []
         val[m.get('name')] = (v[0].get('value') if v else None) if isinstance(v, list) else m.get('total_value', {}).get('value')
-    return {'views': val.get('views'), 'likes': val.get('likes'), 'comments': val.get('replies'),
-            'extra': dict({k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}, err='')}
+    # (05.12) «replies» у Threads считает и наши посты цепочки (продолжение выпуска) — это не комментарии.
+    # Считаем ответы других людей по всей ветке; не дали прав на ответы — вычитаем свои посты цепочки
+    raw, mine = val.get('replies'), {str(x) for x in (chain or [])}
+    real = None
+    try:
+        conv, after = [], None
+        for _ in range(10):
+            q = {'fields': 'id,username', 'limit': 100, 'access_token': token}
+            if after:
+                q['after'] = after
+            page = meta._call('GET', meta.THREADS + f'/v1.0/{post_id}/conversation', q)
+            conv += page.get('data') or []
+            after = ((page.get('paging') or {}).get('cursors') or {}).get('after') if (page.get('paging') or {}).get('next') else None
+            if not after:
+                break
+        real = sum(1 for c in conv if str(c.get('id')) not in mine and (not own or str(c.get('username') or '').lower() != own.lower()))
+    except Exception as e:  # noqa — нет права на чтение ответов
+        log.info('Threads ответы %s: %s', post_id, e)
+        if raw is not None:
+            real = max(0, int(raw) - max(0, len(mine) - 1))
+    return {'views': val.get('views'), 'likes': val.get('likes'), 'comments': real,
+            'extra': dict({k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}, err='', replies_raw=raw)}
 
 
 def _ig_stats(media_ids: list, token: str, host: str = '') -> dict | None:
@@ -430,6 +450,7 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
         pub = [p for p in pub if p['row'].get('created_at') and p['row']['created_at'] >= cut]
     done = {'facebook': 0, 'threads': 0, 'telegram': 0, 'errors': 0, 'episodes': len(pub)}
     keys: dict = {}  # (04.12) ключи — направления выпуска: у каждого направления свои аккаунты
+    th_user: dict = {}  # (05.12) своё имя в Threads — свои ответы не считаем комментариями
 
     def tokens(did):
         did = did or meta.MAIN_DIR
@@ -470,7 +491,13 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
                 except Exception:
                     done['errors'] += 1
         if 'threads' in d and th_token:
-            s = _threads_stats(d['threads']['id'], th_token)
+            did_ = item['row'].get('direction_id') or meta.MAIN_DIR
+            if did_ not in th_user:
+                try:
+                    th_user[did_] = str(meta.conn('threads', did_, ws).get('username') or '')
+                except Exception:  # noqa
+                    th_user[did_] = ''
+            s = _threads_stats(d['threads']['id'], th_token, (item['row'].get('meta') or {}).get('threads_chain') or [], th_user[did_])
             if s:
                 try:
                     ingest(eid, 'threads', s, ws)
