@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, telegram, vault, versions
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, vault, versions
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -305,6 +305,12 @@ async def nav_seen(request: Request, user=Depends(auth.current_user)):
 def live_now(user=Depends(auth.current_user)):
     """«Ход выпуска»: что конвейер делает прямо сейчас — этапы, проценты, оценка времени, ошибки (база + сервер монтажа)."""
     return live.snapshot()
+
+
+@app.get('/api/storage')
+def storage_report(user=Depends(auth.current_user)):
+    """Хранилище: что и сколько лежит на сервере, кто и когда это убирает, риски (только чтение)."""
+    return storage.report()
 
 
 @app.post('/api/live/hide')
