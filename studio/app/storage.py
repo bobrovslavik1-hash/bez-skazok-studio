@@ -108,7 +108,7 @@ def report() -> dict:
     if linked:
         risks.append('Заменённые пересборки держат запись (%s) — уберутся уборкой после публикации (если выпуск опубликован и fx_tidy включён).'
                      % ', '.join(r['id'] for r in linked[:4]))
-    old = [r for r in rows if r['age_days'] > 7.5 and not r['id'].startswith('_')]
+    old = [r for r in rows if r['age_days'] > 7.5 and not r['id'].startswith('_') and r['own_gb'] + r['shared_gb'] >= 0.01]  # пустые папки (x, probe) — не риск
     if old:
         risks.append('Есть папки старше 7 дней — ночная уборка их не убрала: %s.' % ', '.join(r['id'] for r in old[:5]))
     if disk.get('free') and float(disk['free']) < 15 * GB:
