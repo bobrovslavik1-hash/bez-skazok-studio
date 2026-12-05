@@ -1822,7 +1822,7 @@
       }
       // (05.12) под просмотрами — всё, что даёт площадка: ♥ лайки · 💬 комментарии · ↻ репосты (с нулями — чтобы было видно, что посчитано)
       const rep = ['shares', 'reposts', 'quotes'].reduce((a, k) => (typeof ex[k] === 'number' ? (a || 0) + ex[k] : a), null);
-      const bits = [p.likes == null ? '' : `<span title="лайки">♥ ${fmtN(p.likes)}</span>`, p.comments == null ? '' : `<span title="комментарии">💬 ${fmtN(p.comments)}</span>`,
+      const bits = [p.likes == null ? '' : `<span title="лайки">♥ ${fmtN(p.likes)}</span>`, p.comments == null ? (ex.comments_err ? `<span title="Facebook не отдаёт число комментариев зрителей: нужно право pages_read_user_content">💬 ?</span>` : '') : `<span title="комментарии">💬 ${fmtN(p.comments)}</span>`,
         rep == null ? '' : `<span title="репосты">↻ ${fmtN(rep)}</span>`].filter(Boolean);
       const nums = p.no_counts ? '<span class="faint">опубликовано</span>'
         : `<b class="num" title="просмотры">${p.views == null ? '—' : fmtN(p.views)}</b><small class="faint st-sub">${bits.join(' · ')}</small>`;

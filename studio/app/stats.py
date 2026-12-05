@@ -297,40 +297,44 @@ def _fb_max(a, b):
 
 
 def _fb_stats(video_id: str, token: str) -> dict | None:
-    """(05.12) Facebook: лайки, комментарии и репосты, которые видно на странице, висят на ПОСТЕ с видео, а не на самом видео.
-    Выпуск 04.12: на странице 75 лайков, 4 комментария, 4 репоста, а у видео — 0 (видео перезалито, Reels-публикация).
-    Теперь: просмотры — у видео; лайки = все реакции (как «75» на Facebook), комментарии, репосты — у поста; берём большее."""
+    """(05.12) Facebook — каждое число отдельным запросом. Причина: выпуск 04.12 получил комментарии зрителей, и общий запрос
+    «просмотры + лайки + комментарии» стал падать целиком (#10: комментарии людей — это право pages_read_user_content, у нас его нет) —
+    числа выпуска застыли (255 просмотров, 0 лайков). Теперь: не вышло одно число — остальные собираются.
+    Лайки, которые видно на странице («75»), — реакции поста с видео; репосты — shares поста; берём большее из видео и поста."""
     from . import meta
-    try:
-        r = meta._call('GET', meta.GRAPH + f'/{video_id}', {'fields': 'views,likes.summary(true),comments.summary(true)', 'access_token': token})
-    except Exception as e:  # сбор не должен ничего ронять
-        log.info('FB статистика %s: %s', video_id, e)
-        return None
-    out = {'views': r.get('views'), 'likes': _fb_total(r.get('likes')), 'comments': _fb_total(r.get('comments')), 'extra': {}}
-    try:  # реакции у видео (лайк, сердце, «ух ты»…) — Facebook показывает их суммой
-        rr = meta._call('GET', meta.GRAPH + f'/{video_id}', {'fields': 'reactions.summary(total_count).limit(0)', 'access_token': token})
-        out['likes'] = _fb_max(out['likes'], _fb_total(rr.get('reactions')))
-    except Exception as e:  # noqa — нет поля у этого видео: остаются лайки видео
-        log.info('FB реакции видео %s: %s', video_id, e)
-    try:  # отдельным запросом: если поле недоступно, основные числа видео всё равно есть
-        r2 = meta._call('GET', meta.GRAPH + f'/{video_id}', {'fields': 'post_id,from{id}', 'access_token': token})
-    except Exception as e:  # noqa
-        log.info('FB пост видео %s: %s', video_id, e)
-        r2 = {}
-        out['extra']['post_err'] = str(e)[:200]
-    pid, page = str(r2.get('post_id') or ''), str((r2.get('from') or {}).get('id') or '')
+
+    def get(obj, fields):
+        try:
+            return meta._call('GET', meta.GRAPH + f'/{obj}', {'fields': fields, 'access_token': token}), ''
+        except Exception as e:  # noqa — одно поле не отдали: остальные числа не теряем
+            log.info('FB %s %s: %s', obj, fields, e)
+            return {}, str(e)[:200]
+    r, err = get(video_id, 'views')
+    if err and 'views' not in r:
+        r2, err2 = get(video_id, 'likes.summary(true).limit(0)')
+        if err2:  # видео вообще не читается — как раньше: без чисел
+            return None
+    out = {'views': r.get('views'), 'likes': None, 'comments': None, 'extra': {}}
+    a, _ = get(video_id, 'likes.summary(true).limit(0)')
+    out['likes'] = _fb_total(a.get('likes'))
+    a, _ = get(video_id, 'reactions.summary(total_count).limit(0)')
+    out['likes'] = _fb_max(out['likes'], _fb_total(a.get('reactions')))
+    a, cerr = get(video_id, 'comments.summary(true).limit(0)')
+    out['comments'] = _fb_total(a.get('comments'))
+    a, perr = get(video_id, 'post_id,from{id}')
+    pid, page = str(a.get('post_id') or ''), str((a.get('from') or {}).get('id') or '')
     if pid:
         full = pid if '_' in pid or not page else f'{page}_{pid}'
-        try:
-            p = meta._call('GET', meta.GRAPH + f'/{full}', {'fields': 'shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)',
-                                                          'access_token': token})
-            out['likes'] = _fb_max(out['likes'], _fb_total(p.get('reactions')))
-            out['comments'] = _fb_max(out['comments'], _fb_total(p.get('comments')))
-            out['extra']['shares'] = int(((p.get('shares') or {}).get('count')) or 0)
-            out['extra']['post_err'] = ''
-        except Exception as e:  # noqa — пост не прочитать: числа видео остаются
-            log.info('FB пост %s: %s', full, e)
-            out['extra']['post_err'] = str(e)[:200]
+        b, serr = get(full, 'shares')
+        if not serr:
+            out['extra']['shares'] = int(((b.get('shares') or {}).get('count')) or 0)
+        b, _ = get(full, 'reactions.summary(total_count).limit(0)')
+        out['likes'] = _fb_max(out['likes'], _fb_total(b.get('reactions')))
+        b, c2 = get(full, 'comments.summary(total_count).limit(0)')
+        out['comments'] = _fb_max(out['comments'], _fb_total(b.get('comments')))
+        cerr = '' if out['comments'] is not None else (c2 or cerr)
+    out['extra']['comments_err'] = cerr if out['comments'] is None else ''
+    out['extra']['post_err'] = perr
     return out
 
 
