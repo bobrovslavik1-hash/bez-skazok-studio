@@ -8,7 +8,7 @@ import shutil
 import httpx
 from psycopg.types.json import Jsonb
 
-from . import config, costs, db, hostwatch, logs, n8n
+from . import config, costs, db, hostwatch, logs, montage, n8n
 
 log = logging.getLogger('studio.services')
 
@@ -287,6 +287,12 @@ def episode(eid: str) -> dict | None:
         log.warning('вставки для переделки %s: %s', eid, e)
         out['inserts_redo'] = None
     out['video'] = _video(r.get('meta') or {}, r.get('preview_url'))
+    if out['video']:
+        try:
+            out['video']['doubts'] = _doubts(r)
+        except Exception as e:  # экран сомнительных не должен ломать карточку выпуска
+            log.warning('сомнительные вставки %s: %s', eid, e)
+            out['video']['doubts'] = None
     out['social_todo'] = _social_todo(r, out['video'])
     try:
         out['report'] = _report(r, sid, out['video'], out['script'] or {})
@@ -365,6 +371,23 @@ def _social_todo(r: dict, video: dict | None) -> list:
 def allowed_actions(r: dict) -> list:
     script = r.get('mode') in SCRIPT_MODES
     return [a for a, st in ACTIONS.items() if r.get('status') in st and (a == 'cancel' or not script)]
+
+
+def _doubts(r: dict) -> dict | None:
+    """Экран сомнительных вставок (переключатель fx_doubts): какие вставки в ролике посмотреть глазами и почему.
+    None — переключатель выключен, карточка показывает «проверь место» по-старому."""
+    if not montage.doubts_on(r.get('direction_id')):
+        return None
+    meta = r.get('meta') or {}
+    qc, seen = montage.qc_doubts(meta), montage.doubts_ok(meta)
+    items = []
+    for it in ((r.get('edl') or {}).get('inserts') or []):
+        why = montage.doubt_reasons(it, qc)
+        if why:
+            mk = str(it.get('marker') or '')
+            items.append({'marker': mk, 'at_ms': int(it.get('at_ms') or 0), 'dur_ms': int(it.get('dur_ms') or 6000), 'why': why, 'ok': mk in seen})
+    items.sort(key=lambda x: x['at_ms'])
+    return {'items': items, 'left': sum(1 for x in items if not x['ok'])}
 
 
 def _video(meta: dict, preview_url: str | None) -> dict | None:

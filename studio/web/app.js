@@ -923,6 +923,11 @@
       <div class="seg">${[['list', 'Списком'], ['board', 'По этапам']].map(([k, t]) => `<button data-go="${esc(url({ view: k }))}" class="${k === vmode ? 'on' : ''}">${t}</button>`).join('')}</div>`;
     view.innerHTML = head('Выпуски', 'Сценарии, записи и готовые видео — по всем направлениям', seg) + loading();
     view.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
+    const epq = params.get('ep');  // ссылка из Telegram: #/episodes?ep=ID&check=1 — открыть выпуск на сомнительных вставках
+    if (epq) setTimeout(() => openEpisode(epq).then(() => {
+      const x = params.get('check') != null && document.getElementById('ep-doubts');
+      if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }).catch(() => {}), 0);
     let d;
     try { d = await api('/api/episodes?limit=100' + (kind ? '&kind=' + kind : '') + (dir ? '&direction=' + encodeURIComponent(dir) : '')); }
     catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
@@ -1225,6 +1230,20 @@
     }));
   }
 
+  // ---------- экран сомнительных вставок (fx_doubts): посмотреть место, «Норм» ----------
+  function playSpan(vid, fromMs, toMs) {  // видео с 2 с до вставки до секунды после неё — и пауза
+    if (!vid) return;
+    if (vid._spanStop) vid.removeEventListener('timeupdate', vid._spanStop);
+    const end = Number(toMs) / 1000;
+    const stop = () => { if (vid.currentTime >= end) { vid.pause(); vid.removeEventListener('timeupdate', stop); vid._spanStop = null; } };
+    vid._spanStop = stop;
+    vid.addEventListener('timeupdate', stop);
+    vid.currentTime = Math.max(0, Number(fromMs) / 1000);
+    vid.play().catch(() => {});
+    vid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  const doubtOk = (id, marker, ok) => api('/api/episodes/' + encodeURIComponent(id) + '/montage/ok', { body: { marker: String(marker), ok } });
+
   // ---------- монтажный стол: поправить вставки и пересобрать без пересъёмки ----------
   const MT_KIND = { screenshot: 'Скриншот', source_media: 'Медиа из источника', card: 'Карточка', quote: 'Цитата', number: 'Цифра',
     map: 'Карта', diagram: 'Схема', stock: 'Сток', wikimedia: 'Архивное фото', ai_image: 'Картинка ИИ', icon: 'Карточка с иконкой',
@@ -1246,6 +1265,7 @@
       const it = pick();
       const li = it && b.querySelector(`.mt-row[data-i="${it.i}"]`);
       if (!li) { toast('Этой вставки в монтаже нет — возможно, она не встала', true); return; }
+      if (li.hidden) { const all = b.querySelector('[data-mt-only="0"]'); if (all) all.click(); }
       li.scrollIntoView({ behavior: 'smooth', block: 'center' });
       li.classList.remove('flash');
       void li.offsetWidth;
@@ -1273,7 +1293,9 @@
         if (btn) show(() => d.inserts.find(it => it.i === Number(btn.dataset.mtFix)));
       });
     }
-    return { focus: (marker, ms) => show(() => d.inserts.find(it => String(it.marker) === String(marker)) || onScreen(ms)) };
+    return { focus: (marker, ms) => show(() => d.inserts.find(it => String(it.marker) === String(marker)) || onScreen(ms)),
+      open: () => { det.open = true; load().then(() => det.scrollIntoView({ behavior: 'smooth', block: 'start' })).catch(() => {}); },
+      reload: () => { ready = null; if (det.open) load().catch(() => {}); } };
   }
 
   function renderMontage(det, b, d, id, vid) {
@@ -1287,21 +1309,30 @@
     const job = d.job || {};
     const running = d.status === 'rendering' && job.status === 'running';
     const can = d.can_edit;
+    const dOn = !!d.doubts_on;
+    const isDoubt = it => dOn && (it.doubt || []).length > 0;
+    const nDoubt = (d.inserts || []).filter(isDoubt).length;
+    const nLeft = () => (d.inserts || []).filter(it => isDoubt(it) && !it.doubt_ok).length;
+    if (det._only === undefined) det._only = nLeft() > 0;  // есть что смотреть — сразу только сомнительные
+    const doubtHTML = it => !isDoubt(it) ? '' : `<div class="mt-doubt${it.doubt_ok ? ' seen' : ''}">${it.doubt.map(w => `<div>${it.doubt_ok ? '✓' : '🧐'} ${esc(w)}</div>`).join('')}
+      <div class="mt-doubt-act"><button class="btn small" data-mt-span="${it.i}">▶ Посмотреть место</button>
+      <button class="btn small${it.doubt_ok ? '' : ' primary'}" data-mt-ok="${it.i}">${it.doubt_ok ? 'Вернуть в проверку' : 'Норм'}</button></div></div>`;
     const row = it => {
       const c = cur(it);
       const thumb = it.asset ? (it.video ? `<video src="${esc(it.asset)}#t=0.5" muted preload="metadata" playsinline></video>`
         : `<img src="${esc(it.asset)}" alt="" loading="lazy">`) : '<span class="mt-nofile">файла нет</span>';
       const rep = c.replace ? (c.replace.url ? 'скрин ' + host(c.replace.url) : 'файл ' + c.replace.fname) : '';
-      const unsure = it.conf != null && it.conf < 0.8 && !ed[it.i];
+      const unsure = !dOn && it.conf != null && it.conf < 0.8 && !ed[it.i];
       const own = ed[it.i] && ed[it.i].badge !== undefined;  // подпись поменяли руками
       const badge = own ? ed[it.i].badge : c.replace ? '' : it.badge || '';
       const label = badge ? esc(badge) : own ? '<i>без подписи</i>'
         : c.replace ? (c.replace.url ? '<i>подпись со скрина</i>' : '<i>без подписи</i>') : esc(MT_KIND[it.kind] || it.kind || 'вставка');
-      return `<li class="mt-row${c.remove ? ' rm' : ''}${ed[it.i] ? ' chg' : ''}" data-i="${it.i}">
+      return `<li class="mt-row${c.remove ? ' rm' : ''}${ed[it.i] ? ' chg' : ''}${isDoubt(it) ? ' doubt' : ''}" data-i="${it.i}"${det._only && !isDoubt(it) ? ' hidden' : ''}>
         <button class="mt-thumb" data-mt-seek="${c.at_ms}" title="Перемотать к вставке">${thumb}</button>
         <div class="mt-info">
           <div class="title">${it.marker ? '№' + esc(it.marker) + ' · ' : ''}<button class="mt-tc" data-mt-seek="${c.at_ms}">${tc(c.at_ms)}</button> · ${sec(c.dur_ms)}${c.layout === 'full' ? ' · без ведущего' : ''}</div>
           <div class="meta">${can ? `<button class="mt-badge" data-mt="badge" title="Поправить подпись на кадре">${label}</button>` : label}${rep ? ' → <b>' + esc(rep) + '</b>' : it.replaced && !ed[it.i] ? ' · заменена' : it.edited && !ed[it.i] ? ' · правлена' : ''}${c.remove ? ' · <b>уберу</b>' : ''}${unsure ? ' · <span class="warntxt">проверь место</span>' : ''}</div>
+          ${doubtHTML(it)}
         </div>
         ${can ? `<div class="mt-act">
           <button class="btn small" data-mt="earlier" title="На секунду раньше">−1 с</button><button class="btn small" data-mt="later" title="На секунду позже">+1 с</button>
@@ -1333,6 +1364,10 @@
           <input class="input" data-mt-st maxlength="60" placeholder="Как надо: Ефремов">
           <button class="btn small" data-mt-sfind>Найти</button></div>
         <div class="mt-subs-res" hidden></div><ul class="mt-subs-list"></ul></div>` : ''}
+      ${nDoubt ? `<div class="mt-filter"><div class="seg"><button data-mt-only="1" class="${det._only ? 'on' : ''}">Только сомнительные · <span class="mt-left">${nLeft()}</span> из ${nDoubt}</button>
+        <button data-mt-only="0" class="${det._only ? '' : 'on'}">Все вставки · ${(d.inserts || []).length}</button></div>
+        <div class="faint">Посмотри место: в порядке — «Норм»; нет — поправь здесь же (убрать, сдвинуть, заменить), пересборка одна на все.</div></div>`
+        : dOn && (d.inserts || []).length ? '<div class="faint mt-help">✅ Сомнительных вставок нет — смотреть отдельно нечего.</div>' : ''}
       ${(d.inserts || []).length ? `<ul class="mt-list">${d.inserts.map(row).join('')}</ul>` : '<div class="faint">Вставок в этом монтаже нет.</div>'}
       ${can ? `<div class="mt-foot"><span class="mt-count faint">Правок нет</span>
         <button class="btn" data-mt-reset hidden>Сбросить</button>
@@ -1371,10 +1406,31 @@
       vid.play().catch(() => {});
       vid.scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
+    b.querySelectorAll('[data-mt-only]').forEach(x => x.addEventListener('click', () => {
+      det._only = x.dataset.mtOnly === '1';
+      b.querySelectorAll('[data-mt-only]').forEach(y => y.classList.toggle('on', y === x));
+      list.querySelectorAll('.mt-row').forEach(li => { li.hidden = det._only && !li.classList.contains('doubt'); });
+    }));
     if (list) {
-      list.addEventListener('click', ev => {
+      list.addEventListener('click', async ev => {
         const sk = ev.target.closest('[data-mt-seek]');
         if (sk) { seek(sk.dataset.mtSeek); return; }
+        const sp = ev.target.closest('[data-mt-span]');
+        if (sp) { const c = cur(byI[Number(sp.dataset.mtSpan)]); playSpan(vid, c.at_ms - 2000, c.at_ms + c.dur_ms + 1000); return; }
+        const okb = ev.target.closest('[data-mt-ok]');
+        if (okb) {
+          const it = byI[Number(okb.dataset.mtOk)];
+          okb.disabled = true;
+          try {
+            await doubtOk(id, it.marker, !it.doubt_ok);
+            it.doubt_ok = !it.doubt_ok;
+            redraw(it.i);
+            det.dispatchEvent(new CustomEvent('doubt-ok', { bubbles: true, detail: { marker: String(it.marker), ok: it.doubt_ok } }));
+            const l = b.querySelector('.mt-left');
+            if (l) l.textContent = nLeft();
+          } catch (err) { toast(err.message, true); okb.disabled = false; }
+          return;
+        }
         const btn = ev.target.closest('[data-mt]');
         if (!btn) return;
         const i = Number(btn.closest('.mt-row').dataset.i);
@@ -1603,11 +1659,20 @@
         <div class="meta">проверка готового файла — по расписанию не выйдет; посмотри ролик: в порядке — «Опубликовать», нет — «Пересобрать»</div></div></li>`),
       ...(fck.warn || []).map(x => `<li><span class="dot warn"></span><div class="grow"><div class="title">Файл: ${esc(x)}</div>
         <div class="meta">проверка готового файла — посмотри это место</div></div></li>`),
-      ...(v.review || []).map(x => `<li><button class="btn small" data-seek="${x.at_ms || 0}">${tc(x.at_ms)}</button><div class="grow">
+      ...(v.doubts ? [] : v.review || []).map(x => `<li><button class="btn small" data-seek="${x.at_ms || 0}">${tc(x.at_ms)}</button><div class="grow">
         <div class="title">Вставка ${esc(x.marker)} — проверь место</div><div class="meta">уверенность ${Math.round((x.conf || 0) * 100)}%</div></div>
         <button class="btn small" data-mt-fixm="${esc(x.marker)}" data-ms="${x.at_ms || 0}">Поправить</button></li>`),
       ...(v.missed || []).map(x => `<li><span class="dot err"></span><div class="grow"><div class="title">Вставка ${esc(x.marker)} не встала</div>
         <div class="meta">${esc(x.why)}</div></div></li>`)] : [];
+    const dbt = v && v.doubts;  // экран сомнительных вставок (fx_doubts); null — выключен
+    const dbtRow = x => `<li class="dbt-row${x.ok ? ' seen' : ''}" data-dbt="${esc(x.marker)}"><button class="btn small" data-dbt-span="${x.at_ms}" data-dur="${x.dur_ms}">▶ ${tc(x.at_ms)}</button>
+        <div class="grow"><div class="title">Вставка №${esc(x.marker)}${x.ok ? ' · <span class="oktxt">посмотрел ✓</span>' : ''}</div>${x.why.map(w => `<div class="meta">${esc(w)}</div>`).join('')}</div>
+        <div class="dbt-act"><button class="btn small${x.ok ? '' : ' primary'}" data-dbt-ok>${x.ok ? 'Вернуть' : 'Норм'}</button>
+        <button class="btn small" data-mt-fixm="${esc(x.marker)}" data-ms="${x.at_ms}">Поправить</button></div></li>`;
+    const dbtHTML = dbt && dbt.items.length ? `<div class="section-t" id="ep-doubts">Сомнительные вставки · <span data-dbt-left>${dbt.left}</span> из ${dbt.items.length}</div>
+      <div class="faint" style="margin-bottom:8px">Смотреть весь ролик не нужно — только эти места. «▶» — видео с 2 секунд до вставки, само встанет на паузу. В порядке — «Норм»; нет — «Поправить» (убрать, сдвинуть, заменить; пересборка одна на все).</div>
+      <div class="card"><ul class="rows">${dbt.items.map(dbtRow).join('')}</ul></div>`
+      : dbt ? '<div class="note okn" style="margin:10px 0">✅ Сомнительных вставок нет — проверка мест и кадров замечаний не оставила.</div>' : '';
     const body = `
       ${stepperHTML(e)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">${epTags(e)}</div>
@@ -1630,6 +1695,7 @@
       ${!newPub && socErr.length && !soc.pending ? `<div class="note warnnote">Не опубликовано — ${socErr.join(' · ')}.
         <div style="margin-top:8px"><button class="btn small" data-social>Повторить Facebook и Threads</button> <span class="faint">уже выложенное второй раз не пойдёт</span></div></div>` : ''}
       ${v ? `
+        ${dbtHTML}
         ${review.length ? `<div class="section-t">Проверь перед публикацией</div><div class="card"><ul class="rows">${review.join('')}</ul></div>` : ''}
         ${(v.shorts || []).length ? `<div class="section-t">Шортсы · ${v.shorts.length}</div><div class="ep-shorts">${v.shorts.map(s => `<figure>
           <video controls preload="none" playsinline src="${esc(s.url + rev)}"></video><figcaption>${esc(s.title)}</figcaption></figure>`).join('')}</div>` : ''}
@@ -1672,7 +1738,34 @@
     }));
     bindPub(box, e, id);
     const mt = bindMontage(box, id, vid);
-    box.querySelectorAll('[data-mt-fixm]').forEach(b => b.addEventListener('click', () => mt && mt.focus(b.dataset.mtFixm, Number(b.dataset.ms))));
+    box.querySelectorAll('[data-mt-fixm]').forEach(b => { if (!b.closest('.dbt-row')) b.addEventListener('click', () => mt && mt.focus(b.dataset.mtFixm, Number(b.dataset.ms))); });
+    const dbtList = box.querySelector('#ep-doubts') && box.querySelector('#ep-doubts').nextElementSibling.nextElementSibling;
+    if (dbtList) box.addEventListener('doubt-ok', ev => {  // «Норм» нажали в монтажном столе — обновить список в карточке
+      const x = dbt.items.find(y => y.marker === ev.detail.marker), li = x && dbtList.querySelector(`.dbt-row[data-dbt="${CSS.escape(x.marker)}"]`);
+      if (!li) return;
+      x.ok = ev.detail.ok;
+      dbt.left = dbt.items.filter(y => !y.ok).length;
+      li.outerHTML = dbtRow(x);
+      box.querySelector('[data-dbt-left]').textContent = dbt.left;
+    });
+    if (dbtList) dbtList.addEventListener('click', async ev => {
+      const sp = ev.target.closest('[data-dbt-span]');
+      if (sp) { const at = Number(sp.dataset.dbtSpan); playSpan(vid, at - 2000, at + Number(sp.dataset.dur || 6000) + 1000); return; }
+      const fx = ev.target.closest('[data-mt-fixm]');
+      if (fx) { if (mt) mt.focus(fx.dataset.mtFixm, Number(fx.dataset.ms)); return; }
+      const okb = ev.target.closest('[data-dbt-ok]');
+      if (!okb) return;
+      const li = okb.closest('.dbt-row'), x = dbt.items.find(y => y.marker === li.dataset.dbt);
+      okb.disabled = true;
+      try {
+        await doubtOk(id, x.marker, !x.ok);
+        x.ok = !x.ok;
+        dbt.left = dbt.items.filter(y => !y.ok).length;
+        li.outerHTML = dbtRow(x);
+        box.querySelector('[data-dbt-left]').textContent = dbt.left;
+        if (mt) mt.reload();
+      } catch (err) { toast(err.message, true); okb.disabled = false; }
+    });
     const irBtn = box.querySelector('[data-ins-redo]');
     if (irBtn) irBtn.addEventListener('click', async () => {
       const ir = e.inserts_redo || {}, k = (ir.failed || []).length;
@@ -2387,7 +2480,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2453,6 +2546,7 @@
         ${row('Вставки по смыслу', sw('fx_smart_inserts', v.fx_smart_inserts === true), 'сценарист: цитаты по-русски с пометкой «перевод», посты каналов карточкой, у каждой вставки роль, архивное фото человека — только с подписью имени, карта — только где место названо')}
         ${row('Проверка файла', sw('fx_file_check', v.fx_file_check === true), 'после сборки FFmpeg проверяет готовый ролик: есть ли звук и картинка, длина, чёрный и замёрзший кадр, тишина, громкость. Серьёзное — выпуск не уйдёт по расписанию, причина придёт в Telegram; мелочи — «проверь». Около минуты на 30 минут видео')}
         ${row('Заставка «Радар»', sw('fx_stinger', v.fx_stinger === true), 'в начале выпуска — «Радар» с названием выпуска; между темами и после холодного открытия — «Радар», где ты помолчал 2–3 секунды. Паузы нет — перехода нет, речь не режется')}
+        ${row('Экран сомнительных вставок', sw('fx_doubts', v.fx_doubts === true), 'в готовом выпуске сверху — только вставки, которые стоит посмотреть: место под вопросом (фразу сказал не слово в слово) и сомнение проверки кадров. У каждой — причина, «Посмотреть место» (видео с этого места), «Норм» или правка, пересборка одна на все. Выключи — все вставки в монтажном столе, как раньше')}
         ${row('Словарь названий', sw('fx_keyterms', v.fx_keyterms === true), 'имена, города, каналы и издания из сценария уходят в расшифровку — она пишет их правильно (The Moscow Times, а не «Замосковтайм»), и в субтитрах тоже')}
         ${row('Не дольше 30 с в кадре', sw('fx_max_host', v.fx_max_host === true), 'где ты больше 30 секунд без вставок, монтаж ставит на 6 с фото, видео или карту этой же темы, а тебя — в окошко в углу. Нет картинок у темы — остаёшься в кадре')}
         ${row('Сквозное выравнивание', sw('fx_align', v.fx_align === true), 'весь сценарий и вся речь выстраиваются слово в слово по порядку: вставка встаёт по соседним словам, а не по похожей фразе; сказал своими словами — встаёт между прочитанными соседями с пометкой «проверь». Выключи — поиск фраз по одной, как раньше')}

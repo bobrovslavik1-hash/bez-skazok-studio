@@ -451,6 +451,15 @@ async def episode_montage_apply(eid: str, request: Request, user=Depends(auth.cu
     return await run_in_threadpool(_montage_errors, montage.apply, eid, b, user['login'])
 
 
+@app.post('/api/episodes/{eid}/montage/ok')
+async def episode_montage_ok(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Экран сомнительных вставок: «Норм» — место посмотрел, больше не просить (ok=false — вернуть в список)."""
+    auth.require_write(request)
+    _montage_owner(user)
+    b = await _body(request)
+    return await run_in_threadpool(_montage_errors, montage.mark_ok, eid, str(b.get('marker') or ''), b.get('ok') is not False, user['login'])
+
+
 @app.post('/api/episodes/{eid}/montage/revert')
 async def episode_montage_revert(eid: str, request: Request, user=Depends(auth.current_user)):
     """«Вернуть как было»: пересобрать по самому первому плану монтажа."""

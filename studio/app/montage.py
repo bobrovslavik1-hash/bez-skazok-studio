@@ -74,7 +74,7 @@ def _worker(method: str, path: str, timeout: float = 60, **kw) -> dict:
 def _ep(eid: str) -> dict:
     if not EID_RE.match(eid or '') or not db.table_exists('k_episodes'):
         raise LookupError('Нет такого выпуска')
-    r = db.q1("""SELECT e.id, e.status, e.mode, e.edl, e.edl_auto, e.meta, (e.edl_auto IS NOT NULL AND e.edl IS DISTINCT FROM e.edl_auto) AS edited,
+    r = db.q1("""SELECT e.id, e.status, e.mode, e.direction_id, e.edl, e.edl_auto, e.meta, (e.edl_auto IS NOT NULL AND e.edl IS DISTINCT FROM e.edl_auto) AS edited,
             coalesce(e.script->>'yt_title', e.script->>'title', s.script->>'yt_title', s.script->>'title', e.id) AS title
         FROM k_episodes e LEFT JOIN k_episodes s ON s.id = e.meta->>'script_id' WHERE e.id = %s""", (eid,))
     if not r:
@@ -136,11 +136,65 @@ def _why_not(r: dict) -> str:
     return ''
 
 
+LOW_CONF = 0.8           # вставка встала с меньшей уверенностью — «проверь место»
+NO_DOUBT_KINDS = ('chapter', 'stinger')
+
+
+def doubts_on(direction_id) -> bool:
+    """Переключатель направления «Экран сомнительных вставок» (fx_doubts). Не прочитать — выключен: всё как раньше."""
+    try:
+        d = db.q1('SELECT fx_doubts FROM studio_directions WHERE id = %s', (str(direction_id or 'news'),))
+        return bool(d) and str(d.get('fx_doubts') or '').upper() == 'TRUE'
+    except Exception as e:  # колонки ещё нет или база недоступна — экран не показываем
+        log.warning('fx_doubts %s: %s', direction_id, e)
+        return False
+
+
+def doubt_reasons(it: dict, qc: dict) -> list:
+    """Почему вставку надо посмотреть глазами. Поправленную руками не считаем: человек её уже видел."""
+    if not isinstance(it, dict) or it.get('edited') or str(it.get('kind') or '') in NO_DOUBT_KINDS:
+        return []
+    out = []
+    conf = it.get('conf')
+    if isinstance(conf, (int, float)) and conf < LOW_CONF:
+        out.append(f'место под вопросом: эту фразу ты сказал не слово в слово, вставка стоит по соседним словам (уверенность {round(conf * 100)}%)')
+    why = qc.get(str(it.get('marker') or ''))
+    if why:
+        out.append('проверка кадров после сборки: ' + why)
+    return out
+
+
+def qc_doubts(meta: dict) -> dict:
+    """Сомнения проверки кадров после сборки, которые остались в ролике (К5 «Превью» → meta.insert_log.items[].qc)."""
+    items = ((meta or {}).get('insert_log') or {}).get('items') or []
+    return {str(x.get('m')): str(x.get('qc'))[:200] for x in items if isinstance(x, dict) and x.get('qc') and x.get('m') is not None}
+
+
+def doubts_ok(meta: dict) -> set:
+    return {str(x) for x in ((meta or {}).get('doubts_ok') or []) if x is not None}
+
+
+def mark_ok(eid: str, marker: str, ok: bool = True, actor: str = 'owner') -> dict:
+    """«Норм» на экране сомнительных: человек посмотрел место — больше не просить. ok=False — вернуть в список."""
+    r = _ep(eid)
+    marker = str(marker or '').strip()[:20]
+    if not marker or not any(isinstance(x, dict) and str(x.get('marker') or '') == marker for x in ((r.get('edl') or {}).get('inserts') or [])):
+        raise MontageError('Такой вставки в монтаже нет — обнови страницу')
+    have = doubts_ok(r.get('meta') or {})
+    have = (have | {marker}) if ok else (have - {marker})
+    db.q1("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('doubts_ok', %s::jsonb) WHERE id = %s RETURNING id",
+          (json.dumps(sorted(have)), eid))
+    db.audit(actor, 'montage_doubt_ok' if ok else 'montage_doubt_back', {'id': eid, 'marker': marker})
+    return {'ok': True, 'marker': marker, 'checked': ok}
+
+
 def view(eid: str) -> dict:
     r = _ep(eid)
     edl = r.get('edl') or {}
     m = r.get('meta') or {}
     job = m.get('montage_job') or {}
+    on = doubts_on(r.get('direction_id'))
+    qc, seen = (qc_doubts(m), doubts_ok(m)) if on else ({}, set())
     ins = []
     for i, it in enumerate(edl.get('inserts') or []):
         if not isinstance(it, dict):
@@ -153,12 +207,13 @@ def view(eid: str) -> dict:
             'badge': str(it.get('badge') or ''), 'layout': 'full' if it.get('layout') == 'full' else 'full_pip',
             'video': os.path.splitext(path)[1].lower() in VIDEO_EXT, 'replaced': bool(it.get('replaced')), 'edited': bool(it.get('edited')),
             'conf': it.get('conf'),
+            'doubt': doubt_reasons(it, qc) if on else [], 'doubt_ok': str(it.get('marker') or '') in seen,
             'asset': ('/api/montage/asset?p=' + urllib.parse.quote(rel)) if rel and os.path.isfile(path) else '',
         })
     ins.sort(key=lambda x: x['at_ms'])
     why = _why_not(r)
     return {
-        'id': eid, 'status': r['status'], 'can_edit': not why, 'reason': why, 'inserts': ins,
+        'id': eid, 'status': r['status'], 'can_edit': not why, 'reason': why, 'inserts': ins, 'doubts_on': on,
         'total_ms': _total_ms(edl, m), 'edited': bool(r.get('edited')),
         'subs': {'shorts': sum(1 for s in (edl.get('shorts') or []) if isinstance(s, dict) and s.get('words')), 'srt': bool(edl.get('srt'))}, 'limits': {'dur_min': DUR[0], 'dur_max': DUR[1], 'upload_mb': MAX_UPLOAD // 1048576},
         'job': {k: job.get(k) for k in ('status', 'at', 'by', 'done_at', 'error', 'changes', 'revert', 'partial', 'only_shorts')} if job else None,

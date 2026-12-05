@@ -510,6 +510,19 @@ details.mt:not([open]) > summary::after { transform: rotate(-90deg); }
 .mt-info .meta b { color: var(--text); font-weight: 600; }
 .mt-tc { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .warntxt { color: var(--warn); }
+.oktxt { color: var(--ok); }
+/* экран сомнительных вставок (fx_doubts) */
+.mt-filter { display: grid; gap: 6px; margin: 2px 0 10px; font-size: 13px; }
+.mt-filter .seg { justify-self: start; flex-wrap: wrap; }
+.mt-row.doubt { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.mt-row.doubt.chg { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.mt-doubt { margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; display: grid; gap: 3px; }
+.mt-doubt.seen { background: var(--ok-soft); color: var(--ok); }
+.mt-doubt-act, .dbt-act { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.dbt-row .meta { color: var(--warn); }
+.dbt-row.seen .meta { color: var(--muted); }
+.dbt-row.seen { opacity: .75; }
+.note.okn { border-style: solid; border-color: color-mix(in srgb, var(--ok) 35%, transparent); color: var(--ok); background: var(--ok-soft); }
 .mt-act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .mt-rep[hidden], .mt-now[hidden] { display: none; }
 .mt-rep { grid-column: 1 / -1; display: grid; gap: 8px; padding-top: 4px; }
@@ -1608,3 +1621,4 @@ a.sp-tm { color: var(--accent); }
 .st-fol-sum td { background: rgba(0,0,0,.03); }
 .st-up { color: #2e7d32; font-weight: 600; }
 .st-down { color: #c62828; font-weight: 600; }
+.mt-row[hidden] { display: none; }

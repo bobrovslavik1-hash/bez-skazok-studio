@@ -43,6 +43,14 @@ let preBad = [];
 try { preBad = $('Вставки эпизода').all().map(i => i.json || {}).filter(v => v.status === 'bad' && (v.spec || {}).precheck === 'bad'); } catch (x) { preBad = []; }
 if (preBad.length) msg += '🧹 Убрано проверкой до записи: ' + preBad.map(v => '№' + v.marker + ' (' + esc(String((v.spec || {}).precheck_why || '').slice(0, 80)) + ')').join('; ') + '\n';
 const preBadSet = new Set(preBad.map(v => String(v.marker)));
+// 05.12: экран сомнительных вставок (переключатель fx_doubts) — ссылка в Студию, где только места «посмотри глазами»:
+// место под вопросом (conf < 0.8) и сомнение проверки кадров, оставшееся в ролике. Сбой — строки просто нет.
+const qcPre = new Set(qc0 && qc0.pre ? qc.map(x => String(x.marker)) : []);
+try {
+  const dd = $('Направления').all().map(i => i.json).find(d => String(d.id) === String(ep.direction_id)) || {};
+  const dbtSet = new Set(((plan.edl || {}).inserts || []).filter(x => x && !['chapter', 'stinger'].includes(x.kind) && ((x.conf != null && x.conf < 0.8) || qcPre.has(String(x.marker)))).map(x => String(x.marker)));
+  if (String(dd.fx_doubts || '').toUpperCase() === 'TRUE' && dbtSet.size) msg += '🔎 <b>Посмотри глазами только ' + dbtSet.size + ' ' + (dbtSet.size % 10 === 1 && dbtSet.size % 100 !== 11 ? 'вставку' : [2, 3, 4].includes(dbtSet.size % 10) && ![12, 13, 14].includes(dbtSet.size % 100) ? 'вставки' : 'вставок') + '</b> (№ ' + esc([...dbtSet].join(', ')) + ') — <a href="https://studio.194.146.12.84.sslip.io/#/episodes?ep=' + encodeURIComponent(e.episode_id) + '&check=1">экран сомнительных</a>\n';
+} catch (x) { /* без строки */ }
 msg += '\n▶️ <a href="' + esc(r.final_url) + '">Смотреть выпуск</a>';
 (r.shorts || []).forEach((s, i) => { msg += '\n📱 <a href="' + esc(s.url) + '">Шортс ' + (i + 1) + '</a>'; });
 if (r.srt_url) msg += '\n💬 <a href="' + esc(r.srt_url) + '">Субтитры (SRT)</a>';
@@ -65,6 +73,7 @@ const items = (script.inserts || []).filter(x => x && x.marker != null).map(x =>
   else if (missWhy[m] !== undefined) { row.st = 'не встала'; row.why = missWhy[m]; }
   else if (x.kind === 'chapter') { row.st = 'не поставлена'; }   // первая глава совпадает с началом — её закрывает интро
   else { row.st = 'нет файла'; }
+  if (p && qcPre.has(m)) row.qc = String(((qc || []).find(b => String(b.marker) === m) || {}).why || 'есть сомнение').slice(0, 200);   // сомнение проверки кадров, вставка осталась в ролике → экран сомнительных в Студии
   return row;
 });
 const cnt = (v) => items.filter(r => r.st === v).length;
