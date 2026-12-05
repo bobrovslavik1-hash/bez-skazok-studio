@@ -27,6 +27,25 @@ notify() (
     docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v t="$1" >/dev/null 2>&1 || true
 )
 
+# ---------- хранилище (05.12): раз в час — что занимает Docker (образы, кэш сборки, тома, логи контейнеров) → Студия ----------
+# Только замер: пишет studio_settings 'host:storage' (Студия → MCP storage_report). Ничего не удаляет.
+HS=$DIR/.host-storage-at
+if [ ! -f "$HS" ] || [ $(( $(date +%s) - $(stat -c %Y "$HS" 2>/dev/null || echo 0) )) -ge 3600 ]; then
+  touch "$HS"
+  (
+    cd "$DIR" || exit 0
+    DF=$(df -B1 --output=size,used,avail / 2>/dev/null | tail -n 1 | awk '{printf "{\"total\":%s,\"used\":%s,\"free\":%s}", $1, $2, $3}')
+    SYS=$(docker system df --format '{"type":"{{.Type}}","total":"{{.TotalCount}}","active":"{{.Active}}","size":"{{.Size}}","reclaimable":"{{.Reclaimable}}"}' 2>/dev/null | paste -sd, -)
+    VOL=$(docker system df -v --format '{{range .Volumes}}{"name":"{{.Name}}","size":"{{.Size}}"},{{end}}' 2>/dev/null | sed 's/,$//')
+    LOGS=$(docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Name}}|{{.LogPath}}' 2>/dev/null |
+      while IFS='|' read -r n p; do printf '{"name":"%s","bytes":%s},' "${n#/}" "$(stat -c %s "$p" 2>/dev/null || echo 0)"; done | sed 's/,$//')
+    DANG=$(docker images -f dangling=true -q 2>/dev/null | wc -l)
+    J=$(printf '{"at":"%s","disk":%s,"docker":[%s],"volumes":[%s],"logs":[%s],"dangling_images":%s}' \
+      "$(date -u +%FT%TZ)" "${DF:-null}" "$SYS" "$VOL" "$LOGS" "${DANG:-0}")
+    printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'host:storage', :'v'::jsonb, now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+      docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v v="$J" >/dev/null 2>>"$LOG" || log "хранилище: отчёт не записался"
+  ) || true
+fi
 cd "$SRC" || exit 0
 if ! git fetch -q origin main 2>>"$LOG"; then
   n=$(( $(cat "$FETCH_FAILS" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FETCH_FAILS"

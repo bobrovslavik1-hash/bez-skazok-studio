@@ -3,7 +3,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import claudelog, content, costs, stats, db, directions, feeds, logs, n8n, n8nedit, services, sources, versions
+from . import claudelog, content, costs, stats, db, directions, feeds, logs, n8n, n8nedit, services, sources, storage, versions
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -64,6 +64,14 @@ async def get_run(execution_id: str, with_samples: bool = True) -> dict:
 async def diagnostics_report(hours: int = 24) -> dict:
     """Тот же отчёт, что кнопка «Скачать JSON»: сводка, разбор ошибок за период, последние запуски, выпуски, расходы, источники."""
     return await _run(services.report, hours)
+
+
+@mcp.tool()
+async def storage_report() -> dict:
+    """Хранилище: что и сколько лежит на сервере — папки выпусков по видам файлов (запись 4K, лёгкая копия, готовое видео,
+    куски пересборки, шортсы, вставки; жёсткие ссылки — один раз), базы и самые большие таблицы, Docker (образы, кэш сборки,
+    тома, логи контейнеров — отчёт update.sh раз в час), кто и когда это убирает, риски. Только чтение, ничего не удаляет."""
+    return await _run(storage.report)
 
 
 @mcp.tool()

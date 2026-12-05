@@ -3273,6 +3273,70 @@ async def trim(req: Request):
     return {'ok': True, 'freed_mb': round(freed / 1048576)}
 
 
+# ---------- что лежит на диске (05.12): «Хранилище» в Студии — проверка уборки без входа на сервер ----------
+def _store_cat(rel):
+    f = os.path.basename(rel)
+    if f == 'orig.mp4':
+        return 'orig'
+    if f in ('raw.mp4', 'raw.mp4.light.mp4') or f.endswith('.part'):
+        return 'raw'
+    if f == 'audio.mp3':
+        return 'audio'
+    if rel.startswith('out' + os.sep + 'chunks' + os.sep):
+        return 'chunks'
+    if rel == os.path.join('out', 'final.mp4'):
+        return 'final'
+    if rel.startswith('out' + os.sep):
+        return 'shorts' if f.startswith('short') else 'out_other'
+    if rel.startswith('inserts' + os.sep):
+        return 'inserts'
+    return 'other'
+
+
+def do_storage():
+    """Папки выпусков по видам файлов (запись 4K, лёгкая копия, звук, готовое видео, куски пересборки, шортсы, вставки).
+    Жёсткие ссылки («Пересобрать» берёт ту же запись без скачивания) считаются один раз — у самой старой папки (own),
+    в остальных видно, сколько у них общего с ней (shared). Только чтение."""
+    seen, eps, tot = set(), [], {}
+    for name in sorted(os.listdir(MEDIA)):
+        p = os.path.join(MEDIA, name)
+        if not os.path.isdir(p):
+            continue
+        row = {'id': name, 'files': 0, 'bytes': 0, 'own': 0, 'cat': {}, 'mtime': 0.0}
+        for r, _, fs in os.walk(p):
+            for f in fs:
+                fp = os.path.join(r, f)
+                try:
+                    st = os.lstat(fp)
+                except OSError:
+                    continue
+                c = _store_cat(os.path.relpath(fp, p))
+                row['files'] += 1
+                row['bytes'] += st.st_size
+                row['cat'][c] = row['cat'].get(c, 0) + st.st_size
+                row['mtime'] = max(row['mtime'], st.st_mtime)
+                if (st.st_dev, st.st_ino) not in seen:
+                    seen.add((st.st_dev, st.st_ino))
+                    row['own'] += st.st_size
+                    tot[c] = tot.get(c, 0) + st.st_size
+        row['shared'] = row['bytes'] - row['own']
+        eps.append(row)
+    du = shutil.disk_usage(MEDIA)
+    tmp = 0
+    try:
+        tmp = sum(os.path.getsize(os.path.join(tempfile.gettempdir(), f)) for f in os.listdir(tempfile.gettempdir())
+                  if os.path.isfile(os.path.join(tempfile.gettempdir(), f)))
+    except OSError:
+        pass
+    return {'now': time.time(), 'disk': {'total': du.total, 'used': du.used, 'free': du.free}, 'media_bytes': sum(tot.values()),
+            'by_cat': tot, 'episodes': eps, 'state_bytes': size_of(STATE), 'tmp_bytes': tmp, 'jobs': len(JOBS)}
+
+
+@app.get('/storage')
+async def storage():
+    return await bg(do_storage)
+
+
 def do_cleanup(days, raw_days):
     now, freed = time.time(), 0
     for name in os.listdir(MEDIA):
@@ -3309,7 +3373,7 @@ async def cleanup(req: Request):
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('progress',) if PROGRESS_ON else ())
+           (('progress',) if PROGRESS_ON else ()) + ('storage',)
 
 
 # ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------
