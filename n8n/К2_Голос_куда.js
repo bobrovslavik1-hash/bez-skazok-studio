@@ -25,7 +25,7 @@ const clean = (s) => {
   t = t.replace(/(^|[.!?…]\s+)([а-яёa-z])/g, (m, a, b) => a + b.toUpperCase());
   return t;
 };
-const text = clean(raw);
+const text = String(raw || '').replace(/\s+/g, ' ').trim();   // 05.12: без чистки «ну/э» — как сказал (просьба Алекса); clean() не используется
 if (!text) return out(false, '🎙 Не смог расшифровать голосовое' + (werr ? ' (' + esc(werr.slice(0, 150)) + ')' : '') + '. Отправь ещё раз.');
 let si = null, replaced = false;
 if (cmd.reply_to) for (const [k, v] of Object.entries(vop)) if (v && v.msg != null && String(v.msg) === String(cmd.reply_to)) { si = Number(k); replaced = true; }
