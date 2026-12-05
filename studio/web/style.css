@@ -1635,3 +1635,4 @@ a.sp-tm { color: var(--accent); }
 .pp-track .pp-op .w.past { color: #7a3f41; }
 .pp-track .pp-op .w.sh { color: #ffc2c2; }
 .pp-track .pp-op-t::before { color: #e5484d; }
+.pp-op .w, .pp-op .pp-op-t { color: #ff8f8f; }
