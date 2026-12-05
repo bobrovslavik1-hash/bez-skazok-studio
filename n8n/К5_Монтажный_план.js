@@ -437,6 +437,48 @@ if (FXN('fx_pip_mix') && HOST_CAM) {
   for (const p of inserts) { if (p.kind === 'chapter' || p.kind === 'lower' || p.kind === 'callout') continue; const k = n++ % 5; p.layout = (k === 2 || k === 4) ? 'full' : 'full_pip'; }
 }
 for (const p of placed) if (p.dur_ms < 2000) missed.push({ marker: p.marker, why: p.why || 'слишком близко к соседней вставке' });
+// 05.12 «Не дольше 30 с одному в кадре» (fx_max_host, Алекс: «голым в кадре дольше 30 с не держать»): где ведущий без вставок дольше 30 с,
+// ставим на 6 с картинку ЭТОЙ ЖЕ темы, ведущий — в окошке в углу (говорит дальше). Сначала — готовые фото/видео/карты темы, которые не
+// встали (слишком близко к соседней, в мнении, фраза не найдена), потом — уже показанные фото/видео темы ещё раз (не больше 2 раз каждое).
+// Цитаты, цифры, скрины и посты не берём: они про конкретную фразу. Картинок у темы нет — ведущий остаётся в кадре, ничего не выдумываем.
+// Любая ошибка — монтаж как без этого правила.
+const MAXH = FXN('fx_max_host');
+const fills = [];
+if (MAXH && HOST_CAM) try {
+  const LIMIT = 30000, FILL = 6000;
+  const PICT = ['source_media', 'wikimedia', 'stock', 'map'];
+  const segOfMk = {}; segs.forEach((sg, i) => { for (const mm of String(sg.text || '').matchAll(/\[(\d+)\]/g)) segOfMk[mm[1]] = i; });
+  const starts = [];
+  for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) { const si = segIdxOf(String(ch.anchor || '')); const p = chapPos.get(String(ch.anchor || '')); if (si >= 0 && p !== undefined && inKeep(W[p].s)) starts.push({ si, t: toOut(W[p].s) }); }
+  starts.sort((a, b) => a.t - b.t);
+  const segAtT = (tt) => { let si = starts.length ? starts[0].si : 0; for (const s of starts) if (s.t <= tt) si = s.si; return si; };
+  const pool = {};
+  const addC = (mk, file, pri) => { const si = segOfMk[String(mk)]; if (si === undefined || !file || !PICT.includes(String(file.kind)) || (pool[si] || []).some(x => x.mk === String(mk))) return; (pool[si] = pool[si] || []).push({ mk: String(mk), file, pri, used: 0 }); };
+  for (const ms of missed) addC(ms.marker, byMarker[String(ms.marker)], 0);
+  for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);
+  const cover = inserts.map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((a, b) => a[0] - b[0]);
+  const free = []; let last = 0;
+  for (const [a, b] of cover) { if (a - last > LIMIT) free.push([last, a]); last = Math.max(last, b); }
+  if (total - last > LIMIT) free.push([last, total]);
+  for (const [a, b] of free) {
+    let t0 = a;
+    while (b - t0 > LIMIT) {
+      const at = t0 + Math.min(15000, (b - t0 - FILL) / 2);
+      if (at + FILL > b - 1500 || at > total - 4000) break;
+      const si = segAtT(at);
+      const c = (pool[si] || []).filter(x => (x.pri === 0 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];
+      if (!c) break;
+      c.used++;
+      const spec = typeof c.file.spec === 'string' ? JSON.parse(c.file.spec || '{}') : (c.file.spec || {});
+      fills.push({ marker: c.pri === 0 ? c.mk : c.mk + 'п' + c.used, kind: c.file.kind, path: c.file.path, at_ms: Math.round(at), dur_ms: FILL, layout: 'full_pip', badge: spec.badge || '', conf: 1, fill: true });
+      t0 = at + FILL;
+    }
+  }
+  for (const f of fills) inserts.push(f);
+  inserts.sort((x, y) => x.at_ms - y.at_ms);
+  const usedMk = new Set(fills.map(f => f.marker));
+  for (let q = missed.length - 1; q >= 0; q--) if (usedMk.has(String(missed[q].marker))) missed.splice(q, 1);
+} catch (e) { for (const f of fills) { const i = inserts.indexOf(f); if (i >= 0) inserts.splice(i, 1); } fills.length = 0; }
 // --- слова в новом времени (для субтитров) ---
 const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.e)) }));
 const fmtSrt = (ms) => { const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; const p = (n, l = 2) => String(n).padStart(l, '0'); return p(h) + ':' + p(m) + ':' + p(s) + ',' + p(x, 3); };
@@ -530,6 +572,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
 stats.retakes = retakes.length;
+stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
 stats.repeats = repeats.map(r => ({ at_ms: Math.round(toOut(r.at)), kind: r.kind, text: r.text.slice(0, 100) }));   // повторы вне сценария (04.12)   // дубли (перечитанные фразы) — для разбора речи
 if (OPS.length) { stats.opinion = OPR.map(r => ({ seg: r.seg + 1, from_ms: Math.round(r.a_ms), to_ms: Math.round(r.b_ms) })); stats.opinion_missed = OPS.length - OPR.length; }
 const credits = [...new Set(ins.filter(r => inserts.some(p => p.marker === String(r.marker))).map(r => r.note).filter(Boolean))];
