@@ -255,6 +255,16 @@ CREATE TABLE IF NOT EXISTS studio_version_events (
   id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', version_id INT NOT NULL, kind TEXT NOT NULL,
   at TIMESTAMPTZ NOT NULL DEFAULT now(), actor TEXT);
 CREATE INDEX IF NOT EXISTS studio_version_events_at ON studio_version_events (workspace_id, at);
+CREATE TABLE IF NOT EXISTS studio_n8n_backups (
+  id BIGSERIAL PRIMARY KEY, wid TEXT NOT NULL, name TEXT, graph JSONB NOT NULL, actor TEXT, reason TEXT, at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_n8n_backups_wid ON studio_n8n_backups (wid, at DESC);
+CREATE TABLE IF NOT EXISTS studio_claude_tasks (
+  id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, request TEXT, plan TEXT, touches TEXT, account TEXT,
+  status TEXT NOT NULL DEFAULT 'open', result TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS studio_claude_steps (
+  id BIGSERIAL PRIMARY KEY, task_id BIGINT NOT NULL, account TEXT, done TEXT NOT NULL, changed TEXT, next TEXT,
+  at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_claude_steps_task ON studio_claude_steps (task_id, at);
 CREATE TABLE IF NOT EXISTS studio_metrics (
   at TIMESTAMPTZ NOT NULL DEFAULT now(), ram_used_pct REAL, ram_avail_gb REAL, swap_used_gb REAL, cpu_pct REAL, steal_pct REAL,
   load1 REAL, disk_free_gb REAL, busy BOOLEAN);

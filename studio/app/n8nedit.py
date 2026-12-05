@@ -1,0 +1,165 @@
+"""Правка процессов n8n через MCP Студии (05.12): чтобы любой аккаунт Claude правил n8n без переходника на компьютере.
+Перед каждой записью — копия прежнего графа в studio_n8n_backups (откат: n8n_undo). Опубликованный процесс после записи
+публикуется заново и проверяется, что живая версия = сохранённой."""
+import json
+
+from psycopg.types.json import Jsonb
+
+from . import db, n8n
+
+SETTINGS = ('executionOrder', 'timezone', 'saveDataErrorExecution', 'saveDataSuccessExecution', 'saveManualExecutions',
+            'saveExecutionProgress', 'executionTimeout', 'errorWorkflow', 'callerPolicy', 'callerIds')
+
+
+class EditError(Exception):
+    pass
+
+
+def find(ref: str) -> tuple:
+    ref = str(ref or '').strip()
+    wf = n8n.workflows(True)
+    if ref in wf:
+        return ref, wf[ref]['name']
+    hits = [(k, v['name']) for k, v in wf.items() if ref.lower() in v['name'].lower()]
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        raise EditError(f'нет процесса «{ref}»')
+    raise EditError('несколько процессов подходят: ' + '; '.join(f'{n} ({k})' for k, n in hits[:12]) + ' — уточни id')
+
+
+def _node(w: dict, name: str) -> dict:
+    nodes = w.get('nodes') or []
+    for n in nodes:
+        if n.get('name') == name:
+            return n
+    hits = [n for n in nodes if str(name).lower() in str(n.get('name', '')).lower()]
+    if len(hits) == 1:
+        return hits[0]
+    raise EditError(f'узел «{name}» не найден' if not hits else 'несколько узлов: ' + '; '.join(n['name'] for n in hits[:12]))
+
+
+def show(ref: str, node: str = '', full: bool = False) -> dict:
+    wid, name = find(ref)
+    w = n8n.workflow(wid)
+    head = {'id': wid, 'name': name, 'active': w.get('active'), 'versionId': w.get('versionId'),
+            'activeVersionId': w.get('activeVersionId'), 'updatedAt': w.get('updatedAt')}
+    if node:
+        return {**head, 'node': _node(w, node)}
+    if full:
+        return {**head, 'nodes': w.get('nodes'), 'connections': w.get('connections'), 'settings': w.get('settings')}
+    return {**head, 'nodes': [{'name': n.get('name'), 'type': n.get('type'), 'disabled': bool(n.get('disabled')),
+                               'params': sorted((n.get('parameters') or {}).keys())} for n in w.get('nodes') or []],
+            'connections': w.get('connections')}
+
+
+def _body(w: dict, settings_all: bool = True) -> dict:
+    st = w.get('settings') or {}
+    st = {k: v for k, v in st.items() if k in SETTINGS} if settings_all else {k: st[k] for k in ('executionOrder',) if k in st}
+    return {'name': w['name'], 'nodes': w.get('nodes') or [], 'connections': w.get('connections') or {}, 'settings': st}
+
+
+def _save(wid: str, w: dict, actor: str, reason: str) -> dict:
+    cur = n8n.workflow(wid)
+    db.x('INSERT INTO studio_n8n_backups (wid, name, graph, actor, reason) VALUES (%s, %s, %s, %s, %s)',
+         (wid, cur.get('name'), Jsonb({'nodes': cur.get('nodes'), 'connections': cur.get('connections'),
+                                       'settings': cur.get('settings')}), actor, reason[:300]))
+    w = {**w, 'name': w.get('name') or cur.get('name')}
+    try:
+        n8n._send('PUT', f'/workflows/{wid}', _body(w))
+    except n8n.N8nError as e:
+        if 'additional properties' not in str(e):
+            raise
+        n8n._send('PUT', f'/workflows/{wid}', _body(w, settings_all=False))
+    published = None
+    if cur.get('active'):
+        n8n._send('POST', f'/workflows/{wid}/activate')
+    after = n8n.workflow(wid)
+    if after.get('active') and after.get('activeVersionId') and after.get('versionId'):
+        published = after['activeVersionId'] == after['versionId']
+    db.audit(actor, 'n8n_edit', {'wid': wid, 'name': after.get('name'), 'reason': reason[:300]})
+    return {'ok': True, 'id': wid, 'name': after.get('name'), 'active': after.get('active'), 'versionId': after.get('versionId'),
+            'live_is_saved': published,
+            'note': '' if published in (True, None) else 'сохранено, но живая версия старая — проверь публикацию'}
+
+
+def _walk(obj, path: list):
+    for i, k in enumerate(path[:-1]):
+        key = int(k) if isinstance(obj, list) else k
+        if isinstance(obj, dict) and key not in obj:
+            obj[key] = {}
+        obj = obj[key]
+    last = path[-1]
+    return obj, (int(last) if isinstance(obj, list) else last)
+
+
+def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: str = 'claude-mcp') -> dict:
+    """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value."""
+    wid, _ = find(ref)
+    w = n8n.workflow(wid)
+    n = _node(w, node)
+    path = [p for p in str(field or '').split('.') if p]
+    if not path or path[0] in ('id', 'name', 'type'):
+        raise EditError('укажи поле узла, например parameters.jsCode (id, name, type не меняем)')
+    parent, key = _walk(n, path)
+    if old:
+        cur = parent.get(key) if isinstance(parent, dict) else parent[key]
+        if not isinstance(cur, str):
+            raise EditError('замена текста возможна только в текстовом поле')
+        c = cur.count(old)
+        if c != 1:
+            raise EditError(f'старый текст встречается {c} раз — нужен ровно 1 (возьми кусок длиннее)')
+        parent[key] = cur.replace(old, new)
+    else:
+        try:
+            parent[key] = json.loads(new)
+        except (ValueError, TypeError):
+            parent[key] = new
+    return _save(wid, w, actor, f'узел «{n["name"]}», поле {field}')
+
+
+def replace_graph(ref: str, graph: str, actor: str = 'claude-mcp') -> dict:
+    wid, _ = find(ref)
+    g = json.loads(graph) if isinstance(graph, str) else graph
+    if not isinstance(g, dict) or not isinstance(g.get('nodes'), list):
+        raise EditError('нужен JSON с nodes (и connections)')
+    w = n8n.workflow(wid)
+    w['nodes'], w['connections'] = g['nodes'], g.get('connections') or {}
+    if g.get('settings'):
+        w['settings'] = g['settings']
+    return _save(wid, w, actor, 'граф целиком')
+
+
+def create(name: str, graph: str, actor: str = 'claude-mcp') -> dict:
+    g = json.loads(graph) if isinstance(graph, str) else graph
+    res = n8n._send('POST', '/workflows', _body({'name': name, 'nodes': g.get('nodes') or [], 'connections': g.get('connections') or {},
+                                               'settings': g.get('settings') or {'executionOrder': 'v1'}}))
+    db.audit(actor, 'n8n_create', {'wid': res.get('id'), 'name': name})
+    return {'ok': True, 'id': res.get('id'), 'name': name, 'active': False}
+
+
+def set_active(ref: str, active: bool, actor: str = 'claude-mcp') -> dict:
+    wid, name = find(ref)
+    n8n._send('POST', f'/workflows/{wid}/{"activate" if active else "deactivate"}')
+    db.audit(actor, 'n8n_active', {'wid': wid, 'name': name, 'active': bool(active)})
+    return {'ok': True, 'id': wid, 'name': name, 'active': n8n.workflow(wid).get('active')}
+
+
+def backups(ref: str, limit: int = 10) -> list:
+    wid, _ = find(ref)
+    rows = db.q('SELECT id, name, actor, reason, at FROM studio_n8n_backups WHERE wid=%s ORDER BY at DESC LIMIT %s', (wid, limit))
+    return [{**r, 'at': r['at'].isoformat()} for r in rows]
+
+
+def undo(ref: str, backup_id: int | None = None, actor: str = 'claude-mcp') -> dict:
+    wid, _ = find(ref)
+    r = db.q1('SELECT id, graph FROM studio_n8n_backups WHERE wid=%s' + (' AND id=%s' if backup_id else '') +
+              ' ORDER BY at DESC LIMIT 1', (wid, backup_id) if backup_id else (wid,))
+    if not r:
+        raise EditError('копий этого процесса нет')
+    w = n8n.workflow(wid)
+    g = r['graph']
+    w['nodes'], w['connections'] = g.get('nodes') or [], g.get('connections') or {}
+    if g.get('settings'):
+        w['settings'] = g['settings']
+    return {**_save(wid, w, actor, f'откат к копии {r["id"]}'), 'restored_backup': r['id']}

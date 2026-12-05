@@ -33,6 +33,22 @@ def _get(path: str, params: dict | None = None, timeout: float = 20):
     return r.json()
 
 
+def _send(method: str, path: str, body: dict | None = None, timeout: float = 40):
+    """Запись в n8n (PUT/POST) — только для правок процессов через MCP Студии (n8nedit.py)."""
+    if not enabled():
+        raise N8nError('Нет ключа n8n API')
+    try:
+        r = httpx.request(method, config.N8N_API_URL + path, json=body if body is not None else {}, timeout=timeout,
+                          headers={'X-N8N-API-KEY': config.N8N_API_KEY, 'accept': 'application/json'})
+    except httpx.HTTPError as e:
+        raise N8nError('n8n не отвечает: ' + str(e)[:200])
+    if r.status_code >= 400:
+        raise N8nError(f'n8n ответил {r.status_code}: {r.text[:400]}')
+    with _lock:
+        _cache.pop('wf', None)
+    return r.json() if r.content else {}
+
+
 def ping() -> bool:
     try:
         _get('/workflows', {'limit': 1}, timeout=5)

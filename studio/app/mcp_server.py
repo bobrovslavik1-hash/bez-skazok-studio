@@ -3,13 +3,15 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import content, costs, db, directions, feeds, logs, n8n, services, sources, versions
+from . import claudelog, content, costs, db, directions, feeds, logs, n8n, n8nedit, services, sources, versions
 
 mcp = FastMCP(
     'bez-skazok-studio',
     instructions=('Студия конвейера «Без сказок»: состояние сервера, журнал запусков n8n с ошибками, выпуски, расходы на Claude и баланс, '
                   'источники новостей (список, проверка ссылки, добавление, сбор). Секреты в ответах скрыты. '
-                  'Для разбора поломки начни с diagnostics_report. Удалять источники — только когда человек сам попросил.'),
+                  'Для разбора поломки начни с diagnostics_report. Удалять источники — только когда человек сам попросил. '
+                  'Правка процессов n8n: n8n_workflow → n8n_edit_node (копия до правки, откат n8n_undo). '
+                  'Работу веди в журнале задач: claude_tasks в начале, claude_task_start, claude_task_step после каждого шага.'),
     stateless_http=True, json_response=True, streamable_http_path='/',
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
@@ -230,3 +232,82 @@ async def audit_log(limit: int = 30) -> list:
     for r in rows:
         r['at'] = r['at'].isoformat()
     return rows
+
+
+async def _ed(fn, *a):
+    try:
+        return await _run(fn, *a)
+    except (n8nedit.EditError, n8n.N8nError, ValueError) as e:
+        return {'error': str(e)[:500]}
+
+
+@mcp.tool()
+async def n8n_workflow(workflow: str, node: str = '', full: bool = False) -> dict:
+    """Процесс n8n по id или части имени («К5», «Сценарий»): узлы (имя, тип, поля) и связи. node — один узел целиком
+    (все параметры, код). full — все узлы целиком (большой ответ). Только чтение."""
+    return await _ed(n8nedit.show, workflow, node, full)
+
+
+@mcp.tool()
+async def n8n_edit_node(workflow: str, node: str, field: str, new: str, old: str = '') -> dict:
+    """Правка одного поля узла. field — путь через точку: parameters.jsCode, parameters.options.timeout, disabled.
+    С old — заменить ровно одно вхождение текста old на new (для кода и промптов). Без old — записать new целиком
+    (JSON-значение или текст). Перед записью Студия сохраняет копию процесса; опубликованный процесс публикуется заново."""
+    return await _ed(n8nedit.edit_node, workflow, node, field, new, old)
+
+
+@mcp.tool()
+async def n8n_replace_graph(workflow: str, graph_json: str) -> dict:
+    """Записать процесс целиком: JSON {nodes, connections[, settings]} (добавить/удалить узлы, связи). Копия до записи сохраняется."""
+    return await _ed(n8nedit.replace_graph, workflow, graph_json)
+
+
+@mcp.tool()
+async def n8n_create_workflow(name: str, graph_json: str) -> dict:
+    """Новый процесс n8n (выключенный): JSON {nodes, connections[, settings]}."""
+    return await _ed(n8nedit.create, name, graph_json)
+
+
+@mcp.tool()
+async def n8n_set_active(workflow: str, active: bool) -> dict:
+    """Включить или выключить процесс n8n. Только по прямой просьбе человека."""
+    return await _ed(n8nedit.set_active, workflow, active)
+
+
+@mcp.tool()
+async def n8n_backups(workflow: str, limit: int = 10) -> list | dict:
+    """Копии процесса до правок через Студию (id, когда, кто, что правили)."""
+    return await _ed(n8nedit.backups, workflow, limit)
+
+
+@mcp.tool()
+async def n8n_undo(workflow: str, backup_id: int | None = None) -> dict:
+    """Вернуть процесс к копии до правки (последней или указанной backup_id). Текущее состояние тоже сохраняется копией."""
+    return await _ed(n8nedit.undo, workflow, backup_id)
+
+
+@mcp.tool()
+async def claude_tasks(view: str = 'open', limit: int = 10) -> list:
+    """Журнал задач Claude (общий для всех аккаунтов): view open — незаконченные, all — все. С планом, шагами и «что дальше».
+    Вызывай в начале каждого чата: если есть открытая задача — её продолжают, а не начинают заново."""
+    return await _run(claudelog.tasks, view, limit)
+
+
+@mcp.tool()
+async def claude_task_start(title: str, request: str, plan: str, touches: str = '', account: str = '') -> dict:
+    """Начать задачу: title — коротко; request — задача словами Алекса; plan — шаги; touches — что будешь менять
+    (файлы, процессы n8n) — чтобы другой аккаунт не трогал; account — «1» или «2»."""
+    return await _run(claudelog.start, title, request, plan, touches, account)
+
+
+@mcp.tool()
+async def claude_task_step(task_id: int, done: str, changed: str = '', next: str = '', account: str = '', plan: str = '') -> dict:
+    """После КАЖДОГО шага: done — что сделано; changed — файлы, коммиты, процессы n8n; next — что дальше. Лимит может
+    оборваться в любой момент — пиши сразу, не копи. plan — новый план, если поменялся."""
+    return await _run(claudelog.step, task_id, done, changed, next, account, plan)
+
+
+@mcp.tool()
+async def claude_task_finish(task_id: int, result: str, status: str = 'done', account: str = '') -> dict:
+    """Закрыть задачу: result — итог для Алекса; status done или dropped."""
+    return await _run(claudelog.finish, task_id, result, status, account)
