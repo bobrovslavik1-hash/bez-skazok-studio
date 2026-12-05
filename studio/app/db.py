@@ -168,6 +168,9 @@ UPDATE studio_directions SET fx_max_host = CASE WHEN id = 'news' THEN 'TRUE' ELS
 -- Проверено пробным запросом 05.12: модель assemblyai-stt-3-7, русский, принято. У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_keyterms TEXT;
 UPDATE studio_directions SET fx_keyterms = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_keyterms IS NULL;
+-- заставка «Радар» (05.12): в начале выпуска вместо обычной заставки и между темами — там, где ведущий помолчал ≥ 2,3 с. У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_stinger TEXT;
+UPDATE studio_directions SET fx_stinger = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_stinger IS NULL;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)

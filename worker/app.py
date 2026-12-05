@@ -7,6 +7,10 @@ import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 import gfx
+try:  # заставка-переход «Радар» (05.12); нет модуля — монтаж без неё
+    import stinger
+except Exception:  # noqa
+    stinger = None
 try:
     import numpy as np
 except Exception:  # без numpy — без звуков и наездов, остальное как было
@@ -1760,6 +1764,10 @@ def sfx_bank():
     x = sum(a * np.sin(2 * np.pi * 1568 * r * t) * np.exp(-t / dd) for r, a, dd in ((1, 1, .55), (2.0, .35, .3), (2.76, .25, .18), (5.4, .1, .08)))
     x = x * np.minimum(1, t / .003)
     _SFX['ding'] = np.stack([x, x], 1)
+    for k_, f_ in ((1, 1250.0), (2, 1500.0), (3, 1000.0)):   # «Радар» (05.12): писк луча на трёх точках
+        t = np.arange(int(.5 * SR)) / SR
+        x = sum(a * np.sin(2 * np.pi * f_ * r * t) for r, a in ((1, 1), (2, .25), (3.01, .1))) * np.exp(-t / .16) * np.minimum(1, t / .002)
+        _SFX['ping%d' % k_] = np.stack([x, x], 1)
     for k in _SFX:
         _SFX[k] = (_SFX[k] / (np.abs(_SFX[k]).max() + 1e-9)).astype(np.float32)
     return _SFX
@@ -1948,6 +1956,21 @@ def do_render(ep, edl):
         if seg(k)[2] > 1:
             speed_win.append([acc, acc + seg_len(k), seg(k)[2]])
         acc += seg_len(k)
+    # 05.12 заставка «Радар» между темами (вставки kind = stinger из К5, переключатель fx_stinger): ролик рисуется кодом один раз
+    st_speed = 1.0   # «Радар» между темами короче полного (1,8 с) — та же анимация, сжатая по времени
+    if any(str(i.get('kind') or '') == 'stinger' for i in (edl.get('inserts') or [])):
+        try:
+            if stinger is None:
+                raise RuntimeError('нет модуля stinger')
+            d_ = max(1.2, min(float(i.get('dur_ms') or 1700) for i in edl['inserts'] if str(i.get('kind') or '') == 'stinger') / 1000.0)
+            st_speed = max(1.0, 1.8 / d_)
+            sp_ = stinger.radar(os.path.join(MEDIA, '_brand', 'stinger.mp4'), d_, '', st_speed)
+            for i in edl.get('inserts') or []:
+                if str(i.get('kind') or '') == 'stinger':
+                    i['path'] = sp_
+        except Exception as e:  # не собралась — монтаж без неё
+            print('заставка «Радар» не собралась, монтирую без неё:', e, flush=True)
+            edl['inserts'] = [i for i in (edl.get('inserts') or []) if str(i.get('kind') or '') != 'stinger']
     ins = [dict(i) for i in (edl.get('inserts') or []) if i.get('path') and os.path.exists(i['path'])]
     bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
     intro_s = INTRO_S if bumpers else 0.0
@@ -1978,6 +2001,14 @@ def do_render(ep, edl):
         except Exception as e:  # оформление не собралось — монтируем без него, выпуск важнее
             print('оформление не собралось, монтирую без него:', e, flush=True)
             ov = {}
+    # 05.12: заставка выпуска — «Радар» с названием выпуска вместо HTML-заставки (edl.stinger_intro, переключатель fx_stinger)
+    radar_intro = False
+    if 'intro' in ov and edl.get('stinger_intro') and stinger is not None:
+        try:
+            ov['intro'] = stinger.radar(os.path.join(out, 'radar_intro.mp4'), INTRO_S, str(brand.get('title') or '').strip())
+            radar_intro = True
+        except Exception as e:  # не собралась — остаётся обычная заставка
+            print('«Радар» в начале не собрался, оставляю обычную заставку:', e, flush=True)
     # наезды: edl.zoom = 'auto' (по умолчанию: камера или экран — определяем по кадрам), 'cuts', 'activity', 'off'
     zmode, zs, zinfo = str(edl.get('zoom', 'auto') or 'off'), [], None
     if zmode in ('auto', 'cuts', 'activity') and np is not None and not edl.get('only_shorts'):
@@ -2001,7 +2032,12 @@ def do_render(ep, edl):
         at = grid(it.get('at_ms', 0) / 1000)
         kind = str(it.get('kind') or '')
         is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
-        if kind == 'chapter' and is_video:
+        if kind == 'stinger':   # «Радар»: вжух на входе, писк на каждой точке, вжух на выходе
+            sfx_ev.append((at - .05, 'whoosh', .14))
+            if stinger is not None:
+                sfx_ev += [(at + pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times(st_speed)]
+            sfx_ev.append((at + max(.5, it.get('dur_ms', 1700) / 1000.0) - .35, 'whoosh_out', .1))
+        elif kind == 'chapter' and is_video:
             sfx_ev.append((at - .28, 'whoosh', .13))
         elif kind in gfx.OVERLAY_KINDS and is_video:
             sfx_ev.append((at + .06, 'pop', .14))
@@ -2012,13 +2048,15 @@ def do_render(ep, edl):
                        for i in ins if str(i.get('kind') or '') not in gfx.OVERLAY_KINDS)
         for n_, (a_, d_, k_) in enumerate(spans):
             nxt = next((x[0] for x in spans[n_ + 1:] if x[0] > a_), None)
-            if k_ != 'chapter' and (nxt is None or nxt - (a_ + d_) >= 0.6):
+            if k_ not in ('chapter', 'stinger') and (nxt is None or nxt - (a_ + d_) >= 0.6):
                 sfx_ev.append((a_ + d_ - .38, 'whoosh_out', .05))
     if 'cta' in ov:
         sfx_ev += [(cta_at + .08, 'pop', .14), (cta_at + .9, 'pop', .07), (cta_at + 1.48, 'click', .2), (cta_at + 2.18, 'click', .2),
                    (cta_at + 2.84, 'click', .2), (cta_at + 2.9, 'ding', .1)]
     if has_bump:
         sfx_ev += [(INTRO_S - 1.0, 'whoosh', .13), (total - .1, 'whoosh', .12)]
+        if radar_intro and stinger is not None:   # заставка выпуска — «Радар»: писк точек и вжух в начале
+            sfx_ev += [(0.0, 'whoosh', .12)] + [(pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times()]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
     subs_ass = os.path.join(out, 'subs_wide.ass')
     has_subs = bool(words_to_ass_wide(edl.get('words'), subs_ass, ass_color(brand.get('accent_color'))) or srt_to_ass_wide(edl.get('srt') or '', subs_ass))
@@ -2845,7 +2883,7 @@ async def cleanup(req: Request):
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
-            'light_stream', 'insert_frames')
+            'light_stream', 'insert_frames', 'stinger')
 
 
 @app.get('/health')
