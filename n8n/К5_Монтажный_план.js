@@ -167,6 +167,11 @@ if (CUT_RETAKES) {
 const STING = FXN('fx_stinger');
 const segIdxOf0 = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); return a ? segs.findIndex(sg => norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).join(' ').includes(a)) : -1; };
 const stingAt = new Set();
+// 05.12 «Радар» без паузы (fx_stinger_gap): паузы перед темой нет — на границе темы в ленту вклеивается 1,7 с (чёрное + тишина),
+// поверх — «Радар». Речь не режется и не накрывается, ролик на 1,7 с длиннее на каждом переходе. Все времена ниже — с вклейками.
+const STING_GAP = STING && FXN('fx_stinger_gap');
+const GAP_MS = 1700;
+const stingGap = new Set();   // номер слова, ПЕРЕД которым вклейка
 if (STING) try {
   const gapAt = (p) => (p > 0 && p < W.length ? W[p].s - W[p - 1].e : 0);
   let from = 0;
@@ -175,6 +180,7 @@ if (STING) try {
     const c = findAll(a, 0, lim, WT0, norm0).concat(findFuzzyAll(a, 0, false, lim));
     const best = c.filter(x => gapAt(x.end + 1) >= 2300).sort((x, y) => x.p - y.p)[0];
     if (best) { stingAt.add(best.end); from = best.end + 1; }
+    else if (STING_GAP && c.length) { const f = c.sort((x, y) => x.p - y.p)[0]; if (f.end + 1 < W.length) { stingGap.add(f.end + 1); from = f.end + 1; } }
   }
   // начало каждой следующей темы: якорь главы или её заголовок; из найденных — то место, перед которым ты помолчал ≥ 2,3 с
   (Array.isArray(script.chapters) ? script.chapters : []).forEach((ch, n) => {
@@ -184,9 +190,9 @@ if (STING) try {
     if (si >= 0 && segs[si].heading) c.push(...findFuzzyAll(String(segs[si].heading), from, true, until));
     const ok = c.filter(x => gapAt(x.p) >= 2300).sort((x, y) => x.p - y.p);
     if (ok.length) { stingAt.add(ok[0].p - 1); from = ok[0].p + 1; }
-    else if (c.length) from = c.sort((x, y) => x.p - y.p)[0].p + 1;
+    else if (c.length) { const f = c.sort((x, y) => x.p - y.p)[0]; if (STING_GAP && f.p > 0) stingGap.add(f.p); from = f.p + 1; }
   });
-} catch (e) { stingAt.clear(); }
+} catch (e) { stingAt.clear(); stingGap.clear(); }
 if (CUT_PAUSES) for (let i = 0; i < W.length - 1; i++) { const gap = W[i + 1].s - W[i].e; if (gap > PAUSE_MS) { cuts.push(stingAt.has(i) ? [W[i].e + KEEP_MS, W[i + 1].s - 2100] : [W[i].e + KEEP_MS, W[i + 1].s - KEEP_MS]); pauses.push(cuts[cuts.length - 1]); } }
 const full = [Math.max(0, W[0].s - (STING ? 3800 : 250)), W[W.length - 1].e + 400];
 cuts.sort((a, b) => a[0] - b[0]);
@@ -205,9 +211,18 @@ if (SPEEDUP) for (const [pa, pb] of pauses) {
   if (b - a > 24000) speedSegs.push([a, a + 12000, 3], [b - 12000, b, 3]); else speedSegs.push([a, b, 3]);
 }
 if (speedSegs.length) keep = keep.concat(speedSegs.filter(([a, b]) => !keep.some(([x, y]) => x < b && y > a))).sort((p, q) => p[0] - q[0]);
-const toOut = (t) => { let acc = 0; for (const [a, b, sp] of keep) { const s = sp || 1; if (t < a) return acc; if (t <= b) return acc + (t - a) / s; acc += (b - a) / s; } return acc; };
+const toOutH = (t) => { let acc = 0; for (const [a, b, sp] of keep) { const s = sp || 1; if (t < a) return acc; if (t <= b) return acc + (t - a) / s; acc += (b - a) / s; } return acc; };
 const inKeep = (t) => keep.some(([a, b, sp]) => (sp || 1) === 1 && t >= a && t <= b);
-const total = keep.reduce((s, [a, b, sp]) => s + (b - a) / (sp || 1), 0);
+// вклейки под «Радар»: T — время в записи между последним словом прошлой темы и первым словом новой; h — где в ролике без вклеек
+let GAPS = [];
+try {
+  GAPS = [...stingGap].filter(p => p > 0 && p < W.length && inKeep(W[p].s))
+    .map(p => { const a = W[p - 1].e, b = W[p].s; return b - a > 240 ? b - 120 : (a + b) / 2; })
+    .sort((x, y) => x - y).map(T => ({ T, h: toOutH(T) }))
+    .filter((g, i, arr) => g.h > 5000 && (i === 0 || g.h - arr[i - 1].h > 20000));   // не в самом начале и не чаще раза в 20 с
+} catch (e) { GAPS = []; }
+const toOut = (t) => { let x = toOutH(t); for (const g of GAPS) if (t >= g.T) x += GAP_MS; return x; };
+const total = keep.reduce((s, [a, b, sp]) => s + (b - a) / (sp || 1), 0) + GAPS.length * GAP_MS;
 // --- вставки: появляются, когда ведущий начинает фразу-якорь (в оставленном дубле) ---
 const plan = Array.isArray(script.inserts) ? script.inserts : [];
 // длина вставки (30.11, по разбору выпусков Майкла Наки: фото ~6 с, скрин статьи и цитата — 8–15 с, пока ведущий о них говорит):
@@ -453,8 +468,15 @@ for (const i of stingAt) {   // «Радар» на оставленной па�
   if (!inKeep(B - 2050) || !inKeep(B - 400)) continue;
   placed.push({ marker: 'R' + (++stN), kind: 'stinger', path: '/data/media/_brand/stinger.mp4', at_ms: Math.round(toOut(B - 2050)), dur_ms: 1700, layout: 'full', badge: '', conf: 1 });
 }
+// «Радар» на вклейке: вставка ровно на вклейке; что начиналось внутри вклейки — сдвигаем за неё
+const gapWin = GAPS.map(g => { const s0 = Math.round(toOut(g.T) - GAP_MS); return [s0, s0 + GAP_MS]; });
+for (const [g0, g1] of gapWin) {
+  for (const p of placed) if (p.at_ms >= g0 && p.at_ms < g1) { const end = p.at_ms + p.dur_ms; p.at_ms = g1; p.dur_ms = Math.max(0, end - g1); }
+  placed.push({ marker: 'R' + (++stN), kind: 'stinger', path: '/data/media/_brand/stinger.mp4', at_ms: g0, dur_ms: GAP_MS, layout: 'full', badge: '', conf: 1, gap: true });
+}
 placed.sort((a, b) => a.at_ms - b.at_ms);
 for (let i = 0; i < placed.length; i++) { const nx = placed[i + 1]; if (nx && placed[i].at_ms + placed[i].dur_ms > nx.at_ms - 300) placed[i].dur_ms = Math.max(0, nx.at_ms - 300 - placed[i].at_ms); if (placed[i].at_ms + placed[i].dur_ms > total) placed[i].dur_ms = Math.max(0, total - placed[i].at_ms - 200); }
+for (const p of placed) if (p.gap) p.dur_ms = GAP_MS;   // вклейка целиком под «Радаром» (соседи подрезаны выше)
 // мнение своими словами: в блоке мнения ведущий в кадре — вставки туда не заходят (заставка главы стоит уже на следующем сюжете)
 for (const r of OPR) for (const p of placed) {
   if (p.kind === 'chapter' || p.kind === 'stinger') continue;
@@ -512,7 +534,7 @@ if (MAXH && HOST_CAM) try {
   for (let q = missed.length - 1; q >= 0; q--) if (usedMk.has(String(missed[q].marker))) missed.splice(q, 1);
 } catch (e) { for (const f of fills) { const i = inserts.indexOf(f); if (i >= 0) inserts.splice(i, 1); } fills.length = 0; }
 // --- слова в новом времени (для субтитров) ---
-const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.e)) }));
+const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.s) + toOutH(w.e) - toOutH(w.s)) }));   // конец слова — без вклейки посередине
 const fmtSrt = (ms) => { const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; const p = (n, l = 2) => String(n).padStart(l, '0'); return p(h) + ':' + p(m) + ':' + p(s) + ',' + p(x, 3); };
 const cues = []; let buf = [];
 for (const w of words) { buf.push(w); const txt = buf.map(b => b.w).join(' '); if (txt.length > 38 || buf.length >= 7 || /[.!?…]$/.test(w.w) || (w.e - buf[0].s) > 3500) { cues.push(buf); buf = []; } }
@@ -598,6 +620,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
   stinger_intro: STING,   // 05.12: заставка выпуска — «Радар» (сервер монтажа)
+  gaps: GAPS.map(g => ({ at_ms: Math.round(g.h), dur_ms: GAP_MS })),   // 05.12: вклейки под «Радар» без паузы (сервер монтажа)
   soft_cuts: FX('fx_soft_cuts'),   // мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс
   file_check: FXN('fx_file_check'),   // проверка готового файла FFmpeg на сервере монтажа (03.12, 10д п. 3)
   chunk_cache: FXN('fx_fast_redo'),   // пересборка только изменённых кусков (03.12): после проверки кадров и с монтажного стола
@@ -606,7 +629,7 @@ const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker,
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
 stats.retakes = retakes.length;
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
-stats.stingers = inserts.filter(p => p.kind === 'stinger').length;   // 05.12: сколько «Радаров» встало между темами
+stats.stingers = inserts.filter(p => p.kind === 'stinger').length; stats.stinger_gaps = GAPS.length;   // 05.12: сколько «Радаров» встало между темами
 stats.repeats = repeats.map(r => ({ at_ms: Math.round(toOut(r.at)), kind: r.kind, text: r.text.slice(0, 100) }));   // повторы вне сценария (04.12)   // дубли (перечитанные фразы) — для разбора речи
 if (OPS.length) { stats.opinion = OPR.map(r => ({ seg: r.seg + 1, from_ms: Math.round(r.a_ms), to_ms: Math.round(r.b_ms) })); stats.opinion_missed = OPS.length - OPR.length; }
 const credits = [...new Set(ins.filter(r => inserts.some(p => p.marker === String(r.marker))).map(r => r.note).filter(Boolean))];

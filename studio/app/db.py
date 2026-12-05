@@ -179,6 +179,9 @@ UPDATE studio_directions SET fx_doubts = CASE WHEN id = 'news' THEN 'TRUE' ELSE 
 -- По порядку тем; ответ голосовым на подтверждение бота — заменить мнение этой темы. У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_voice_opinion TEXT;
 UPDATE studio_directions SET fx_voice_opinion = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_voice_opinion IS NULL;
+-- «Радар» без паузы (05.12): паузы перед темой нет — монтаж вклеивает 1,7 с в ленту и ставит «Радар» поверх; речь не режется. У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_stinger_gap TEXT;
+UPDATE studio_directions SET fx_stinger_gap = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_stinger_gap IS NULL;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)

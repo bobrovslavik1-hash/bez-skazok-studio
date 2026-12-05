@@ -2480,7 +2480,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2547,6 +2547,7 @@
         ${row('Вставки по смыслу', sw('fx_smart_inserts', v.fx_smart_inserts === true), 'сценарист: цитаты по-русски с пометкой «перевод», посты каналов карточкой, у каждой вставки роль, архивное фото человека — только с подписью имени, карта — только где место названо')}
         ${row('Проверка файла', sw('fx_file_check', v.fx_file_check === true), 'после сборки FFmpeg проверяет готовый ролик: есть ли звук и картинка, длина, чёрный и замёрзший кадр, тишина, громкость. Серьёзное — выпуск не уйдёт по расписанию, причина придёт в Telegram; мелочи — «проверь». Около минуты на 30 минут видео')}
         ${row('Заставка «Радар»', sw('fx_stinger', v.fx_stinger === true), 'в начале выпуска — «Радар» с названием выпуска; между темами и после холодного открытия — «Радар», где ты помолчал 2–3 секунды. Паузы нет — перехода нет, речь не режется')}
+        ${row('«Радар» без паузы', sw('fx_stinger_gap', v.fx_stinger_gap === true), 'не помолчал перед новой темой — монтаж сам вклеит 1,7 с с «Радаром» на границе темы: речь не режется и не накрывается, ролик чуть длиннее. Выключи — «Радар» только там, где ты сделал паузу')}
         ${row('Экран сомнительных вставок', sw('fx_doubts', v.fx_doubts === true), 'в готовом выпуске сверху — только вставки, которые стоит посмотреть: место под вопросом (фразу сказал не слово в слово) и сомнение проверки кадров. У каждой — причина, «Посмотреть место» (видео с этого места), «Норм» или правка, пересборка одна на все. Выключи — все вставки в монтажном столе, как раньше')}
         ${row('Словарь названий', sw('fx_keyterms', v.fx_keyterms === true), 'имена, города, каналы и издания из сценария уходят в расшифровку — она пишет их правильно (The Moscow Times, а не «Замосковтайм»), и в субтитрах тоже')}
         ${row('Не дольше 30 с в кадре', sw('fx_max_host', v.fx_max_host === true), 'где ты больше 30 секунд без вставок, монтаж ставит на 6 с фото, видео или карту этой же темы, а тебя — в окошко в углу. Нет картинок у темы — остаёшься в кадре')}
@@ -2802,6 +2803,7 @@
     let html = '', wi = 0, inShort = 0;
     for (const b of blocks || []) {
       if (b.type === 'section') {
+        if (wi > 0) html += '<div class="pp-pause">⏸ пауза 2–3 с</div>';   // 05.12: перед новой темой помолчи — туда встанет «Радар»
         html += `<div class="pp-sec" data-sec-at="${wi}">${esc(b.text)}</div>`;
         continue;
       }

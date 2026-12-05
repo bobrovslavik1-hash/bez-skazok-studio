@@ -1636,3 +1636,4 @@ a.sp-tm { color: var(--accent); }
 .pp-track .pp-op .w.sh { color: #ffc2c2; }
 .pp-track .pp-op-t::before { color: #e5484d; }
 .pp-op .w, .pp-op .pp-op-t { color: #ff8f8f; }
+.pp-pause { margin: .6em 0 .2em; font-size: .62em; font-weight: 700; letter-spacing: .05em; color: #ffd166; }

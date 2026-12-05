@@ -1245,10 +1245,63 @@ def drive_fetch_stream(ep, url, token):
     return {'path': raw, 'probe': dict(probe(raw), original=po), 'light': light}
 
 
+def reuse_fetched(ep, file_id, token):
+    """05.12: та же запись уже скачана другим выпуском (кнопка «Пересобрать» даёт новый номер) — берём готовые
+    оригинал и лёгкую копию (жёсткие ссылки, место не тратится) вместо скачивания и пережатия (~20 мин).
+    Узнаём по размеру файла на Диске: оригинал (orig.mp4) — байт в байт. Не нашлось или ошибка — None, качаем как раньше."""
+    try:
+        r = requests.get('https://www.googleapis.com/drive/v3/files/%s?fields=size&supportsAllDrives=true' % clean(file_id, 120),
+                         headers={'Authorization': 'Bearer ' + token}, timeout=30)
+        r.raise_for_status()
+        size = int(r.json().get('size') or 0)
+        if size < 10 << 20:
+            return None
+        me = clean(ep)
+        best = None
+        for name in os.listdir(MEDIA):
+            src = os.path.join(MEDIA, name)
+            if name == me or name.startswith('_') or not os.path.isdir(src):
+                continue
+            o, rw = os.path.join(src, 'orig.mp4'), os.path.join(src, 'raw.mp4')
+            if os.path.isfile(o) and os.path.isfile(rw) and os.path.getsize(o) == size:
+                if best is None or os.path.getmtime(rw) > os.path.getmtime(os.path.join(best, 'raw.mp4')):
+                    best = src
+        if not best:
+            return None
+        d = epdir(ep)
+        for n in ('orig.mp4', 'raw.mp4'):
+            dst = os.path.join(d, n)
+            if os.path.exists(dst):
+                os.remove(dst)
+            try:
+                os.link(os.path.join(best, n), dst)
+            except OSError:
+                shutil.copyfile(os.path.join(best, n), dst)
+        raw = os.path.join(d, 'raw.mp4')
+        p = probe(raw)
+        if not p['video'] or not p['audio']:
+            raise RuntimeError('в готовой копии нет видео или звука')
+        print('запись уже на сервере (%s) — беру готовую, без скачивания' % os.path.basename(best), flush=True)
+        return {'path': raw, 'probe': dict(p, original=probe(os.path.join(d, 'orig.mp4'))),
+                'light': {'light': True, 'reused': os.path.basename(best), 'seconds': 0}}
+    except Exception as e:
+        print('готовую запись взять не вышло, качаю:', e, flush=True)
+        for n in ('orig.mp4', 'raw.mp4'):
+            try:
+                os.remove(os.path.join(epdir(ep), n))
+            except OSError:
+                pass
+        return None
+
+
 def do_drive_fetch(ep, file_id):
     raw = os.path.join(epdir(ep), 'raw.mp4')
     url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
     token = gtoken()
+    if os.environ.get('REUSE_FETCHED', '1') != '0':
+        res = reuse_fetched(ep, file_id, token)
+        if res:
+            return res
     if LIGHT_STREAM:
         try:
             res = drive_fetch_stream(ep, url, token)
@@ -1718,6 +1771,121 @@ def render_frames(jobs):
     return pats
 
 
+# ---------- вклейки (05.12, «Радар» без паузы): edl.gaps = [{at_ms: где в ролике БЕЗ вклеек, dur_ms}] ----------
+# В ленту на границе тем вклеивается чёрный кусок с тишиной, поверх него К5 ставит вставку «Радар» (kind stinger).
+# Все времена плана (вставки, слова, субтитры) К5 уже считает с вклейками; здесь вклейки вставляются в картинку и звук.
+def gap_list(edl):
+    out = []
+    for g in (edl.get('gaps') or []):
+        try:
+            h, n = grid(float(g['at_ms']) / 1000.0), int(round(float(g['dur_ms']) / 1000.0 * FPS))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if n > 0 and h >= 0:
+            out.append((h, n / float(FPS)))
+    return sorted(out)
+
+
+def gapped(t, gaps):
+    """Время ролика без вклеек → время в готовом ролике."""
+    return t + sum(d for h, d in gaps if h <= t + 1e-6)
+
+
+def ungapped(t, gaps):
+    """Время в готовом ролике → время без вклеек (внутри вклейки — её начало)."""
+    acc = 0.0
+    for h, d in gaps:
+        gs = h + acc
+        if t < gs:
+            break
+        if t < gs + d:
+            return h
+        acc += d
+    return t - acc
+
+
+def gap_video(src, dst, local, fl, pre='g'):
+    """Вклеить чёрные куски в видеопоток src (время от 0, кадры подряд): local = [(с какой секунды, длина)]."""
+    if not local:
+        fl.append('[%s]null[%s]' % (src, dst))
+        return
+    parts, prev = [], 0
+    for h, d in local:
+        hf = int(round(h * FPS))
+        if hf > prev:
+            parts.append(('trim', prev, hf))
+        parts.append(('gap', int(round(d * FPS)), 0))
+        prev = max(prev, hf)
+    parts.append(('trim', prev, None))
+    nt = sum(1 for p in parts if p[0] == 'trim')
+    fl.append('[%s]split=%d%s' % (src, nt, ''.join('[%ss%d]' % (pre, i) for i in range(nt))) if nt > 1 else '[%s]null[%ss0]' % (src, pre))
+    labels, ti = [], 0
+    for i, (k, a, b) in enumerate(parts):
+        lab = '%sp%d' % (pre, i)
+        if k == 'trim':
+            fl.append('[%ss%d]trim=start_frame=%d%s,setpts=PTS-STARTPTS[%s]' % (pre, ti, a, (':end_frame=%d' % b) if b is not None else '', lab))
+            ti += 1
+        else:
+            fl.append('color=c=black:s=%dx%d:r=%d:d=%.4f,format=yuv420p,setsar=1[%s]' % (W, H, FPS, a / float(FPS), lab))
+        labels.append(lab)
+    fl.append('%sconcat=n=%d:v=1:a=0,setpts=N/%d/TB[%s]' % (''.join('[%s]' % l for l in labels), len(labels), FPS, dst))
+
+
+def gap_audio(src, dst, gaps, fl, pre='ga'):
+    """Вклеить тишину в звук src (48 кГц, время от 0)."""
+    if not gaps:
+        fl.append('[%s]anull[%s]' % (src, dst))
+        return
+    fl.append('[%s]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[%sf]' % (src, pre))
+    parts, prev = [], 0
+    for h, d in gaps:
+        hs = int(round(h * 48000))
+        if hs > prev:
+            parts.append(('trim', prev, hs))
+        parts.append(('gap', int(round(d * 48000)), 0))
+        prev = max(prev, hs)
+    parts.append(('trim', prev, None))
+    nt = sum(1 for p in parts if p[0] == 'trim')
+    fl.append('[%sf]asplit=%d%s' % (pre, nt, ''.join('[%ss%d]' % (pre, i) for i in range(nt))) if nt > 1 else '[%sf]anull[%ss0]' % (pre, pre))
+    labels, ti = [], 0
+    for i, (k, a, b) in enumerate(parts):
+        lab = '%sp%d' % (pre, i)
+        if k == 'trim':
+            fl.append('[%ss%d]atrim=start_sample=%d%s,asetpts=PTS-STARTPTS[%s]' % (pre, ti, a, (':end_sample=%d' % b) if b is not None else '', lab))
+            ti += 1
+        else:
+            fl.append('anullsrc=r=48000:cl=stereo,atrim=end_sample=%d,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[%s]' % (a, lab))
+        labels.append(lab)
+    fl.append('%sconcat=n=%d:v=0:a=1[%s]' % (''.join('[%s]' % l for l in labels), len(labels), dst))
+
+
+def strip_gaps(edl):
+    """Запасной ход: монтаж с вклейками не собрался — убрать вклейки, а времена плана вернуть как без них."""
+    gaps = gap_list(edl)
+    if not gaps:
+        return edl
+    e = dict(edl)
+    e.pop('gaps', None)
+    ins = []
+    for i in (edl.get('inserts') or []):
+        if i.get('gap'):
+            continue
+        a = ungapped(float(i.get('at_ms', 0)) / 1000.0, gaps)
+        ins.append(dict(i, at_ms=int(round(a * 1000))))
+    e['inserts'] = ins
+    e['words'] = [dict(w, s=int(round(ungapped(w['s'] / 1000.0, gaps) * 1000)), e=int(round(ungapped(w['e'] / 1000.0, gaps) * 1000)))
+                  for w in (edl.get('words') or []) if isinstance(w, dict) and 's' in w and 'e' in w]
+
+    def fix(m):
+        t = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + int(m.group(4)) / 1000.0
+        u = ungapped(t, gaps)
+        return '%02d:%02d:%02d,%03d' % (int(u // 3600), int(u % 3600 // 60), int(u % 60), int(round((u - int(u)) * 1000)) % 1000)
+    e['srt'] = re.sub(r'(\d\d):(\d\d):(\d\d),(\d\d\d)', fix, str(edl.get('srt') or ''))
+    if edl.get('duration_ms'):
+        e['duration_ms'] = int(edl['duration_ms']) - int(round(sum(d for _, d in gaps) * 1000))
+    return e
+
+
 def out_to_raw(t, keep):
     """Время в смонтированном ролике → время в исходной записи (по оставленным кускам)."""
     acc = 0.0
@@ -1951,10 +2119,12 @@ def do_render(ep, edl):
     keep = [(k['in_ms'] / 1000, k['out_ms'] / 1000, int(k.get('speed') or 1)) for k in (edl.get('keep') or [])] or [(0, probe(raw)['duration'], 1)]
     expr = sel_expr(keep)
     total = sum(seg_len(k) for k in keep)
+    gaps = [g for g in gap_list(edl) if g[0] <= total + 0.5]   # 05.12: вклейки под «Радар» между темами
+    total += sum(d for _, d in gaps)
     speed_win, acc = [], 0.0  # где в ролике идёт ускоренное ожидание: звук глушим, в углу — «×3»
     for k in keep:
         if seg(k)[2] > 1:
-            speed_win.append([acc, acc + seg_len(k), seg(k)[2]])
+            speed_win.append([gapped(acc, gaps), gapped(acc, gaps) + seg_len(k), seg(k)[2]])
         acc += seg_len(k)
     # 05.12 заставка «Радар» между темами (вставки kind = stinger из К5, переключатель fx_stinger): ролик рисуется кодом один раз
     st_speed = 1.0   # «Радар» между темами короче полного (1,8 с) — та же анимация, сжатая по времени
@@ -2079,14 +2249,19 @@ def do_render(ep, edl):
         """Граф видео. Без part — весь ролик (как раньше). С part = (seek, куски записи) — окно ролика [T0, T1):
         в графе только вставки этого окна, время кадров — как в целом ролике, поэтому все тайминги остаются прежними."""
         if part:
-            ss, pk = part
+            ss, pk = part[0], part[1]
+            h0 = part[2] if len(part) > 2 else 0.0
+            hl = sum(seg_len(p) for p in pk)
+            local = [(h - h0, d) for h, d in gaps if h0 - 1e-6 <= h < h0 + hl - 1e-6]
             args = ['ffmpeg', '-y', '-v', 'error', '-ss', '%.4f' % ss, '-t', '%.3f' % (max(p[1] for p in pk) - ss + 1.0), '-i', raw]
             e = sel_expr([(a - ss, b - ss, sp) for a, b, sp in pk])
         else:
-            args, e = ['ffmpeg', '-y', '-v', 'error', '-i', raw], expr
+            args, e, local = ['ffmpeg', '-y', '-v', 'error', '-i', raw], expr, list(gaps)
         off = int(round(T0 * FPS))
-        fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,split=2[b0][pipsrc]"
-              % (FPS, e, FPS, W, H, W, H),
+        fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[bh]"
+              % (FPS, e, FPS, W, H, W, H)]
+        gap_video('bh', 'bg', local, fl)   # вклейки под «Радар» (пусто — как раньше)
+        fl += ['[bg]split=2[b0][pipsrc]',
               '[pipsrc]scale=520:-2,setsar=1%s[pip]' % ((',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else '')]
         bl = 'b0'
         if zs:
@@ -2114,7 +2289,7 @@ def do_render(ep, edl):
                 fd = min(0.3, du / 3)
                 base_k = cur
                 try:
-                    bgp = once(('chap', k), lambda: chapter_bg(raw, out_to_raw(at, keep), du + 0.5, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
+                    bgp = once(('chap', k), lambda: chapter_bg(raw, out_to_raw(ungapped(at, gaps), keep), du + 0.5, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
                     if bgp not in tmp_files:
                         tmp_files.append(bgp)
                     args += IN1 + ['-i', bgp]
@@ -2166,7 +2341,7 @@ def do_render(ep, edl):
                 nf = max(1, int(round(du * FPS)))
                 try:
                     mask_p, shadow_p, bg_p = once(('card', k), lambda: card_assets(out, k, cw, ch) + (
-                        card_bg(raw, out_to_raw(at, keep), os.path.join(out, 'card_bg_%d.jpg' % k), bgc),))
+                        card_bg(raw, out_to_raw(ungapped(at, gaps), keep), os.path.join(out, 'card_bg_%d.jpg' % k), bgc),))
                 except Exception as e:  # без Pillow или без кадра — обычная вставка на весь кадр
                     print('карточка не собралась, ставлю на весь кадр:', e, flush=True)
                     as_card = False
@@ -2285,8 +2460,9 @@ def do_render(ep, edl):
 
     def agraph(args, fl, nin, mixed):
         """Звук: куски по плану, писк на мате и на «×3», тишина под энд-карту, звуки монтажа одной дорожкой."""
-        fl.append('[0:a]' + cut_audio(expr, bool(edl.get('denoise', True)), cut_bounds(keep) if edl.get('soft_cuts') else None)
-                  + mute_expr(bleeps + [w[:2] for w in speed_win]) + '[aout]')
+        fl.append('[0:a]' + cut_audio(expr, bool(edl.get('denoise', True)), cut_bounds(keep) if edl.get('soft_cuts') else None) + '[acut]')
+        gap_audio('acut', 'agap', gaps, fl)   # вклейки под «Радар»: тишина (пусто — как раньше)
+        fl.append('[agap]anull' + mute_expr(bleeps + [w[:2] for w in speed_win]) + '[aout]')
         alast = 'aout'
         if has_bump:
             fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)
@@ -2320,7 +2496,7 @@ def do_render(ep, edl):
                 # Не вышло — собираем одним заходом, как раньше.
                 try:
                     chunk_info = render_chunked(raw, out, final + '.tmp.mp4', keep, chunk_s, vgraph, agraph, sfx_p, vtotal,
-                                                cache=bool(edl.get('chunk_cache')))
+                                                cache=bool(edl.get('chunk_cache')), gaps=gaps)
                     done = True
                 except Exception as e:
                     print('монтаж по кускам не вышел, собираю одним заходом:', e, flush=True)
@@ -2604,7 +2780,7 @@ def chunk_sig(args, graph, out):
     return h.hexdigest()[:16]
 
 
-def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False):
+def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None):
     """Монтаж по кускам: видео — кусками по ~4 минуты (в графе только вставки куска, время кадров — как в целом ролике),
     звук — одним заходом на весь ролик, потом склейка без пережатия. Память не растёт с длиной ролика и числом вставок:
     одним заходом 26 минут с 43 вставками набирали больше 4 ГБ, кусок — около 1 ГБ.
@@ -2618,14 +2794,17 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
         os.makedirs(cdir, exist_ok=True)
     if len(chunks) < 2:
         raise RuntimeError('ролик короткий — по кускам не нужно')
-    parts, temp, off = [], [], 0
+    parts, temp, off, h0 = [], [], 0, 0.0
     try:
         for i, pk in enumerate(chunks):
             T0 = off / float(FPS)
             last = i == len(chunks) - 1
-            T1 = vtotal if last else T0 + sum(seg_len(p) for p in pk)
+            hl = sum(seg_len(p) for p in pk)
+            gl = sum(d for h, d in (gaps or []) if h0 - 1e-6 <= h < h0 + hl - 1e-6)   # вклейки в этом куске
+            T1 = vtotal if last else T0 + hl + gl
             ss = max(0.0, grid(pk[0][0] - 1.0))
-            args, fl, vlast, _ = vgraph(T0, T1, (ss, pk), last)
+            args, fl, vlast, _ = vgraph(T0, T1, (ss, pk, h0), last)
+            h0 += hl
             fl.append('[%s]setpts=PTS-STARTPTS[vc]' % vlast)
             script = os.path.join(out, 'graph_%02d.txt' % i)
             with open(script, 'w', encoding='utf-8') as f:
@@ -2694,6 +2873,15 @@ def do_render_safe(ep, edl):
     try:
         return do_render(ep, edl)
     except Exception as e:
+        if edl.get('gaps') and 'raw.mp4' not in str(e):   # 05.12: с вклейками под «Радар» не собралось — без них, времена как раньше
+            print('монтаж с вклейками не собрался, собираю без них:', e, flush=True)
+            try:
+                r = do_render(ep, strip_gaps(edl))
+                r['gaps_dropped'] = str(e)[:300]
+                return r
+            except Exception as e2:
+                e = e2
+                edl = strip_gaps(edl)
         if edl.get('_safe') or 'raw.mp4' in str(e):
             raise
         print('монтаж с эффектами не собрался, собираю в безопасном режиме:', e, flush=True)
