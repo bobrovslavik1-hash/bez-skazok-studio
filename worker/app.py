@@ -142,8 +142,9 @@ def sh(cmd, timeout=None):
 HDR_TRC = ('arib-std-b67', 'smpte2084')  # HLG (iPhone, Android) и PQ (HDR10)
 
 
-def probe(path):
-    j = json.loads(sh(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', path]))
+def probe(path, pre=()):
+    """pre — параметры перед входом (например, заголовок авторизации, когда вход — ссылка на Диск)."""
+    j = json.loads(sh(['ffprobe', '-v', 'error'] + list(pre) + ['-show_streams', '-show_format', '-of', 'json', path], timeout=300))
     v = next((s for s in j['streams'] if s.get('codec_type') == 'video'), None)
     a = next((s for s in j['streams'] if s.get('codec_type') == 'audio'), None)
     rot = 0
@@ -193,6 +194,25 @@ def sdr_chain(p, tm=None):
     return 'colorspace=all=bt709:iall=bt2020:fast=1:format=yuv420p,'
 
 
+# Лёгкая копия — промежуточный файл (из него монтаж собирает ролик заново). Замер 05.12 на 4K HEVC: весь процессор занят,
+# veryfast crf 18 → ultrafast crf 16 — на ~25% быстрее, похожесть на исходник (SSIM) даже выше, файл крупнее (места хватает),
+# и монтажу его легче распаковывать. Вернуть как было: LIGHT_PRESET=veryfast LIGHT_CRF=18 в окружении сервера монтажа.
+LIGHT_PRESET = os.environ.get('LIGHT_PRESET', 'ultrafast')
+LIGHT_CRF = os.environ.get('LIGHT_CRF', '16')
+# Лёгкая копия прямо во время скачивания с Диска (−~4 мин). LIGHT_STREAM=0 — как раньше: сначала скачать, потом пережать.
+LIGHT_STREAM = os.environ.get('LIGHT_STREAM', '1') != '0'
+
+
+def light_cmd(inp, p, out):
+    """ffmpeg: тяжёлая запись → 1080p, 30 к/с, SDR. inp — параметры входа (['-i', путь] или с заголовками для ссылки)."""
+    vf = ('scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic,' % (W, H)) + sdr_chain(p) + \
+         'fps=%d,format=yuv420p,setsar=1' % FPS
+    return (['ffmpeg', '-y', '-v', 'error'] + list(inp) + ['-map', '0:v:0', '-map', '0:a:0?', '-vf', vf,
+            '-c:v', 'libx264', '-preset', LIGHT_PRESET, '-crf', LIGHT_CRF, '-g', '60', '-pix_fmt', 'yuv420p',
+            '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out])
+
+
 def make_light(ep):
     """Тяжёлую запись (4K, HDR, 10 бит) один раз пережимаем в лёгкую: 1080p, 30 к/с, SDR — она становится raw.mp4,
     с ней работают звук, кадры и монтаж. Оригинал остаётся рядом (orig.mp4): из него режутся шортсы — 9:16 из 4K резче.
@@ -208,12 +228,7 @@ def make_light(ep):
     tmp = raw + '.light.mp4'
     t0 = time.time()
     try:
-        vf = ('scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic,' % (W, H)) + sdr_chain(p) + \
-             'fps=%d,format=yuv420p,setsar=1' % FPS
-        sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-map', '0:v:0', '-map', '0:a:0?', '-vf', vf,
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-g', '60', '-pix_fmt', 'yuv420p',
-            '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
-            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp], timeout=6 * 3600)
+        sh(light_cmd(['-i', raw], p, tmp), timeout=6 * 3600)
         lp = probe(tmp)
         if not lp['video'] or abs(lp['duration'] - p['duration']) > 2.0:
             raise RuntimeError('лёгкая копия вышла другой длины: %.1f с вместо %.1f' % (lp['duration'], p['duration']))
@@ -1160,15 +1175,90 @@ async def drive_check(req: Request):
     return await bg(do_drive_check, b.get('folder_id'))
 
 
+def drive_download(url, token, dest):
+    with requests.get(url, headers={'Authorization': 'Bearer ' + token}, stream=True, timeout=120) as r:
+        r.raise_for_status()
+        with open(dest + '.part', 'wb') as f:
+            for ch in r.iter_content(4 << 20):
+                f.write(ch)
+    os.replace(dest + '.part', dest)
+
+
+def drive_fetch_stream(ep, url, token):
+    """Тяжёлая запись: файл качается на диск (оригинал для шортсов, байт в байт) и ОДНОВРЕМЕННО ffmpeg читает ту же
+    ссылку и делает лёгкую копию — не ждём конца скачивания. Оглавление MOV у iPhone в конце файла: ffmpeg дочитывает
+    его отдельным запросом (Диск отдаёт файл кусками). Вернёт None — запись лёгкая или не вышло, тогда как раньше."""
+    d = epdir(ep)
+    raw, orig = os.path.join(d, 'raw.mp4'), os.path.join(d, 'orig.mp4')
+    hdr = ['-headers', 'Authorization: Bearer %s\r\n' % token]
+    p = probe(url, hdr)
+    if not p['video'] or not p['audio'] or not heavy_video(p):
+        return None
+    for f in (raw, orig, raw + '.light.mp4'):  # прошлая попытка этого выпуска
+        if os.path.exists(f):
+            os.remove(f)
+    got = {}
+
+    def dl():
+        try:
+            drive_download(url, token, orig)
+        except Exception as e:
+            got['err'] = e
+    th = threading.Thread(target=dl, daemon=True)
+    th.start()
+    tmp, t0, light_err = raw + '.light.mp4', time.time(), None
+    net = ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '30',
+           '-rw_timeout', '120000000']
+    try:
+        sh(light_cmd(net + hdr + ['-i', url], p, tmp), timeout=6 * 3600)
+        lp = probe(tmp)
+        if not lp['video'] or abs(lp['duration'] - p['duration']) > 2.0:
+            raise RuntimeError('лёгкая копия вышла другой длины: %.1f с вместо %.1f' % (lp['duration'], p['duration']))
+    except Exception as e:
+        light_err = e
+    th.join()
+    if got.get('err'):
+        raise got['err']
+    po = probe(orig)
+    if not po['video'] or not po['audio']:
+        raise RuntimeError('в файле нет видео или звука')
+    if light_err is None:
+        os.replace(tmp, raw)
+        secs = int(time.time() - t0)
+        print('лёгкая копия во время скачивания готова за %d с: %dx%d %s → 1080p SDR' % (secs, p['width'], p['height'], p['transfer'] or p['pix_fmt']), flush=True)
+        light = {'light': True, 'seconds': secs, 'stream': True, 'preset': LIGHT_PRESET,
+                 'from': '%dx%d %s' % (p['width'], p['height'], p['transfer'] or p['pix_fmt'])}
+    else:  # скачалось, а копия по ссылке не вышла — пережимаем скачанный файл, как раньше
+        print('лёгкая копия во время скачивания не вышла, пережимаю скачанный файл:', light_err, flush=True)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        os.replace(orig, raw)
+        light = dict(make_light(ep), stream_error=str(light_err)[:300])
+        if not light.get('light'):
+            return {'path': raw, 'probe': po, 'light': light}
+    return {'path': raw, 'probe': dict(probe(raw), original=po), 'light': light}
+
+
 def do_drive_fetch(ep, file_id):
     raw = os.path.join(epdir(ep), 'raw.mp4')
     url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
-    with requests.get(url, headers={'Authorization': 'Bearer ' + gtoken()}, stream=True, timeout=120) as r:
-        r.raise_for_status()
-        with open(raw + '.part', 'wb') as f:
-            for ch in r.iter_content(4 << 20):
-                f.write(ch)
-    os.replace(raw + '.part', raw)
+    token = gtoken()
+    if LIGHT_STREAM:
+        try:
+            res = drive_fetch_stream(ep, url, token)
+            if res:
+                return res
+        except Exception as e:  # запасной ход — скачать целиком, потом пережать
+            print('скачивание с лёгкой копией на лету не вышло, качаю как раньше:', e, flush=True)
+            for f in (os.path.join(epdir(ep), n) for n in ('orig.mp4', 'orig.mp4.part', 'raw.mp4.light.mp4')):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            token = gtoken()
+    drive_download(url, token, raw)
     p = probe(raw)
     if not p['video'] or not p['audio']:
         raise RuntimeError('в файле нет видео или звука')
