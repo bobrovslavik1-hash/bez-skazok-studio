@@ -1801,11 +1801,11 @@
 </div>`;
     const kpi = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v == null ? '—' : fmtN(v)}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
     view.lastElementChild.outerHTML = tabs + `<div class="st-kpis">${kpi('Выпусков', g.episodes_n, g.last ? 'последний ' + dt(g.last) : '')}
-        ${kpi('Просмотры', g.has_counts ? g.views : null, 'все площадки')}${kpi('Лайки', g.has_counts ? g.likes : null)}${kpi('Комментарии', g.has_counts ? g.comments : null)}
+        ${kpi('Просмотры', g.has_counts ? g.views : null, 'все площадки')}${kpi('Лайки', g.has_counts ? g.likes : null)}${kpi('Комментарии', g.has_counts ? g.comments : null)}${kpi('Репосты', g.has_counts ? (g.shares || 0) : null)}
         <a class="card st-kpi st-kpi-link${params.get('fol') != null ? ' on' : ''}" id="st-fol-kpi" href="#/stats?dir=${encodeURIComponent(did)}${params.get('fol') != null ? '' : '&fol=1'}"
           title="${params.get('fol') != null ? 'Назад к выпускам' : 'Подписчики по дням'}"><span class="faint">Подписчики</span><b class="num">—</b><small class="faint"></small></a></div>
       <div id="st-eps">${loading()}</div>
-      <div class="note" style="margin-top:14px">Числа обновляются сами: YouTube — каждый час, Facebook, Threads и Telegram — Студия: свежие выпуски каждый час, остальные раз в 6 часов. «—» — площадка ещё не отдала числа.</div>`;
+      <div class="note" style="margin-top:14px">В ячейке площадки: большое число — просмотры, ниже ♥ лайки · 💬 комментарии · ↻ репосты. Числа обновляются сами: YouTube — каждый час, Facebook, Threads и Telegram — Студия: свежие выпуски каждый час, остальные раз в 6 часов. «—» — площадка ещё не отдала числа.</div>`;
     let e;
     try { e = await api('/api/stats/' + encodeURIComponent(did)); } catch (err) { $('#st-eps', view).outerHTML = failBox(err.message); return; }
     const eps = e.episodes || [];
@@ -1820,8 +1820,12 @@
         const perm = /permission|scope|insights|OAuthException|#10\b|#200\b/i.test(ex.err);
         return `<td class="st-c" data-pl="${LBL[pl]}"><a href="#/connections" title="${esc(ex.err)}"><span class="st-err">${perm ? 'нет доступа к цифрам' : 'не ответила'}</span><small class="faint">${perm ? 'переподключи ' + LBL[pl] : 'подробнее — наведи'}</small></a></td>`;
       }
+      // (05.12) под просмотрами — всё, что даёт площадка: ♥ лайки · 💬 комментарии · ↻ репосты (с нулями — чтобы было видно, что посчитано)
+      const rep = ['shares', 'reposts', 'quotes'].reduce((a, k) => (typeof ex[k] === 'number' ? (a || 0) + ex[k] : a), null);
+      const bits = [p.likes == null ? '' : `<span title="лайки">♥ ${fmtN(p.likes)}</span>`, p.comments == null ? '' : `<span title="комментарии">💬 ${fmtN(p.comments)}</span>`,
+        rep == null ? '' : `<span title="репосты">↻ ${fmtN(rep)}</span>`].filter(Boolean);
       const nums = p.no_counts ? '<span class="faint">опубликовано</span>'
-        : `<b class="num">${p.views == null ? '—' : fmtN(p.views)}</b><small class="faint">${p.likes == null ? '' : '♥ ' + fmtN(p.likes)}${p.comments ? ' · 💬 ' + fmtN(p.comments) : ''}</small>`;
+        : `<b class="num" title="просмотры">${p.views == null ? '—' : fmtN(p.views)}</b><small class="faint st-sub">${bits.join(' · ')}</small>`;
       return `<td class="st-c" data-pl="${LBL[pl]}">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="Открыть на площадке">${nums}</a>` : nums}</td>`;
     };
     const yt = x => { const p = (x.platforms || []).find(q => q.platform === 'youtube'); return p ? statExtra(p) : ''; };

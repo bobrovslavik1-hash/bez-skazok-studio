@@ -187,7 +187,7 @@ def directions(ws: str = config.WORKSPACE) -> dict:
     for item in pub:
         did = item['row']['direction_id'] or '—'
         g = by.setdefault(did, {'id': did, 'name': (names.get(did) or (did,))[0], 'color': (names.get(did) or ('', ''))[1],
-                               'episodes_n': 0, 'views': 0, 'likes': 0, 'comments': 0, 'last': None, 'has_counts': False})
+                               'episodes_n': 0, 'views': 0, 'likes': 0, 'comments': 0, 'shares': 0, 'last': None, 'has_counts': False})
         g['episodes_n'] += 1
         up = item['row'].get('updated_at')
         if up and (not g['last'] or up.isoformat() > g['last']):
@@ -198,13 +198,17 @@ def directions(ws: str = config.WORKSPACE) -> dict:
                 if isinstance(st.get(n), int):
                     g[n] += st[n]
                     g['has_counts'] = True
+            ex = st.get('extra') or {}  # (05.12) репосты: Facebook — shares, Threads — reposts (+ цитаты)
+            for k in ('shares', 'reposts', 'quotes'):
+                if isinstance(ex.get(k), int):
+                    g['shares'] += ex[k]
     # (04.12) вкладка у каждого включённого направления — даже без выпусков (пустая: «появятся, когда опубликуешь»)
     rows = db.q("SELECT id, name, accent_color, enabled FROM studio_directions WHERE workspace_id = %s ORDER BY sort, created_at, id", (ws,)) \
         if db.table_exists('studio_directions') else []
     for r in rows:
         if r['id'] not in by and r.get('enabled') == 'TRUE':
             by[r['id']] = {'id': r['id'], 'name': r['name'], 'color': r.get('accent_color') or '', 'episodes_n': 0, 'views': 0, 'likes': 0,
-                           'comments': 0, 'last': None, 'has_counts': False}
+                           'comments': 0, 'shares': 0, 'last': None, 'has_counts': False}
     order = {r['id']: i for i, r in enumerate(rows)}
     dirs = sorted(by.values(), key=lambda g: order.get(g['id'], 999))
     return {'directions': dirs, 'platforms': [{'id': p, 'label': t} for p, t in PLATFORMS]}
@@ -283,15 +287,51 @@ def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPAC
 
 # ---------- сбор Facebook и Threads (сама Студия) ----------
 
+def _fb_total(x):
+    v = ((x or {}).get('summary') or {}).get('total_count')
+    return v if isinstance(v, int) else None
+
+
+def _fb_max(a, b):
+    return b if a is None else (a if b is None else max(a, b))
+
+
 def _fb_stats(video_id: str, token: str) -> dict | None:
+    """(05.12) Facebook: лайки, комментарии и репосты, которые видно на странице, висят на ПОСТЕ с видео, а не на самом видео.
+    Выпуск 04.12: на странице 75 лайков, 4 комментария, 4 репоста, а у видео — 0 (видео перезалито, Reels-публикация).
+    Теперь: просмотры — у видео; лайки = все реакции (как «75» на Facebook), комментарии, репосты — у поста; берём большее."""
     from . import meta
     try:
         r = meta._call('GET', meta.GRAPH + f'/{video_id}', {'fields': 'views,likes.summary(true),comments.summary(true)', 'access_token': token})
     except Exception as e:  # сбор не должен ничего ронять
         log.info('FB статистика %s: %s', video_id, e)
         return None
-    return {'views': r.get('views'), 'likes': ((r.get('likes') or {}).get('summary') or {}).get('total_count'),
-            'comments': ((r.get('comments') or {}).get('summary') or {}).get('total_count')}
+    out = {'views': r.get('views'), 'likes': _fb_total(r.get('likes')), 'comments': _fb_total(r.get('comments')), 'extra': {}}
+    try:  # реакции у видео (лайк, сердце, «ух ты»…) — Facebook показывает их суммой
+        rr = meta._call('GET', meta.GRAPH + f'/{video_id}', {'fields': 'reactions.summary(total_count).limit(0)', 'access_token': token})
+        out['likes'] = _fb_max(out['likes'], _fb_total(rr.get('reactions')))
+    except Exception as e:  # noqa — нет поля у этого видео: остаются лайки видео
+        log.info('FB реакции видео %s: %s', video_id, e)
+    try:  # отдельным запросом: если поле недоступно, основные числа видео всё равно есть
+        r2 = meta._call('GET', meta.GRAPH + f'/{video_id}', {'fields': 'post_id,from{id}', 'access_token': token})
+    except Exception as e:  # noqa
+        log.info('FB пост видео %s: %s', video_id, e)
+        r2 = {}
+        out['extra']['post_err'] = str(e)[:200]
+    pid, page = str(r2.get('post_id') or ''), str((r2.get('from') or {}).get('id') or '')
+    if pid:
+        full = pid if '_' in pid or not page else f'{page}_{pid}'
+        try:
+            p = meta._call('GET', meta.GRAPH + f'/{full}', {'fields': 'shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)',
+                                                          'access_token': token})
+            out['likes'] = _fb_max(out['likes'], _fb_total(p.get('reactions')))
+            out['comments'] = _fb_max(out['comments'], _fb_total(p.get('comments')))
+            out['extra']['shares'] = int(((p.get('shares') or {}).get('count')) or 0)
+            out['extra']['post_err'] = ''
+        except Exception as e:  # noqa — пост не прочитать: числа видео остаются
+            log.info('FB пост %s: %s', full, e)
+            out['extra']['post_err'] = str(e)[:200]
+    return out
 
 
 def _threads_stats(post_id: str, token: str, chain: list | None = None, own: str = '') -> dict | None:
