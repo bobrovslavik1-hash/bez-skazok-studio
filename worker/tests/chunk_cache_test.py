@@ -28,7 +28,7 @@ def main():
 
     def make_vgraph(inserts):
         def vgraph(T0=0.0, T1=None, win=None, last=False):
-            ss, pk = win
+            ss, pk = win[0], win[1]   # с 05.12 в окне ещё и начало куска в записи (вклейки «Радара»)
             args = ['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % T0, '-t', '%.3f' % (T1 - T0), '-i', raw]
             fl = ['[0:v]fps=30,setpts=PTS-STARTPTS+%.3f/TB[b0]' % T0]
             cur, nin = 'b0', 1

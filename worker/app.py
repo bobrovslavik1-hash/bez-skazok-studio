@@ -1,7 +1,7 @@
 """«Без сказок» — сервер монтажа (worker) для конвейера n8n.
 Контракт API — в README конвейера. Тяжёлое (скачивание записи, рендер, доработка) выполняется строго по одному.
 Доступ: заголовок X-Worker-Key. Внешние адреса: только http(s), внутренние/частные сети запрещены (защита от SSRF)."""
-import io, os, re, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, threading, ipaddress, subprocess, urllib.parse
+import io, os, re, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from fastapi import FastAPI, Request
@@ -54,18 +54,96 @@ except Exception:
     pass
 
 
-def submit(fn, *args):
+# ---------- ход задачи для «Хода выпуска» в Студии (05.12) ----------
+# Тяжёлая задача (скачивание записи, монтаж) пишет сюда, что делает сейчас (label), проценты всей задачи (pct),
+# полоски (bars: скачивание с Диска, лёгкая копия), оценку «осталось» (eta, с) и предупреждения (warn) — то, что раньше
+# было только в логе. Проценты ffmpeg — из его же отчёта (-progress в файл), скачивания — по байтам. Студия спрашивает
+# GET /progress раз в 2 с. Ответы /jobs и /render не меняются (К5 и Студия читают их как раньше).
+# Выключить: WORKER_PROGRESS=0 в окружении сервера монтажа — всё как раньше, без процентов.
+PROGRESS_ON = os.environ.get('WORKER_PROGRESS', '1') != '0'
+_TL = threading.local()            # какая задача идёт в этом потоке
+PLOCK = threading.Lock()
+EVENTS = {}                        # выпуск → лёгкие шаги (звук для расшифровки, кадры для проверки): [{'k', 'st', 'at'}]
+
+
+def cur_job():
+    return getattr(_TL, 'jid', None)
+
+
+def prog(jid=None, bar=None, **kw):
+    """Записать ход задачи. bar — одна полоска {'k', 'label', 'pct', 'eta', …}; expect + rule ('min' — части идут
+    одновременно, 'avg' — друг за другом) — проценты всей задачи считаются из полосок. Ход — новый словарь каждый раз
+    (запись задач в файл в это время читает старый, без гонки)."""
+    jid = jid or cur_job()
+    if not (PROGRESS_ON and jid and jid in JOBS):
+        return
+    now = time.time()
+    with PLOCK:
+        j = JOBS.get(jid)
+        if j is None:
+            return
+        p = dict(j.get('progress') or {})
+        if bar:
+            b = dict(bar, at=round(now, 1))
+            p['bars'] = sorted([x for x in (p.get('bars') or []) if x.get('k') != b.get('k')] + [b],
+                               key=lambda x: 0 if x.get('k') == 'dl' else 1)
+        p.update(kw)
+        exp, rule = p.get('expect'), p.get('rule')
+        if exp and rule in ('min', 'avg'):
+            got = {x.get('k'): x for x in (p.get('bars') or [])}
+            vals = [float(got[k].get('pct') or 0) if k in got else 0.0 for k in exp]
+            p['pct'] = round(min(vals) if rule == 'min' else sum(vals) / len(vals), 1)
+            etas = [got[k].get('eta') for k in exp if k in got and got[k].get('eta') is not None and float(got[k].get('pct') or 0) < 100]
+            p['eta'] = int(max(etas)) if (rule == 'min' and etas) else None
+        elif p.get('pct') is not None and 'eta' not in kw:   # оценка по скорости с начала задачи
+            el, pc = now - float(j.get('started') or now), float(p['pct'])
+            p['eta'] = int(el * (100 - pc) / pc) if (pc >= 3 and el >= 20) else None
+        p['at'] = round(now, 1)
+        j['progress'] = p
+
+
+def warn(msg, jid=None):
+    """Предупреждение по ходу задачи (что-то не вышло, работаем запасным ходом) — Студия покажет сразу, не только в логе."""
+    jid = jid or cur_job()
+    if not (PROGRESS_ON and jid and jid in JOBS):
+        return
+    with PLOCK:
+        p = dict(JOBS[jid].get('progress') or {})
+        w = [x for x in (p.get('warn') or []) if x != msg][-5:] + [str(msg)[:240]]
+        p['warn'] = w
+        JOBS[jid]['progress'] = p
+
+
+def ev(ep, k, st):
+    """Лёгкий шаг выпуска (звук для расшифровки, кадры для проверки): run / done / err — для «Хода выпуска»."""
+    if not (PROGRESS_ON and ep):
+        return
+    e = clean(ep)
+    with PLOCK:
+        EVENTS[e] = (EVENTS.get(e) or [])[-15:] + [{'k': k, 'st': st, 'at': round(time.time(), 1)}]
+        if len(EVENTS) > 60:  # память не растёт: старые выпуски прочь
+            for old in sorted(EVENTS, key=lambda x: EVENTS[x][-1]['at'])[:len(EVENTS) - 60]:
+                EVENTS.pop(old, None)
+
+
+def submit(fn, *args, ep=None, kind=''):
     jid = uuid.uuid4().hex[:12]
-    JOBS[jid] = {'status': 'queued', 'created': time.time()}
+    # все ключи — сразу: запись задач в файл не должна видеть, как словарь задачи растёт по ходу
+    JOBS[jid] = {'status': 'queued', 'created': time.time(), 'ep': clean(ep) if ep else '', 'kind': kind,
+                 'started': None, 'finished': None, 'progress': None}
     save_jobs()
 
     def wrap():
+        JOBS[jid]['started'] = time.time()
         JOBS[jid]['status'] = 'running'
         save_jobs()
+        _TL.jid = jid
         try:
             JOBS[jid].update(status='done', result=fn(*args))
         except Exception as e:  # noqa
             JOBS[jid].update(status='error', error=str(e)[-1500:])
+        finally:
+            _TL.jid = None
         JOBS[jid]['finished'] = time.time()
         save_jobs()
     HEAVY.submit(wrap)
@@ -129,7 +207,63 @@ def mem_info():
             'with_cache_gb': gb(_cg('memory.current', 'memory/memory.usage_in_bytes').strip()), 'oom_kills': oom_kills()}
 
 
-def sh(cmd, timeout=None):
+_FFPROG = []
+
+
+def ff_progress_ok():
+    """Умеет ли ffmpeg писать ход в файл (-progress, -stats_period) — проверяем один раз; не умеет — без процентов."""
+    if not _FFPROG:
+        try:
+            r = subprocess.run(['ffmpeg', '-hide_banner', '-v', 'error', '-progress', os.devnull, '-stats_period', '1', '-f', 'lavfi',
+                                '-i', 'anullsrc=r=8000:cl=mono', '-t', '0.05', '-f', 'null', '-'], capture_output=True, timeout=30)
+            _FFPROG.append(r.returncode == 0)
+        except Exception:
+            _FFPROG.append(False)
+    return _FFPROG[0]
+
+
+def _ff_watch(path, total, cb, stop):
+    """Раз в секунду: сколько секунд выхода ffmpeg уже сделал (out_time_us) и с какой скоростью (×) — в cb(доля, скорость, секунды)."""
+    while not stop.wait(1.0):
+        try:
+            with open(path, 'rb') as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 2048))
+                tail = f.read().decode('ascii', 'ignore')
+        except OSError:
+            continue
+        us = re.findall(r'out_time_us=(\d+)', tail)
+        if not us:
+            continue
+        t = int(us[-1]) / 1e6
+        sp = re.findall(r'speed=\s*([0-9.]+)x', tail)
+        try:
+            cb(max(0.0, min(1.0, t / total)) if total and total > 0 else None, float(sp[-1]) if sp else None, t)
+        except Exception:  # ход — не повод ронять монтаж
+            pass
+
+
+def sh(cmd, timeout=None, track=None):
+    """track = (секунд на выходе, cb(доля 0..1, скорость ×, секунды)) — ход ffmpeg для «Хода выпуска» (только в задаче)."""
+    if track and PROGRESS_ON and cmd and os.path.basename(str(cmd[0])) == 'ffmpeg' and cur_job() and ff_progress_ok():
+        fd, pf = tempfile.mkstemp(suffix='.ffprog')
+        os.close(fd)
+        stop = threading.Event()
+        th = threading.Thread(target=_ff_watch, args=(pf, track[0], track[1], stop), daemon=True)
+        th.start()
+        try:
+            return _sh([cmd[0], '-progress', pf, '-stats_period', '1'] + list(cmd[1:]), timeout)
+        finally:
+            stop.set()
+            th.join(3)
+            try:
+                os.remove(pf)
+            except OSError:
+                pass
+    return _sh(cmd, timeout)
+
+
+def _sh(cmd, timeout=None):
     k0 = oom_kills()
     p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=timeout)
     if p.returncode:
@@ -218,6 +352,15 @@ def light_cmd(inp, p, out):
             '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out])
 
 
+def light_bar(jid, dur, label='Лёгкая копия 1080p'):
+    """Ход лёгкой копии для «Хода выпуска»: доля записи, скорость (× к реальному времени), сколько осталось."""
+    def cb(frac, speed, t):
+        prog(jid, bar={'k': 'light', 'label': label, 'pct': round(frac * 100, 1) if frac is not None else None,
+                       'speed_x': round(speed, 2) if speed else None,
+                       'eta': int(max(0.0, dur - t) / speed) if (speed and speed > 0.01) else None})
+    return cb
+
+
 def make_light(ep):
     """Тяжёлую запись (4K, HDR, 10 бит) один раз пережимаем в лёгкую: 1080p, 30 к/с, SDR — она становится raw.mp4,
     с ней работают звук, кадры и монтаж. Оригинал остаётся рядом (orig.mp4): из него режутся шортсы — 9:16 из 4K резче.
@@ -232,17 +375,24 @@ def make_light(ep):
         return {'light': False}
     tmp = raw + '.light.mp4'
     t0 = time.time()
+    jid = cur_job()
+    if jid:  # «Ход выпуска»: копия идёт после скачивания (или запись скачана раньше) — проценты считаем по ней
+        pr = (JOBS.get(jid) or {}).get('progress') or {}
+        prog(jid, label='Делаю лёгкую копию 1080p из скачанной записи', expect=['dl', 'light'] if pr.get('bars') else ['light'],
+             rule='min', media_s=round(p['duration'], 1))
     try:
-        sh(light_cmd(['-i', raw], p, tmp), timeout=6 * 3600)
+        sh(light_cmd(['-i', raw], p, tmp), timeout=6 * 3600, track=(p['duration'], light_bar(jid, p['duration'])))
         lp = probe(tmp)
         if not lp['video'] or abs(lp['duration'] - p['duration']) > 2.0:
             raise RuntimeError('лёгкая копия вышла другой длины: %.1f с вместо %.1f' % (lp['duration'], p['duration']))
         os.replace(raw, orig)
         os.replace(tmp, raw)
+        prog(jid, bar={'k': 'light', 'label': 'Лёгкая копия 1080p', 'pct': 100.0, 'eta': 0, 'took': int(time.time() - t0)})
         print('лёгкая копия записи готова за %d с: %dx%d %s → 1080p SDR' % (time.time() - t0, p['width'], p['height'], p['transfer'] or p['pix_fmt']), flush=True)
         return {'light': True, 'seconds': int(time.time() - t0), 'from': '%dx%d %s' % (p['width'], p['height'], p['transfer'] or p['pix_fmt'])}
     except Exception as e:
         print('лёгкая копия записи не вышла, монтирую оригинал как есть:', e, flush=True)
+        warn('Лёгкая копия не вышла — монтаж пойдёт по оригиналу (медленнее, нужно больше памяти)', jid)
         try:
             os.remove(tmp)
         except OSError:
@@ -1187,12 +1337,26 @@ async def drive_check(req: Request):
     return await bg(do_drive_check, b.get('folder_id'))
 
 
-def drive_download(url, token, dest):
+def drive_download(url, token, dest, jid=None):
+    """jid — задача, в ход которой писать полоску «Скачивание с Диска» (байты, скорость, сколько осталось)."""
     with requests.get(url, headers={'Authorization': 'Bearer ' + token}, stream=True, timeout=120) as r:
         r.raise_for_status()
+        total = int(r.headers.get('Content-Length') or 0)
+        done, t0, last = 0, time.time(), 0.0
         with open(dest + '.part', 'wb') as f:
             for ch in r.iter_content(4 << 20):
                 f.write(ch)
+                done += len(ch)
+                now = time.time()
+                if jid and now - last >= 1.0:
+                    last = now
+                    rate = done / max(0.5, now - t0)
+                    prog(jid, bar={'k': 'dl', 'label': 'Скачивание с Диска', 'pct': round(done * 100.0 / total, 1) if total else None,
+                                   'done_b': done, 'total_b': total or None, 'rate_bps': int(rate),
+                                   'eta': int((total - done) / rate) if (total and rate > 0) else None})
+    if jid:
+        prog(jid, bar={'k': 'dl', 'label': 'Скачивание с Диска', 'pct': 100.0, 'done_b': done, 'total_b': done, 'eta': 0,
+                       'took': int(time.time() - t0)})
     os.replace(dest + '.part', dest)
 
 
@@ -1210,10 +1374,13 @@ def drive_fetch_stream(ep, url, token):
         if os.path.exists(f):
             os.remove(f)
     got = {}
+    jid = cur_job()
+    prog(jid, label='Скачиваю запись с Диска и сразу делаю лёгкую копию 1080p', expect=['dl', 'light'], rule='min',
+         media_s=round(p['duration'], 1), src='%dx%d' % (p['width'], p['height']))
 
     def dl():
         try:
-            drive_download(url, token, orig)
+            drive_download(url, token, orig, jid=jid)
         except Exception as e:
             got['err'] = e
     th = threading.Thread(target=dl, daemon=True)
@@ -1222,12 +1389,15 @@ def drive_fetch_stream(ep, url, token):
     net = ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '30',
            '-rw_timeout', '120000000']
     try:
-        sh(light_cmd(net + hdr + ['-i', url], p, tmp), timeout=6 * 3600)
+        sh(light_cmd(net + hdr + ['-i', url], p, tmp), timeout=6 * 3600, track=(p['duration'], light_bar(jid, p['duration'])))
         lp = probe(tmp)
         if not lp['video'] or abs(lp['duration'] - p['duration']) > 2.0:
             raise RuntimeError('лёгкая копия вышла другой длины: %.1f с вместо %.1f' % (lp['duration'], p['duration']))
+        prog(jid, bar={'k': 'light', 'label': 'Лёгкая копия 1080p', 'pct': 100.0, 'eta': 0, 'took': int(time.time() - t0)})
     except Exception as e:
         light_err = e
+        warn('Лёгкая копия по ссылке не вышла — сделаю её из скачанного файла (это дольше)', jid)
+        prog(jid, label='Скачиваю запись с Диска (копия — после скачивания)')
     th.join()
     if got.get('err'):
         raise got['err']
@@ -1306,9 +1476,11 @@ def do_drive_fetch(ep, file_id):
     raw = os.path.join(epdir(ep), 'raw.mp4')
     url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
     token = gtoken()
+    prog(label='Смотрю запись на Диске', pct=0)
     if os.environ.get('REUSE_FETCHED', '1') != '0':
         res = reuse_fetched(ep, file_id, token)
         if res:
+            prog(label='Запись уже была на сервере — взял готовую, без скачивания', pct=100.0, reused=True)
             return res
     if LIGHT_STREAM:
         try:
@@ -1317,13 +1489,15 @@ def do_drive_fetch(ep, file_id):
                 return res
         except Exception as e:  # запасной ход — скачать целиком, потом пережать
             print('скачивание с лёгкой копией на лету не вышло, качаю как раньше:', e, flush=True)
+            warn('Скачивание с копией на лету не вышло — качаю заново, копия после скачивания')
             for f in (os.path.join(epdir(ep), n) for n in ('orig.mp4', 'orig.mp4.part', 'raw.mp4.light.mp4')):
                 try:
                     os.remove(f)
                 except OSError:
                     pass
             token = gtoken()
-    drive_download(url, token, raw)
+    prog(label='Скачиваю запись с Диска', expect=['dl'], rule='min', bars=[])
+    drive_download(url, token, raw, jid=cur_job())
     p = probe(raw)
     if not p['video'] or not p['audio']:
         raise RuntimeError('в файле нет видео или звука')
@@ -1336,7 +1510,7 @@ def do_drive_fetch(ep, file_id):
 @app.post('/drive/fetch')
 async def drive_fetch(req: Request):
     b = await req.json()
-    return submit(do_drive_fetch, b.get('episode_id'), b.get('file_id'))
+    return submit(do_drive_fetch, b.get('episode_id'), b.get('file_id'), ep=b.get('episode_id'), kind='fetch')
 
 
 @app.get('/jobs/{jid}')
@@ -1346,6 +1520,17 @@ async def job(jid: str):
 
 # ---------- звук для расшифровки ----------
 def do_audio(ep):
+    ev(ep, 'audio', 'run')
+    try:
+        res = _do_audio(ep)
+    except Exception:
+        ev(ep, 'audio', 'err')
+        raise
+    ev(ep, 'audio', 'done')
+    return res
+
+
+def _do_audio(ep):
     raw = os.path.join(epdir(ep), 'raw.mp4')
     out = os.path.join(epdir(ep), 'audio.mp3')
     sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', out], timeout=1800)
@@ -2122,6 +2307,7 @@ def do_render(ep, edl):
     if not os.path.exists(raw):
         raise RuntimeError('нет исходника raw.mp4 — запись нужно скачать заново (кнопка «Пересобрать»)')
     make_light(ep)  # запись скачана до исправления (4K / HDR) — лёгкая копия здесь; уже сделана — сразу дальше
+    prog(label='Готовлю монтаж: план, вставки, оформление', pct=1, expect=None, rule=None, bars=[])
     brand = edl.get('brand') or {}
     bgc = '0x' + str(brand.get('brand_color') or '#111111').lstrip('#')
     keep = [(k['in_ms'] / 1000, k['out_ms'] / 1000, int(k.get('speed') or 1)) for k in (edl.get('keep') or [])] or [(0, probe(raw)['duration'], 1)]
@@ -2148,6 +2334,7 @@ def do_render(ep, edl):
                     i['path'] = sp_
         except Exception as e:  # не собралась — монтаж без неё
             print('заставка «Радар» не собралась, монтирую без неё:', e, flush=True)
+            warn('Заставка «Радар» не собралась — монтирую без неё')
             edl['inserts'] = [i for i in (edl.get('inserts') or []) if str(i.get('kind') or '') != 'stinger']
     ins = [dict(i) for i in (edl.get('inserts') or []) if i.get('path') and os.path.exists(i['path'])]
     bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
@@ -2174,10 +2361,12 @@ def do_render(ep, edl):
         jobs.append(('cta', gfx.subscribe(brand, CTA_S), CTA_S))
     ov = {}
     if jobs:
+        prog(label='Рисую заставку, энд-карту и плашку подписки', pct=2)
         try:
             ov = dict(zip([j[0] for j in jobs], render_frames([(h, sec, os.path.join(out, 'ov_' + n)) for n, h, sec in jobs])))
         except Exception as e:  # оформление не собралось — монтируем без него, выпуск важнее
             print('оформление не собралось, монтирую без него:', e, flush=True)
+            warn('Оформление (заставка, энд-карта, плашка подписки) не собралось — монтирую без него')
             ov = {}
     # 05.12: заставка выпуска — «Радар» с названием выпуска вместо HTML-заставки (edl.stinger_intro, переключатель fx_stinger)
     radar_intro = False
@@ -2187,9 +2376,11 @@ def do_render(ep, edl):
             radar_intro = True
         except Exception as e:  # не собралась — остаётся обычная заставка
             print('«Радар» в начале не собрался, оставляю обычную заставку:', e, flush=True)
+            warn('«Радар» в начале не собрался — обычная заставка')
     # наезды: edl.zoom = 'auto' (по умолчанию: камера или экран — определяем по кадрам), 'cuts', 'activity', 'off'
     zmode, zs, zinfo = str(edl.get('zoom', 'auto') or 'off'), [], None
     if zmode in ('auto', 'cuts', 'activity') and np is not None and not edl.get('only_shorts'):
+        prog(label='Смотрю запись: камера или экран, где наезды', pct=3)
         try:
             rdur = probe(raw)['duration']
             zinfo = screen_share(share_src(raw), rdur) if zmode == 'auto' else None
@@ -2200,6 +2391,7 @@ def do_render(ep, edl):
             print('наезды: режим %s, ровных блоков %s, наездов %d' % (zmode, zinfo, len(zs)), flush=True)
         except Exception as e:  # не посчитались — монтируем без них
             print('наезды не посчитались, монтирую без них:', e, flush=True)
+            warn('Наезды не посчитались — монтирую без них')
             zs = []
     bleeps = mat_spans(edl.get('words')) if edl.get('bleep', True) else []  # мат — запикать
     has_bump = 'intro' in ov and 'outro' in ov
@@ -2493,6 +2685,7 @@ def do_render(ep, edl):
                 sfx_p = p_
         except Exception as e:
             print('звуки монтажа не собрались, монтирую без них:', e, flush=True)
+            warn('Звуки монтажа не собрались — монтирую без них')
     final = os.path.join(out, 'final.mp4')
     chunk_info = None
     if not (edl.get('only_shorts') and os.path.isfile(final)):  # монтажный стол поправил только субтитры шортсов — выпуск не трогаем
@@ -2504,17 +2697,21 @@ def do_render(ep, edl):
                 # Не вышло — собираем одним заходом, как раньше.
                 try:
                     chunk_info = render_chunked(raw, out, final + '.tmp.mp4', keep, chunk_s, vgraph, agraph, sfx_p, vtotal,
-                                                cache=bool(edl.get('chunk_cache')), gaps=gaps)
+                                                cache=bool(edl.get('chunk_cache')), gaps=gaps, pr=(5.0, 86.0))
                     done = True
                 except Exception as e:
                     print('монтаж по кускам не вышел, собираю одним заходом:', e, flush=True)
+                    warn('Монтаж по кускам не вышел — собираю одним заходом (дольше)')
             if not done:
                 args, fl, vlast, nin = vgraph()
                 alast = agraph(args, fl, nin, sfx_p)
                 script = os.path.join(out, 'graph.txt')
                 with open(script, 'w', encoding='utf-8') as f:
                     f.write(';\n'.join(fl))
-                sh(args + ['-filter_complex_script', script, '-map', '[%s]' % vlast, '-map', '[%s]' % alast] + ENC + [final + '.tmp.mp4'], timeout=6 * 3600)
+                jid_ = cur_job()
+                prog(label='Собираю ролик одним заходом', pct=5)
+                sh(args + ['-filter_complex_script', script, '-map', '[%s]' % vlast, '-map', '[%s]' % alast] + ENC + [final + '.tmp.mp4'], timeout=6 * 3600,
+                   track=(vtotal, lambda f_, sp_, t_: prog(jid_, pct=round(5 + 81 * (f_ or 0), 1), speed_x=round(sp_, 2) if sp_ else None)))
         finally:
             for bf in tmp_files:  # ролики оформления, маски и фоны карточек — временные
                 try:
@@ -2541,10 +2738,13 @@ def do_render(ep, edl):
             po = probe(orig)
         except Exception as e:
             print('оригинал для шортсов не читается, режу из лёгкой копии:', e, flush=True)
-    for s in (edl.get('shorts') or []):  # шортсы 9:16 с крупными субтитрами
+    sh_all = edl.get('shorts') or []
+    for s_i, s in enumerate(sh_all):  # шортсы 9:16 с крупными субтитрами
         rng = [(r['in_ms'] / 1000, r['out_ms'] / 1000) for r in (s.get('ranges') or [])]
         if not rng:
             continue
+        s_lo = 87 + 9.0 * s_i / len(sh_all)
+        prog(label='Шортсы: %d из %d' % (s_i + 1, len(sh_all)), pct=round(s_lo, 1))
         # читаем только свой кусок записи (раньше каждый шортс декодировал всю запись целиком)
         lo = grid(max(0.0, min(a for a, _ in rng) - 1.0))
         span = max(b for _, b in rng) - lo + 0.5
@@ -2587,13 +2787,16 @@ def do_render(ep, edl):
             if extra:
                 g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
             try:
+                jid_ = cur_job()
                 sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % lo, '-t', '%.3f' % span, '-i', src] + extra +
-                   ['-filter_complex', g, '-map', '[v]', '-map', '[a]'] + ENC + [path + '.tmp.mp4'], timeout=3600)
+                   ['-filter_complex', g, '-map', '[v]', '-map', '[a]'] + ENC + [path + '.tmp.mp4'], timeout=3600,
+                   track=(sum(b - a for a, b in rng), lambda f_, sp_, t_, lo_=s_lo: prog(jid_, pct=round(lo_ + 9.0 / len(sh_all) * (f_ or 0), 1))))
                 break
             except Exception as e:
                 if k == len(tries) - 1:
                     raise
                 print('шортс из оригинала не собрался, режу из лёгкой копии:', e, flush=True)
+                warn('Шортс %s из оригинала 4K не собрался — режу из лёгкой копии' % name)
         if extra:
             try:
                 os.remove(bp)
@@ -2609,6 +2812,7 @@ def do_render(ep, edl):
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
     fc = None
     if edl.get('file_check') and not edl.get('only_shorts'):  # проверка готового файла; не получилась сама проверка — ролик всё равно отдаём, с пометкой
+        prog(label='Проверяю готовый файл: чёрные кадры, тишина, звук', pct=97)
         t0 = time.time()
         try:
             fc = file_check(final, vtotal,
@@ -2617,6 +2821,7 @@ def do_render(ep, edl):
             fc['secs'] = int(time.time() - t0)
         except Exception as e:
             print('проверка файла не сработала:', e, flush=True)
+            warn('Проверка готового файла не сработала — ролик без неё')
             fc = {'error': str(e)[:300]}
     return {'final_url': pub(final), 'file_check': fc, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
@@ -2788,14 +2993,18 @@ def chunk_sig(args, graph, out):
     return h.hexdigest()[:16]
 
 
-def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None):
+def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None, pr=None):
     """Монтаж по кускам: видео — кусками по ~4 минуты (в графе только вставки куска, время кадров — как в целом ролике),
     звук — одним заходом на весь ролик, потом склейка без пережатия. Память не растёт с длиной ролика и числом вставок:
     одним заходом 26 минут с 43 вставками набирали больше 4 ГБ, кусок — около 1 ГБ.
     cache (03.12, edl.chunk_cache, переключатель «Пересборка по кускам» у направления): готовые куски лежат в out/chunks
     с отпечатком (chunk_sig); при пересборке (убрали вставку после проверки кадров, правка с монтажного стола) кусок
-    с тем же отпечатком берётся готовым — заново собираются только изменённые. Выключен — как раньше, всё заново."""
+    с тем же отпечатком берётся готовым — заново собираются только изменённые. Выключен — как раньше, всё заново.
+    pr = (от, до) — какие проценты задачи занимает монтаж по кускам («Ход выпуска»): видео — до 92% отрезка, звук и склейка — остальное."""
     chunks = plan_chunks(keep, chunk_s)
+    jid = cur_job()
+    p0, p1 = pr or (0.0, 100.0)
+    pv = p0 + (p1 - p0) * 0.92
     cdir = os.path.join(out, 'chunks')
     used, reused = set(), 0
     if cache:
@@ -2829,12 +3038,18 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                         n = nb_frames(part)
                     except Exception:
                         hit = False
+            done_s = off / float(FPS)
+            prog(jid, label='Собираю видео: кусок %d из %d%s' % (i + 1, len(chunks), ' (без изменений — беру готовый)' if hit else ''),
+                 pct=round(p0 + (pv - p0) * min(1.0, done_s / max(1.0, vtotal)), 1), chunk=[i + 1, len(chunks)])
             if not hit:
                 if not part:
                     part = os.path.join(out, 'part_%02d.mp4' % i)
                     temp.append(part)
                 tmp_part = part + '.tmp.mp4' if cache else part
-                sh(args + ['-filter_complex_script', script, '-map', '[vc]', '-an'] + VENC + [tmp_part], timeout=3 * 3600)
+                seg_s = max(0.1, T1 - T0)
+                sh(args + ['-filter_complex_script', script, '-map', '[vc]', '-an'] + VENC + [tmp_part], timeout=3 * 3600,
+                   track=(seg_s, lambda f_, sp_, t_, d0=done_s, sl=seg_s: prog(jid, pct=round(p0 + (pv - p0) * min(1.0, (d0 + sl * (f_ or 0)) / max(1.0, vtotal)), 1),
+                                                                             speed_x=round(sp_, 2) if sp_ else None)))
                 if cache:
                     os.replace(tmp_part, part)
                 n = nb_frames(part)
@@ -2848,7 +3063,11 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
         temp.append(audio)
         args, fl = ['ffmpeg', '-y', '-v', 'error', '-i', raw], []
         alast = agraph(args, fl, 1, sfx_p)
-        sh(args + ['-filter_complex', ';'.join(fl), '-map', '[%s]' % alast, '-vn', '-c:a', 'aac', '-b:a', '160k', audio], timeout=3600)
+        pa = pv + (p1 - pv) * 0.7
+        prog(jid, label='Свожу звук: голос, звуки монтажа, писк', pct=round(pv, 1), chunk=None)
+        sh(args + ['-filter_complex', ';'.join(fl), '-map', '[%s]' % alast, '-vn', '-c:a', 'aac', '-b:a', '160k', audio], timeout=3600,
+           track=(vtotal, lambda f_, sp_, t_: prog(jid, pct=round(pv + (pa - pv) * (f_ or 0), 1))))
+        prog(jid, label='Склеиваю куски в один ролик', pct=round(pa, 1))
         lst = os.path.join(out, 'parts.txt')
         temp.append(lst)
         with open(lst, 'w', encoding='utf-8') as f:
@@ -2883,6 +3102,7 @@ def do_render_safe(ep, edl):
     except Exception as e:
         if edl.get('gaps') and 'raw.mp4' not in str(e):   # 05.12: с вклейками под «Радар» не собралось — без них, времена как раньше
             print('монтаж с вклейками не собрался, собираю без них:', e, flush=True)
+            warn('Монтаж с вклейками «Радара» не собрался — собираю заново без них')
             try:
                 r = do_render(ep, strip_gaps(edl))
                 r['gaps_dropped'] = str(e)[:300]
@@ -2893,6 +3113,7 @@ def do_render_safe(ep, edl):
         if edl.get('_safe') or 'raw.mp4' in str(e):
             raise
         print('монтаж с эффектами не собрался, собираю в безопасном режиме:', e, flush=True)
+        warn('Монтаж с эффектами не собрался — собираю заново без наездов, звуков и чистки голоса')
         r = do_render(ep, dict(edl, zoom='off', sfx=False, bleep=False, denoise=False, shorts_layout='crop', _safe=True))
         r['safe_mode'] = str(e)[:300]
         return r
@@ -2901,7 +3122,7 @@ def do_render_safe(ep, edl):
 @app.post('/render')
 async def render(req: Request):
     b = await req.json()
-    return submit(do_render_safe, b.get('episode_id'), b.get('edl') or {})
+    return submit(do_render_safe, b.get('episode_id'), b.get('edl') or {}, ep=b.get('episode_id'), kind='render')
 
 
 # ---------- кадры для проверки глазами ----------
@@ -2961,7 +3182,15 @@ async def insert_frames(req: Request):
 @app.post('/frames')
 async def frames(req: Request):
     b = await req.json()
-    return await bg(do_frames, b.get('episode_id'), b.get('items'), int(b.get('width') or 640), str(b.get('file') or ''))
+    ep = b.get('episode_id')
+    ev(ep, 'frames', 'run')   # «Ход выпуска»: К5 взял кадры на проверку Claude
+    try:
+        res = await bg(do_frames, ep, b.get('items'), int(b.get('width') or 640), str(b.get('file') or ''))
+    except Exception:
+        ev(ep, 'frames', 'err')
+        raise
+    ev(ep, 'frames', 'done')
+    return res
 
 
 # ---------- как запись выглядит после перевода HDR → SDR (для подбора тонмаппинга глазами) ----------
@@ -3079,7 +3308,39 @@ async def cleanup(req: Request):
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
-            'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',))
+            'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
+           (('progress',) if PROGRESS_ON else ())
+
+
+# ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------
+BRIEF = {'fetch': ('light',), 'render': ('safe_mode', 'gaps_dropped', 'file_check', 'chunks', 'duration_ms', 'inserts_used')}
+
+
+@app.get('/progress')
+async def progress(episode_id: str = ''):
+    """Задачи выпусков (скачивание, монтаж) с этапом и процентами, лёгкие шаги (звук, кадры) и чем занят сервер.
+    episode_id — номера выпусков через запятую (до 20). Только чтение, без тяжёлой работы — Студия спрашивает раз в 2 с."""
+    eps = {clean(x) for x in str(episode_id or '').split(',')[:20] if x.strip()}
+    now = time.time()
+    out, busy, queued = [], None, 0
+    for jid, j in list(JOBS.items()):
+        st = j.get('status')
+        if st == 'running' and busy is None:
+            busy = {'jid': jid, 'ep': j.get('ep') or '', 'kind': j.get('kind') or '', 'started': j.get('started'), 'progress': j.get('progress')}
+        elif st == 'queued':
+            queued += 1
+        if not j.get('ep') or j.get('ep') not in eps or now - float(j.get('created') or 0) > 2 * 86400:
+            continue
+        res = j.get('result') if isinstance(j.get('result'), dict) else {}
+        brief = {k: res[k] for k in BRIEF.get(j.get('kind'), ()) if k in res}
+        if j.get('kind') == 'fetch' and isinstance(res.get('probe'), dict):
+            brief['media_s'] = round(float(res['probe'].get('duration') or 0), 1)
+        out.append({'jid': jid, 'ep': j.get('ep'), 'kind': j.get('kind') or '', 'status': st, 'created': j.get('created'),
+                    'started': j.get('started'), 'finished': j.get('finished'), 'error': (j.get('error') or '')[-500:] or None,
+                    'progress': j.get('progress'), 'result': brief or None})
+    out.sort(key=lambda x: float(x.get('created') or 0))
+    return {'now': now, 'on': PROGRESS_ON, 'jobs': out[-40:], 'events': {e: EVENTS.get(e) or [] for e in eps},
+            'busy': busy, 'queued': queued}
 
 
 @app.get('/health')

@@ -5,7 +5,7 @@ import ast, json, os, re, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(HERE, '..', 'app.py'), encoding='utf-8').read()
 tree = ast.parse(src)
-want = {'sh', 'probe', '_mmss', '_spans', 'file_check', 'oom_kills', 'mem_info', '_cg'}
+want = {'sh', '_sh', 'probe', '_mmss', '_spans', 'file_check', 'oom_kills', 'mem_info', '_cg'}
 code = '\n\n'.join(ast.get_source_segment(src, n) for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want)
 ns = {'re': re, 'json': json, 'os': os, 'subprocess': subprocess, 'time': time}
 exec(code, ns)
