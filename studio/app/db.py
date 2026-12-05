@@ -182,6 +182,10 @@ UPDATE studio_directions SET fx_voice_opinion = CASE WHEN id = 'news' THEN 'TRUE
 -- «Радар» без паузы (05.12): паузы перед темой нет — монтаж вклеивает 1,7 с в ленту и ставит «Радар» поверх; речь не режется. У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_stinger_gap TEXT;
 UPDATE studio_directions SET fx_stinger_gap = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_stinger_gap IS NULL;
+-- «Ход выпуска» в Студии (05.12): что сервер делает с выпуском прямо сейчас — этапы, проценты, ошибки (live.py, сервер монтажа /progress).
+-- Только показывает, конвейер не трогает. Включено у всех направлений
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_live TEXT;
+UPDATE studio_directions SET fx_live = 'TRUE' WHERE fx_live IS NULL;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)

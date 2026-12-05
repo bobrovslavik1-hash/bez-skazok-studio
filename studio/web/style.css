@@ -1637,3 +1637,86 @@ a.sp-tm { color: var(--accent); }
 .pp-track .pp-op-t::before { color: #e5484d; }
 .pp-op .w, .pp-op .pp-op-t { color: #ff8f8f; }
 .pp-pause { margin: .6em 0 .2em; font-size: .62em; font-weight: 700; letter-spacing: .05em; color: #ffd166; }
+
+/* ---------- «Ход выпуска» (05.12): что сервер делает прямо сейчас — полоса сверху, карточки, табло с процентами ----------
+   Цвет — состояние, как везде в Студии: янтарь — идёт, красный — сбой, зелёный — готово (янтарь свой — не зависит от «Оформления»). */
+:root, :root[data-theme="dark"] { --lv-run: #f3a93a; }
+:root[data-theme="light"] { --lv-run: #c47608; }
+.tally[data-state="err"] .tally-plate { color: #fff3ef; background: radial-gradient(130% 150% at 50% 0%, #ff6d5f, #c3261c 68%); border-color: #5c0f0a;
+  text-shadow: 0 0 10px rgba(255, 214, 205, .85); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 26px rgba(255, 77, 63, calc(.55 * var(--glow))); animation: lamp 1.2s ease-in-out infinite; }
+.tally-prog { display: block; height: 4px; margin: 0 2px; border-radius: 3px; background: var(--field); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line-2); }
+.tally-prog i { display: block; height: 100%; border-radius: 3px; background: var(--lv-run); transition: width .9s ease; }
+.mlamp[data-state="err"] { background: #ff4d3f; box-shadow: 0 0 10px #ff4d3f; animation: pulse 1.2s ease-in-out infinite; }
+
+.lv-tag { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font: 700 12px/1 var(--display); letter-spacing: .12em;
+  color: #2a1a05; background: radial-gradient(130% 150% at 50% 0%, #ffd27a, #e08a12 70%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4); }
+[data-state="err"] > .lv-tag, [data-state="err"] .lv-top .lv-tag { color: #fff3ef; background: radial-gradient(130% 150% at 50% 0%, #ff6d5f, #c3261c 68%); }
+[data-state="done"] > .lv-tag, [data-state="done"] .lv-top .lv-tag { color: #062413; background: radial-gradient(130% 150% at 50% 0%, #8ff0b9, #22a862 70%); }
+[data-state="ready"] .lv-top .lv-tag { color: var(--text); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line); }
+
+/* полоса сверху: компьютер — слева от часов, телефон — второй строкой шапки */
+.livebar { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; max-width: 760px; margin-right: auto;
+  height: 38px; padding: 0 14px 0 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer; animation: fade .3s ease; }
+.livebar:hover { border-color: var(--faint); }
+.livebar[data-state="err"] { border-color: color-mix(in srgb, var(--err) 55%, var(--line)); background: linear-gradient(var(--err-soft), var(--err-soft)), var(--panel); }
+.livebar[data-state="done"] { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.livebar .lv-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.livebar .lv-t b { color: var(--text); font-weight: 600; }
+.livebar .lv-p { font: 700 17px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--lv-run); }
+.livebar .lv-e { color: var(--muted); white-space: nowrap; font-size: 12.5px; }
+.livebar .lv-more { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: var(--panel-2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.livebar .lv-line { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--lv-run); transition: width .9s ease;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--lv-run) calc(70% * var(--glow)), transparent); }
+.livebar[data-state="err"] .lv-line { background: var(--err); }
+.livebar[data-state="done"] .lv-line { background: var(--ok); }
+@media (max-width: 1100px) { .livebar .lv-t span { display: none; } }
+@media (max-width: 820px) {
+  .top { flex-wrap: wrap; row-gap: 8px; }
+  .livebar.m { order: 9; flex: 1 1 100%; max-width: none; margin: 0; height: 36px; border-radius: 10px; }
+  .livebar.m .lv-e { display: none; }
+}
+
+/* карточки: «Обзор», «Выпуски», выпуск */
+.lv-sec { margin-top: 4px; }
+.live-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 12px; margin-bottom: 22px; }
+.lv-card { padding: 14px 16px 12px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--dc); animation: fade .3s ease; --led: var(--lv-run); }
+.lv-card[data-state="err"] { border-color: color-mix(in srgb, var(--err) 45%, var(--line)); border-left-color: var(--err); background: linear-gradient(var(--err-soft), var(--err-soft)), var(--panel); }
+.lv-card[data-state="done"] { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); border-left-color: var(--ok); }
+.drawer .lv-card { margin-bottom: 16px; }
+.lv-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.lv-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-big { font: 700 28px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--lv-run); }
+.lv-head { margin: 6px 0 8px; color: var(--text); font-size: 14px; }
+.lv-card[data-state="err"] .lv-head { color: var(--err); font-weight: 500; }
+.lv-card[data-state="done"] .lv-head { color: var(--ok); font-weight: 500; }
+.lv-bar { display: block; height: 8px; border-radius: 6px; background: var(--field); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line-2); }
+.lv-bar.sm { height: 5px; margin-top: 5px; }
+.lv-bar > i { display: block; height: 100%; border-radius: 6px; background-color: var(--lv-run); transition: width .9s ease; }
+.lv-bar.run > i { background-image: repeating-linear-gradient(-45deg, rgba(255, 255, 255, .22) 0 6px, transparent 6px 12px); background-size: 17px 17px; animation: lv-belt 1s linear infinite; }
+@keyframes lv-belt { to { background-position: 17px 0; } }
+.lv-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--muted); font-size: 12.5px; align-items: baseline; }
+.lv-sub .led { font-size: 14px; }
+.lv-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; }
+.lv-step { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px 10px; align-items: start; padding: 6px 0; border-top: 1px solid var(--line-2); }
+.lv-step:first-child { border-top: 0; }
+.lv-ico { width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; font: 700 11px/1 var(--font); color: var(--faint); border: 1.5px solid var(--line); }
+.lv-step[data-st="done"] .lv-ico { background: var(--ok); border-color: var(--ok); color: #062413; }
+.lv-step[data-st="err"] .lv-ico { background: var(--err); border-color: var(--err); color: #fff; }
+.lv-step[data-st="run"] .lv-ico { border-color: var(--lv-run); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lv-run) 22%, transparent); }
+.lv-step[data-st="run"] .lv-ico::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--lv-run); animation: pulse 1.2s ease-in-out infinite; }
+.lv-step[data-st="skip"] { opacity: .45; }
+.lv-step[data-st="wait"] .lv-name { color: var(--faint); }
+.lv-name { font-weight: 500; font-size: 13.5px; }
+.lv-step[data-st="run"] .lv-name { color: var(--lv-run); }
+.lv-r { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.lv-step[data-st="run"] > .lv-r { color: var(--lv-run); font-weight: 600; font-size: 13px; }
+.lv-detail { grid-column: 2 / 4; min-width: 0; }
+.lv-meta { color: var(--muted); font-size: 12.5px; }
+.lv-sbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; margin-top: 7px; font-size: 12.5px; color: var(--text); }
+.lv-sbar .lv-bar { grid-column: 1 / 3; }
+.lv-warn { margin-top: 4px; color: var(--warn); font-size: 12.5px; }
+.lv-err { margin-top: 6px; padding: 9px 11px; border-radius: var(--radius-sm); background: var(--err-soft); color: var(--err); font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); overflow-wrap: anywhere; }
+.lv-err .hint { margin-top: 4px; color: var(--text); }
+.lv-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

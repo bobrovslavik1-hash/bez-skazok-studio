@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, telegram, vault, versions
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, telegram, vault, versions
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -299,6 +299,20 @@ async def nav_seen(request: Request, user=Depends(auth.current_user)):
     b = await _body(request)
     eid = str(b.get('id') or '')[:80] or None
     return await run_in_threadpool(_src_errors, services.nav_seen, user['login'], str(b.get('stage') or ''), eid)
+
+
+@app.get('/api/live')
+def live_now(user=Depends(auth.current_user)):
+    """«Ход выпуска»: что конвейер делает прямо сейчас — этапы, проценты, оценка времени, ошибки (база + сервер монтажа)."""
+    return live.snapshot()
+
+
+@app.post('/api/live/hide')
+async def live_hide(request: Request, user=Depends(auth.current_user)):
+    """Убрать готовое или сбой из «Хода выпуска» (сам выпуск не меняется)."""
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_src_errors, live.hide, str(b.get('id') or ''), user['login'])
 
 
 @app.get('/api/episodes')

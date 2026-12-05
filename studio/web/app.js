@@ -185,9 +185,25 @@
   }
   const lampState = st => (st === 'done' ? 'idle' : st);
   function tallyInner(now) {
+    const lv = liveTop();
+    if (lv && lv.state !== 'done') {   // «Ход выпуска»: на табло — что именно сейчас и сколько
+      const err = lv.state === 'err';
+      return `<span class="tally-plate">${lvTag(lv)}</span><span class="tally-txt"><b>${esc(err ? 'Остановился — нажми, чтобы посмотреть' : lv.head || TALLY.busy.label)}</b>
+        <small>${esc((lv.pct != null && !err ? lvPct(lv.pct) + ' · ' : '') + lv.title)}</small></span>${!err && lv.pct != null
+        ? `<span class="tally-prog"><i style="width:${Math.max(2, lv.pct)}%"></i></span>` : ''}`;
+    }
     const t = TALLY[now.state] || TALLY.idle;
     return `<span class="tally-plate">${t.plate}</span><span class="tally-txt"><b>${esc(t.label)}</b>
       <small>${esc(now.ep ? now.ep.title || now.ep.id : 'новых выпусков нет')}</small></span>`;
+  }
+  // табло и лампа на телефоне: сбой — красная, идёт — янтарная, иначе — как по статусам выпусков
+  function paintTally() {
+    const lv = liveTop();
+    const st = lv && lv.state === 'err' ? 'err' : lv && lv.state === 'run' ? (lv.kind === 'script' ? 'cue' : 'busy') : lampState(state.now.state);
+    const b = $('#tally');
+    if (b) { b.dataset.state = st; b.innerHTML = tallyInner(state.now); }
+    const m = $('#mlamp');
+    if (m) m.dataset.state = st;
   }
   async function refreshTally(list) {
     let eps = list;
@@ -203,12 +219,155 @@
       } catch (e) { return; }
     }
     state.now = pickNow(eps);
-    const b = $('#tally');
-    if (b) { b.dataset.state = lampState(state.now.state); b.innerHTML = tallyInner(state.now); }
-    const m = $('#mlamp');
-    if (m) m.dataset.state = lampState(state.now.state);
+    paintTally();
   }
-  const openNow = () => { if (state.now.ep) openEpisode(state.now.ep.id); else location.hash = '#/episodes'; };
+  const openNow = () => { const lv = liveTop(); if (lv) openEpisode(lv.id); else if (state.now.ep) openEpisode(state.now.ep.id); else location.hash = '#/episodes'; };
+
+  // ---------- «Ход выпуска» (05.12): что сервер делает прямо сейчас ----------
+  // Полоса сверху (на любой странице), карточки в «Обзоре» и «Выпусках», блок в карточке выпуска, табло с процентами.
+  // /api/live — раз в 2 с, пока что-то идёт, иначе раз в 15 с; вкладка спрятана — не спрашиваем. Готовое и сбои Студия прячет сама.
+  const LV_TAG = { rec: 'МОНТАЖ', table: 'ПЕРЕСБОРКА', redo: 'ПЕРЕСБОРКА' };
+  const lvPct = p => (p == null ? '' : Math.floor(p) + '%');
+  const lvEta = sec => {
+    if (sec == null) return '';
+    const m = Math.round(sec / 60);
+    return m < 1 ? 'меньше минуты' : '≈ ' + (m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч ' + String(m % 60).padStart(2, '0') + ' мин');
+  };
+  const lvGb = b => (b == null ? '' : b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' ГБ' : Math.round(b / 1048576) + ' МБ');
+  const lvTag = it => (it.state === 'err' ? 'СБОЙ' : it.state === 'done' ? 'ГОТОВО' : it.kind === 'script' ? (it.state === 'ready' ? 'ЗАПИСЬ' : 'ВСТАВКИ') : LV_TAG[it.kind] || 'МОНТАЖ');
+  // самый важный процесс для полосы и табло: сбой → монтаж → вставки → готово (сценарий, который просто ждёт записи, — нет)
+  function liveTop() {
+    const its = ((state.live || {}).items || []).filter(x => !(x.kind === 'script' && x.state === 'ready'));
+    return its.find(x => x.state === 'err') || its.find(x => x.state === 'run' && x.kind !== 'script') || its.find(x => x.state === 'run')
+      || its.find(x => x.state === 'done') || null;
+  }
+  function liveStripHTML() {
+    const it = liveTop();
+    if (!it) return '';
+    const more = ((state.live || {}).items || []).filter(x => x !== it && x.state !== 'ready').length;
+    const run = it.state === 'run';
+    return `<span class="lv-tag">${lvTag(it)}</span><span class="lv-t"><b>${esc(it.head || '')}</b><span> · ${esc(it.title)}</span></span>
+      ${run && it.pct != null ? `<span class="lv-p">${lvPct(it.pct)}</span>` : ''}${run && it.eta ? `<span class="lv-e">${lvEta(it.eta)}</span>` : ''}
+      ${more ? `<span class="lv-more" title="ещё в работе">+${more}</span>` : ''}<span class="lv-line" style="width:${run ? Math.max(2, it.pct || 0) : 100}%"></span>`;
+  }
+  function lvBar(b) {   // полоска части этапа: скачивание (сколько из скольких, скорость) или лёгкая копия (во сколько раз быстрее записи)
+    const note = b.k === 'dl' ? [b.total_b ? lvGb(b.done_b) + ' из ' + lvGb(b.total_b) : '', b.rate_bps ? Math.round(b.rate_bps / 1048576) + ' МБ/с' : ''].filter(Boolean).join(' · ')
+      : b.speed_x ? '×' + String(b.speed_x).replace('.', ',') : '';
+    return `<div class="lv-sbar"><span>${esc(b.label || '')}</span><span class="lv-r">${lvPct(b.pct)}${note ? ' · ' + esc(note) : ''}${b.eta && b.pct < 100 ? ' · ' + lvEta(b.eta) : ''}</span>
+      <span class="lv-bar sm run"><i style="width:${Math.max(1, b.pct || 0)}%"></i></span></div>`;
+  }
+  function lvStage(s, it) {
+    const ico = { done: '✓', err: '!', skip: '–' }[s.st] || '';
+    const right = s.st === 'done' ? (s.took ? took(Math.round(s.took)) : s.at ? fHM.format(new Date(s.at)) : '') : s.st === 'run' && s.pct != null ? lvPct(s.pct) : '';
+    const parts = [];
+    if (s.st === 'run' && s.label) parts.push(`<div class="lv-meta">${esc(s.label)}${s.eta && !(s.bars || []).length ? ' · ' + lvEta(s.eta) : ''}</div>`);
+    if (s.st === 'wait' && s.label) parts.push(`<div class="lv-meta">${esc(s.label)}</div>`);
+    if (s.st === 'run') (s.bars || []).forEach(b => parts.push(lvBar(b)));
+    if (s.st === 'run' && !(s.bars || []).length && s.pct != null) parts.push(`<span class="lv-bar sm run"><i style="width:${Math.max(1, s.pct)}%"></i></span>`);
+    if (s.note) parts.push(`<div class="lv-meta">${esc(s.note)}</div>`);
+    (s.warn || []).forEach(w => parts.push(`<div class="lv-warn">⚠ ${esc(w)}</div>`));
+    const hint = s.hint || (it.err && it.err.stage === s.k ? it.err.hint : '');
+    if (s.st === 'err') parts.push(`<div class="lv-err"><b>${esc(s.err || 'ошибка')}</b>${hint ? `<div class="hint">${esc(hint)}</div>` : ''}</div>`);
+    return `<li class="lv-step" data-st="${esc(s.st)}"><span class="lv-ico">${ico}</span><span class="lv-name">${esc(s.t)}</span><span class="lv-r">${right}</span>
+      ${parts.length ? `<div class="lv-detail">${parts.join('')}</div>` : ''}</li>`;
+  }
+  function liveCardHTML(it, inDrawer) {
+    const run = it.state === 'run';
+    const acts = [];
+    (it.acts || []).forEach(a => {
+      if (a === 'redo') acts.push(`<button class="btn small primary" type="button" data-live-act="redo" data-id="${esc(it.id)}">Пересобрать</button>`);
+      if (a === 'inserts_redo') acts.push(`<button class="btn small" type="button" data-live-act="inserts_redo" data-id="${esc(it.id)}">Переделать ${(it.failed || []).length}</button>`);
+    });
+    if (!inDrawer) acts.push(`<button class="btn small" type="button" data-live-act="open" data-id="${esc(it.id)}">Открыть ${it.kind === 'script' ? 'сценарий' : 'выпуск'}</button>`);
+    if (it.kind === 'script' && !inDrawer) acts.push(`<a class="btn small" href="#/prompter/view?s=${encodeURIComponent(it.id)}">Суфлёр</a>`);
+    if ((it.acts || []).includes('hide')) acts.push(`<button class="btn small" type="button" data-live-act="hide" data-id="${esc(it.id)}">Скрыть</button>`);
+    const sub = [];
+    if (it.since && run) sub.push(`<span>идёт <b class="led" data-since="${esc(it.since)}" data-ghost="88:88">00:00</b></span>`);
+    if (it.eta && run) sub.push(`<span>осталось ${lvEta(it.eta)}</span>`);
+    if (it.dir_name) sub.push(`<span>${esc(it.dir_name)}</span>`);
+    if (it.redo_running) sub.push('<span class="warntxt">переделываю вставки — итог придёт в Telegram</span>');
+    if (it.note) sub.push(`<span class="warntxt">${esc(it.note)}</span>`);
+    return `<article class="lv-card" data-state="${esc(it.state)}" data-kind="${esc(it.kind)}" style="--dc:${esc(it.color || 'var(--accent-fill)')}">
+      <div class="lv-top"><span class="lv-tag">${lvTag(it)}</span><div class="lv-title">${esc(it.title)}</div>${run && it.pct != null ? `<div class="lv-big">${lvPct(it.pct)}</div>` : ''}</div>
+      <div class="lv-head">${esc(it.head || '')}</div>
+      ${run && it.pct != null ? `<div class="lv-bar run"><i style="width:${Math.max(1, it.pct)}%"></i></div>` : ''}
+      ${sub.length ? `<div class="lv-sub">${sub.join('')}</div>` : ''}
+      <ol class="lv-steps">${(it.stages || []).map(s => lvStage(s, it)).join('')}</ol>
+      ${acts.length ? `<div class="lv-acts">${acts.join('')}</div>` : ''}</article>`;
+  }
+  // нарисовать всё, что видно: полосу сверху, карточки на странице, блок в открытом выпуске (только то, что изменилось)
+  function liveMount(root) {
+    const items = (state.live || {}).items || [];
+    const strip = liveStripHTML(), top = liveTop();
+    ['#livebar', '#livebar-m'].forEach(sel => {
+      const el = $(sel);
+      if (!el) return;
+      if (el._h !== strip) { el._h = strip; el.innerHTML = strip; }
+      el.classList.toggle('hidden', !strip);
+      el.dataset.state = top ? top.state : '';
+      el.dataset.id = top ? top.id : '';
+    });
+    (root || document).querySelectorAll('[data-live-panel]').forEach(el => {
+      const html = items.length ? `<div class="section-t lv-sec">Сейчас в работе</div><div class="live-panel">${items.map(it => liveCardHTML(it)).join('')}</div>` : '';
+      if (el._h !== html) { el._h = html; el.innerHTML = html; }
+    });
+    (root || document).querySelectorAll('[data-live-for]').forEach(el => {
+      const it = items.find(x => x.id === el.dataset.liveFor);
+      const html = it ? liveCardHTML(it, true) : '';
+      if (el._h !== html) { el._h = html; el.innerHTML = html; }
+    });
+  }
+  function liveApply(d) {
+    const prev = state.live;
+    state.live = d;
+    const was = {};
+    ((prev || {}).items || []).forEach(x => { was[x.id] = x.state; });
+    let flip = !prev;
+    (d.items || []).forEach(x => {
+      if (was[x.id] === x.state) return;
+      flip = true;   // этап выпуска сменился: монтаж закончился или упал — открытый выпуск перерисовать (появится видео или кнопки)
+      const open = document.querySelector('.drawer [data-live-for="' + CSS.escape(x.id) + '"]');
+      if (open && was[x.id] && ['done', 'err', 'ready'].includes(x.state)) openEpisode(x.id);
+    });
+    if (Object.keys(was).some(id => !(d.items || []).some(x => x.id === id))) flip = true;
+    liveMount(document);
+    paintTally();
+    if (flip && prev) refreshTally();
+  }
+  async function liveLoop() {
+    clearTimeout(state.liveT);
+    const my = state.liveN = (state.liveN || 0) + 1;
+    if (!state.user) return;
+    if (document.hidden) { state.liveT = setTimeout(liveLoop, 5000); return; }
+    let d = null;
+    try { d = await api('/api/live', { noAuthRedirect: true }); } catch (e) { /* сеть моргнула — спросим ещё раз */ }
+    if (my !== state.liveN) return;   // уже идёт новый круг
+    if (d && Array.isArray(d.items)) liveApply(d);
+    state.liveT = setTimeout(liveLoop, ((d && d.poll) || 10) * 1000);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.user) liveLoop(); });
+  document.addEventListener('click', async ev => {
+    const strip = ev.target.closest('#livebar, #livebar-m');
+    if (strip) { if (strip.dataset.id) openEpisode(strip.dataset.id); return; }
+    const b = ev.target.closest('[data-live-act]');
+    if (!b) return;
+    const id = b.dataset.id, a = b.dataset.liveAct;
+    if (a === 'open') { openEpisode(id); return; }
+    if (a === 'redo' && !confirm('Пересобрать выпуск заново?\n\nЗапись возьмётся с сервера (без скачивания), монтаж начнётся в течение 2 минут — ход будет виден здесь.')) return;
+    b.disabled = true;
+    try {
+      if (a === 'redo') {
+        await api('/api/episodes/' + encodeURIComponent(id) + '/action', { body: { action: 'redo' } });
+        toast('Пересборка заказана — ход появится здесь через 1–2 минуты');
+      } else if (a === 'hide') {
+        await api('/api/live/hide', { body: { id } });
+      } else if (a === 'inserts_redo') {
+        await api('/api/episodes/' + encodeURIComponent(id) + '/inserts/redo', { body: {} });
+        toast('Переделываю неудавшиеся вставки — итог придёт в Telegram');
+      }
+      liveLoop();
+    } catch (e) { toast(e.message, true); b.disabled = false; }
+  });
 
   // часы: 60 огней секунд по кругу и цифры как на табло; «Хронометр» — секундомер для записи (помнит себя после обновления страницы)
   const pad2 = n => String(n).padStart(2, '0');
@@ -291,7 +450,8 @@
   // ---------- вход ----------
   function showLogin() {
     if (typeof roam !== 'undefined') roam.stop();
-    clearInterval(state.timer); clearInterval(state.tallyTimer); clearTimeout(state.clockT); clearInterval(state.clockI);
+    clearInterval(state.timer); clearInterval(state.tallyTimer); clearTimeout(state.clockT); clearInterval(state.clockI); clearTimeout(state.liveT);
+    state.live = null;
     $('#root').innerHTML = `
       <div class="login"><form class="card" id="lf" autocomplete="on">
         <div class="login-cat" aria-hidden="true">${CAT.peek}</div>
@@ -371,8 +531,10 @@
         <div class="main">
           <header class="top"><div class="logo"><div class="mark">${I.play}</div><div><b>Студия</b></div></div>
             <button class="mclock" id="mclock" type="button" title="Открыть выпуск, который сейчас в работе"><span class="mlamp" id="mlamp"></span><span class="led" id="mhm" data-ghost="88:88:88">--:--:--</span></button>
-            <button class="btn small icon" type="button" data-palette aria-label="Быстрый переход">${I.search}</button></header>
+            <button class="btn small icon" type="button" data-palette aria-label="Быстрый переход">${I.search}</button>
+            <button class="livebar m hidden" id="livebar-m" type="button" title="Что сервер делает прямо сейчас — нажми, чтобы открыть выпуск"></button></header>
           <header class="dtop">
+            <button class="livebar hidden" id="livebar" type="button" title="Что сервер делает прямо сейчас — нажми, чтобы открыть выпуск"></button>
             <div class="sclock" id="sclock" data-mode="${sclk.mode}" data-size="bar">
               <span class="sclock-dial" id="sdial" title="В режиме хронометра — нажми, чтобы пустить или остановить"><span class="sclock-read">
                 <span class="led" id="shm" data-ghost="88:88">--:--</span><span class="led s" id="ss" data-ghost="88">--</span></span></span>
@@ -785,7 +947,7 @@
     const lamp = (v, t) => `<span class="srv-l ${v === true ? 'ok' : v === false ? 'err' : 'warn'}"><i></i>${t}</span>`;
     const srvLine = [lamp(s.montage_busy ? null : true, s.montage_busy ? 'монтаж занят' : 'монтаж свободен'), lamp(s.n8n, 'n8n'),
       lamp(s.worker, 'сервер монтажа'), lamp(s.google_key, 'ключ Google'), lamp(vd.level === 'tight' ? false : vd.level === 'watch' ? null : true, 'запас')].join('');
-    view.innerHTML = head('Обзор', 'Что происходит с конвейером прямо сейчас', repOv) + lineHTML(nv) +
+    view.innerHTML = head('Обзор', 'Что происходит с конвейером прямо сейчас', repOv) + '<div data-live-panel></div>' + lineHTML(nv) +
       `<div class="grid ov-top">${todoHTML(d.episodes || [], errs, b)}${onairHTML(d.episodes || [])}</div>` + `
       <div class="grid kpis three">
         ${balance}
@@ -813,6 +975,7 @@
       </div>`;
     bindRuns(view);
     bindEps(view);
+    liveMount(view);
     view.querySelectorAll('[data-onair]').forEach(el => el.addEventListener('click', () => openEpisode(el.dataset.onair)));
     view.querySelectorAll('[data-todo-ep]').forEach(el => el.addEventListener('click', () => openEpisode(el.dataset.todoEp)));
     tick();
@@ -921,7 +1084,8 @@
     const seg = `<div class="seg">${[['', 'Все'], ['recording', 'Записи'], ['script', 'Сценарии']].map(([k, t]) =>
       `<button data-go="${esc(url({ kind: k }))}" class="${k === kind ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="seg">${[['list', 'Списком'], ['board', 'По этапам']].map(([k, t]) => `<button data-go="${esc(url({ view: k }))}" class="${k === vmode ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-    view.innerHTML = head('Выпуски', 'Сценарии, записи и готовые видео — по всем направлениям', seg) + loading();
+    view.innerHTML = head('Выпуски', 'Сценарии, записи и готовые видео — по всем направлениям', seg) + '<div data-live-panel></div>' + loading();
+    liveMount(view);
     view.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
     const epq = params.get('ep');  // ссылка из Telegram: #/episodes?ep=ID&check=1 — открыть выпуск на сомнительных вставках
     if (epq) setTimeout(() => openEpisode(epq).then(() => {
@@ -1674,6 +1838,7 @@
       <div class="card"><ul class="rows">${dbt.items.map(dbtRow).join('')}</ul></div>`
       : dbt ? '<div class="note okn" style="margin:10px 0">✅ Сомнительных вставок нет — проверка мест и кадров замечаний не оставила.</div>' : '';
     const body = `
+      <div data-live-for="${esc(e.id)}"></div>
       ${stepperHTML(e)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">${epTags(e)}</div>
       ${v ? `<video class="ep-video" controls preload="metadata" playsinline poster="${esc(v.thumb_url + rev)}" src="${esc(v.final_url + rev)}"></video>` : ''}
@@ -1729,6 +1894,7 @@
       <details class="ep-raw"><summary class="section-t">Данные монтажа (для разбора)</summary><pre class="json">${esc(JSON.stringify(e.meta || {}, null, 2))}</pre></details>`;
     const box = d0.querySelector('.d-b');
     box.innerHTML = body;
+    liveMount(box);
     const vid = box.querySelector('.ep-video');
     box.querySelectorAll('[data-seek]').forEach(b => b.addEventListener('click', () => {
       if (!vid) return;
@@ -2480,7 +2646,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2548,6 +2714,7 @@
         ${row('Проверка файла', sw('fx_file_check', v.fx_file_check === true), 'после сборки FFmpeg проверяет готовый ролик: есть ли звук и картинка, длина, чёрный и замёрзший кадр, тишина, громкость. Серьёзное — выпуск не уйдёт по расписанию, причина придёт в Telegram; мелочи — «проверь». Около минуты на 30 минут видео')}
         ${row('Заставка «Радар»', sw('fx_stinger', v.fx_stinger === true), 'в начале выпуска — «Радар» с названием выпуска; между темами и после холодного открытия — «Радар», где ты помолчал 2–3 секунды. Паузы нет — перехода нет, речь не режется')}
         ${row('«Радар» без паузы', sw('fx_stinger_gap', v.fx_stinger_gap === true), 'не помолчал перед новой темой — монтаж сам вклеит 1,7 с с «Радаром» на границе темы: речь не режется и не накрывается, ролик чуть длиннее. Выключи — «Радар» только там, где ты сделал паузу')}
+        ${row('Ход выпуска в Студии', sw('fx_live', v.fx_live !== false), 'сверху Студии и в «Выпусках» видно, что сервер делает с выпуском прямо сейчас: скачивание с Диска и лёгкая копия (проценты, скорость), расшифровка, монтаж по кускам, шортсы, проверка кадров; у сценария — сколько вставок готово и проверено до записи. Сбой — сразу, с подсказкой и «Пересобрать». Только показывает, монтаж не трогает. Выключи — выпуски направления там не показываются')}
         ${row('Экран сомнительных вставок', sw('fx_doubts', v.fx_doubts === true), 'в готовом выпуске сверху — только вставки, которые стоит посмотреть: место под вопросом (фразу сказал не слово в слово) и сомнение проверки кадров. У каждой — причина, «Посмотреть место» (видео с этого места), «Норм» или правка, пересборка одна на все. Выключи — все вставки в монтажном столе, как раньше')}
         ${row('Словарь названий', sw('fx_keyterms', v.fx_keyterms === true), 'имена, города, каналы и издания из сценария уходят в расшифровку — она пишет их правильно (The Moscow Times, а не «Замосковтайм»), и в субтитрах тоже')}
         ${row('Не дольше 30 с в кадре', sw('fx_max_host', v.fx_max_host === true), 'где ты больше 30 секунд без вставок, монтаж ставит на 6 с фото, видео или карту этой же темы, а тебя — в окошко в углу. Нет картинок у темы — остаёшься в кадре')}
@@ -4498,6 +4665,7 @@
     if (deskOn() && !location.hash.replace(/^#\/?/, '')) history.replaceState(null, '', '#/home');  // открыл Студию — чистый экран
     applyLive();
     route();
+    liveLoop();   // «Ход выпуска»: полоса сверху и табло с процентами
     loadLook();
   }
 
