@@ -18,6 +18,7 @@ except Exception:  # без numpy — без звуков и наездов, о�
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
+MAP_STYLE = os.environ.get('MAP_STYLE', 'light')   # карта-локатор: light / dark / tactical / old (прежняя)
 STATE = os.environ.get('STATE_DIR', '/data/state')
 PUBLIC = os.environ.get('PUBLIC_BASE', '').rstrip('/')
 SA_FILE = os.environ.get('SA_FILE', '/secrets/sa.json')
@@ -632,7 +633,14 @@ async def graphic(req: Request):
             if d.get('strike') and d.get('route', True) and orig and gfx.km_between(orig, geo) >= 60:
                 page_html = gfx.locator_route(d, geo, orig, brand, seconds)
             else:
-                page_html = gfx.locator(d, geo, brand, seconds)
+                # 05.12: подробная карта (области, реки, города, масштаб, врезка) — стиль выбрал Алекс: светлый «газетный».
+                # MAP_STYLE=old — прежняя карта; новая не нарисовалась — прежняя
+                if MAP_STYLE != 'old':
+                    try:
+                        page_html = gfx.locator_map(d, geo, brand, seconds, style=MAP_STYLE)
+                    except Exception as e:
+                        print('подробная карта не нарисовалась, ставлю прежнюю:', e, flush=True)
+                page_html = page_html or gfx.locator(d, geo, brand, seconds)
     page_html = page_html or gfx.card(kind, d, brand, th, variant)
     out = os.path.join(ins_dir, name + '.mp4')
     try:
@@ -3071,7 +3079,7 @@ async def cleanup(req: Request):
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
-            'light_stream', 'insert_frames', 'gaps', 'reuse_fetched') + (('stinger',) if stinger is not None else ('stinger_missing',))
+            'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',))
 
 
 @app.get('/health')

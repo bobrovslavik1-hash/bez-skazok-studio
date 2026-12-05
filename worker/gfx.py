@@ -2,7 +2,7 @@
 Карточки рисуются в одной из четырёх тем и в одной из двух раскладок — тема и раскладка меняются от вставки к вставке,
 поэтому соседние карточки в ролике не похожи друг на друга. Заставка главы — прозрачная: монтаж кладёт её поверх
 размытого видео. Иконки — Tabler Icons (MIT), шрифт — Montserrat (OFL)."""
-import os, re, json, html
+import os, re, json, html, math
 
 W, H = 1920, 1080
 FONT = "'Montserrat','Noto Sans','DejaVu Sans',sans-serif"
@@ -906,6 +906,379 @@ def locator(d, geo, brand, seconds=8.0):
     return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body>"
             f"<svg width={W} height={H} viewBox='0 0 {W} {H}'><g id=w>{grid}{''.join(paths)}</g></svg><div class=vg></div>"
             f"{''.join(labels)}{''.join(refs)}{point}{lab}</body></html>")
+
+
+# ---------- карта-локатор 2 (05.12): области, реки и водохранилища, врезка страны ----------
+# Было: точка внутри большой страны — в кадре одна заливка (кадр «Канев» 05.12: тёмный экран и три слова).
+# Данные — Natural Earth (public domain), собраны worker/tools/build_geo.py: data/admin1.json (области/штаты, n — по-русски),
+# data/hydro.json (реки и озёра/водохранилища). Нет данных или ошибка — старый locator().
+_ADMIN1, _HYDRO = [], {}
+
+
+def _load_geo():
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+    if not _ADMIN1:
+        try:
+            with open(os.path.join(base, 'admin1.json'), encoding='utf-8') as f:
+                _ADMIN1.extend(json.load(f))
+        except (OSError, ValueError):
+            pass
+    if not _HYDRO:
+        try:
+            with open(os.path.join(base, 'hydro.json'), encoding='utf-8') as f:
+                _HYDRO.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return _ADMIN1, _HYDRO
+
+
+def _in_ring(x, y, r):
+    ins = False
+    j = len(r) - 1
+    for i in range(len(r)):
+        xi, yi = r[i]
+        xj, yj = r[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            ins = not ins
+        j = i
+    return ins
+
+
+def _in_shape(x, y, c):
+    return any(_in_ring(x, y, r) for r in c['p'])
+
+
+_GEN = {'Киев': 'Киева', 'Москва': 'Москвы', 'Минск': 'Минска', 'Варшава': 'Варшавы', 'Вильнюс': 'Вильнюса', 'Рига': 'Риги',
+        'Таллин': 'Таллина', 'Кишинёв': 'Кишинёва', 'Кишинев': 'Кишинёва', 'Бухарест': 'Бухареста', 'Тбилиси': 'Тбилиси',
+        'Ереван': 'Еревана', 'Баку': 'Баку', 'Анкара': 'Анкары', 'Берлин': 'Берлина', 'Париж': 'Парижа', 'Лондон': 'Лондона',
+        'Тегеран': 'Тегерана', 'Вашингтон': 'Вашингтона', 'Хельсинки': 'Хельсинки', 'Будапешт': 'Будапешта', 'Братислава': 'Братиславы'}
+
+
+def _gen(name):
+    """«от Киева», «от Москвы», «от Триполи»: родительный падеж названия столицы (словарь, иначе простое правило)."""
+    n = str(name or '').strip()
+    if n in _GEN:
+        return _GEN[n]
+    if ' ' in n or '-' in n or not n:
+        return n
+    if n[-1] in 'ийоуеюэы':
+        return n
+    if n[-1] == 'а':
+        return n[:-1] + ('и' if n[-2:-1] in 'гкхжшчщ' else 'ы')
+    if n[-1] == 'я':
+        return n[:-1] + 'и'
+    if n[-1] == 'ь':
+        return n[:-1] + 'я'
+    return n + 'а'
+
+
+def _short_region(n):
+    return re.sub(r'\s+область$', ' обл.', str(n or '').strip())
+
+
+_TOWNS = []
+
+
+def towns():
+    if not _TOWNS:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'towns.json'), encoding='utf-8') as f:
+                _TOWNS.extend(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return _TOWNS
+
+
+MAP_STYLES = {
+    # тёмная подробная
+    'dark': dict(bg='#0a111b', lo='#141d28', lh='#1c2836', bo='#34414f', bh='#8a9ab0', ah='#3b4a5c', ao='#26313e', rv='#2f6aa3',
+                 lk='#1d3c5e', lks='#2e5b88', rd='#2a3442', gr='rgba(255,255,255,.035)', city='#d3dbe5', cdot='#d3dbe5',
+                 reg='#66778b', ctry='#4f5e70', sea='#3e6d9b', card='rgba(7,11,17,.86)', ct='#fff', cs='#c9d2dd', vg='rgba(4,8,13,.72)',
+                 ib='rgba(7,11,17,.88)', ibd='#2d3a49', ih='#2a3747', ihs='#8193a8', sh='0 2px 8px #000', scale='#c9d2dd', font=None),
+    # светлая «газетная»
+    'light': dict(bg='#b9d3e6', lo='#e7e2d6', lh='#fbf8f1', bo='#a49e91', bh='#4a4944', ah='#cbc3b2', ao='#d8d2c4', rv='#6fa6d6',
+                  lk='#b9d3e6', lks='#86b2d9', rd='#e3c79c', gr='rgba(0,0,0,.035)', city='#1f1f1f', cdot='#1f1f1f',
+                  reg='#8b8373', ctry='#968e7d', sea='#4b7aa3', card='#ffffff', ct='#141414', cs='#555', vg='rgba(255,255,255,0)',
+                  ib='#ffffff', ibd='#cfc8ba', ih='#ece7dc', ihs='#8a8476', sh='0 1px 0 #fff,0 0 6px rgba(255,255,255,.9)', scale='#333', font=None),
+    # «штабная» — в цветах «Радара»
+    'tactical': dict(bg='#040c08', lo='#08150e', lh='#0c1f15', bo='#1b4a32', bh='#3ccf7e', ah='#1d5a3b', ao='#12321f', rv='#1f7c95',
+                     lk='#0b2c31', lks='#1f7c95', rd='#143524', gr='rgba(60,255,140,.07)', city='#9ef5c4', cdot='#9ef5c4',
+                     reg='#2f8f5c', ctry='#2a7550', sea='#2a8a8a', card='rgba(2,12,7,.88)', ct='#e2fff0', cs='#9ef5c4', vg='rgba(0,0,0,.6)',
+                     ib='rgba(2,12,7,.9)', ibd='#3ccf7e', ih='#0f2a1b', ihs='#3ccf7e', sh='0 0 6px #000', scale='#9ef5c4',
+                     font="'DejaVu Sans Mono','Noto Sans Mono',monospace"),
+}
+
+
+def _coords(lat, lon):
+    return '%s° %s · %s° %s' % (('%.2f' % abs(lat)).replace('.', ','), 'с. ш.' if lat >= 0 else 'ю. ш.',
+                                ('%.2f' % abs(lon)).replace('.', ','), 'в. д.' if lon >= 0 else 'з. д.')
+
+
+def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=True, inset=True):
+    """Карта-локатор (05.12, вместо пустой карты «Канев»): страна → наезд к области. Подсвечена область, видны все области,
+    реки и водохранилища, крупные дороги, все заметные города (без наложений), соседние страны и моря, масштаб, координаты,
+    «≈ N км от столицы» с пунктиром, врезка «где это в стране». style: dark / light / tactical. mode: region / country."""
+    adm, hyd = _load_geo()
+    if not adm:
+        raise RuntimeError('нет data/admin1.json')
+    P = MAP_STYLES.get(style) or MAP_STYLES['dark']
+    ac = hexc(brand.get('accent_color'), '#E53935')
+    FNT = P['font'] or FONT
+    lat, lon = float(geo['lat']), float(geo['lon'])
+    cc = str(geo.get('cc') or '').upper()
+    cs = countries()
+    home = next((c for c in cs if str(c.get('a2') or '').upper() == cc), None) if cc else None
+    if home is None:
+        home = next((c for c in cs if _in_shape(lon, lat, c)), None)
+        cc = str((home or {}).get('a2') or '').upper()
+    if home is None:
+        raise RuntimeError('страна точки не найдена')
+    reg = next((a for a in adm if a['a2'] == cc and _in_shape(lon, lat, a)), None)
+    hx0, hy0, hx1, hy1 = _bbox(home)
+    if hx1 - hx0 > 60:   # Россия, США: «страна целиком» слишком мелко — вокруг точки
+        hx0, hx1, hy0, hy1 = lon - 25, lon + 25, lat - 12, lat + 12
+    my = _my(lat)
+    if mode == 'country':
+        cxl, cyl = (hx0 + hx1) / 2, (_my(hy0) + _my(hy1)) / 2
+        end_span = max(6.0, (hx1 - hx0) * 1.18, (_my(hy1) - _my(hy0)) * 1.18 * W / H)
+    else:
+        if reg is not None:
+            rx0, ry0, rx1, ry1 = _bbox(reg)
+            end_span = max(3.6, min(12.0, (rx1 - rx0) * 2.9, (_my(ry1) - _my(ry0)) * 2.9 * W / H))
+        else:
+            end_span = 6.0
+        cxl, cyl = lon + end_span * (0.5 - 0.40), my
+    start_span = min(90.0, max(end_span * 2.4, (hx1 - hx0) * 1.35))
+    scx, scy = (hx0 + hx1) / 2, (_my(hy0) + _my(hy1)) / 2
+
+    def mat(span, cx, cy):
+        k = W / span
+        return 'matrix(%.5f,0,0,%.5f,%.3f,%.3f)' % (k, k, W / 2 - cx * k, H / 2 + cy * k)
+    k_end = W / end_span
+
+    def to_px(lo, la):
+        return W / 2 + (lo - cxl) * k_end, H / 2 - (_my(la) - cyl) * k_end
+    px, py = to_px(lon, lat)
+    vx0, vx1 = min(scx, cxl) - start_span * .7, max(scx, cxl) + start_span * .7
+    vy0, vy1 = min(hy0, lat) - start_span * .45, max(hy1, lat) + start_span * .45
+    ex0, ex1 = cxl - end_span / 2 - .5, cxl + end_span / 2 + .5   # конечный кадр (для мелочей: дороги, подписи)
+
+    def vis(c, x0=None, x1=None):
+        bx0, by0, bx1, by1 = _bbox(c)
+        return not (bx1 < (vx0 if x0 is None else x0) or bx0 > (vx1 if x1 is None else x1) or by1 < vy0 or by0 > vy1)
+
+    def dpath(rs):
+        return ' '.join('M' + ' L'.join('%.3f,%.3f' % (x, -_my(y)) for x, y in r) + 'Z' for r in rs)
+
+    def lpath(ls):
+        return ' '.join('M' + ' L'.join('%.3f,%.3f' % (x, -_my(y)) for x, y in l) for l in ls if len(l) > 1)
+
+    def near(pts, x0, x1):
+        return any(x0 < x < x1 and vy0 < y < vy1 for x, y in pts[::max(1, len(pts) // 6)])
+    land, borders = [], []
+    for c in cs:
+        if not vis(c):
+            continue
+        dd = dpath(c['p'])
+        land.append(f"<path class='{'h' if c is home else 'l'}' d='{dd}'/>")
+        borders.append(f"<path class='{'hb' if c is home else 'b'}' d='{dd}'/>")
+    adml = [f"<path class='{'ah' if a['a2'] == cc else 'ao'}' d='{dpath(a['p'])}'/>" for a in adm
+            if (a['a2'] == cc and vis(a)) or (end_span < 14 and vis(a, ex0 - 3, ex1 + 3))]
+    regp = f"<path class=rg d='{dpath(reg['p'])}'/>" if reg is not None else ''
+    smax = 8 if end_span < 14 else 6
+    water = [f"<path class=lk d='{dpath(lk['p'])}'/>" for lk in hyd.get('lakes', []) if any(near(r, vx0, vx1) for r in lk['p'])]
+    for rv in hyd.get('rivers', []):
+        if (rv.get('s') or 99) <= smax and any(near(l, vx0, vx1) for l in rv['l']):
+            w_ = 3.4 if (rv.get('s') or 9) <= 4 else (2.4 if rv['s'] <= 6 else 1.6)
+            water.append(f"<path class=rv style='stroke-width:{w_}' d='{lpath(rv['l'])}'/>")
+    roads = [f"<path class=rd style='stroke-width:{1.8 if (r_.get('s') or 9) <= 4 else 1.2}' d='{lpath(r_['l'])}'/>"
+             for r_ in hyd.get('roads', []) if end_span < 16 and any(near(l, ex0 - 2, ex1 + 2) for l in r_['l'])]
+    # --- подписи без наложений: занятые прямоугольники ---
+    boxes = []
+    left_card = px > W * 0.58
+    cl = px + 70
+    if reg is not None and not left_card:
+        rr = to_px(_bbox(reg)[2], lat)[0] + 40
+        if rr > cl and rr + 640 < W:
+            cl = rr
+    cardw = 720
+    boxes.append((px - cardw - 80, py - 220, px - 40, py + 220) if left_card else (cl - 20, py - 220, cl + cardw, py + 220))
+    if inset and mode != 'country':
+        boxes.append((W - 500, 0, W, 350))
+    boxes.append((px - 90, py - 90, px + 90, py + 90))
+    boxes.append((0, H - 110, 420, H))   # масштаб
+
+    def put(x0, y0, x1, y1, pad=14):
+        if x0 < 24 or x1 > W - 24 or y0 < 20 or y1 > H - 20:
+            return False
+        for a0, b0, a1, b1 in boxes:
+            if x0 - pad < a1 and a0 < x1 + pad and y0 - pad < b1 and b0 < y1 + pad:
+                return False
+        boxes.append((x0, y0, x1, y1))
+        return True
+    tw = lambda txt, fs: len(str(txt)) * fs * (0.62 if P['font'] else 0.56)
+    refs = []
+    # расстояние от столицы (подпись столицы — первой)
+    dist_html, dist_svg = '', ''
+    capt = next((t for t in towns() if t[4] == 2 and _in_shape(t[1], t[2], home)), None) if dist else None
+    if capt:
+        km = km_between({'lat': capt[2], 'lon': capt[1]}, {'lat': lat, 'lon': lon})
+        if km >= 20:
+            gen = _gen(capt[0])
+            km_n = '{:,}'.format(int(round(km / 10.0) * 10)).replace(',', ' ') if km >= 100 else str(int(round(km / 5.0) * 5))
+            dist_html = f"<div class=dt>{e('≈ %s км от %s' % (km_n, gen) if gen else '≈ %s км от столицы' % km_n)}</div>"
+            cxp, cyp = to_px(capt[1], capt[2])
+            if 40 < cxp < W - 200 and 40 < cyp < H - 40:
+                dist_svg = f"<path class=ds d='M{cxp:.1f} {cyp:.1f} L{px:.1f} {py:.1f}'/>"
+    seen = set()
+    order = sorted(towns(), key=lambda t: (-t[4], -t[3]))
+    for nm_, tx_, ty_, pop_, kind_ in order:
+        if len(refs) >= 26:
+            break
+        if not (ex0 < tx_ < ex1) or nm_ in seen or (abs(tx_ - lon) < .12 and abs(ty_ - lat) < .12):
+            continue
+        if kind_ == 0 and pop_ < (60000 if end_span < 10 else 250000):
+            continue
+        sx, sy = to_px(tx_, ty_)
+        fs = 32 if kind_ == 2 else (28 if kind_ == 1 else 24)
+        w_ = tw(nm_, fs) + 30
+        right = sx + w_ + 20 < W - 30
+        bx = (sx - 10, sy - fs * .7, sx + w_, sy + fs * .7) if right else (sx - w_, sy - fs * .7, sx + 10, sy + fs * .7)
+        if not put(*bx):
+            continue
+        seen.add(nm_)
+        cls = 'cap' if kind_ == 2 else ('adm' if kind_ == 1 else 'twn')
+        refs.append(f"<div class='rc {cls}{' rt' if not right else ''}' style='left:{sx:.0f}px;top:{sy:.0f}px;font-size:{fs}px'><i></i><span>{e(nm_)}</span></div>")
+    labs = []
+    if mode != 'country':   # области: подпись, если область в кадре достаточно большая
+        for a in adm:
+            if a['a2'] != cc or a is reg or not a.get('n') or a['n'] in seen:
+                continue
+            bx0, by0, bx1, by1 = _bbox(a)
+            if (bx1 - bx0) * k_end < 220:
+                continue
+            sx, sy = to_px(a['lx'], a['ly'])
+            t_ = _short_region(a['n']).upper()
+            w_ = tw(t_, 20) * 1.15
+            if put(sx - w_ / 2, sy - 16, sx + w_ / 2, sy + 16, 30):
+                labs.append(f"<div class=rl style='left:{sx:.0f}px;top:{sy:.0f}px'>{e(t_)}</div>")
+    for c in cs:   # соседние страны
+        if c is home or not vis(c, ex0, ex1):
+            continue
+        sx, sy = to_px(c['lx'], c['ly'])
+        t_ = str(c['n']).upper()
+        w_ = tw(t_, 34) * 1.2
+        if put(sx - w_ / 2, sy - 24, sx + w_ / 2, sy + 24, 30):
+            labs.append(f"<div class=cn style='left:{sx:.0f}px;top:{sy:.0f}px'>{e(t_)}</div>")
+    for nm_, sx_, sy_, sr_ in hyd.get('seas', []):
+        if not (ex0 < sx_ < ex1 and vy0 < sy_ < vy1):
+            continue
+        sx, sy = to_px(sx_, sy_)
+        w_ = tw(nm_, 28) * 1.15
+        if put(sx - w_ / 2, sy - 20, sx + w_ / 2, sy + 20, 20):
+            labs.append(f"<div class=sea style='left:{sx:.0f}px;top:{sy:.0f}px'>{e(nm_)}</div>")
+    # масштаб
+    kmpp = 111.32 * math.cos(math.radians(lat)) / k_end
+    L = next((v for v in (10, 20, 25, 50, 100, 200, 250, 500, 1000) if 170 <= v / kmpp <= 380), 100)
+    scale = f"<div class=sc><b style='width:{L / kmpp:.0f}px'></b><span>{L} км</span></div>"
+    name = str(geo.get('name') or d.get('place') or '').strip()
+    country = str(geo.get('country') or home.get('n') or '').strip()
+    region = str(geo.get('region') or d.get('region') or (reg or {}).get('n') or '').strip()
+    kick = region if region and region != name else ''
+    sub = country if country and country != name else ''
+    S = float(seconds)
+    zoom_end = min(2.6, S * .4)
+    fs = size_for(name, [(9, 112), (14, 92), (22, 72), (999, 58)])
+    cardpos = (f"right:{W - px + 70:.0f}px" if left_card else f"left:{cl:.0f}px") + f";top:{py:.0f}px"
+    inset_html = ''
+    if inset and mode != 'country':
+        IW, IH = 420, 280
+        pts_ = [q for r in home['p'] for q in r]
+        if max(q[0] for q in pts_) - min(q[0] for q in pts_) > 180:   # Россия, США: части по обе стороны 180° — берём полушарие точки
+            pts_ = [q for q in pts_ if (q[0] >= 0) == (lon >= 0)] or pts_
+        ix0, ix1 = min(q[0] for q in pts_), max(q[0] for q in pts_)
+        iy0, iy1 = _my(min(q[1] for q in pts_)), _my(max(q[1] for q in pts_))
+        ik = min((IW - 40) / max(.1, ix1 - ix0), (IH - 50) / max(.1, iy1 - iy0))
+        ox, oy = IW / 2 - (ix0 + ix1) / 2 * ik, (IH - 20) / 2 + (iy0 + iy1) / 2 * ik
+        im = 'matrix(%.5f,0,0,%.5f,%.3f,%.3f)' % (ik, ik, ox, oy)
+        ipx, ipy = ox + lon * ik, oy - my * ik
+        inset_html = (f"<div class=ins><svg width={IW} height={IH}><g transform='{im}'><path class=ih d='{dpath(home['p'])}'/>"
+                      + (f"<path class=ir d='{dpath(reg['p'])}'/>" if reg is not None else '')
+                      + f"</g><circle cx='{ipx:.1f}' cy='{ipy:.1f}' r='9' class=id /></svg><div class=inn>{e(home.get('n') or country)}</div></div>")
+    tac = style == 'tactical'
+    css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{W}px;height:{H}px;overflow:hidden;background:{P['bg']}}}"
+           f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased}}"
+           f"svg.m{{position:absolute;inset:0;opacity:0;animation:fade .5s ease-out 0s both}}"
+           f"#w{{transform:{mat(end_span, cxl, cyl)};transform-origin:0 0;animation:zoom {zoom_end - .3:.2f}s cubic-bezier(.55,0,.25,1) .3s both}}"
+           f"path{{vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}}"
+           f".l{{fill:{P['lo']}}}.h{{fill:{P['lh']}}}"
+           f".b{{fill:none;stroke:{P['bo']};stroke-width:1.5}}.hb{{fill:none;stroke:{P['bh']};stroke-width:2.6}}"
+           f".ah{{fill:none;stroke:{P['ah']};stroke-width:1.3}}.ao{{fill:none;stroke:{P['ao']};stroke-width:1}}"
+           f".rg{{fill:{rgba(ac, .24 if style != 'light' else .2)};stroke:{ac};stroke-width:3.4;opacity:0;animation:fade .6s ease-out {zoom_end - .5:.2f}s both}}"
+           f".lk{{fill:{P['lk']};stroke:{P['lks']};stroke-width:1}}.rv{{fill:none;stroke:{P['rv']}}}.rd{{fill:none;stroke:{P['rd']}}}"
+           f".gr{{fill:none;stroke:{P['gr']};stroke-width:1}}"
+           f".vg{{position:absolute;inset:0;background:radial-gradient(ellipse at {px / W * 100:.0f}% {py / H * 100:.0f}%,transparent 45%,{P['vg']} 100%)}}"
+           f".fd{{opacity:0;animation:fade .5s ease-out {zoom_end - .1:.2f}s both}}"
+           f".rl,.cn,.sea{{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;text-shadow:{P['sh']}}}"
+           f".rl{{font-size:20px;font-weight:700;letter-spacing:.12em;color:{P['reg']}}}"
+           f".cn{{font-size:34px;font-weight:800;letter-spacing:.28em;color:{P['ctry']}}}"
+           f".sea{{font-size:28px;font-weight:600;font-style:italic;letter-spacing:.14em;color:{P['sea']}}}"
+           f".rc{{position:absolute;transform:translate(-8px,-50%);font-weight:700;color:{P['city']};white-space:nowrap;"
+           f"display:flex;align-items:center;gap:10px;text-shadow:{P['sh']};font-family:{FNT}}}"
+           f".rc.rt{{transform:translate(calc(-100% + 8px),-50%);flex-direction:row-reverse}}"
+           f".rc i{{width:10px;height:10px;border-radius:50%;background:{P['cdot']};flex:none}}"
+           f".rc.adm i{{width:13px;height:13px}}.rc.twn{{font-weight:600;opacity:.88}}"
+           f".rc.cap i{{background:transparent;border:3px solid {P['cdot']};width:18px;height:18px;box-shadow:inset 0 0 0 3px {P['bg']},inset 0 0 0 9px {P['cdot']}}}"
+           f".dot{{position:absolute;left:{px - 19:.0f}px;top:{py - 19:.0f}px;width:38px;height:38px;border-radius:50%;"
+           f"background:{ac};border:7px solid #fff;box-shadow:0 0 0 5px {rgba(ac, .45)},0 0 40px {rgba(ac, .8)};opacity:0;animation:pop .45s cubic-bezier(.3,1.6,.5,1) {zoom_end - .25:.2f}s both}}"
+           f".ring{{position:absolute;left:{px - 70:.0f}px;top:{py - 70:.0f}px;width:140px;height:140px;border-radius:50%;"
+           f"border:5px solid {ac};opacity:0;animation:ring 1.4s ease-out {zoom_end:.2f}s 3 forwards}}"
+           f".card{{position:absolute;{cardpos};transform:translateY(-50%);background:{P['card']};"
+           + (f"border:2px solid {P['bh']};" if tac else f"border-{'right' if left_card else 'left'}:8px solid {ac};")
+           + f"padding:26px 38px 30px;border-radius:{2 if tac else 6}px;box-shadow:0 20px 60px rgba(0,0,0,{.25 if style == 'light' else .6});max-width:{cardw}px;"
+           f"text-align:{'right' if left_card else 'left'};opacity:0;animation:cin .6s cubic-bezier(.2,.8,.2,1) {zoom_end:.2f}s both}}"
+           f".kick{{font-size:27px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:{ac};margin-bottom:8px;font-family:{FNT}}}"
+           f".nm{{font-size:{fs}px;font-weight:900;line-height:1.02;color:{P['ct']}}}"
+           f".sub{{font-size:34px;font-weight:700;color:{P['cs']};margin-top:10px}}"
+           f".co{{font-size:24px;font-weight:600;color:{P['cs']};opacity:.8;margin-top:8px;font-family:{FNT};letter-spacing:.04em}}"
+           f".dt{{font-size:30px;font-weight:800;color:#fff;margin-top:16px;display:inline-block;background:{ac};padding:6px 14px;border-radius:{2 if tac else 6}px}}"
+           f".ds{{fill:none;stroke:{P['ct'] if style == 'light' else '#fff'};stroke-width:3;stroke-dasharray:10 9;opacity:0;animation:fade .5s ease-out {zoom_end + .2:.2f}s both}}"
+           f".ins{{position:absolute;right:36px;top:36px;background:{P['ib']};border:2px solid {P['ibd']};border-radius:{2 if tac else 8}px;padding:6px;"
+           f"box-shadow:0 10px 30px rgba(0,0,0,{.2 if style == 'light' else .5});opacity:0;animation:fade .5s ease-out {zoom_end:.2f}s both}}.ins svg{{display:block}}"
+           f".ih{{fill:{P['ih']};stroke:{P['ihs']};stroke-width:1.5}}.ir{{fill:{ac};stroke:none;opacity:.9}}.id{{fill:#fff;stroke:{ac};stroke-width:4}}"
+           f".inn{{position:absolute;left:16px;bottom:10px;font-size:20px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:{P['ihs']};font-family:{FNT}}}"
+           f".sc{{position:absolute;left:60px;bottom:52px;display:flex;align-items:center;gap:14px;color:{P['scale']};font-size:24px;font-weight:700;font-family:{FNT};text-shadow:{P['sh']}}}"
+           f".sc b{{display:block;height:12px;border:3px solid {P['scale']};border-top:none}}"
+           f"@keyframes fade{{from{{opacity:0}}to{{opacity:1}}}}"
+           f"@keyframes zoom{{from{{transform:{mat(start_span, scx, scy)}}}to{{transform:{mat(end_span, cxl, cyl)}}}}}"
+           f"@keyframes pop{{from{{opacity:0;transform:scale(.2)}}to{{opacity:1;transform:scale(1)}}}}"
+           f"@keyframes ring{{0%{{opacity:.9;transform:scale(.3)}}100%{{opacity:0;transform:scale(1.7)}}}}"
+           f"@keyframes cin{{from{{opacity:0;transform:translate({'30px' if left_card else '-30px'},-50%)}}to{{opacity:1;transform:translate(0,-50%)}}}}")
+    step = 1 if end_span < 14 else 2
+    grid = ''.join("<path class=gr d='M%d,%.3f L%d,%.3f'/>" % (int(lon) - 90, -_my(gy), int(lon) + 90, -_my(gy))
+                   for gy in range(int(lat) - 40, int(lat) + 41, step) if -80 < gy < 80) + \
+        ''.join("<path class=gr d='M%d,%.3f L%d,%.3f'/>" % (gx, -_my(max(-80, lat - 40)), gx, -_my(min(80, lat + 40)))
+                for gx in range(int(lon) - 90, int(lon) + 91, step))
+    deco = ''
+    if tac:   # «штабная»: перекрестье через точку, уголки кадра, развёртка, подписи сетки
+        css += (f".xh{{position:absolute;background:{rgba('#3ccf7e', .35)}}}.xv{{left:{px:.0f}px;top:0;bottom:0;width:1px}}.xz{{top:{py:.0f}px;left:0;right:0;height:1px}}"
+                f".cr{{position:absolute;width:70px;height:70px;border:3px solid #3ccf7e}}"
+                f".scan{{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 2px,transparent 2px 4px);pointer-events:none}}"
+                f".hud{{position:absolute;left:60px;top:44px;font-family:{FNT};font-size:22px;letter-spacing:.16em;color:#3ccf7e}}"
+                f".tk{{position:absolute;left:{px - 46:.0f}px;top:{py - 46:.0f}px;width:92px;height:92px;border:2px solid #3ccf7e;opacity:0;animation:fade .4s ease-out {zoom_end:.2f}s both}}")
+        deco = (f"<div class='xh xv fd'></div><div class='xh xz fd'></div><div class=tk></div>"
+                f"<div class=cr style='left:24px;top:24px;border-right:none;border-bottom:none'></div>"
+                f"<div class=cr style='right:24px;top:24px;border-left:none;border-bottom:none'></div>"
+                f"<div class=cr style='left:24px;bottom:24px;border-right:none;border-top:none'></div>"
+                f"<div class=cr style='right:24px;bottom:24px;border-left:none;border-top:none'></div>"
+                f"<div class='hud fd'>{e(_coords(lat, lon))}</div><div class=scan></div>")
+    card = (f"<div class=card>{f'<div class=kick>{e(kick)}</div>' if kick else ''}<div class=nm>{e(name)}</div>"
+            + (f"<div class=sub>{e(sub)}</div>" if sub else '') + (f"<div class=co>{e(_coords(lat, lon))}</div>" if not tac else '')
+            + dist_html + "</div>")
+    return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body>"
+            f"<svg class=m width={W} height={H} viewBox='0 0 {W} {H}'><g id=w>{grid}{''.join(land)}{''.join(roads)}{''.join(adml)}{regp}"
+            f"{''.join(water)}{''.join(borders)}</g>{dist_svg}</svg><div class=vg></div>"
+            f"<div class=fd>{''.join(labs)}{''.join(refs)}{scale}</div>{deco}<div class=ring></div><div class=dot></div>{card}{inset_html}</body></html>")
 
 
 def km_between(a, b):
