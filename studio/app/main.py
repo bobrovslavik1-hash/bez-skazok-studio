@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, vault, versions
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -52,6 +52,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=schedule.loop, name='publish-schedule', daemon=True).start()
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
+    threading.Thread(target=tidy.loop, name='tidy-published', daemon=True).start()   # уборка после публикации (05.12, fx_tidy)
     async with mcp.session_manager.run():
         yield
     db.close()

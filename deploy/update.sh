@@ -28,7 +28,15 @@ notify() (
 )
 
 # ---------- хранилище (05.12): раз в час — что занимает Docker (образы, кэш сборки, тома, логи контейнеров) → Студия ----------
-# Только замер: пишет studio_settings 'host:storage' (Студия → MCP storage_report). Ничего не удаляет.
+# Замер: пишет studio_settings 'host:storage' (Студия → MCP storage_report).
+# Уборка (05.12, «да» Алекса): раз в 7 дней — кэш сборки Docker старше 3 дней (его оставляет каждое обновление Студии
+# и сервера монтажа). Образы, контейнеры, тома (база, n8n, записи) не трогаются.
+BC=$DIR/.builder-prune-at
+if [ ! -f "$BC" ] || [ $(( $(date +%s) - $(stat -c %Y "$BC" 2>/dev/null || echo 0) )) -ge 604800 ]; then
+  touch "$BC"
+  R=$(docker builder prune -f --filter until=72h 2>>"$LOG" | tail -n 1)
+  log "кэш сборки Docker старше 3 дней убран: ${R:-нечего убирать}"
+fi
 HS=$DIR/.host-storage-at
 if [ ! -f "$HS" ] || [ $(( $(date +%s) - $(stat -c %Y "$HS" 2>/dev/null || echo 0) )) -ge 3600 ]; then
   touch "$HS"
@@ -40,8 +48,9 @@ if [ ! -f "$HS" ] || [ $(( $(date +%s) - $(stat -c %Y "$HS" 2>/dev/null || echo 
     LOGS=$(docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Name}}|{{.LogPath}}' 2>/dev/null |
       while IFS='|' read -r n p; do printf '{"name":"%s","bytes":%s},' "${n#/}" "$(stat -c %s "$p" 2>/dev/null || echo 0)"; done | sed 's/,$//')
     DANG=$(docker images -f dangling=true -q 2>/dev/null | wc -l)
-    J=$(printf '{"at":"%s","disk":%s,"docker":[%s],"volumes":[%s],"logs":[%s],"dangling_images":%s}' \
-      "$(date -u +%FT%TZ)" "${DF:-null}" "$SYS" "$VOL" "$LOGS" "${DANG:-0}")
+    BCA=$(date -u -d "@$(stat -c %Y "$BC" 2>/dev/null || echo 0)" +%FT%TZ 2>/dev/null)
+    J=$(printf '{"at":"%s","disk":%s,"docker":[%s],"volumes":[%s],"logs":[%s],"dangling_images":%s,"builder_prune_at":"%s"}' \
+      "$(date -u +%FT%TZ)" "${DF:-null}" "$SYS" "$VOL" "$LOGS" "${DANG:-0}" "$BCA")
     printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'host:storage', :'v'::jsonb, now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
       docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v v="$J" >/dev/null 2>>"$LOG" || log "хранилище: отчёт не записался"
   ) || true

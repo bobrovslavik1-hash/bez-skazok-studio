@@ -3270,6 +3270,13 @@ async def trim(req: Request):
             if os.path.exists(fp):
                 freed += os.path.getsize(fp)
                 os.remove(fp)
+    if b.get('delete_chunks'):  # 05.12, уборка после публикации: куски для быстрой пересборки опубликованному выпуску не нужны
+        if not ep or clean(ep) != ep:
+            return JSONResponse({'ok': False, 'error': 'bad episode_id'}, status_code=400)
+        cd = os.path.join(MEDIA, ep, 'out', 'chunks')
+        if os.path.isdir(cd):
+            freed += size_of(cd)
+            await asyncio.to_thread(shutil.rmtree, cd, True)
     return {'ok': True, 'freed_mb': round(freed / 1048576)}
 
 
@@ -3373,7 +3380,7 @@ async def cleanup(req: Request):
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('progress',) if PROGRESS_ON else ()) + ('storage',)
+           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks')
 
 
 # ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------

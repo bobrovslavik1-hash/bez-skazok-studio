@@ -55,7 +55,7 @@ def q(sql, params=None):
     if not s.lower().startswith(('select', 'with')):
         psql(s)
         return []
-    out = psql("SELECT coalesce(json_agg(t), '[]'::json) FROM (%s) t" % s).strip()
+    out = psql("SELECT coalesce(json_agg(q_), '[]'::json) FROM (%s) q_" % s).strip()   # своё имя: столбец «t» не путается со строкой
     return json.loads(out or '[]')
 
 
