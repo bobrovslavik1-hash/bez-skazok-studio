@@ -3,7 +3,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import claudelog, content, costs, db, directions, feeds, logs, n8n, n8nedit, services, sources, versions
+from . import claudelog, content, costs, stats, db, directions, feeds, logs, n8n, n8nedit, services, sources, versions
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -311,3 +311,10 @@ async def claude_task_step(task_id: int, done: str, changed: str = '', next: str
 async def claude_task_finish(task_id: int, result: str, status: str = 'done', account: str = '') -> dict:
     """Закрыть задачу: result — итог для Алекса; status done или dropped."""
     return await _run(claudelog.finish, task_id, result, status, account)
+
+
+@mcp.tool()
+async def stats_history(direction: str = '', days: int = 60) -> dict:
+    """Для аналитики: подписчики направления по дням и площадкам (сейчас, +за сутки, +за 7 дней) и числа каждого выпуска по дням
+    (просмотры, лайки, комментарии, extra YouTube — subs, досмотр). direction пусто — все направления. История ведётся с 05.12."""
+    return await _run(stats.history, direction, days)

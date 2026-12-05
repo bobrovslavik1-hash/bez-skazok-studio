@@ -255,6 +255,14 @@ CREATE TABLE IF NOT EXISTS studio_version_events (
   id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', version_id INT NOT NULL, kind TEXT NOT NULL,
   at TIMESTAMPTZ NOT NULL DEFAULT now(), actor TEXT);
 CREATE INDEX IF NOT EXISTS studio_version_events_at ON studio_version_events (workspace_id, at);
+-- (05.12) история для аналитики: подписчики направления по дням и числа выпусков по дням (последнее значение дня)
+CREATE TABLE IF NOT EXISTS studio_followers (
+  workspace_id TEXT NOT NULL DEFAULT 'main', day DATE NOT NULL, direction_id TEXT NOT NULL, platform TEXT NOT NULL,
+  followers BIGINT, err TEXT, at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, day, direction_id, platform));
+CREATE TABLE IF NOT EXISTS studio_stats_daily (
+  workspace_id TEXT NOT NULL DEFAULT 'main', day DATE NOT NULL, episode_id TEXT NOT NULL, platform TEXT NOT NULL,
+  views BIGINT, likes BIGINT, comments BIGINT, extra JSONB NOT NULL DEFAULT '{}'::jsonb, at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, day, episode_id, platform));
 CREATE TABLE IF NOT EXISTS studio_n8n_backups (
   id BIGSERIAL PRIMARY KEY, wid TEXT NOT NULL, name TEXT, graph JSONB NOT NULL, actor TEXT, reason TEXT, at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS studio_n8n_backups_wid ON studio_n8n_backups (wid, at DESC);

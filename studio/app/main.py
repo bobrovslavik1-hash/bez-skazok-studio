@@ -274,6 +274,10 @@ async def stats_ingest(request: Request):
     ok = 0
     for it in items:
         try:
+            if it.get('followers') is not None and not it.get('episode_id'):  # (05.12) подписчики канала: {platform, direction_id, followers}
+                stats.save_followers(str(it.get('direction_id') or 'news'), str(it.get('platform') or 'youtube'), it.get('followers'))
+                ok += 1
+                continue
             stats.ingest(str(it.get('episode_id') or ''), str(it.get('platform') or 'youtube'), it, config.WORKSPACE)
             ok += 1
         except (ValueError, LookupError):

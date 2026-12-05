@@ -220,9 +220,18 @@ def by_direction(did: str, ws: str = config.WORKSPACE) -> dict:
         if (r['direction_id'] or '—') != did:
             continue
         eps.append({'id': r['id'], 'title': _title(r), 'status': r['status'], 'at': r['updated_at'].isoformat() if r.get('updated_at') else None,
+                    'rec': r['created_at'].isoformat() if r.get('created_at') else None,
                     'platforms': _ep_platforms(item['dests'], nums.get(r['id']) or {})})
     return {'direction': {'id': did, 'name': (name or {}).get('name') or did, 'color': (name or {}).get('accent_color') or ''},
-            'episodes': eps, 'platforms': [{'id': p, 'label': t} for p, t in PLATFORMS]}
+            'episodes': eps, 'platforms': [{'id': p, 'label': t} for p, t in PLATFORMS], 'followers': _safe_followers(did, ws)}
+
+
+def _safe_followers(did, ws):
+    try:
+        return followers(did, 60, ws)
+    except Exception as e:  # noqa — без подписчиков страница всё равно открывается
+        log.warning('подписчики %s: %s', did, e)
+        return {'platforms': [], 'days': []}
 
 
 # ---------- запись чисел ----------
@@ -261,6 +270,14 @@ def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPAC
          "likes = COALESCE(EXCLUDED.likes, studio_stats.likes), comments = COALESCE(EXCLUDED.comments, studio_stats.comments), "
          "extra = COALESCE(studio_stats.extra, '{}'::jsonb) || EXCLUDED.extra, checked_at = now()",
          (ws, episode_id, platform, num(data.get('views')), num(data.get('likes')), num(data.get('comments')), db.Jsonb(extra)))
+    try:  # (05.12) история по дням — для аналитики «какой выпуск сколько набрал к какому дню»
+        db.x("INSERT INTO studio_stats_daily (workspace_id, day, episode_id, platform, views, likes, comments, extra) "
+             "SELECT workspace_id, %s, episode_id, platform, views, likes, comments, extra FROM studio_stats "
+             "WHERE workspace_id = %s AND episode_id = %s AND platform = %s "
+             "ON CONFLICT (workspace_id, day, episode_id, platform) DO UPDATE SET views = EXCLUDED.views, likes = EXCLUDED.likes, "
+             "comments = EXCLUDED.comments, extra = EXCLUDED.extra, at = now()", (today(), ws, episode_id, platform))
+    except Exception as e:  # история — дополнение, основное число уже записано
+        log.warning('история статистики: %s', e)
     return {'ok': True, 'episode_id': episode_id, 'platform': platform}
 
 
@@ -403,6 +420,10 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
     import datetime as _dt
     from . import meta, vault
     remember(_live(ws), ws)  # архив статистики: всё опубликованное запомнено, даже если выпуск потом удалят
+    try:
+        collect_followers(ws)
+    except Exception as e:  # подписчики — отдельно: их сбой не мешает числам выпусков
+        log.warning('подписчики: %s', e)
     pub = _published(ws)
     if fresh_hours:
         cut = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=fresh_hours)
@@ -465,6 +486,133 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
     log.info('статистика собрана: FB %s, Threads %s, Telegram %s, выпусков %s%s', done['facebook'], done['threads'], done.get('telegram', 0), done['episodes'],
              f' (свежие за {fresh_hours} ч)' if fresh_hours else '')
     return done
+
+
+# ---------- подписчики направления по дням (05.12) ----------
+
+def today():
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    return _dt.datetime.now(ZoneInfo('Europe/Sofia')).date()
+
+
+def save_followers(did: str, platform: str, n, err: str = '', ws: str = config.WORKSPACE) -> None:
+    """Число подписчиков площадки направления на сегодня (последнее за день). Пустое число старое не затирает."""
+    try:
+        n = max(0, int(n)) if n is not None and str(n) != '' else None
+    except (TypeError, ValueError):
+        n = None
+    db.x("INSERT INTO studio_followers (workspace_id, day, direction_id, platform, followers, err) VALUES (%s, %s, %s, %s, %s, %s) "
+         "ON CONFLICT (workspace_id, day, direction_id, platform) DO UPDATE SET followers = COALESCE(EXCLUDED.followers, studio_followers.followers), "
+         "err = EXCLUDED.err, at = now()", (ws, today(), did, platform, n, (err or '')[:280]))
+
+
+def _count(platform: str, did: str, ws: str):
+    """Подписчики одной площадки направления: (число, ошибка). Не подключено — (None, None)."""
+    from . import meta, telegram, vault
+    try:
+        if platform == 'facebook':
+            fb = meta.conn('facebook', did, ws)
+            page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
+            if not page or not page.get('enc'):
+                return None, None
+            r = meta._call('GET', meta.GRAPH + f"/{page['id']}", {'fields': 'followers_count,fan_count', 'access_token': vault.unseal(page['enc'])})
+            return r.get('followers_count') if r.get('followers_count') is not None else r.get('fan_count'), ''
+        if platform == 'threads':
+            th = meta.conn('threads', did, ws)
+            if not th.get('enc') or not th.get('user_id'):
+                return None, None
+            rows = meta._call('GET', meta.THREADS + f"/v1.0/{th['user_id']}/threads_insights",
+                              {'metric': 'followers_count', 'access_token': vault.unseal(th['enc'])}).get('data') or []
+            for m in rows:
+                if m.get('name') == 'followers_count':
+                    return (m.get('total_value') or {}).get('value'), ''
+            return None, 'Threads не отдал followers_count'
+        if platform == 'instagram':
+            ig = meta.conn('instagram', did, ws)
+            if not ig.get('enc') or not ig.get('user_id'):
+                return None, None
+            r = meta._call('GET', meta.ig_host(ig) + f"/{ig['user_id']}", {'fields': 'followers_count', 'access_token': vault.unseal(ig['enc'])})
+            return r.get('followers_count'), ''
+        if platform == 'telegram':
+            try:
+                token, chat = telegram._token_chat(ws, did)
+            except Exception:  # noqa — канал не подключён
+                return None, None
+            return telegram._call(token, 'getChatMemberCount', {'chat_id': chat['id']}), ''
+    except Exception as e:  # noqa — площадка не ответила: пишем причину, число вчерашнее остаётся
+        return None, str(e)[:280]
+    return None, None
+
+
+def collect_followers(ws: str = config.WORKSPACE) -> dict:
+    """Facebook, Threads, Instagram, Telegram — сама Студия; YouTube присылает n8n (К8) в /internal/stats с полем followers."""
+    rows = db.q("SELECT id FROM studio_directions WHERE workspace_id = %s AND enabled = 'TRUE'", (ws,)) if db.table_exists('studio_directions') else []
+    done = {}
+    for r in rows:
+        for pl in ('facebook', 'threads', 'instagram', 'telegram'):
+            n, err = _count(pl, r['id'], ws)
+            if n is None and err is None:
+                continue
+            try:
+                save_followers(r['id'], pl, n, err or '', ws)
+                done[f"{r['id']}:{pl}"] = n if n is not None else 'ошибка'
+            except Exception as e:  # noqa
+                log.warning('подписчики %s %s: %s', r['id'], pl, e)
+    return done
+
+
+def followers(did: str, days: int = 60, ws: str = config.WORKSPACE) -> dict:
+    """Подписчики направления: сейчас, за сутки и за 7 дней, и по дням (новые сверху)."""
+    if not db.table_exists('studio_followers'):
+        return {'platforms': [], 'days': []}
+    rows = db.q("SELECT day, platform, followers, err FROM studio_followers WHERE workspace_id = %s AND direction_id = %s "
+                "AND day >= current_date - %s ORDER BY day", (ws, did, int(days) + 8))
+    by_day: dict = {}
+    for r in rows:
+        by_day.setdefault(r['day'], {})[r['platform']] = {'n': r['followers'], 'err': r['err'] or ''}
+    plats = [p for p in PLATS if any(p in v for v in by_day.values())]
+    days_sorted = sorted(by_day)
+    out_days, prev = [], {}
+    for d in days_sorted:
+        vals = {}
+        for p in plats:
+            cur = (by_day[d].get(p) or {}).get('n')
+            vals[p] = {'n': cur, 'delta': (cur - prev[p]) if cur is not None and prev.get(p) is not None else None}
+            if cur is not None:
+                prev[p] = cur
+        out_days.append({'day': d.isoformat(), 'v': vals})
+    cur = []
+    for p in plats:
+        seq = [(d, (by_day[d].get(p) or {}).get('n')) for d in days_sorted]
+        seq = [(d, n) for d, n in seq if n is not None]
+        last = seq[-1] if seq else (None, None)
+        def ago(k):
+            import datetime as _dt
+            if not seq:
+                return None
+            target = seq[-1][0] - _dt.timedelta(days=k)
+            old = [n for d, n in seq if d <= target]
+            return seq[-1][1] - old[-1] if old else None
+        errs = [(by_day[d].get(p) or {}).get('err') for d in days_sorted]
+        cur.append({'platform': p, 'n': last[1], 'd1': ago(1), 'd7': ago(7), 'since': seq[0][0].isoformat() if seq else None,
+                    'err': next((e for e in reversed(errs) if e is not None), '') if last[1] is None else ''})
+    return {'platforms': cur, 'days': out_days[::-1][:days]}
+
+
+def history(did: str = '', days: int = 60, ws: str = config.WORKSPACE) -> dict:
+    """Для аналитики (MCP): подписчики по дням и числа каждого выпуска по дням."""
+    eps = {it['row']['id']: {'title': _title(it['row']), 'direction': it['row'].get('direction_id'),
+                             'recorded': it['row']['created_at'].isoformat() if it['row'].get('created_at') else None}
+           for it in _published(ws) if not did or (it['row'].get('direction_id') or '—') == did}
+    rows = db.q("SELECT day, episode_id, platform, views, likes, comments, extra FROM studio_stats_daily WHERE workspace_id = %s "
+                "AND day >= current_date - %s ORDER BY day", (ws, int(days))) if db.table_exists('studio_stats_daily') else []
+    for r in rows:
+        if r['episode_id'] in eps:
+            eps[r['episode_id']].setdefault('daily', []).append({'day': r['day'].isoformat(), 'platform': r['platform'], 'views': r['views'],
+                                                                 'likes': r['likes'], 'comments': r['comments'], 'extra': r['extra']})
+    dirs = [did] if did else [r['id'] for r in db.q("SELECT id FROM studio_directions WHERE workspace_id = %s", (ws,))]
+    return {'followers': {d: followers(d, days, ws) for d in dirs}, 'episodes': eps}
 
 
 FRESH_HOURS = 96  # «свежие» выпуски (записаны за 4 суток) — числа каждый час, остальные — раз в 6 часов

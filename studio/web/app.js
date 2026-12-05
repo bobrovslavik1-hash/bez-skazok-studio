@@ -1832,11 +1832,28 @@
         r.stops_n != null ? `остановок ${r.stops_n}` : '', r.facts_pct != null ? `по тексту ${String(r.facts_pct).replace('.', ',')}%` : ''].filter(Boolean);
       return bits.length ? `<a class="st-sp" href="#/stats?speech=1&ep=${encodeURIComponent(r.id)}">🎙 ${bits.join(' · ')} →</a>` : '';
     };
-    $('#st-eps', view).outerHTML = eps.length ? `<div class="card st-table-wrap"><table class="st-table">
+    // (05.12) подписчики направления: сейчас, за сутки, за 7 дней и по дням — рядом выпуски того дня (для аналитики)
+    const FL = e.followers || {}, fp = FL.platforms || [];
+    const sign = n => n == null ? '' : (n > 0 ? '+' : n < 0 ? '−' : '±') + fmtN(Math.abs(n));
+    const dayOf = iso => { try { return new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Sofia' }); } catch (_) { return (iso || '').slice(0, 10); } };
+    const byDay = {};
+    for (const x of eps) { const k = dayOf(x.rec || x.at); (byDay[k] = byDay[k] || []).push(x); }
+    const plIc = pl => `<span class="conn-ic ${pl}">${(PLAT_ICON[pl] || (() => ''))()}</span>`;
+    const folHTML = fp.length ? `<div class="card st-fol"><h3>Подписчики</h3>
+        <div class="st-fol-now">${fp.map(p => `<div class="st-fol-p">${plIc(p.platform)}<span>${LBL[p.platform] || p.platform}</span><b class="num">${p.n == null ? '—' : fmtN(p.n)}</b>
+          <small class="faint">${p.err ? 'не ответила' : [p.d1 != null ? sign(p.d1) + ' за сутки' : '', p.d7 != null ? sign(p.d7) + ' за 7 дней' : ''].filter(Boolean).join(' · ') || 'считаем с ' + dt(p.since)}</small></div>`).join('')}</div>
+        <details class="st-fol-days" open><summary>По дням</summary><div class="st-table-wrap"><table class="st-table">
+          <thead><tr><th>День</th>${fp.map(p => `<th class="st-c">${plIc(p.platform)}${LBL[p.platform] || p.platform}</th>`).join('')}<th>Выпуск этого дня</th></tr></thead>
+          <tbody>${(FL.days || []).map(d => `<tr><td>${esc(d.day.split('-').reverse().join('.'))}</td>${fp.map(p => { const v = (d.v || {})[p.platform] || {};
+            return `<td class="st-c" data-pl="${LBL[p.platform] || p.platform}">${v.n == null ? '—' : `<b class="num">${fmtN(v.n)}</b>`}${v.delta ? ` <small class="${v.delta > 0 ? 'st-up' : 'st-down'}">${sign(v.delta)}</small>` : ''}</td>`; }).join('')}
+            <td>${(byDay[d.day] || []).map(x => esc(x.title)).join('<br>') || '<span class="faint">—</span>'}</td></tr>`).join('')}</tbody></table></div></details>
+        <div class="faint" style="margin-top:8px">Числа раз в час, история — с 05.12. YouTube: сколько подписались с выпуска — в строке выпуска ниже («+N подписчиков»).</div></div>`
+      : `<div class="card st-fol"><h3>Подписчики</h3><div class="faint">Появятся после первого сбора (раз в час) — Facebook, Threads, Instagram, Telegram.</div></div>`;
+    $('#st-eps', view).outerHTML = folHTML + (eps.length ? `<div class="card st-table-wrap"><table class="st-table">
         <thead><tr><th>Выпуск</th>${used.map(pl => `<th class="st-c"><span class="conn-ic ${pl}">${(PLAT_ICON[pl] || (() => ''))()}</span>${LBL[pl]}</th>`).join('')}</tr></thead>
         <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}${x.status === 'deleted' ? ' · выпуск удалён из Студии, числа ведутся дальше' : ''}</span>${yt(x)}${spLine(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
       </table></div>`
-      : `<div class="card"><div class="empty"><b>У направления «${esc(g.name)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`;
+      : `<div class="card"><div class="empty"><b>У направления «${esc(g.name)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`);
   }
 
   // YouTube Analytics (К8, с 03.12): средний просмотр и % досмотра, часы просмотра, подписки, репосты; когда обновлено

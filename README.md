@@ -385,3 +385,4 @@ uvicorn app.main:app --reload
 
 - **04.12 · Вставки:** понятное «Не встали N из M» в превью, журнал вставок `meta.insert_log`, сообщение перед второй сборкой, починка разбора проверки кадров (карта, 10л).
 - **Журнал задач Claude и правка n8n через MCP Студии (05.12):** `claudelog.py` (задачи/шаги, общий для двух аккаунтов Claude) и `n8nedit.py` (чтение узла, правка поля с заменой ровно одного вхождения, граф целиком, создание, вкл/выкл, копии `studio_n8n_backups` и откат). Тест: `studio/tests/n8nedit_check.py`.
+- **Подписчики и история статистики (05.12):** `stats.collect_followers` (FB, Threads, Instagram, Telegram — раз в час), таблицы `studio_followers` и `studio_stats_daily`; в `/api/stats/{dir}` поле `followers`; `/internal/stats` принимает `{platform, direction_id, followers}` (YouTube из К8 — ещё не подключено); MCP `stats_history`.
