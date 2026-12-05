@@ -153,6 +153,10 @@ UPDATE studio_directions SET fx_fast_redo = 'TRUE' WHERE fx_fast_redo IS NULL;
 -- глазами Claude и помечает брак (status = 'bad'); К5 после сборки тогда не пересобирает ролик сам, а показывает сомнительные. У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_precheck TEXT;
 UPDATE studio_directions SET fx_precheck = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_precheck IS NULL;
+-- холодное открытие (05.12): К3 начинает выпуск с 15-30 с самого сильного (живой кадр сразу) и обещания «сегодня: …»,
+-- конец открытия — поле cold_open_end; сюжеты — по важности, а не по странам. У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cold_open TEXT;
+UPDATE studio_directions SET fx_cold_open = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_cold_open IS NULL;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)

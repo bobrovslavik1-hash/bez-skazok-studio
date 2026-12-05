@@ -60,7 +60,7 @@ DIR_LABELS = {
     'fx_own_opinion': 'Мнение своими словами', 'fx_speech_report': 'Разбор речи',
     'fx_file_check': 'Проверка файла', 'fx_smart_sources': 'Умный отбор источников',
     'fx_yt_captions': 'Субтитры на YouTube', 'fx_ai_label': 'Отметка «ИИ-контент»',
-    'fx_anchor_order': 'Вставки по месту в тексте', 'fx_fast_redo': 'Пересборка по кускам', 'fx_precheck': 'Проверка вставок до записи'}
+    'fx_anchor_order': 'Вставки по месту в тексте', 'fx_fast_redo': 'Пересборка по кускам', 'fx_precheck': 'Проверка вставок до записи', 'fx_cold_open': 'Холодное открытие'}
 TYPE_LABELS = {'telegram': 'Telegram', 'rss': 'сайты (RSS)', 'youtube': 'YouTube'}
 
 
