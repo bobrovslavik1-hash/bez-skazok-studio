@@ -27,7 +27,16 @@ let frames = [];
 try { frames = $('Кадры для проверки').last().json.frames || []; } catch (e) { frames = []; }
 const toMarker = (m) => { const s = String(m == null ? '' : m); const k = s.match(/кадр\D*(\d+)/i); if (k && frames[Number(k[1]) - 1]) return String(frames[Number(k[1]) - 1].marker); const v = s.match(/вставк\D*(\d+)/i); return v ? v[1] : s.trim(); };
 const badSet = new Set(bad.map(b => toMarker(b.marker)));
-const edl = Object.assign({}, plan.edl, { inserts: plan.edl.inserts.filter(x => x.kind === 'chapter' || !badSet.has(String(x.marker))) });
+// 05.12: вставки уже проверены ДО записи (процесс «К4 · ✅ Проверка вставок до записи», переключатель fx_precheck) —
+// ролик сам не пересобираем (было +24 мин): сомнительное остаётся в ролике, превью пишет «проверь».
+let pre = false;
+try {
+  const ep0 = $('Загрузить эпизод').first().json;
+  const dir = $('Направления').all().map(i => i.json).find(d => String(d.id) === String(ep0.direction_id)) || {};
+  const pcs = $('Вставки эпизода').all().map(i => ((i.json || {}).spec || {}).precheck).filter(Boolean);
+  pre = String(dir.fx_precheck || '').toUpperCase() === 'TRUE' && pcs.some(v => v === 'ok' || v === 'bad');
+} catch (e) { pre = false; }
+const edl = pre ? plan.edl : Object.assign({}, plan.edl, { inserts: plan.edl.inserts.filter(x => x.kind === 'chapter' || !badSet.has(String(x.marker))) });
 const qc_error = qc_ok ? '' : String((resp.error && (resp.error.message || resp.error)) || 'ответ проверки не разобрать').slice(0, 200);
 const removed = plan.edl.inserts.length - edl.inserts.length;   // пересобираем, только если что-то действительно убрали
 const badOut = bad.map(b => Object.assign({}, b, { marker: toMarker(b.marker) }));
@@ -38,4 +47,4 @@ const note = fix ? ('🔁 <b>Пересобираю выпуск</b> · ' + escH
   + badOut.slice(0, 8).map(b => '• №' + escH(b.marker) + ' — ' + escH(String(b.why || '').slice(0, 160))).join('\n')
   + (badOut.length > 8 ? '\n…ещё ' + (badOut.length - 8) : '')
   + '\nСобираю заново только изменённые куски ролика. Превью придёт следом.') : '';
-return [{ json: { episode_id: plan.episode_id, bad: badOut, fix, edl, qc_ok, qc_error, note } }];
+return [{ json: { episode_id: plan.episode_id, bad: badOut, fix, edl, qc_ok, qc_error, note, pre } }];

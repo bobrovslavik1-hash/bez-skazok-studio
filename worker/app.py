@@ -2684,6 +2684,46 @@ def do_frames(ep, items, width, file=''):
     return {'frames': res}
 
 
+VIDEO_EXT = ('.mp4', '.mov', '.webm', '.mkv', '.m4v')
+
+
+def do_insert_frames(items, box):
+    """Проверка вставок ДО записи (К4 «Проверка вставок до записи», 05.12): кадры из самих файлов вставок.
+    Картинка — один кадр, видео — два (начало и середина). Только файлы внутри папки медиа."""
+    root = os.path.realpath(MEDIA)
+    res, missing = [], []
+    for it in (items or [])[:80]:
+        marker, path = str(it.get('marker') or ''), os.path.realpath(str(it.get('path') or ''))
+        if not path.startswith(root + os.sep) or not os.path.isfile(path):
+            missing.append(marker)
+            continue
+        video = path.lower().endswith(VIDEO_EXT)
+        times = [None]
+        if video:
+            try:
+                dur = probe(path)['duration'] or 0
+            except Exception:
+                dur = 0
+            times = [min(1.5, dur / 3), dur / 2] if dur > 1 else [0.0]
+        for t in times:
+            cmd = ['ffmpeg', '-v', 'error'] + (['-ss', '%.2f' % t] if t is not None else []) + \
+                  ['-i', path, '-frames:v', '1', '-vf', 'scale=%d:%d:force_original_aspect_ratio=decrease' % (box, box),
+                   '-q:v', '5', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1']
+            p = subprocess.run(cmd, capture_output=True, timeout=60)
+            if p.returncode == 0 and p.stdout:
+                res.append({'marker': marker, 'video': video, 't': None if t is None else round(t, 2),
+                            'b64': base64.b64encode(p.stdout).decode()})
+            elif t is times[0]:
+                missing.append(marker)
+    return {'frames': res, 'missing': missing}
+
+
+@app.post('/insert_frames')
+async def insert_frames(req: Request):
+    b = await req.json()
+    return await bg(do_insert_frames, b.get('items'), max(256, min(1024, int(b.get('box') or 640))))
+
+
 @app.post('/frames')
 async def frames(req: Request):
     b = await req.json()
@@ -2804,7 +2844,8 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache')
+FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
+            'light_stream', 'insert_frames')
 
 
 @app.get('/health')

@@ -149,6 +149,10 @@ UPDATE studio_directions SET fx_anchor_order = 'TRUE' WHERE fx_anchor_order IS N
 -- 4-минутные куски, остальные берёт готовыми. Включено у всех направлений
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_fast_redo TEXT;
 UPDATE studio_directions SET fx_fast_redo = 'TRUE' WHERE fx_fast_redo IS NULL;
+-- проверка вставок до записи (05.12): процесс «К4 · ✅ Проверка вставок до записи» сразу после готовых вставок смотрит файлы
+-- глазами Claude и помечает брак (status = 'bad'); К5 после сборки тогда не пересобирает ролик сам, а показывает сомнительные. У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_precheck TEXT;
+UPDATE studio_directions SET fx_precheck = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_precheck IS NULL;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)

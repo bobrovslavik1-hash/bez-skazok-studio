@@ -36,8 +36,13 @@ if ((st.opinion || []).length) msg += '💬 Мнение своими слова
 else if (st.opinion_missed) msg += '💬 Мнение своими словами: границы в записи не нашлись — вставки стоят как без него\n';
 if (!qcRan) msg += '⚠️ Кадры для автопроверки не получены — посмотри вставки сам.\n';
 else if (!qcOk) msg += '⚠️ Автопроверка кадров не сработала — посмотри вставки внимательно.\n';
-else if (qc.length) msg += '🧐 Убрал после проверки: ' + qc.map(x => x.marker + ' (' + esc(x.why) + ')').join('; ') + '\n';
+else if (qc.length) msg += (qc0 && qc0.pre ? '🧐 Проверь — эти вставки остались в ролике (до записи были в порядке, после сборки есть сомнение): ' : '🧐 Убрал после проверки: ') + qc.map(x => x.marker + ' (' + esc(x.why) + ')').join('; ') + '\n';
 else msg += '✅ Автопроверка кадров: замечаний нет.\n';
+// 05.12: что убрала проверка ДО записи (у вставки status 'bad') — эти места без вставки
+let preBad = [];
+try { preBad = $('Вставки эпизода').all().map(i => i.json || {}).filter(v => v.status === 'bad' && (v.spec || {}).precheck === 'bad'); } catch (x) { preBad = []; }
+if (preBad.length) msg += '🧹 Убрано проверкой до записи: ' + preBad.map(v => '№' + v.marker + ' (' + esc(String((v.spec || {}).precheck_why || '').slice(0, 80)) + ')').join('; ') + '\n';
+const preBadSet = new Set(preBad.map(v => String(v.marker)));
 msg += '\n▶️ <a href="' + esc(r.final_url) + '">Смотреть выпуск</a>';
 (r.shorts || []).forEach((s, i) => { msg += '\n📱 <a href="' + esc(s.url) + '">Шортс ' + (i + 1) + '</a>'; });
 if (r.srt_url) msg += '\n💬 <a href="' + esc(r.srt_url) + '">Субтитры (SRT)</a>';
@@ -55,6 +60,7 @@ const items = (script.inserts || []).filter(x => x && x.marker != null).map(x =>
   const m = String(x.marker), p = placed[m];
   const row = { m, k: x.kind || '' };
   if (removedSet.has(m)) { row.st = 'убрана проверкой'; row.why = String(((qc0.bad || []).find(b => String(b.marker) === m) || {}).why || '').slice(0, 200); }
+  else if (preBadSet.has(m)) { row.st = 'убрана до записи'; }
   else if (p) { row.st = lowSet.has(m) ? 'проверь место' : 'встала'; row.at = mm(p.at_ms); if (p.conf != null && p.conf < 1) row.conf = p.conf; }
   else if (missWhy[m] !== undefined) { row.st = 'не встала'; row.why = missWhy[m]; }
   else if (x.kind === 'chapter') { row.st = 'не поставлена'; }   // первая глава совпадает с началом — её закрывает интро
@@ -63,5 +69,5 @@ const items = (script.inserts || []).filter(x => x && x.marker != null).map(x =>
 });
 const cnt = (v) => items.filter(r => r.st === v).length;
 const insert_log = { v: 1, at: new Date().toISOString(), total: items.length, placed: cnt('встала') + cnt('проверь место'), missed: cnt('не встала'), no_file: cnt('нет файла'),
-  removed_by_check: cnt('убрана проверкой'), low_conf: cnt('проверь место'), rebuilt: !!(qc0 && qc0.fix), qc_ok: qcOk, items };
+  removed_by_check: cnt('убрана проверкой'), removed_before_rec: cnt('убрана до записи'), prechecked: !!(qc0 && qc0.pre), low_conf: cnt('проверь место'), rebuilt: !!(qc0 && qc0.fix), qc_ok: qcOk, items };
 return [{ json: { text: msg.slice(0, 4000), episode_id: e.episode_id, insert_log } }];
