@@ -236,11 +236,66 @@ const findNear = (it) => {
   for (const m of all.filter(x => x.p > best.p)) { if (m.p - best.p <= 80 && m.sc >= best.sc) pick = m; else break; }   // повтор фразы рядом = дубль, берём последний
   return { first: best, pick };
 };
+// 05.12 СКВОЗНОЕ ВЫРАВНИВАНИЕ (переключатель fx_align «Вставки по сквозному выравниванию»): весь текст сценария и вся оставленная
+// речь выстраиваются друг напротив друга слово в слово, строго по порядку (как молния). Место вставки — там, где в речи стоят слова
+// сценария прямо перед её меткой; позицию задают соседи, а не похожесть фразы, поэтому «нашлось в другом месте» невозможно.
+// Фраза не прочитана или сказана своими словами (цитата №28 04.12), а соседние предложения прочитаны — вставка встаёт между ними
+// (по пропорции) с пометкой «проверь место»; не прочитан весь кусок вокруг (≈40 слов) — не ставим (кусок пропущен). Нет совпадения — старый поиск.
+const ALIGN = FXN('fx_align');
+const AL = (() => {
+  if (!ALIGN) return null;
+  const sw = [], mAt = {};   // слова сценария (без мнения: его ведущий говорит своими словами) и где стоит каждая метка
+  for (const sg of segs) for (const part of String(sg.text || '').split(/(\[\d+\])/)) {
+    const mm = part.match(/^\[(\d+)\]$/); if (mm) { mAt[mm[1]] = sw.length; continue; }
+    for (const w of norm(part)) sw.push(w);
+  }
+  const ti = []; for (let p = 0; p < WT.length; p++) if (WT[p] && inKeep(W[p].s)) ti.push(p);   // только оставленная речь (без вырезанных дублей)
+  const n = sw.length, m = ti.length; if (!n || !m || n * m > 40e6) return null;
+  const A = sw.map(stem), B = ti.map(p => stem(WT[p]));
+  const sc = (i, j) => (sw[i] === WT[ti[j]] ? 3 : same(A[i], B[j]) ? 2 : -2);
+  const GS = -1, GT = -0.6;   // пропуск слова сценария (не прочитал) / лишнее слово речи (мнение, оговорки) — лишнее в речи дешевле
+  const bt = new Uint8Array((n + 1) * (m + 1)); let prev = new Float64Array(m + 1), row = new Float64Array(m + 1);
+  for (let j = 1; j <= m; j++) { prev[j] = j * GT; bt[j] = 2; }
+  for (let i = 1; i <= n; i++) {
+    row[0] = i * GS; bt[i * (m + 1)] = 1;
+    for (let j = 1; j <= m; j++) {
+      const d = prev[j - 1] + sc(i - 1, j - 1), u = prev[j] + GS, l = row[j - 1] + GT;
+      if (d >= u && d >= l) { row[j] = d; bt[i * (m + 1) + j] = 0; } else if (u >= l) { row[j] = u; bt[i * (m + 1) + j] = 1; } else { row[j] = l; bt[i * (m + 1) + j] = 2; }
+    }
+    const tmp = prev; prev = row; row = tmp;
+  }
+  const at = new Int32Array(n).fill(-1); let ok = 0;   // слово сценария → номер слова записи (W), -1 — не прочитано
+  for (let i = n, j = m; i > 0 || j > 0;) {
+    const b = i > 0 && j > 0 ? bt[i * (m + 1) + j] : (i > 0 ? 1 : 2);
+    if (b === 0) { if (sc(i - 1, j - 1) > 0) { at[i - 1] = ti[j - 1]; ok++; } i--; j--; } else if (b === 1) i--; else j--;
+  }
+  return { sw, mAt, at, ok, n };
+})();
+const alignFind = (it) => {
+  if (!AL) return null;
+  const k = AL.mAt[String(it.marker)]; if (k === undefined) return null;
+  const aw = norm(it.anchor || '').length || 5;
+  const s0 = Math.max(0, k - aw);
+  const hit = []; for (let i = s0; i < k; i++) if (AL.at[i] >= 0) hit.push(i);
+  if (hit.length) {   // слова якоря прочитаны: начало — первое из них в речи, конец — последнее
+    const p = AL.at[hit[0]], end = AL.at[hit[hit.length - 1]];
+    return { first: { p, end, sc: hit.length, len: k - s0 }, pick: { p, end, sc: hit.length, len: k - s0 }, conf: hit.length / Math.max(1, k - s0) };
+  }
+  let b = -1, a = -1;   // правило подстановки: ближайшие прочитанные слова до и после (в пределах ≈40 слов)
+  for (let i = s0 - 1; i >= Math.max(0, s0 - 40); i--) if (AL.at[i] >= 0) { b = i; break; }
+  for (let i = k; i < Math.min(AL.n, k + 40); i++) if (AL.at[i] >= 0) { a = i; break; }
+  if (b < 0 || a < 0) return null;   // кусок вокруг не прочитан — вставку не ставим
+  const pb = AL.at[b], pa = AL.at[a];
+  const p = Math.min(pa, Math.max(pb + 1, Math.round(pb + (pa - pb) * (s0 - b) / Math.max(1, a - b))));
+  return { first: { p, end: p, sc: 1, len: 2 }, pick: { p, end: p, sc: 1, len: 2 }, conf: 0.5 };
+};
 cur = 0;
 for (const it of plan) {
   if (String(it.kind) === 'chapter') continue;   // заставки глав ставим отдельно, ниже
   const file = byMarker[String(it.marker)];
   if (!file) { missed.push({ marker: it.marker, why: 'нет файла вставки' }); continue; }
+  const ra = alignFind(it);
+  if (ra && inKeep(W[ra.pick.p].s)) { cur = Math.max(cur, ra.pick.end + 1); lastMk = String(it.marker); put(it, file, ra, Math.round(Math.min(1, ra.conf) * 100) / 100); continue; }
   let r = ORDER ? findNear(it) : findOne(it.anchor || '', cur, 80);
   if (!r) { const f = findFuzzy(it.anchor || '', cur, false, cur + 600); if (f) r = { first: f, pick: f }; }   // запасной: нечётко и недалеко вперёд
   if (!r || !inKeep(W[r.pick.p].s)) { missed.push({ marker: it.marker, why: 'фраза не найдена в записи' }); continue; }

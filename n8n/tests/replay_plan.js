@@ -15,7 +15,9 @@ const ins = script.inserts.filter(i => !failed.includes(String(i.marker)))
   .map(i => ({ json: { marker: String(i.marker), kind: i.kind, path: '/x/ins_' + i.marker, status: 'ok', note: '', spec: {} } }));
 const nodes = {
   'Загрузить эпизод': [{ json: ep }], 'Расшифровка готова': [{ json: tr }], 'Звук для расшифровки': [{ json: { screen_share: 0.08 } }],
-  'Направления': [{ json: Object.assign({ id: 'news', name: 'Без сказок' }, off ? { fx_smart_anchors: 'FALSE' } : {}) }],
+  'Направления': [{ json: Object.assign({ id: 'news', name: 'Без сказок' }, off ? { fx_smart_anchors: 'FALSE' } : {},
+    // --fx=fx_anchor_order,fx_align — включить переключатели монтажа (как у новостей в Студии)
+    Object.fromEntries(((process.argv.find(a => a.startsWith('--fx=')) || '').split('=')[1] || '').split(',').filter(Boolean).map(k => [k, 'TRUE']))) }],
 };
 const $ = (n) => ({ first: () => nodes[n][0], all: () => nodes[n] });
 const out = new Function('$', '$input', 'Buffer', fs.readFileSync(codeFile, 'utf8'))($, { all: () => ins }, Buffer)[0].json;

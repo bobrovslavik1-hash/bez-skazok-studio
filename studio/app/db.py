@@ -157,6 +157,10 @@ UPDATE studio_directions SET fx_precheck = CASE WHEN id = 'news' THEN 'TRUE' ELS
 -- конец открытия — поле cold_open_end; сюжеты — по важности, а не по странам. У новостей включено
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cold_open TEXT;
 UPDATE studio_directions SET fx_cold_open = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_cold_open IS NULL;
+-- сквозное выравнивание (05.12): К5 ставит вставки по выравниванию всего сценария с речью слово в слово (позиция — по соседям),
+-- не прочитанная фраза — между прочитанными соседями с пометкой «проверь». На записях 30.11 и 01.12: 44 из 44 и 97 вставок (было 43 и 96). У новостей включено
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_align TEXT;
+UPDATE studio_directions SET fx_align = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_align IS NULL;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)
