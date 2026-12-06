@@ -78,11 +78,14 @@ def ffprobe(path, pre=()):
 
 
 def role_of(info):
-    """Вертикальный кадр и вытянутый (как экран телефона, 886×1920 ≈ 1:2,2) — телефон; горизонтальный — ноутбук."""
+    """Вертикальный кадр и вытянутый (как экран телефона, 886×1920 ≈ 1:2,2) — телефон; горизонтальный 16:9 / 16:10 — ноутбук.
+    Телефон, повёрнутый боком (1920×886, вытянут сильнее 2:1), — тоже телефон: у ноутбуков таких экранов нет."""
     w, h = info.get('width') or 0, info.get('height') or 0
     if not w or not h:
         return 'other'
     if h > w and h / float(w) >= 1.6:
+        return 'phone'
+    if w >= h and w / float(h) >= 2.0:
         return 'phone'
     if w >= h:
         return 'laptop'
@@ -136,6 +139,18 @@ def xcorr(a, b):
     nf = 1 << (n - 1).bit_length()
     r = np.fft.irfft(np.fft.rfft(a, nf) * np.conj(np.fft.rfft(b, nf)), nf)
     return np.concatenate([r[nf - (len(b) - 1):], r[:len(a)]]), -(len(b) - 1)
+
+
+def speech_db(x, sr=SR):
+    """Громкость речи, дБ от полной шкалы: средняя громкость самых громких 30 % полусекунд (тишина и паузы не тянут вниз)."""
+    n = sr // 2
+    k = len(x) // n
+    if k < 4:
+        return -99.0
+    r = np.sqrt((x[:k * n].astype(np.float64).reshape(k, n) ** 2).mean(1))
+    top = np.sort(r)[-max(1, int(k * 0.3)):]
+    v = float(np.sqrt((top ** 2).mean()))
+    return round(20 * math.log10(v), 1) if v > 1e-6 else -99.0
 
 
 def coarse(ea, eb, hz=HZ, min_overlap=20.0):
@@ -235,13 +250,14 @@ def sync(lap, ph, lap_pre=(), ph_pre=(), log=print):
     if not il['audio'] or not ip['audio']:
         return {'ok': False, 'why': 'нет звука в записи %s' % ('ноутбука' if not il['audio'] else 'телефона')}
     xa, xb = audio_mono(lap, pre=lap_pre), audio_mono(ph, pre=ph_pre)
+    lev = {'lap_db': speech_db(xa), 'ph_db': speech_db(xb)}
     ea, eb = envelope(xa), envelope(xb)
     if not len(ea) or not len(eb):
         return {'ok': False, 'why': 'запись слишком короткая или тихая'}
     c = coarse(ea, eb)
     if not c:
         return {'ok': False, 'why': 'записи почти не перекрываются по времени'}
-    res = {'ok': False, 'ncc': round(c['ncc'], 3), 'psr': round(c['psr'], 2), 'overlap': round(c['overlap'], 1), 'ppm': 0.0}
+    res = {'ok': False, 'ncc': round(c['ncc'], 3), 'psr': round(c['psr'], 2), 'overlap': round(c['overlap'], 1), 'ppm': 0.0, **lev}
     lag = c['lag']
     fa, fb = env_fine(xa), env_fine(xb)
     # уточнение по подробным огибающим: 3 самых громких места в перекрытии
@@ -302,10 +318,22 @@ def align_cmd(ph, out, offset, ppm, dur, pre=(), height=PH_H, preset='veryfast',
     s = 1.0 + float(ppm or 0) * 1e-6
     vf = ("setpts='(PTS+%.6f/TB)*%.9f',trim=start=0,fps=%d:start_time=0,trim=end=%.3f,"
           "tpad=stop_mode=clone:stop_duration=%.3f,trim=end=%.3f,setpts=PTS-STARTPTS,"
-          "scale=-2:%d:flags=bicubic,setsar=1,format=yuv420p") % (offset, s, FPS, dur, dur + 2.0, dur, height)
+          "scale='if(gt(iw,ih),-2,-2)':'if(gt(iw,ih),%d,%d)':flags=bicubic,setsar=1,format=yuv420p") % (offset, s, FPS, dur, dur + 2.0, dur, 740, height)
     return (['ffmpeg', '-y', '-v', 'error', '-threads', str(threads)] + list(pre) + ['-i', ph, '-map', '0:v:0', '-an', '-vf', vf,
             '-r', str(FPS), '-c:v', 'libx264', '-preset', preset, '-crf', '21', '-g', str(FPS), '-pix_fmt', 'yuv420p',
             '-threads', str(threads), '-movflags', '+faststart', out])
+
+
+def audio_swap_cmd(raw, ph, out, offset, dur, pre=()):
+    """Звук телефона, сдвинутый во время ноутбука, — вместо звука записи ноутбука (картинка не пережимается).
+    Дрейф часов на звук не переносим: за 25 минут это доли секунды, для записи экрана не заметно."""
+    if offset >= 0:
+        af = 'adelay=%d:all=1' % int(round(offset * 1000))
+    else:
+        af = 'atrim=start=%.3f,asetpts=PTS-STARTPTS' % (-offset)
+    af += ',aresample=48000,apad,atrim=end=%.3f' % dur
+    return (['ffmpeg', '-y', '-v', 'error', '-i', raw] + list(pre) + ['-i', ph, '-filter_complex', '[1:a:0]%s[a]' % af,
+            '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out])
 
 
 def activity(path, fps=2, w=64, h=138, timeout=1800):
@@ -510,6 +538,16 @@ def side_w(h=SIDE_H, ar=886 / 1920.0):
     return int(round(h * ar / 2.0)) * 2
 
 
+def box(kind, ar, W=1920, H=1080):
+    """Размер окна телефона (ш, в): вертикальный — по высоте (сбоку 880, крупно 1020); боком — по ширине (сбоку 760, крупно 1600)."""
+    if ar <= 1.0:
+        h = SIDE_H if kind == 'side' else FOCUS_H
+        return side_w(h, ar), h
+    w = 760 if kind == 'side' else 1600
+    h = int(round(w / ar / 2.0)) * 2
+    return w, h
+
+
 def graph(fl, lay, base, ph, T0, T1, W=1920, H=1080, ar=886 / 1920.0, pre='mc'):
     """Дописать в fl фильтры: base — ноутбук, ph — выровненный телефон (оба: время кадров как в целом ролике).
     Вернёт метку результата. Телефон — как есть: без рамки, тени, скругления."""
@@ -536,8 +574,8 @@ def graph(fl, lay, base, ph, T0, T1, W=1920, H=1080, ar=886 / 1920.0, pre='mc'):
     else:
         ps = pf = ph
     if side:
-        sw = side_w(SIDE_H, ar)
-        fl.append('[%s]scale=%d:%d,setsar=1[%sss]' % (ps, sw, SIDE_H, pre))
+        sw, sh_ = box('side', ar, W, H)
+        fl.append('[%s]scale=%d:%d,setsar=1[%sss]' % (ps, sw, sh_, pre))
         xs, en = [], []
         for a, b, sd in side:
             x_on = (W - sw - MARGIN) if sd == 'right' else MARGIN
@@ -546,12 +584,12 @@ def graph(fl, lay, base, ph, T0, T1, W=1920, H=1080, ar=886 / 1920.0, pre='mc'):
             xs.append('between(t,%.3f,%.3f)*(%d+(%d)*%s)' % (a, b + TR, x_off, x_on - x_off, e))
             en.append('between(t,%.3f,%.3f)' % (a, b + TR))
         fl.append("[%s][%sss]overlay=x='%s':y=%d:eval=frame:enable='%s'[%sso]"
-                  % (cur, pre, '+'.join(xs), (H - SIDE_H) // 2, '+'.join(en), pre))
+                  % (cur, pre, '+'.join(xs), (H - sh_) // 2 if ar <= 1.0 else H - sh_ - MARGIN, '+'.join(en), pre))
         cur = '%sso' % pre
     if focus:
-        fw = side_w(FOCUS_H, ar)
-        fl.append('[%s]scale=%d:%d,setsar=1[%sfs]' % (pf, fw, FOCUS_H, pre))
-        y_on = (H - FOCUS_H) // 2
+        fw, fh = box('focus', ar, W, H)
+        fl.append('[%s]scale=%d:%d,setsar=1[%sfs]' % (pf, fw, fh, pre))
+        y_on = (H - fh) // 2
         ys, en = [], []
         for a, b, _ in focus:
             e = '%s*(1-%s)' % (_ease(a), _ease(b))

@@ -331,6 +331,11 @@ DO $$ BEGIN
     CREATE INDEX IF NOT EXISTS k_items_source_time ON k_items (source_id, collected_at DESC);
   END IF;
 END $$;
+-- 06.12 Алекс: «взять у новостей полезное». Один раз включаем у «Автоматизации и уроков»: проверку готового файла (для записи экрана
+-- стоп-кадр — только предупреждение), экран сомнительных вставок, субтитры на YouTube, уход вставки, словарь названий (базовый словарь техники в К5)
+UPDATE studio_directions SET fx_file_check = 'TRUE', fx_doubts = 'TRUE', fx_yt_captions = 'TRUE', fx_exit = 'TRUE', fx_keyterms = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'avtomatizaciya-i-uroki' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:noda_news_flags_0612');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:noda_news_flags_0612', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

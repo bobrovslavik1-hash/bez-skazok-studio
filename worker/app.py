@@ -1640,10 +1640,24 @@ def _mc_prepare(ep, ph, token, res):
     try:
         prog(jid, label='Совмещаю телефон с ноутбуком по звуку', pct=None)
         s = multicam.sync(raw, src)
+        lap_db, ph_db = s.get('lap_db', -99.0), s.get('ph_db', -99.0)
+        if lap_db < -45:
+            warn('На записи ноутбука почти нет звука (%s дБ) — проверь микрофон в OBS (дорожка 1)' % lap_db, jid)
         if not s.get('ok'):
             raise RuntimeError(s.get('why') or 'звук не совпал')
         dur = probe(raw)['duration']
         pi = multicam.ffprobe(src)
+        if lap_db < -38 and ph_db > lap_db + 12:
+            # 06.12: ноутбук еле слышно, а телефон слышно хорошо (петличка в телефоне) — в выпуск идёт звук телефона,
+            # сдвинутый во время ноутбука; расшифровка и монтаж дальше берут его. Не вышло — остаётся звук ноутбука.
+            try:
+                tmp = raw + '.phonea.mp4'
+                sh(multicam.audio_swap_cmd(raw, src, tmp, s['offset'], dur), timeout=3600)
+                os.replace(tmp, raw)
+                s['audio_from'] = 'phone'
+                warn('Ноутбук слышно плохо (%s дБ), телефон — хорошо (%s дБ): в выпуск идёт звук телефона' % (lap_db, ph_db), jid)
+            except Exception as e:  # noqa
+                print('звук телефона подставить не вышло:', e, flush=True)
         prog(jid, label='Выравниваю запись телефона по времени ноутбука (30 к/с)', pct=None)
         sh(multicam.align_cmd(src, mphone + '.part.mp4', s['offset'], s.get('ppm') or 0.0, dur), timeout=4 * 3600,
            track=(dur, light_bar(jid, dur, 'Телефон: выровненная копия', 'phone')))
@@ -2692,13 +2706,15 @@ def do_render(ep, edl):
         warn('Проверка ключей недоступна на сервере (нет Tesseract) — посмотри превью глазами')
         kg_info = {'error': 'нет tesseract'}
     # 06.12 NODA: запись экрана телефона рядом с ноутбуком (подпапка выпуска; phone.mp4 и multicam.json сделал /drive/fetch)
-    mc_lay, mc_info, mc_path = None, None, os.path.join(d, 'phone.mp4')
+    mc_lay, mc_info, mc_path, mc_ar = None, None, os.path.join(d, 'phone.mp4'), 886 / 1920.0
     if multicam is not None and np is not None and edl.get('multicam', True) is not False and os.path.isfile(mc_path) \
             and os.path.isfile(os.path.join(d, 'multicam.json')) and not edl.get('only_shorts'):
         try:
             with open(os.path.join(d, 'multicam.json'), encoding='utf-8') as f_:
                 mcj = json.load(f_)
             if mcj.get('ok'):
+                if mcj.get('phone_w') and mcj.get('phone_h'):   # телефон боком — окно шире и ниже
+                    mc_ar = float(mcj['phone_w']) / float(mcj['phone_h'])
                 prog(label='Раскладка: где телефон сбоку, где крупно', pct=4)
                 mc_lay = multicam.plan(mcj, edl.get('words'), total, intro_s,
                                        lambda t: out_to_raw(ungapped(t, gaps), keep), zs, edl.get('multicam_opts'))
@@ -2804,7 +2820,7 @@ def do_render(ep, edl):
                 fl.append('[ph1]setpts=(N+%d)/%d/TB[ph2]' % (off, FPS))
             else:
                 fl.append('[ph1]null[ph2]')
-            bl = multicam.graph(fl, mc_lay, bl, 'ph2', T0, T1 if T1 is not None else vtotal, W, H)
+            bl = multicam.graph(fl, mc_lay, bl, 'ph2', T0, T1 if T1 is not None else vtotal, W, H, ar=mc_ar)
         if speed_win:  # пометка «×3» в правом верхнем углу, пока идёт ускоренный кусок
             fl.append("[%s]drawtext=fontfile=%s:text='×%d':fontsize=60:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=w-tw-70:y=70:enable='%s'[bs]"
                       % (bl, FONT, speed_win[0][2], '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b, _ in speed_win)))
