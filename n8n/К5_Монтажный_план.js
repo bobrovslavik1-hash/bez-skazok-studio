@@ -623,6 +623,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   gaps: GAPS.map(g => ({ at_ms: Math.round(g.h), dur_ms: GAP_MS })),   // 05.12: вклейки под «Радар» без паузы (сервер монтажа)
   soft_cuts: FX('fx_soft_cuts'),   // мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс
   file_check: FXN('fx_file_check'),   // проверка готового файла FFmpeg на сервере монтажа (03.12, 10д п. 3)
+  keyguard: FXN('fx_keyguard'),   // 06.12 NODA: замазывать ключи и токены на записи экрана (сервер монтажа, Tesseract)
   chunk_cache: FXN('fx_fast_redo'),   // пересборка только изменённых кусков (03.12): после проверки кадров и с монтажного стола
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку

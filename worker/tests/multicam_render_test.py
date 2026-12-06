@@ -48,9 +48,9 @@ def main():
     words = [[42000, 42400, 'Смотрим'], [42400, 42600, 'на'], [42600, 43000, 'телефон.'],
              [52000, 52500, 'Возвращаемся'], [52500, 52700, 'к'], [52700, 53200, 'ноутбуку.']]
     edl = {'keep': [{'in_ms': 0, 'out_ms': 100000}], 'words': words, 'bumpers': False, 'cta': False, 'sfx': False,
-           'chunk_s': 40, 'srt': '', 'inserts': [], 'denoise': False}
+           'chunk_s': 40, 'srt': '', 'inserts': [], 'denoise': False, 'keyguard': True}
     r = app.do_render_safe(ep, dict(edl))
-    print('монтаж:', json.dumps({k: r.get(k) for k in ('multicam', 'zooms', 'chunks', 'safe_mode', 'multicam_dropped')}, ensure_ascii=False)[:600])
+    print('монтаж:', json.dumps({k: r.get(k) for k in ('multicam', 'keyguard', 'zooms', 'chunks', 'safe_mode', 'multicam_dropped')}, ensure_ascii=False)[:600])
     assert r.get('multicam') and r['multicam']['focus'] >= 1 and not r.get('safe_mode') and not r.get('multicam_dropped'), r
     fin = os.path.join(d, 'out', 'final.mp4')
     pi = mc.ffprobe(fin)

@@ -1,13 +1,13 @@
 # Сервер монтажа «Без сказок»: FFmpeg + Chromium (Playwright) + Python
 FROM mcr.microsoft.com/playwright/python:v1.49.0-noble
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
 # шрифты графики (OFL, с кириллицей): Montserrat — карточки и заставки, Fira Sans Extra Condensed — обложка выпуска
 COPY fonts/ /usr/share/fonts/truetype/bez/
 RUN fc-cache -f
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py gfx.py stinger.py multicam.py icons.json ./
+COPY app.py gfx.py stinger.py multicam.py keyguard.py icons.json ./
 COPY data/ ./data/
 # детектор лиц для обложки (YuNet, MIT)
 COPY models/ ./models/

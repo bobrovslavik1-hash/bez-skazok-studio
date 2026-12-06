@@ -19,6 +19,10 @@ try:  # 06.12 NODA: ноутбук + телефон в одном ролике; 
     import multicam
 except Exception:  # noqa
     multicam = None
+try:  # 06.12 NODA: ключи и токены на записи экрана — замазать; нет модуля — без проверки
+    import keyguard
+except Exception:  # noqa
+    keyguard = None
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -2461,6 +2465,91 @@ def activity_zooms(raw, keep, total, intro_s, dur):
     return zs[:40]
 
 
+def keyguard_scan(ep, raw):
+    """Скан ключей один раз на запись: результат лежит в keyguard.json выпуска; «Пересобрать» (та же запись — жёсткая ссылка,
+    тот же inode) берёт готовый из соседнего выпуска."""
+    st = os.stat(raw)
+    sig = '%d:%d' % (st.st_ino, st.st_size)
+    me = os.path.join(epdir(ep), 'keyguard.json')
+    cands = [me] + [os.path.join(MEDIA, n, 'keyguard.json') for n in os.listdir(MEDIA) if not n.startswith('_') and n != clean(ep)]
+    for c in cands:
+        try:
+            with open(c, encoding='utf-8') as f:
+                j = json.load(f)
+            if j.get('sig') == sig:
+                if c != me:
+                    j['reused'] = os.path.basename(os.path.dirname(c))
+                    with open(me, 'w', encoding='utf-8') as f:
+                        json.dump(j, f, ensure_ascii=False)
+                return j
+        except Exception:
+            continue
+    j = dict(keyguard.scan(raw, W, H), sig=sig)
+    with open(me, 'w', encoding='utf-8') as f:
+        json.dump(j, f, ensure_ascii=False)
+    return j
+
+
+# 06.12 NODA: наезд по словам. «Смотрите сюда», «вот эта вкладка», «нажимаю» — камера едет туда, где в этот момент движется
+# курсор (или что-то меняется), а не в центр. Работает только для записи экрана, вместе с наездами по активности.
+LOOK_RE = re.compile(r'^(смотрите|смотрим|посмотрите|посмотрим|гляньте|глядите|видите|нажимаю|нажмём|нажмем|жму|кликаю|кликнем|выбираю|открываю|вводим|ввожу|вставляю)$')
+HERE_RE = re.compile(r'^(здесь|тут|сюда|туда|вот|эта|этот|эту|эти|вкладк\w*|кнопк\w*|поле|меню|строк\w*|настройк\w*|галочк\w*)$')
+
+
+def _wnorm(w):
+    return re.sub(r'[^\w]', '', str(w).lower().replace('ё', 'е'))
+
+
+def word_zooms(raw, keep, words, zs, total, intro_s, gaps=()):
+    """Наезды по словам: для каждого «смотрите / вот здесь / нажимаю» — где на экране движение за 1,5 с до слова и 1 с после
+    (обычно это курсор) → наезд ×1,6 на 3 с. Там, где уже есть наезд по активности, ничего не добавляем. Вернёт новый список."""
+    ws = []
+    for w in words or []:
+        try:
+            ws.append((float(w[0]) / 1000.0, _wnorm(w[2])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    trig = []
+    for i, (t, x) in enumerate(ws):
+        nxt = ws[i + 1][1] if i + 1 < len(ws) else ''
+        if LOOK_RE.match(x) or (x == 'вот' and HERE_RE.match(nxt) and nxt != 'вот'):
+            if not trig or t - trig[-1] > 4.0:
+                trig.append(t)
+    out = [list(z) for z in zs]
+    added = 0
+    for t in trig[:60]:
+        if t < intro_s + 1.0 or t > total - 3.0:
+            continue
+        if any(z[0] - 1.4 <= t <= z[1] + 1.4 for z in out):
+            continue
+        r0 = out_to_raw(ungapped(max(0.0, t - 1.5), list(gaps)), keep)
+        if r0 is None:
+            continue
+        fr = gray_frames(raw, 8, 384, 216, ss=r0, n=20, timeout=60)
+        if len(fr) < 6:
+            continue
+        ch = np.abs(fr[1:].astype(np.int16) - fr[:-1].astype(np.int16)) > 20
+        last = ch[-10:].any(0)              # последние ~1,2 с: где курсор / что меняется
+        ys, xs = np.nonzero(last)
+        if len(xs) < 6:
+            continue
+        x0, x1 = np.percentile(xs, [10, 90])
+        y0, y1 = np.percentile(ys, [10, 90])
+        if (x1 - x0) > 384 * 0.35 or (y1 - y0) > 216 * 0.35:   # меняется полэкрана — это не «сюда», не едем
+            continue
+        cx, cy = float(np.median(xs)) / 384, float(np.median(ys)) / 216
+        S, E = max(intro_s + 0.8, t - 0.4), min(total - 1.2, t + 3.0)
+        if E - S < 2.0:
+            continue
+        nb = [z for z in out if z[1] > S - 1.4 and z[0] < E + 1.4]
+        if nb:
+            continue
+        out.append([round(S, 3), round(E, 3), 1.6, round(min(.85, max(.15, cx)), 4), round(min(.85, max(.15, cy)), 4), .5])
+        added += 1
+    out.sort(key=lambda z: z[0])
+    return out, added
+
+
 def zoom_filter(zs, off=0):
     """Наезды [(начало, конец, крат, центр x, центр y, переход)] → один zoompan на всю запись (выражения от номера кадра).
     off — номер первого кадра куска при монтаже по кускам (zoompan считает кадры с нуля в каждом куске)."""
@@ -2562,6 +2651,12 @@ def do_render(ep, edl):
             zinfo = screen_share(share_src(raw), rdur) if zmode == 'auto' else None
             if zmode == 'activity' or (zinfo is not None and zinfo > .25):
                 zs = activity_zooms(raw, keep, total, intro_s, rdur)
+                if edl.get('word_zoom', True) and edl.get('words'):   # 06.12: «смотрите сюда» — наезд туда, где курсор
+                    try:
+                        zs, wz = word_zooms(raw, keep, edl.get('words'), zs, total, intro_s, gaps)
+                        print('наезды по словам: +%d' % wz, flush=True)
+                    except Exception as e:  # noqa
+                        print('наезды по словам не посчитались:', e, flush=True)
             elif zmode == 'cuts' or (zinfo is not None and zinfo < .08):
                 zs = cut_zooms(keep, intro_s)
             print('наезды: режим %s, ровных блоков %s, наездов %d' % (zmode, zinfo, len(zs)), flush=True)
@@ -2569,6 +2664,24 @@ def do_render(ep, edl):
             print('наезды не посчитались, монтирую без них:', e, flush=True)
             warn('Наезды не посчитались — монтирую без них')
             zs = []
+    # 06.12 NODA: ключи и токены на записи экрана ноутбука — замазать (edl.keyguard, переключатель «Замазывать ключи»)
+    kg_spans, kg_info = [], None
+    if edl.get('keyguard') and keyguard is not None and np is not None and shutil.which('tesseract') and not edl.get('only_shorts'):
+        prog(label='Ищу ключи и токены на экране, чтобы замазать', pct=4)
+        try:
+            kg = keyguard_scan(ep, raw)
+            kg_spans = keyguard.to_out(kg['hits'], keep, lambda r: (lambda o: gapped(o, gaps) if o is not None else None)(raw_to_out(r, keep)))
+            kg_info = {'frames': kg['frames'], 'found': len(kg['hits']), 'spans': len(kg_spans), 'kinds': sorted({h['kind'] for h in kg['hits']}),
+                       'reused': kg.get('reused')}
+            if kg_spans:
+                warn('Замазал ключи и токены на экране: %d мест — проверь глазами в превью' % len(kg_spans))
+        except Exception as e:  # не вышло — монтаж без замазывания, но с предупреждением
+            print('проверка ключей не сработала:', e, flush=True)
+            warn('Проверка ключей на экране не сработала — посмотри превью глазами')
+            kg_info = {'error': str(e)[:200]}
+    elif edl.get('keyguard'):
+        warn('Проверка ключей недоступна на сервере (нет Tesseract) — посмотри превью глазами')
+        kg_info = {'error': 'нет tesseract'}
     # 06.12 NODA: запись экрана телефона рядом с ноутбуком (подпапка выпуска; phone.mp4 и multicam.json сделал /drive/fetch)
     mc_lay, mc_info, mc_path = None, None, os.path.join(d, 'phone.mp4')
     if multicam is not None and np is not None and edl.get('multicam', True) is not False and os.path.isfile(mc_path) \
@@ -2663,7 +2776,10 @@ def do_render(ep, edl):
         fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[bh]"
               % (FPS, e, FPS, W, H, W, H)]
         gap_video('bh', 'bg', local, fl)   # вклейки под «Радар» (пусто — как раньше)
-        fl += ['[bg]split=2[b0][pipsrc]',
+        if kg_spans:   # 06.12: ключи на экране — мозаика до наезда (наезд не раскрывает ключ)
+            kl = keyguard.graph(fl, kg_spans, 'bg', T0, T1 if T1 is not None else vtotal, W, H)
+            fl.append('[%s]null[bgk]' % kl)
+        fl += ['[%s]split=2[b0][pipsrc]' % ('bgk' if kg_spans else 'bg'),
               '[pipsrc]scale=520:-2,setsar=1%s[pip]' % ((',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else '')]
         bl = 'b0'
         if zs:
@@ -3036,7 +3152,7 @@ def do_render(ep, edl):
     return {'final_url': pub(final), 'file_check': fc, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
-            'multicam': mc_info}
+            'multicam': mc_info, 'keyguard': kg_info}
 
 
 # ---------- проверка готового файла до публикации (03.12, edl.file_check, переключатель «Проверка файла» у направления) ----------
@@ -3602,7 +3718,8 @@ async def cleanup(req: Request):
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',))
+           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
+           (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))
 
 
 # ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------
