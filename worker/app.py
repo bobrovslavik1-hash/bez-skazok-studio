@@ -3603,7 +3603,7 @@ async def trim(req: Request):
             await asyncio.to_thread(shutil.rmtree, p, True)
         return {'ok': True, 'freed_mb': round(freed / 1048576), 'deleted': not os.path.exists(p)}
     if b.get('delete_raw'):
-        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3'):
+        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'phone.mp4'):   # 06.12: выровненный телефон NODA — тоже запись
             fp = os.path.join(epdir(b.get('episode_id')), f)
             if os.path.exists(fp):
                 freed += os.path.getsize(fp)
@@ -3623,7 +3623,7 @@ def _store_cat(rel):
     f = os.path.basename(rel)
     if f == 'orig.mp4':
         return 'orig'
-    if f in ('raw.mp4', 'raw.mp4.light.mp4') or f.endswith('.part'):
+    if f in ('raw.mp4', 'raw.mp4.light.mp4', 'phone.mp4', 'phone_src.mp4') or f.endswith('.part') or f.endswith('.part.mp4'):
         return 'raw'
     if f == 'audio.mp3':
         return 'audio'
