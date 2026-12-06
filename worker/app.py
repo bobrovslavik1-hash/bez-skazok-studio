@@ -15,6 +15,10 @@ try:
     import numpy as np
 except Exception:  # без numpy — без звуков и наездов, остальное как было
     np = None
+try:  # 06.12 NODA: ноутбук + телефон в одном ролике; нет модуля — монтаж по одной записи, как раньше
+    import multicam
+except Exception:  # noqa
+    multicam = None
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -352,10 +356,10 @@ def light_cmd(inp, p, out):
             '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out])
 
 
-def light_bar(jid, dur, label='Лёгкая копия 1080p'):
+def light_bar(jid, dur, label='Лёгкая копия 1080p', k='light'):
     """Ход лёгкой копии для «Хода выпуска»: доля записи, скорость (× к реальному времени), сколько осталось."""
     def cb(frac, speed, t):
-        prog(jid, bar={'k': 'light', 'label': label, 'pct': round(frac * 100, 1) if frac is not None else None,
+        prog(jid, bar={'k': k, 'label': label, 'pct': round(frac * 100, 1) if frac is not None else None,
                        'speed_x': round(speed, 2) if speed else None,
                        'eta': int(max(0.0, dur - t) / speed) if (speed and speed > 0.01) else None})
     return cb
@@ -1279,18 +1283,67 @@ def gtoken():
     return c.token
 
 
-def do_drive_list(folder):
-    r = requests.get('https://www.googleapis.com/drive/v3/files', headers={'Authorization': 'Bearer ' + gtoken()}, timeout=60,
-                     params={'q': "'%s' in parents and trashed = false" % clean(folder, 120), 'fields': 'files(id,name,size,mimeType,createdTime)',
+def _drive_children(folder, token, fields='files(id,name,size,mimeType,createdTime)'):
+    r = requests.get('https://www.googleapis.com/drive/v3/files', headers={'Authorization': 'Bearer ' + token}, timeout=60,
+                     params={'q': "'%s' in parents and trashed = false" % clean(folder, 120), 'fields': fields,
                              'pageSize': 200, 'orderBy': 'createdTime', 'supportsAllDrives': 'true', 'includeItemsFromAllDrives': 'true'})
     r.raise_for_status()
-    return {'files': r.json().get('files', [])}
+    return r.json().get('files', [])
+
+
+MC_WAIT_S = float(os.environ.get('MULTICAM_WAIT_S', '1800'))   # подпапка с одной записью ждёт телефон 30 минут, потом — без него
+MC_SETTLE_S = 90.0                                             # новый файл в подпапке — ждём полторы минуты (вдруг докидывается ещё)
+
+
+def _iso_ts(x):
+    try:
+        return datetime.datetime.fromisoformat(str(x).replace('Z', '+00:00')).timestamp()
+    except Exception:
+        return 0.0
+
+
+def folder_ready(vids, now=None):
+    """06.12 NODA: подпапка выпуска готова к сборке? Два и больше видео (ноутбук + телефон) — да, если полторы минуты
+    ничего не добавлялось; одно видео — ждём телефон MC_WAIT_S, потом собираем без него. Вернёт (готова, почему)."""
+    now = time.time() if now is None else now
+    if not vids:
+        return False, 'пусто'
+    last = max(_iso_ts(v.get('createdTime')) for v in vids)
+    if len(vids) >= 2:
+        return (now - last >= MC_SETTLE_S), ('%d записи' % len(vids))
+    return (now - last >= MC_WAIT_S), 'одна запись — жду телефон %d мин' % int(MC_WAIT_S // 60)
+
+
+def do_drive_list(folder, subfolders=False):
+    token = gtoken()
+    files = _drive_children(folder, token)
+    if not subfolders:
+        return {'files': files}
+    # 06.12 NODA: подпапка = выпуск из нескольких записей (ноутбук + телефон). Готовая подпапка отдаётся К5 одним «видео»
+    # с id «folder:<id подпапки>» — дальше К5 работает как с обычной записью. Папки на «_» (например «_тест») не берём.
+    out, waiting = [f for f in files if f.get('mimeType') != 'application/vnd.google-apps.folder'], []
+    for f in files:
+        if f.get('mimeType') != 'application/vnd.google-apps.folder' or str(f.get('name') or '').startswith('_'):
+            continue
+        try:
+            vids = [v for v in _drive_children(f['id'], token) if str(v.get('mimeType') or '').startswith('video/') and int(v.get('size') or 0) >= 1 << 20]
+        except Exception as e:  # noqa
+            print('подпапку %s не прочитал: %s' % (f.get('name'), e), flush=True)
+            continue
+        ok, why = folder_ready(vids)
+        if ok:
+            out.append({'id': 'folder:' + f['id'], 'name': f.get('name') or 'выпуск', 'mimeType': 'video/multicam',
+                        'size': str(sum(int(v.get('size') or 0) for v in vids)),
+                        'createdTime': max((v.get('createdTime') or '') for v in vids), 'files': len(vids)})
+        elif vids:
+            waiting.append({'name': f.get('name'), 'files': len(vids), 'why': why})
+    return {'files': out, 'waiting': waiting}
 
 
 @app.post('/drive/list')
 async def drive_list(req: Request):
     b = await req.json()
-    return await bg(do_drive_list, b.get('folder_id'))
+    return await bg(do_drive_list, b.get('folder_id'), bool(b.get('subfolders')))
 
 
 def sa_email():
@@ -1473,6 +1526,129 @@ def reuse_fetched(ep, file_id, token):
 
 
 def do_drive_fetch(ep, file_id):
+    if str(file_id or '').startswith('folder:'):
+        return do_drive_fetch_multi(ep, str(file_id)[7:])
+    return _drive_fetch_one(ep, file_id)
+
+
+def _mc_reuse(ep, phone_id, size):
+    """«Пересобрать»: телефон этого выпуска уже выровнен другим номером — берём phone.mp4 и multicam.json (жёсткая ссылка)."""
+    me = clean(ep)
+    for name in sorted(os.listdir(MEDIA), reverse=True):
+        src = os.path.join(MEDIA, name)
+        if name == me or name.startswith('_') or not os.path.isdir(src):
+            continue
+        j = os.path.join(src, 'multicam.json')
+        try:
+            m = json.load(open(j, encoding='utf-8'))
+        except Exception:
+            continue
+        if m.get('phone_id') == phone_id and int(m.get('phone_size') or 0) == int(size) and m.get('ok') and os.path.isfile(os.path.join(src, 'phone.mp4')):
+            dst = os.path.join(epdir(ep), 'phone.mp4')
+            if os.path.exists(dst):
+                os.remove(dst)
+            try:
+                os.link(os.path.join(src, 'phone.mp4'), dst)
+            except OSError:
+                shutil.copyfile(os.path.join(src, 'phone.mp4'), dst)
+            m['reused'] = name
+            return m
+    return None
+
+
+def do_drive_fetch_multi(ep, folder_id):
+    """06.12 NODA: подпапка выпуска на Диске: запись ноутбука (16:9) — как обычная запись (raw/orig, лёгкая копия, «Пересобрать»);
+    запись экрана телефона (вертикальная) — скачать, совместить по звуку, выровнять во времени ноутбука → phone.mp4 + multicam.json.
+    Телефон не нашёлся / не совместился — выпуск собирается по ноутбуку, как раньше (предупреждение в «Ходе выпуска»)."""
+    token = gtoken()
+    prog(label='Смотрю подпапку выпуска на Диске: какие записи', pct=0)
+    vids = [v for v in _drive_children(folder_id, token, 'files(id,name,size,mimeType,createdTime)')
+            if str(v.get('mimeType') or '').startswith('video/') and int(v.get('size') or 0) >= 1 << 20]
+    if not vids:
+        raise RuntimeError('в подпапке выпуска нет видео')
+    hdr = ['-headers', 'Authorization: Bearer %s\r\n' % token]
+    url = lambda i: 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(i, 120)  # noqa: E731
+    files = []
+    for v in vids:
+        try:
+            info = multicam.ffprobe(url(v['id']), hdr) if multicam else {}
+        except Exception as e:  # noqa
+            info = {}
+            print('не прочитал %s: %s' % (v.get('name'), e), flush=True)
+        files.append(dict(v, info=info))
+    r = multicam.roles(files) if multicam else {'laptop': max(files, key=lambda f: int(f.get('size') or 0)), 'phone': None, 'extra': []}
+    lap, ph = r['laptop'], r['phone']
+    if not lap:   # горизонтальной записи нет — главной будет самая большая
+        lap = max(files, key=lambda f: int(f.get('size') or 0))
+        ph = ph if ph is not lap else None
+    names = {'laptop': lap.get('name'), 'phone': (ph or {}).get('name'), 'extra': [x.get('name') for x in r['extra'] if x is not lap]}
+    print('подпапка выпуска: ноутбук %s, телефон %s, ещё %s' % (names['laptop'], names['phone'], names['extra']), flush=True)
+    res = _drive_fetch_one(ep, lap['id'])
+    d = epdir(ep)
+    mjson, mphone = os.path.join(d, 'multicam.json'), os.path.join(d, 'phone.mp4')
+    for f_ in (mjson, mphone):
+        if os.path.exists(f_):
+            os.remove(f_)
+    mres = {'ok': False, 'files': names, 'folder_id': folder_id}
+    if names['extra']:
+        warn('В подпапке есть ещё записи (%s) — пока беру только ноутбук и телефон' % ', '.join(names['extra'])[:200])
+    if not ph:
+        mres['why'] = 'в подпапке нет вертикальной записи телефона'
+        warn('Телефон в подпапке не нашёлся — собираю по записи ноутбука')
+    elif multicam is None or np is None:
+        mres['why'] = 'на сервере нет модуля multicam'
+        warn('Сервер не умеет ставить телефон в кадр (нет модуля) — собираю по записи ноутбука')
+    else:
+        try:
+            mres = dict(mres, **_mc_prepare(ep, ph, token, res))
+        except Exception as e:
+            print('телефон не встал в выпуск:', e, flush=True)
+            mres.update(ok=False, why=str(e)[:300])
+            warn('Телефон не совместился с ноутбуком (%s) — собираю по записи ноутбука' % str(e)[:120])
+    with open(mjson, 'w', encoding='utf-8') as f:
+        json.dump(mres, f, ensure_ascii=False)
+    res['multicam'] = {k: v for k, v in mres.items() if k not in ('act', 'top', 'lum')}
+    return res
+
+
+def _mc_prepare(ep, ph, token, res):
+    """Телефон: скачать → совместить по звуку с raw.mp4 → выровненная копия → движение по секундам."""
+    d = epdir(ep)
+    raw, mphone = os.path.join(d, 'raw.mp4'), os.path.join(d, 'phone.mp4')
+    jid = cur_job()
+    size = int(ph.get('size') or 0)
+    old = _mc_reuse(ep, ph['id'], size)
+    if old:
+        prog(jid, label='Телефон уже выровнен этим же выпуском раньше — беру готовый', pct=100.0)
+        return {k: v for k, v in old.items() if k not in ('files', 'folder_id')}
+    src = os.path.join(d, 'phone_src.mp4')
+    prog(jid, label='Скачиваю запись телефона', expect=['dl'], rule='min', bars=[])
+    drive_download('https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(ph['id'], 120), token, src, jid=jid)
+    try:
+        prog(jid, label='Совмещаю телефон с ноутбуком по звуку', pct=None)
+        s = multicam.sync(raw, src)
+        if not s.get('ok'):
+            raise RuntimeError(s.get('why') or 'звук не совпал')
+        dur = probe(raw)['duration']
+        pi = multicam.ffprobe(src)
+        prog(jid, label='Выравниваю запись телефона по времени ноутбука (30 к/с)', pct=None)
+        sh(multicam.align_cmd(src, mphone + '.part.mp4', s['offset'], s.get('ppm') or 0.0, dur), timeout=4 * 3600,
+           track=(dur, light_bar(jid, dur, 'Телефон: выровненная копия', 'phone')))
+        os.replace(mphone + '.part.mp4', mphone)
+        a = multicam.activity(mphone)
+        sp = 1.0 + float(s.get('ppm') or 0) * 1e-6
+        avail = [max(0.0, s['offset'] * sp), min(dur, (pi['duration'] + s['offset']) * sp)]
+        print('телефон в выпуске: сдвиг %.3f с, дрейф %s ppm, виден %.1f–%.1f с' % (s['offset'], s.get('ppm'), avail[0], avail[1]), flush=True)
+        return dict(s, ok=True, avail=[round(avail[0], 3), round(avail[1], 3)], phone_id=ph['id'], phone_size=size,
+                    phone_w=pi['width'], phone_h=pi['height'], **a)
+    finally:
+        try:
+            os.remove(src)   # исходник телефона больше не нужен: в монтаже — выровненная копия
+        except OSError:
+            pass
+
+
+def _drive_fetch_one(ep, file_id):
     raw = os.path.join(epdir(ep), 'raw.mp4')
     url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
     token = gtoken()
@@ -2393,6 +2569,27 @@ def do_render(ep, edl):
             print('наезды не посчитались, монтирую без них:', e, flush=True)
             warn('Наезды не посчитались — монтирую без них')
             zs = []
+    # 06.12 NODA: запись экрана телефона рядом с ноутбуком (подпапка выпуска; phone.mp4 и multicam.json сделал /drive/fetch)
+    mc_lay, mc_info, mc_path = None, None, os.path.join(d, 'phone.mp4')
+    if multicam is not None and np is not None and edl.get('multicam', True) is not False and os.path.isfile(mc_path) \
+            and os.path.isfile(os.path.join(d, 'multicam.json')) and not edl.get('only_shorts'):
+        try:
+            with open(os.path.join(d, 'multicam.json'), encoding='utf-8') as f_:
+                mcj = json.load(f_)
+            if mcj.get('ok'):
+                prog(label='Раскладка: где телефон сбоку, где крупно', pct=4)
+                mc_lay = multicam.plan(mcj, edl.get('words'), total, intro_s,
+                                       lambda t: out_to_raw(ungapped(t, gaps), keep), zs, edl.get('multicam_opts'))
+                if mc_lay:
+                    mc_info = {'side': len(mc_lay['side']), 'focus': len(mc_lay['focus']), 'shown_s': mc_lay['shown_s'],
+                               'offset': mcj.get('offset'), 'ppm': mcj.get('ppm')}
+                    print('телефон в кадре: сбоку %d раз, крупно %d раз, всего %.0f с' % (len(mc_lay['side']), len(mc_lay['focus']), mc_lay['shown_s']), flush=True)
+                    if not mc_lay['side'] and not mc_lay['focus']:
+                        mc_lay = None
+        except Exception as e:  # не посчиталось — монтаж без телефона
+            print('раскладка телефона не посчиталась, монтирую без него:', e, flush=True)
+            warn('Раскладка телефона не посчиталась — монтирую по записи ноутбука')
+            mc_lay = None
     bleeps = mat_spans(edl.get('words')) if edl.get('bleep', True) else []  # мат — запикать
     has_bump = 'intro' in ov and 'outro' in ov
     vtotal = total + (OUTRO_EXT_S if has_bump else 0.0)   # длина видео: с энд-картой — на 5 с дольше
@@ -2448,15 +2645,20 @@ def do_render(ep, edl):
     def vgraph(T0=0.0, T1=None, part=None, last=True):
         """Граф видео. Без part — весь ролик (как раньше). С part = (seek, куски записи) — окно ролика [T0, T1):
         в графе только вставки этого окна, время кадров — как в целом ролике, поэтому все тайминги остаются прежними."""
+        use_ph = bool(mc_lay) and multicam.needed(mc_lay, T0, T1 if T1 is not None else vtotal)
         if part:
             ss, pk = part[0], part[1]
             h0 = part[2] if len(part) > 2 else 0.0
             hl = sum(seg_len(p) for p in pk)
             local = [(h - h0, d) for h, d in gaps if h0 - 1e-6 <= h < h0 + hl - 1e-6]
             args = ['ffmpeg', '-y', '-v', 'error', '-ss', '%.4f' % ss, '-t', '%.3f' % (max(p[1] for p in pk) - ss + 1.0), '-i', raw]
+            if use_ph:   # телефон — вход 1, режется теми же кусками: его время уже как у ноутбука
+                args += IN1 + ['-ss', '%.4f' % ss, '-t', '%.3f' % (max(p[1] for p in pk) - ss + 1.0), '-i', mc_path]
             e = sel_expr([(a - ss, b - ss, sp) for a, b, sp in pk])
         else:
             args, e, local = ['ffmpeg', '-y', '-v', 'error', '-i', raw], expr, list(gaps)
+            if use_ph:
+                args += IN1 + ['-i', mc_path]
         off = int(round(T0 * FPS))
         fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[bh]"
               % (FPS, e, FPS, W, H, W, H)]
@@ -2470,12 +2672,20 @@ def do_render(ep, edl):
         if off:  # кусок: время кадров — как в целом ролике
             fl.append('[%s]setpts=(N+%d)/%d/TB[bt]' % (bl, off, FPS))
             bl = 'bt'
+        if use_ph:   # 06.12 NODA: телефон как есть — сбоку или крупно в центре (ноутбук под ним размыт); поверх наезда, под вставками
+            fl.append("[1:v]fps=%d,select='%s',setpts=N/%d/TB,setsar=1,format=yuv420p[ph0]" % (FPS, e, FPS))
+            gap_video('ph0', 'ph1', local, fl, pre='gp')
+            if off:
+                fl.append('[ph1]setpts=(N+%d)/%d/TB[ph2]' % (off, FPS))
+            else:
+                fl.append('[ph1]null[ph2]')
+            bl = multicam.graph(fl, mc_lay, bl, 'ph2', T0, T1 if T1 is not None else vtotal, W, H)
         if speed_win:  # пометка «×3» в правом верхнем углу, пока идёт ускоренный кусок
             fl.append("[%s]drawtext=fontfile=%s:text='×%d':fontsize=60:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=w-tw-70:y=70:enable='%s'[bs]"
                       % (bl, FONT, speed_win[0][2], '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b, _ in speed_win)))
             bl = 'bs'
         fl.append('[%s]null[base]' % bl)
-        cur, pip_on, nin = 'base', [], 1  # nin — номер следующего входа ffmpeg (0 — исходник)
+        cur, pip_on, nin = 'base', [], (2 if use_ph else 1)  # nin — номер следующего входа ffmpeg (0 — исходник, 1 — телефон)
         for k, it in enumerate(ins, start=1):
             at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
             if T1 is not None and (at + du < T0 - 0.5 or at > T1 + 0.5):
@@ -2825,7 +3035,8 @@ def do_render(ep, edl):
             fc = {'error': str(e)[:300]}
     return {'final_url': pub(final), 'file_check': fc, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
-            'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None}
+            'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
+            'multicam': mc_info}
 
 
 # ---------- проверка готового файла до публикации (03.12, edl.file_check, переключатель «Проверка файла» у направления) ----------
@@ -3100,6 +3311,17 @@ def do_render_safe(ep, edl):
     try:
         return do_render(ep, edl)
     except Exception as e:
+        if edl.get('multicam', True) is not False and os.path.isfile(os.path.join(epdir(ep), 'phone.mp4')) and 'raw.mp4' not in str(e):
+            # 06.12 NODA: с телефоном в кадре не собралось — сначала собираем по записи ноутбука, со всеми остальными эффектами
+            print('монтаж с телефоном не собрался, собираю по записи ноутбука:', e, flush=True)
+            warn('С телефоном в кадре монтаж не собрался — собираю по записи ноутбука')
+            try:
+                r = do_render(ep, dict(edl, multicam=False))
+                r['multicam_dropped'] = str(e)[:300]
+                return r
+            except Exception as e2:
+                e = e2
+                edl = dict(edl, multicam=False)
         if edl.get('gaps') and 'raw.mp4' not in str(e):   # 05.12: с вклейками под «Радар» не собралось — без них, времена как раньше
             print('монтаж с вклейками не собрался, собираю без них:', e, flush=True)
             warn('Монтаж с вклейками «Радара» не собрался — собираю заново без них')
@@ -3380,7 +3602,7 @@ async def cleanup(req: Request):
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks')
+           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',))
 
 
 # ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------
