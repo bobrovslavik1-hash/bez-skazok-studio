@@ -1318,6 +1318,9 @@ def folder_ready(vids, now=None):
     return (now - last >= MC_WAIT_S), 'одна запись — жду телефон %d мин' % int(MC_WAIT_S // 60)
 
 
+MC_SEEN = {}   # 06.12: подпапки выпусков, которые видел К5 (для «Хода выпуска»: «вижу 2 записи, начну через минуту»)
+
+
 def do_drive_list(folder, subfolders=False):
     token = gtoken()
     files = _drive_children(folder, token)
@@ -1335,6 +1338,12 @@ def do_drive_list(folder, subfolders=False):
             print('подпапку %s не прочитал: %s' % (f.get('name'), e), flush=True)
             continue
         ok, why = folder_ready(vids)
+        now_ = time.time()
+        if vids:
+            last = max(_iso_ts(v.get('createdTime')) for v in vids)
+            wait_s = (MC_SETTLE_S if len(vids) >= 2 else MC_WAIT_S) - (now_ - last)
+            MC_SEEN[f['id']] = {'name': f.get('name') or '', 'files': len(vids), 'ready': bool(ok), 'seen': now_, 'parent': clean(folder, 120),
+                                'start_in_s': int(max(0, wait_s)), 'why': why}
         if ok:
             out.append({'id': 'folder:' + f['id'], 'name': f.get('name') or 'выпуск', 'mimeType': 'video/multicam',
                         'size': str(sum(int(v.get('size') or 0) for v in vids)),
@@ -3749,8 +3758,14 @@ async def progress(episode_id: str = ''):
                     'started': j.get('started'), 'finished': j.get('finished'), 'error': (j.get('error') or '')[-500:] or None,
                     'progress': j.get('progress'), 'result': brief or None})
     out.sort(key=lambda x: float(x.get('created') or 0))
+    # 06.12 NODA: подпапки выпусков на Диске, которые ещё не взяты в монтаж (К5 смотрит раз в 2 минуты)
+    waiting = [dict(v, id=k, start_at=v['seen'] + v['start_in_s']) for k, v in list(MC_SEEN.items())
+               if now - v['seen'] < 300 and not v.get('ready')]
+    for k, v in list(MC_SEEN.items()):
+        if now - v['seen'] > 1800:
+            MC_SEEN.pop(k, None)
     return {'now': now, 'on': PROGRESS_ON, 'jobs': out[-40:], 'events': {e: EVENTS.get(e) or [] for e in eps},
-            'busy': busy, 'queued': queued}
+            'busy': busy, 'queued': queued, 'waiting': waiting}
 
 
 @app.get('/health')

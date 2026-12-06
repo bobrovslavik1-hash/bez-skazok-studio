@@ -221,12 +221,12 @@
     state.now = pickNow(eps);
     paintTally();
   }
-  const openNow = () => { const lv = liveTop(); if (lv) openEpisode(lv.id); else if (state.now.ep) openEpisode(state.now.ep.id); else location.hash = '#/episodes'; };
+  const openNow = () => { const lv = liveTop(); if (lv && lv.kind === 'wait') location.hash = '#/episodes'; else if (lv) openEpisode(lv.id); else if (state.now.ep) openEpisode(state.now.ep.id); else location.hash = '#/episodes'; };
 
   // ---------- «Ход выпуска» (05.12): что сервер делает прямо сейчас ----------
   // Полоса сверху (на любой странице), карточки в «Обзоре» и «Выпусках», блок в карточке выпуска, табло с процентами.
   // /api/live — раз в 2 с, пока что-то идёт, иначе раз в 15 с; вкладка спрятана — не спрашиваем. Готовое и сбои Студия прячет сама.
-  const LV_TAG = { rec: 'МОНТАЖ', table: 'ПЕРЕСБОРКА', redo: 'ПЕРЕСБОРКА' };
+  const LV_TAG = { rec: 'МОНТАЖ', table: 'ПЕРЕСБОРКА', redo: 'ПЕРЕСБОРКА', wait: 'ДИСК' };
   const lvPct = p => (p == null ? '' : Math.floor(p) + '%');
   const lvEta = sec => {
     if (sec == null) return '';
@@ -278,7 +278,7 @@
       if (a === 'redo') acts.push(`<button class="btn small primary" type="button" data-live-act="redo" data-id="${esc(it.id)}">Пересобрать</button>`);
       if (a === 'inserts_redo') acts.push(`<button class="btn small" type="button" data-live-act="inserts_redo" data-id="${esc(it.id)}">Переделать ${(it.failed || []).length}</button>`);
     });
-    if (!inDrawer) acts.push(`<button class="btn small" type="button" data-live-act="open" data-id="${esc(it.id)}">Открыть ${it.kind === 'script' ? 'сценарий' : 'выпуск'}</button>`);
+    if (!inDrawer && it.kind !== 'wait') acts.push(`<button class="btn small" type="button" data-live-act="open" data-id="${esc(it.id)}">Открыть ${it.kind === 'script' ? 'сценарий' : 'выпуск'}</button>`);
     if (it.kind === 'script' && !inDrawer) acts.push(`<a class="btn small" href="#/prompter/view?s=${encodeURIComponent(it.id)}">Суфлёр</a>`);
     if ((it.acts || []).includes('hide')) acts.push(`<button class="btn small" type="button" data-live-act="hide" data-id="${esc(it.id)}">Скрыть</button>`);
     const sub = [];

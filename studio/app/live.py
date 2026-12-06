@@ -91,14 +91,15 @@ def _dirs() -> dict:
     if not db.table_exists('studio_directions'):
         return {}
     try:
-        rows = db.q('SELECT id, name, accent_color, fx_live, fx_precheck FROM studio_directions WHERE workspace_id = %s', (config.WORKSPACE,))
+        rows = db.q('SELECT id, name, accent_color, fx_live, fx_precheck, drive_folder_id FROM studio_directions WHERE workspace_id = %s', (config.WORKSPACE,))
     except Exception as e:  # колонки ещё нет — показываем всё, как будто включено
         log.warning('направления для хода выпуска: %s', e)
         rows = [dict(r, fx_live='TRUE', fx_precheck='FALSE') for r in
-                db.q('SELECT id, name, accent_color FROM studio_directions WHERE workspace_id = %s', (config.WORKSPACE,))]
+                db.q('SELECT id, name, accent_color, drive_folder_id FROM studio_directions WHERE workspace_id = %s', (config.WORKSPACE,))]
     return {r['id']: {'name': r.get('name') or r['id'], 'color': r.get('accent_color') or '',
                       'live': str(r.get('fx_live') or 'TRUE').upper() != 'FALSE',
-                      'precheck': str(r.get('fx_precheck') or '').upper() == 'TRUE'} for r in rows}
+                      'precheck': str(r.get('fx_precheck') or '').upper() == 'TRUE',
+                      'folder': str(r.get('drive_folder_id') or '').strip()} for r in rows}
 
 
 def _worker(ids: list) -> dict | None:
@@ -452,6 +453,29 @@ def _script_item(r: dict, rows: list, precheck_on: bool, now: float) -> dict:
 
 
 # ---------- снимок для Студии ----------
+def _wait_items(w: dict | None, dirs_by_folder: dict, now: float) -> list:
+    """06.12 NODA: подпапки выпусков на Диске, которые сервер видит, но ещё не взял в монтаж (ждёт вторую запись или полторы минуты)."""
+    out = []
+    for v in (w or {}).get('waiting') or []:
+        d = dirs_by_folder.get(str(v.get('parent') or '')) or {}
+        if d and not d.get('live', True):
+            continue
+        n = int(v.get('files') or 0)
+        left = max(0, int(float(v.get('start_at') or now) - now))
+        if n >= 2:
+            head = '%d записи на Диске — начну через %s' % (n, _mins(left) if left >= 60 else 'минуту')
+            lab = 'жду полторы минуты: вдруг докидываешь ещё файл'
+        else:
+            head = '1 запись — жду запись телефона'
+            lab = 'кинь запись экрана телефона в эту же подпапку; без неё начну через %s' % _mins(left)
+        out.append({'id': 'wait:' + str(v.get('id') or ''), 'kind': 'wait', 'state': 'run', 'title': 'Подпапка «%s»' % (v.get('name') or ''),
+                    'head': head, 'pct': None, 'dir': d.get('id') or '',
+                    'stages': [{'k': 'drive', 't': 'Записи в подпапке на Диске', 'st': 'done', 'note': 'файлов: %d' % n},
+                               {'k': 'start', 't': 'Беру в монтаж', 'st': 'wait', 'label': lab},
+                               {'k': 'fetch', 't': 'Скачиваю, совмещаю ноутбук и телефон', 'st': 'wait'}]})
+    return out
+
+
 def snapshot() -> dict:
     with _lock:
         if _cache['data'] is not None and time.time() - _cache['at'] < TTL:
@@ -505,7 +529,7 @@ def _build() -> dict:
         c['total'] += 1
         c['done'] += 1 if x['status'] != 'pending' else 0
         c['rows'].append(x)
-    w = _worker(ids) if ids else None
+    w = _worker(ids)   # 06.12: спрашиваем и без выпусков — подпапки, которые сервер ждёт
     typ = typical() if recs else {}
     items = []
     for r in recs:
@@ -524,6 +548,10 @@ def _build() -> dict:
         if r['status'] == 'redo' and now - (_ts(r['updated_at']) or now) > REDO_SHOW:
             continue
         items.append(it)
+    try:
+        items += _wait_items(w, {str(d.get('folder') or ''): dict(d, id=k) for k, d in dirs.items() if d.get('folder')}, now)
+    except Exception as e:  # noqa
+        log.warning('подпапки на Диске: %s', e)
     for s in scripts:
         if s.get('hide'):
             continue

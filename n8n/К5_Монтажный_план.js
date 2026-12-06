@@ -578,7 +578,7 @@ const spanWords = (sa, ea) => {   // сколько слов в сценарии
 const sentEnd = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (/[.!?…]$/.test(W[k].t)) return k; return p; };
 const sentStart = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (k > 0 && /[.!?…]$/.test(W[k - 1].t)) return k; return p; };
 const opShorts = new Set();   // шортсы из мнения: в мета — сказанный текст (для текстов публикации)
-(Array.isArray(script.shorts) ? script.shorts : []).forEach((sh, i) => {
+(Array.isArray(script.shorts) && !(dir.shorts !== undefined && dir.shorts !== null && dir.shorts !== '' && Number(dir.shorts) === 0) ? script.shorts : []).forEach((sh, i) => {   // 06.12: «Шортсов» = 0 у направления — шортсов нет
   // шортс из мнения (opinion_of — номер сюжета): весь блок мнения, от конца фактов до начала следующего сюжета;
   // хвост-связку к следующему сюжету отрезаем по концу фразы; длиннее ~3 мин — тоже по концу фразы
   const ok = Number(sh.opinion_of) >= 1 ? Math.round(Number(sh.opinion_of)) : 0;

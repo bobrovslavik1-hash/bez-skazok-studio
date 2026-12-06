@@ -194,6 +194,9 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_multicam TEXT;
 UPDATE studio_directions SET fx_multicam = CASE WHEN id = 'avtomatizaciya-i-uroki' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_multicam IS NULL;
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_keyguard TEXT;
 UPDATE studio_directions SET fx_keyguard = CASE WHEN id = 'avtomatizaciya-i-uroki' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_keyguard IS NULL;
+-- 06.12 Алекс: в «Автоматизации и уроках» шортсов нет (позже — отдельный конвейер). Один раз: «Шортсов» = 0; потом можно менять в Студии
+UPDATE studio_directions SET shorts = 0, updated_at = now(), updated_by = 'claude' WHERE id = 'avtomatizaciya-i-uroki' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:noda_shorts_off_0612');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:noda_shorts_off_0612', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- (04.12) свой YouTube-канал направления: вход n8n (id), которым его публикует К6. Пусто: у новостей — канал К6, у других — YouTube не публикуется
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS yt_credential_id TEXT;
 -- (04.12) Instagram: Reels из шортсов вместе с YouTube (публикует Студия, вход — у направления)
