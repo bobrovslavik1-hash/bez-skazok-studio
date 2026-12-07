@@ -62,8 +62,20 @@ def youtube_check(force: bool = False) -> dict:
                                         'no_channel' if err == 'no_channel' else 'error')
     data = {'credential_id': str(body.get('credential_id') or ''), 'state': state, 'error': '' if state == 'ok' else err[:300],
             'channels': [c for c in (body.get('channels') or []) if isinstance(c, dict)][:10]}
+    # (07.12) by_cred — проверка каждого входа YouTube (канал новостей и каналы направлений), ключ — id входа n8n
+    data['by_cred'] = {str(k): _yt_state(v) for k, v in (body.get('by_cred') or {}).items() if isinstance(v, dict)} \
+        if isinstance(body.get('by_cred'), dict) else {}
     _yt_cache.update(at=now, data=data)
     return data
+
+
+def _yt_state(b: dict) -> dict:
+    """Ответ проверки одного входа → {credential_id, state, error, channels}."""
+    err = str(b.get('error') or '')
+    state = 'ok' if b.get('ok') else ('no_login' if err == 'no_login' else 'expired' if err.startswith('expired') else
+                                     'no_channel' if err == 'no_channel' else 'error')
+    return {'credential_id': str(b.get('credential_id') or ''), 'state': state, 'error': '' if state == 'ok' else err[:300],
+            'channels': [c for c in (b.get('channels') or []) if isinstance(c, dict)][:10]}
 
 
 _N8N_CACHE: dict = {}
@@ -197,7 +209,8 @@ def overview(ws: str = config.WORKSPACE, did: str = '') -> dict:
             s = saved.get(c['id']) or {}
             check = None
             if pid == 'youtube':  # вход в n8n может быть пустым — показываем только проверенное
-                check = yt if yt and yt.get('credential_id') == c['id'] else {'state': 'unknown', 'error': '', 'channels': []}
+                check = (yt or {}).get('by_cred', {}).get(c['id']) or \
+                    (yt if yt and yt.get('credential_id') == c['id'] else {'state': 'unknown', 'error': '', 'channels': []})
             accounts.append({'credential_id': c['id'], 'credential_name': c['name'], 'title': s.get('title') or c['name'],
                              'url': s.get('url') or '', 'notes': s.get('notes') or '', 'used_by': usage.get(c['id'], []),
                              'connected_at': c.get('created_at'), 'check': check})
