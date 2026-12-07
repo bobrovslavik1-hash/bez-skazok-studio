@@ -542,7 +542,7 @@ async def shot_tg_post(ch, mid, highlight, out):
     try:
         page = await ctx.new_page()
         await page.route('**/*', route_guard)
-        await page.goto('https://t.me/%s/%s?embed=1&mode=tme' % (ch, mid), wait_until='domcontentloaded', timeout=30000)
+        await page.goto('https://t.me/%s/%s?embed=1&mode=tme' % (ch, mid), wait_until='domcontentloaded', timeout=20000)   # 07.12: 30 → 20 с, дальше — карточка поста
         await page.wait_for_timeout(2200)
         el = await page.query_selector('.tgme_widget_message_bubble') or await page.query_selector('.tgme_widget_message')
         if not el:
@@ -567,21 +567,120 @@ async def shot_tg_post(ch, mid, highlight, out):
         await ctx.close()
 
 
+TG_TEXT = re.compile(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', re.S)
+TG_OWNER = re.compile(r'class="tgme_widget_message_owner_name"[^>]*>(.*?)</a>', re.S)
+TG_TIME = re.compile(r'<time[^>]*datetime="([^"]+)"')
+NO_EMOJI = re.compile('[\U0001F000-\U0001FAFF☀-➿️‍⃣]')
+RU_MON = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
+
+
+def tg_post_text(ch, mid):
+    """07.12: текст поста Telegram обычным запросом, не браузером. Браузер с сервера иногда не открывает t.me (таймаут 30 с,
+    скрины №9/39 05.12, №3 07.12), а обычный запрос (как у «Медиа из поста» через yt-dlp) проходит. Вернёт (канал, текст, дата);
+    у поста нет текста — None."""
+    last = None
+    for attempt in range(2):
+        try:
+            r = requests.get('https://t.me/%s/%s?embed=1&mode=tme' % (ch, mid), timeout=12,
+                             headers={'User-Agent': UA, 'Accept-Language': 'ru-RU,ru;q=0.9'})
+            if r.status_code != 200:
+                raise RuntimeError('t.me ответил %d' % r.status_code)
+            h = r.text
+            m = TG_TEXT.search(h)
+            if not m:
+                return None
+            t = re.sub(r'<br\s*/?>', '\n', m.group(1))
+            t = html.unescape(re.sub(r'<[^>]+>', '', t))
+            t = re.sub(r'[ \t ]+', ' ', NO_EMOJI.sub('', t)).strip()
+            o = TG_OWNER.search(h)
+            owner = html.unescape(re.sub(r'<[^>]+>', '', o.group(1))).strip() if o else ''
+            date = ''
+            tm = TG_TIME.search(h)
+            if tm:
+                try:
+                    d = datetime.datetime.fromisoformat(tm.group(1))
+                    date = '%d %s %d' % (d.day, RU_MON[d.month - 1], d.year)
+                except ValueError:
+                    date = ''
+            return (owner or ch), t, date
+        except Exception as e:  # noqa
+            last = e
+            time.sleep(1.5)
+    raise RuntimeError('текст поста не получил: %s' % last)
+
+
+def tg_excerpt(txt, highlight, limit=400):
+    """Длинный пост — кусок с выделенной фразой (с начала её предложения), иначе начало поста."""
+    txt = re.sub(r'\s+', ' ', str(txt or '')).strip()
+    if len(txt) <= limit:
+        return txt
+    start = 0
+    hw = re.findall(r'\w+', str(highlight or '').lower())[:4]
+    if hw:
+        m = re.search(r'\W+'.join(re.escape(w) for w in hw), txt.lower())
+        if m:
+            s = max(txt.rfind('. ', 0, m.start()), txt.rfind('! ', 0, m.start()), txt.rfind('? ', 0, m.start()))
+            start = s + 2 if s >= 0 else m.start()
+            if len(txt) - start < limit * 0.6:   # фраза в самом конце — берём побольше перед ней
+                start = max(0, len(txt) - limit)
+    cut = txt[start:start + limit]
+    if start + limit < len(txt):
+        cut = cut[:cut.rfind(' ')] if ' ' in cut else cut
+        cut = cut.rstrip(' ,;:—–-') + '…'
+    return ('…' + cut.lstrip()) if start > 0 else cut
+
+
+async def tg_post_card(ch, mid, highlight, out):
+    """07.12: пост Telegram нашей карточкой «пост в Telegram» (та же, что вставка post): текст поста обычным запросом,
+    картинка — без интернета. Текст не получили — фраза из сценария (это цитата из поста). Вернёт True, если текст из самого поста."""
+    got = None
+    try:
+        got = await bg(tg_post_text, ch, mid)
+    except Exception as e:  # noqa
+        print('пост %s/%s: %s' % (ch, mid, e), flush=True)
+    owner, txt, date = got if got else (ch, '', '')
+    txt = tg_excerpt(txt, highlight) if txt else re.sub(r'\s+', ' ', re.sub(r'[«»"“”]', '', str(highlight or ''))).strip()
+    if len(txt) < 12:
+        raise RuntimeError('нет текста поста')
+    htm = gfx.card('post', {'channel': owner, 'post_text': txt, 'date': date}, {}, 'dark', 1)
+    async with SHOT:
+        ctx = await (await browser()).new_context(viewport={'width': W, 'height': H})
+        try:
+            page = await ctx.new_page()
+            await page.route('**/*', block_all)   # без интернета: шрифты и графика свои
+            await page.set_content(htm, wait_until='load')
+            await page.evaluate('() => document.fonts ? document.fonts.ready.then(() => 1) : 1')
+            await page.evaluate('() => document.getAnimations().forEach(a => { try { a.finish(); } catch (e) {} })')
+            await page.wait_for_timeout(150)
+            await page.screenshot(path=out)
+        finally:
+            await ctx.close()
+    return bool(got)
+
+
 @app.post('/screenshot')
 async def screenshot(req: Request):
     b = await req.json()
     url = safe_url(b.get('url'))
     out = os.path.join(epdir(b.get('episode_id'), 'inserts'), clean(b.get('name') or 'shot') + '.png')
     tidy = bool(b.get('tidy'))   # «Чистые скрины» у направления (03.12)
-    tg = TG_POST.match(url) if tidy else None
+    tgm = TG_POST.match(url)
+    tg = tgm if tidy else None
     if tg:
         try:
             async with SHOT:
                 found = await shot_tg_post(tg.group(1), tg.group(2), b.get('highlight'), out)
             return {'path': out, 'credit': 'Скриншот: ' + domain(url), 'highlighted': found, 'tidy': 'tg_post',
                     'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
-        except Exception as e:  # запасной ход — страница целиком, как раньше
-            print('чистый скрин поста не вышел, снимаю страницу:', e, flush=True)
+        except Exception as e:  # запасной ход — пост нашей карточкой (ниже)
+            print('чистый скрин поста не вышел:', e, flush=True)
+    if tgm:   # 07.12: страницу t.me целиком браузер с сервера не открывает (таймаут) — пост рисуем своей карточкой
+        try:
+            from_post = await tg_post_card(tgm.group(1), tgm.group(2), b.get('highlight'), out)
+            return {'path': out, 'credit': 'Пост: t.me/' + tgm.group(1), 'highlighted': False, 'tidy': 'tg_card', 'from_post': from_post,
+                    'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        except Exception as e:  # совсем не вышло — страница целиком, как раньше
+            print('карточка поста не вышла, снимаю страницу:', e, flush=True)
     async with SHOT:
         ctx = await (await browser()).new_context(viewport={'width': W, 'height': H}, locale='ru-RU', timezone_id='Europe/Sofia', user_agent=UA,
                                                   device_scale_factor=1.5 if tidy else 1)
