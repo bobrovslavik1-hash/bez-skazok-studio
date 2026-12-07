@@ -4696,8 +4696,8 @@
     function sync(desk, path) {
       if (path == null) path = (location.hash.replace(/^#/, '') || '/').split('?')[0];
       const here = desk || (optOn(ROAM_ALL) && !/^\/(prompter|remote)/.test(path));  // (07.12) по всем разделам, кроме суфлёра
-      if (running && onDesk !== !!desk) { plan = []; perched = false; if (!leaving) think(); }
-      onDesk = !!desk;
+      const was = onDesk; onDesk = !!desk;  // сначала запоминаем, где кот теперь, потом он решает, что делать
+      if (running && was !== onDesk) { plan = []; perched = false; if (!leaving) think(); }
       const want = here && optOn(ROAM_KEY) && !calmMotion() && innerWidth > 820 && !!document.querySelector('.side');
       if (want && (!running || leaving)) { if (running && leaving) { leaving = false; think(); } else start(); }
       else if (!want && running && !leaving) {

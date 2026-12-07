@@ -1996,3 +1996,7 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
   .head .seg.p-dirs button { padding: 6px 10px; font-size: 13px; }
   .p-tx span { white-space: normal; }
 }
+@media (max-width: 820px) {
+  .p-tx span { display: block; white-space: normal; } .p-tx span .p-dd { margin-right: 6px; vertical-align: 1px; }
+  .head .seg.p-dirs { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .head .seg.p-dirs button { white-space: nowrap; flex: none; }
+}
