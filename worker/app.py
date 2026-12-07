@@ -3840,7 +3840,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))
