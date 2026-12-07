@@ -1,16 +1,31 @@
 // Оформление Студии ставится до отрисовки страницы, чтобы не мигало.
-// Тема: «Студия» (тёмная, по умолчанию), «День» (светлая), «Котики» (весёлая светлая) или «Авто» — как в системе.
+// Тема: «Ex Libris» (тёплая тёмная, по умолчанию с 07.12), «Ex Libris · день» (светлая «бумага»), «Ex Libris · по часам»
+// (днём светлая, вечером тёмная), старые «Студия» (тёмная), «День» (светлая), «Котики» и «Авто» — как в системе.
 // Тема своя на каждом устройстве. Обои (коты, лапки, своё фото, без обоев) общие: их присылает сервер,
-// а здесь берём последние известные из памяти браузера — до ответа сервера.
+// а здесь берём последние известные из памяти браузера — до ответа сервера. В «Ex Libris» обоев нет: тёплый свет и зерно.
 (function () {
-  var THEMES = { dark: '#0f1117', light: '#f3f5f9', cats: '#f1efff' };
-  var pref = 'dark';
-  try { pref = localStorage.getItem('studio-theme') || 'dark'; } catch (e) { /* хранилище недоступно — тёмная */ }
+  var THEMES = { dark: '#0f1117', light: '#f3f5f9', cats: '#f1efff', libris: '#15130f', 'libris-day': '#f4efe4' };
+  var pref = 'libris';
+  try {
+    // (07.12) новая тема «Ex Libris» — один раз включаем всем устройствам; вернуть старую — «Оформление» → «Студия»
+    if (!localStorage.getItem('studio-theme-v2')) {
+      localStorage.setItem('studio-theme', 'libris');
+      localStorage.setItem('studio-theme-v2', '1');
+      localStorage.setItem('studio.desk', '0');  // открываемся на «Пульте», а не на чистом экране (вернуть — «Оформление»)
+    }
+    pref = localStorage.getItem('studio-theme') || 'libris';
+  } catch (e) { /* хранилище недоступно — «Ex Libris» */ }
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
   var root = document.documentElement;
+  function resolve() {
+    if (pref === 'auto') return mq && mq.matches ? 'light' : 'dark';
+    if (pref === 'libris-auto') { var h = new Date().getHours(); return h >= 8 && h < 19 ? 'libris-day' : 'libris'; }
+    return THEMES[pref] ? pref : 'libris';
+  }
   function apply() {
-    var t = pref === 'auto' ? (mq && mq.matches ? 'light' : 'dark') : (THEMES[pref] ? pref : 'dark');
+    var t = resolve();
     root.setAttribute('data-theme', t);
+    root.setAttribute('data-family', t.indexOf('libris') === 0 ? 'libris' : 'classic');
     var m = document.querySelector('meta[name="theme-color"]');
     if (m) m.setAttribute('content', THEMES[t]);
   }
@@ -26,7 +41,7 @@
   window.studioTheme = {
     get: function () { return pref; },
     set: function (p) {
-      pref = (THEMES[p] || p === 'auto') ? p : 'dark';
+      pref = (THEMES[p] || p === 'auto' || p === 'libris-auto') ? p : 'libris';
       try { localStorage.setItem('studio-theme', pref); } catch (e) { /* не запомним — не страшно */ }
       apply();
     },
@@ -38,6 +53,7 @@
     },
   };
   if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (pref === 'auto') apply(); });
+  setInterval(function () { if (pref === 'libris-auto') apply(); }, 300000);  // «по часам»: проверяем раз в 5 минут
   apply();
   var saved = null;
   try { saved = JSON.parse(localStorage.getItem('studio-look') || 'null'); } catch (e) { /* по умолчанию */ }

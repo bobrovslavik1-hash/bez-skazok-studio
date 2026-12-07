@@ -79,7 +79,7 @@
   };
 
   const NAV = [
-    ['#/', 'Обзор', I.home], ['#/episodes', 'Выпуски', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/logs', 'Журнал', I.log],
+    ['#/', 'Пульт', I.home], ['#/episodes', 'Выпуски', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/logs', 'Журнал', I.log],
     ['#/costs', 'Расходы', I.coin], ['#/directions', 'Направления', I.dirs], ['#/connections', 'Подключения', I.plug], ['#/sources', 'Источники', I.rss],
     ['#/stats', 'Статистика', I.stats], ['#/versions', 'Версии', I.layers], ['#/settings', 'Общие настройки', I.gear],
   ];
@@ -331,6 +331,7 @@
     });
     if (Object.keys(was).some(id => !(d.items || []).some(x => x.id === id))) flip = true;
     liveMount(document);
+    pultLive();
     paintTally();
     if (flip && prev) refreshTally();
   }
@@ -397,6 +398,8 @@
       if (sec < litUpTo || litUpTo < 0) { dots.forEach(c => c.classList.remove('on')); litUpTo = -1; }
       for (let i = litUpTo + 1; i <= sec && i < dots.length; i++) dots[i].classList.add('on');
       litUpTo = sec;
+      box.querySelectorAll('.sclock-run i').forEach((d, i) => d.classList.toggle('on', i <= sec));
+      box.style.setProperty('--sec', sec);
       const main = chrono ? elapsed(ms) : pad2(now.getHours()) + ':' + pad2(now.getMinutes());
       const hm = $('#shm'), ss = $('#ss');
       if (hm.textContent !== main) { hm.textContent = main; hm.dataset.ghost = ghost(main); hm.style.fontSize = main.length > 5 ? '23px' : ''; }
@@ -410,6 +413,12 @@
     }
     const mh = $('#mhm');
     if (mh) { const t = pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(now.getSeconds()); mh.textContent = t; }
+    document.querySelectorAll('[data-countdown]').forEach(el => {  // «Пульт»: сколько до публикации по расписанию
+      const t = Math.max(0, Math.floor((Date.parse(el.dataset.countdown) - Date.now()) / 1000));
+      const s = pad2(Math.floor(t / 3600)) + ':' + pad2(Math.floor(t / 60) % 60) + ':' + pad2(t % 60);
+      if (el.textContent !== s) el.textContent = s;
+      el.classList.toggle('soon', t > 0 && t < 3600);
+    });
     document.querySelectorAll('[data-since]').forEach(el => {
       const t = elapsed(Date.now() - Date.parse(el.dataset.since));
       el.textContent = t; el.dataset.ghost = ghost(t);
@@ -520,9 +529,12 @@
             <button class="btn small icon" type="button" data-palette title="Быстрый переход: Ctrl+K" aria-label="Быстрый переход">${I.search}</button></div>
           <button class="tally" id="tally" type="button" data-state="idle" title="Открыть выпуск, который сейчас в работе">${tallyInner(state.now)}</button>
           <nav class="nav">${nav}</nav>
+          <nav class="nav nav-hub" aria-label="Мастерская"><div class="nav-g2">Мастерская</div>${HUB.map(([h, t]) => { const n = NAV.find(x => x[0] === h);
+            return `<a href="${h}" data-nav="${h}">${n ? n[2] : I.gear}<span>${t}</span>${h === '#/logs' ? '<i class="count hidden" data-cnt="errors"></i>' : ''}</a>`; }).join('')}</nav>
           <div class="mascot-spot"><button class="mascot" type="button" data-mascot-btn title="Кот-талисман: нажми — скажет, что ждёт твоего хода" aria-label="Кот-талисман">${CAT.sit}</button>
             <div class="mascot-say" role="status" aria-live="polite"></div></div>
           <div class="side-foot">
+            <button class="demo-btn" type="button" data-demo-btn title="Режим показа (Ctrl+Shift+D): почты и деньги скрыты — для демонстрации экрана">${I.eye}<span>Режим показа</span><i class="demo-sw" aria-hidden="true"></i></button>
             <div class="who"><span>${esc(state.user.name || state.user.login)}</span><button class="linkbtn" id="logout">Выйти</button></div>
             <button class="btn small look-btn" type="button" data-look>${I.palette}Оформление<span class="look-dots" aria-hidden="true"><i></i><i></i><i></i></span></button>
             <div class="faint">версия ${esc(v.commit || 'dev')}</div>
@@ -538,6 +550,7 @@
             <div class="sclock" id="sclock" data-mode="${sclk.mode}" data-size="bar">
               <span class="sclock-dial" id="sdial" title="В режиме хронометра — нажми, чтобы пустить или остановить"><span class="sclock-read">
                 <span class="led" id="shm" data-ghost="88:88">--:--</span><span class="led s" id="ss" data-ghost="88">--</span></span></span>
+              <span class="sclock-run" aria-hidden="true">${'<i></i>'.repeat(60)}</span>
               <span class="sclock-date" id="sdate"></span>
               <span class="sclock-tabs"><button type="button" data-cm="time">Время</button><button type="button" data-cm="chrono">Хронометр</button></span>
               <span class="sclock-ctl"><button type="button" class="go" data-cc="go">Старт</button><button type="button" data-cc="reset">Сброс</button></span>
@@ -549,6 +562,8 @@
       <nav class="tabbar">${tabs}</nav>`;
     $('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); showLogin(); });
     document.querySelectorAll('[data-palette]').forEach(b => b.addEventListener('click', openPalette));
+    document.querySelectorAll('[data-demo-btn]').forEach(b => b.addEventListener('click', toggleDemo));
+    applyDemo();
     document.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', openLook));
     const mb = document.querySelector('[data-mascot-btn]');
     if (mb) mb.addEventListener('click', catSay);
@@ -591,7 +606,8 @@
   }
 
   // ---------- оформление: тема (на этом устройстве), обои и кот (на всех устройствах) ----------
-  const LOOK_THEMES = [['dark', 'Студия', 'тёмная, чёткая'], ['light', 'День', 'светлая, чистая'], ['cats', 'Котики', 'весёлая, с рыжим котом'], ['auto', 'Авто', 'как в системе']];
+  const LOOK_THEMES = [['libris', 'Ex Libris', 'тёплая тёмная — вечером и в студии'], ['libris-day', 'Ex Libris · день', 'светлая «бумага» — днём'],
+    ['libris-auto', 'Ex Libris · по часам', 'днём светлая, с 19:00 тёмная'], ['dark', 'Студия', 'тёмная, чёткая'], ['light', 'День', 'светлая, чистая'], ['cats', 'Котики', 'весёлая, с рыжим котом'], ['auto', 'Авто', 'как в системе']];
   const LOOK_WALLS = [['cats', 'Коты'], ['paws', 'Лапки'], ['photo', 'Своё фото'], ['none', 'Без обоев']];
   function applyLook(a) {
     state.look = a;
@@ -645,6 +661,8 @@
       <div class="section-t">Живой экран</div>
       <label class="look-row"><span class="switch"><input type="checkbox" data-roam-set${optOn(ROAM_KEY) ? ' checked' : ''}><i></i></span>
         <span>Кот гуляет по чистому экрану: бегает, умывается, спит, носится. Поводишь мышкой — гоняется за лазерной точкой. Нажмёшь на кота — скажет, что в конвейере</span></label>
+      <label class="look-row"><span class="switch"><input type="checkbox" data-roamall-set${optOn(ROAM_ALL) ? ' checked' : ''}><i></i></span>
+        <span>Кот гуляет и по разделам и шалит: сидит у часов и бьёт лапой по цифрам, ходит по краю карточек и оставляет следы, спит на «Пульте», роняет значки. Ничего не нажимает. В Суфлёре его нет</span></label>
       <label class="look-row"><span class="switch"><input type="checkbox" data-live-set${optOn(LIVE_KEY) ? ' checked' : ''}><i></i></span>
         <span>Живое фото: на чистом экране чуть плывёт за мышкой, а когда открыт раздел — мягко размывается за карточками</span></label>
       <div class="section-t">Кот в меню</div>
@@ -680,6 +698,8 @@
     });
     d.querySelector('[data-mascot-set]').addEventListener('change', ev => saveLook({ mascot: ev.target.checked }));
     d.querySelector('[data-roam-set]').addEventListener('change', ev => { try { localStorage.setItem(ROAM_KEY, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ }
+      roam.sync(document.documentElement.classList.contains('is-desk')); });
+    d.querySelector('[data-roamall-set]').addEventListener('change', ev => { try { localStorage.setItem(ROAM_ALL, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ }
       roam.sync(document.documentElement.classList.contains('is-desk')); });
     d.querySelector('[data-live-set]').addEventListener('change', ev => { try { localStorage.setItem(LIVE_KEY, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ } applyLive(); });
     d.querySelector('[data-desk-set]').addEventListener('change', ev => { try { localStorage.setItem(DESK, ev.target.checked ? '1' : '0'); } catch (e) { /* не запомним */ }
@@ -909,11 +929,11 @@
 
   async function pageOverview(view) {
     const repOv = reportBtn.replace('class="btn"', 'class="btn hide-phone"');  // на телефоне отчёт — в «Журнале»
-    view.innerHTML = head('Обзор', 'Что происходит с конвейером прямо сейчас', repOv) + loading();
+    view.innerHTML = head('Сервер и ошибки', 'Подробно: сервер, ошибки за сутки, деньги — то, что раньше было «Обзором»', repOv) + loading();
     let d, nv = null;
     try {
       [d, nv] = await Promise.all([api('/api/overview'), api('/api/nav').catch(() => null)]);
-    } catch (e) { view.innerHTML = head('Обзор', '', reportBtn) + failBox(e.message); return; }
+    } catch (e) { view.innerHTML = head('Сервер и ошибки', '', reportBtn) + failBox(e.message); return; }
     if (nv) { state.counts = nv; state.navEps = nv.episodes || []; }
     state.errors24 = (d.errors_24h || []).filter(e => !e.ack).length;
     markNav();
@@ -947,7 +967,7 @@
     const lamp = (v, t) => `<span class="srv-l ${v === true ? 'ok' : v === false ? 'err' : 'warn'}"><i></i>${t}</span>`;
     const srvLine = [lamp(s.montage_busy ? null : true, s.montage_busy ? 'монтаж занят' : 'монтаж свободен'), lamp(s.n8n, 'n8n'),
       lamp(s.worker, 'сервер монтажа'), lamp(s.google_key, 'ключ Google'), lamp(vd.level === 'tight' ? false : vd.level === 'watch' ? null : true, 'запас')].join('');
-    view.innerHTML = head('Обзор', 'Что происходит с конвейером прямо сейчас', repOv) + '<div data-live-panel></div>' + lineHTML(nv) +
+    view.innerHTML = head('Сервер и ошибки', 'Подробно: сервер, ошибки за сутки, деньги — то, что раньше было «Обзором»', repOv) + '<div data-live-panel></div>' + lineHTML(nv) +
       `<div class="grid ov-top">${todoHTML(d.episodes || [], errs, b)}${onairHTML(d.episodes || [])}</div>` + `
       <div class="grid kpis three">
         ${balance}
@@ -4445,7 +4465,7 @@
   // ---------- живой экран (03.12, «удиви меня»): кот гуляет по чистому экрану, гоняется за лазерной точкой; фото плывёт за мышкой ----------
   // Только на чистом экране и только на компьютере. Переключатели — в «Оформлении» (на этом устройстве). «Меньше движения» в системе — выключено.
   // Кот не мешает работе: ловит нажатия только он сам; открыл раздел — убегает обратно в меню.
-  const ROAM_KEY = 'studio.roam', LIVE_KEY = 'studio.livephoto';
+  const ROAM_KEY = 'studio.roam', LIVE_KEY = 'studio.livephoto', ROAM_ALL = 'studio.roam.all';
   const optOn = k => { try { return localStorage.getItem(k) !== '0'; } catch (e) { return true; } };
   const calmMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   function applyLive() {
@@ -4472,11 +4492,13 @@
     let el, dot, say, raf = 0, running = false, leaving = false, last = 0;
     let x = 0, y = 0, face = 1, act = '', until = 0, tx = 0, ty = 0, zoom = 0, mode = 'walk';
     let mx = -1, my = -1, mAt = -1e9, sayT = 0;  // mAt — когда последний раз двигалась мышь (лазер горит 2,5 с)
+    let plan = [], perched = false, onDesk = true, pawAt = 0;  // (07.12) шалости на разделах: план «добежать → сделать», сидит ли на карточке/часах
     const rnd = (a, b) => a + Math.random() * (b - a);
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
     function bounds() {
       const sd = document.querySelector('.side'), r = sd ? sd.getBoundingClientRect() : null;
-      return { l: (r && r.width ? r.right : 0) + 10, r: innerWidth - W - 14, t: 150, b: innerHeight - H - 12 };
+      const dt_ = document.querySelector('.dtop'), top = dt_ && dt_.offsetParent ? dt_.getBoundingClientRect().bottom + 6 : 70;
+      return { l: (r && r.width ? r.right : 0) + 10, r: innerWidth - W - 14, t: onDesk ? 150 : top, b: innerHeight - H - 12 };
     }
     function nest() {  // где кот живёт в меню — туда он прыгает и оттуда выпрыгивает
       const m = document.querySelector('.mascot');
@@ -4501,11 +4523,75 @@
     function setAct(a, ms, pose) { act = a; until = performance.now() + ms; el.dataset.act = a; el.dataset.pose = pose; }
     function goTo(nx, ny, m) { const b = bounds(); tx = clamp(nx, b.l, b.r); ty = clamp(ny, b.t, b.b); mode = m; act = m; el.dataset.act = m; el.dataset.pose = 'side'; }
     function think() {  // чем заняться дальше: гулять, сидеть, носиться («зумиз»), спать (ночью — чаще)
+      perched = false; plan = [];
+      if (!onDesk && Math.random() < .5 && prank()) return;  // (07.12) на разделах — шалит
       const b = bounds(), hr = new Date().getHours(), night = hr >= 23 || hr < 7, r = Math.random();
       if (r < (night ? .3 : .1)) return setAct('sleep', rnd(15000, 30000), 'sleep');
       if (r < (night ? .36 : .2)) { zoom = 3; return goTo(x < (b.l + b.r) / 2 ? b.r : b.l, rnd(b.b - 140, b.b), 'run'); }
       if (r < .5) return setAct('sit', rnd(2500, 6000), 'sit');
       goTo(rnd(b.l, b.r), rnd(Math.max(b.t + 60, b.b - innerHeight * .32), b.b), 'walk');
+    }
+    // ---- шалости (07.12, «пусть творит дичь — для видео это круто»): сидит у часов и бьёт лапой, ходит по краю карточек
+    // (оставляет следы), спит на карточке, роняет значки, гоняется за хвостом. Только картинка: ничего не нажимает и не меняет.
+    const PRANK_SAY = { clock: ['Мяу! Время — моё', 'Тик-так… лапой!', 'Эти цифры подозрительно бегают'], knock: ['Ой.', 'Само упало', 'Мур. Так лучше'],
+      prowl: ['Я просто проверяю край', 'Хожу по выпускам'], nap: ['Тут тепло…', 'Посплю на конвейере'], spin: ['Где мой хвост?!', 'Мр-р-р!'] };
+    function chatter(kind) {
+      if (Math.random() > .55) return;
+      const L = PRANK_SAY[kind] || [];
+      say.textContent = L[Math.floor(Math.random() * L.length)] || '';
+      say.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => say.classList.remove('on'), 2600);
+    }
+    function perchTo(nx, ny, m) {  // туда, где обычно нельзя: на край карточки, к часам — только в пределах экрана
+      tx = clamp(nx, 4, innerWidth - W - 4); ty = clamp(ny, 2, innerHeight - H - 4); mode = m; act = m; el.dataset.act = m; el.dataset.pose = 'side';
+    }
+    const seen = r => r && r.width > 0 && r.top > 70 && r.top < innerHeight - 150 && r.left > 0 && r.right < innerWidth;
+    function prank() {
+      const opts = [];
+      const clk = document.querySelector('#sclock');
+      const cr = clk && clk.offsetParent ? clk.getBoundingClientRect() : null;
+      if (cr && cr.width && cr.left > W + 40) opts.push('clock');
+      const side = document.querySelector('.side'), sr = side ? side.getBoundingClientRect().right : 0;
+      const cards = [...document.querySelectorAll('#view .card')].map(c => c.getBoundingClientRect())
+        .filter(r => seen(r) && r.width > 280 && r.left > sr + 4 && r.top > H + 20);
+      if (cards.length) opts.push('prowl', 'prowl', 'nap');
+      const smalls = [...document.querySelectorAll('#view .badge, #view .p-cnt, #view .count:not(.hidden), #view .p-tok, #view .p-dl')]
+        .filter(e => { const r = e.getBoundingClientRect(); return seen(r) && r.left > sr + W + 10 && r.right < innerWidth - 20; });
+      if (smalls.length) opts.push('knock');
+      opts.push('spin');
+      const k = opts[Math.floor(Math.random() * opts.length)];
+      if (k === 'clock') {  // к часам: садится слева и бьёт лапой — цифры дрожат
+        perchTo(cr.left - W + 16, cr.top + cr.height - H + 18, 'run'); perched = true;
+        plan.push(() => { setAct('swat', 2200, 'sit'); clk.classList.add('cat-swat'); chatter('clock'); setTimeout(() => clk.classList.remove('cat-swat'), 2300); });
+        return true;
+      }
+      if (k === 'prowl' || k === 'nap') {  // по верхнему краю карточки: запрыгнул, прошёлся (следы лап), сел или уснул
+        const r = cards[Math.floor(Math.random() * cards.length)], y0 = r.top - H + 6;
+        if (k === 'nap') {
+          perchTo(r.left + 20 + Math.random() * Math.max(10, r.width - W - 40), y0 + 14, 'run'); perched = true;
+          plan.push(() => { setAct('sleep', 9000 + Math.random() * 9000, 'sleep'); chatter('nap'); });
+          return true;
+        }
+        const ltr = Math.random() < .5, xa = ltr ? r.left + 8 : r.right - W - 8, xb = ltr ? r.right - W - 8 : r.left + 8;
+        perchTo(xa, y0, 'run'); perched = true;
+        plan.push(() => { perchTo(xb, y0, 'prowl'); chatter('prowl'); });
+        plan.push(() => setAct('sit', 1600 + Math.random() * 2200, 'sit'));
+        return true;
+      }
+      if (k === 'knock') {  // подходит к значку и сбивает лапой — значок падает и возвращается
+        const e = smalls[Math.floor(Math.random() * smalls.length)], r = e.getBoundingClientRect();
+        perchTo(r.left - W + 22, r.bottom - H + 4, 'run'); perched = true;
+        plan.push(() => { setAct('swat', 900, 'sit'); setTimeout(() => { e.classList.add('cat-knock'); chatter('knock'); setTimeout(() => e.classList.remove('cat-knock'), 1700); }, 260); });
+        return true;
+      }
+      setAct('spin', 1700, 'sit'); chatter('spin');  // гоняется за хвостом
+      return true;
+    }
+    function paw() {  // след лапы на краю карточки — тает за 3 с
+      const p = document.createElement('i');
+      p.className = 'paw';
+      p.style.left = (x + W / 2 + (face > 0 ? -8 : 8)) + 'px'; p.style.top = (y + H - 9) + 'px'; p.style.setProperty('--r', (face > 0 ? 90 : -90) + 'deg');
+      document.body.append(p);
+      setTimeout(() => p.remove(), 3200);
     }
     function step(dt, spd) {
       const dx = tx - x, dy = ty - y, d = Math.hypot(dx, dy);
@@ -4551,15 +4637,15 @@
       if (!document.querySelector('.app')) { stop(); return; }
       if (document.hidden) return;
       const dt = Math.min(.05, (now - last) / 1000); last = now;
-      const laser = !leaving && now - mAt < 2500;
+      const laser = !leaving && now - mAt < 2500 && (onDesk || document.documentElement.hasAttribute('data-demo'));
       dot.classList.toggle('on', laser);
       if (laser) dot.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
       if (leaving) {
         const n = nest(); tx = n.x; ty = n.y;
         el.dataset.act = 'run'; el.dataset.pose = 'side';
         if (step(dt, 520)) { finish(); return; }
-      } else if (act === 'hop' || act === 'pounce' || act === 'wake') {
-        if (now > until) { if (act === 'pounce') setAct('look', 1300, 'sit'); else if (laser) act = ''; else think(); }
+      } else if (act === 'hop' || act === 'pounce' || act === 'wake' || act === 'swat' || act === 'spin') {
+        if (now > until) { if (act === 'pounce') setAct('look', 1300, 'sit'); else if (laser) act = ''; else if (plan.length) plan.shift()(); else think(); }
       } else if (laser) {
         if (act === 'sleep') setAct('wake', 650, 'sit');  // проснулся от лазера
         else if (act !== 'look' || now > until) {
@@ -4574,13 +4660,15 @@
         }
       } else if (act === 'chase' || act === 'look') {
         if (act === 'chase' || now > until) setAct('sit', rnd(1500, 3000), 'sit');
-      } else if (act === 'walk' || act === 'run' || act === 'enter') {
-        if (step(dt, act === 'walk' ? 70 : act === 'enter' ? 380 : 330)) {
-          if (zoom > 0) { zoom--; const b = bounds(); goTo(x < (b.l + b.r) / 2 ? b.r : b.l, rnd(b.b - 140, b.b), 'run'); }
+      } else if (act === 'walk' || act === 'run' || act === 'enter' || act === 'prowl') {
+        if (act === 'prowl' && now - pawAt > 420) { pawAt = now; paw(); }
+        if (step(dt, act === 'walk' ? 70 : act === 'prowl' ? 62 : act === 'enter' ? 380 : 330)) {
+          if (plan.length) plan.shift()();
+          else if (zoom > 0) { zoom--; const b = bounds(); goTo(x < (b.l + b.r) / 2 ? b.r : b.l, rnd(b.b - 140, b.b), 'run'); }
           else if (act === 'enter') setAct('sit', 1800, 'sit');
           else think();
         }
-      } else if (now > until) think();
+      } else if (now > until) { if (plan.length) plan.shift()(); else think(); }
       render();
       raf = requestAnimationFrame(tick);
     }
@@ -4605,14 +4693,19 @@
       if (spot) spot.classList.remove('away');
     }
     function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; finish(); }
-    function sync(desk) {
-      const want = desk && optOn(ROAM_KEY) && !calmMotion() && innerWidth > 820 && !!document.querySelector('.side');
+    function sync(desk, path) {
+      if (path == null) path = (location.hash.replace(/^#/, '') || '/').split('?')[0];
+      const here = desk || (optOn(ROAM_ALL) && !/^\/(prompter|remote)/.test(path));  // (07.12) по всем разделам, кроме суфлёра
+      if (running && onDesk !== !!desk) { plan = []; perched = false; if (!leaving) think(); }
+      onDesk = !!desk;
+      const want = here && optOn(ROAM_KEY) && !calmMotion() && innerWidth > 820 && !!document.querySelector('.side');
       if (want && (!running || leaving)) { if (running && leaving) { leaving = false; think(); } else start(); }
       else if (!want && running && !leaving) {
-        if (!desk && optOn(ROAM_KEY) && !calmMotion()) { leaving = true; mAt = -1e9; say && say.classList.remove('on'); }  // открыл раздел — кот убегает в меню
+        if (!here && optOn(ROAM_KEY) && !calmMotion()) { leaving = true; mAt = -1e9; say && say.classList.remove('on'); }  // открыл раздел — кот убегает в меню
         else stop();
       }
     }
+    addEventListener('scroll', () => { if (running && perched && !leaving) { perched = false; plan = []; think(); } }, { passive: true });  // листаешь — кот спрыгивает
     let rsT = 0;  // окно стало шире или уже (телефон ↔ компьютер) — кот появляется или прячется сам
     addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => { if (document.querySelector('.app')) sync(document.documentElement.classList.contains('is-desk')); }, 250); });
     return { sync, stop };
@@ -4630,14 +4723,241 @@
   }, { passive: true });
 
   // ---------- маршруты ----------
-  const PAGES = { '/home': pageHome, '/': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
+  // ---------- «Пульт» (07.12, вместо «Обзора»): что требует меня, где каждый выпуск, как идут дела ----------
+  // Только показывает: данные те же, что у меню, «Хода выпуска», «Статистики» и «Сервера и ошибок» (под капотом ничего не менялось).
+  Object.assign(I, {
+    mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4.2 2.6 17.6A2 2 0 0 0 4.3 20.6h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/></svg>',
+    send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5 21 3z"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16 9.7"/></svg>',
+    cut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5h17v11a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="m3.5 8.5 1.6-4.4 15.4 4.4M8.6 5.1 9.9 8.5M14.5 6.8l.6 1.7"/></svg>',
+  });
+  const QUOTES = [['Краткость — сестра таланта', 'А. П. Чехов'], ['Чтение — вот лучшее учение', 'А. С. Пушкин'], ['Зри в корень!', 'Козьма Прутков'],
+    ['Тише едешь — дальше будешь', 'пословица'], ['Глаза боятся, а руки делают', 'пословица'], ['Никто не обнимет необъятного', 'Козьма Прутков'],
+    ['Дело мастера боится', 'пословица']];
+  const PULT_DIR = 'studio.pult.dir';
+  const PIPE = [['script', 'Ждёт записи', 'mic'], ['montage', 'Монтаж', 'cut'], ['review', 'Проверка', 'eye'], ['publish', 'Публикация', 'send'], ['aired', 'В эфире', 'stats']];
+  const ST_OF = { script_ready: 'script', inserts_ready: 'script', recording: 'montage', rendering: 'montage', redo: 'montage',
+    preview_ready: 'review', partial: 'review', publish_requested: 'publish', publishing: 'publish', published: 'aired' };
+  const hm = iso => { const d = new Date(iso); return isNaN(d) ? '' : pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
+  const nf = n => n == null ? '—' : Number(n).toLocaleString('ru-RU');
+  // спарклайн: линия + мягкая заливка (цвет — currentColor); bars — столбиками
+  function sparkSVG(vals, bars) {
+    const v = (vals || []).map(Number).filter(x => !isNaN(x));
+    if (v.length < 2) return '<svg class="p-spark" viewBox="0 0 200 32" preserveAspectRatio="none"></svg>';
+    const W = 200, H = 32, mn = Math.min(...v), mx = Math.max(...v), k = (H - 7) / ((mx - mn) || 1);
+    if (bars) {
+      const w = W / v.length;
+      return `<svg class="p-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${v.map((x, i) => {
+        const h = Math.max(2, (x - Math.min(0, mn)) / ((mx - Math.min(0, mn)) || 1) * (H - 3));
+        return `<rect x="${(i * w + w * .18).toFixed(1)}" y="${(H - h).toFixed(1)}" width="${(w * .64).toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="currentColor" opacity="${i === v.length - 1 ? 1 : .45}"/>`; }).join('')}</svg>`;
+    }
+    const pts = v.map((x, i) => [i * W / (v.length - 1), H - 3 - (x - mn) * k]);
+    const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+    return `<svg class="p-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${line} L${W} ${H} L0 ${H} Z" fill="currentColor" opacity=".16"/>`
+      + `<path d="${line}" fill="none" stroke="currentColor" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+  }
+  function pultPipe(P) {
+    const { nv, eps, dir } = P;
+    const live = ((state.live || {}).items || []).filter(x => !dir || x.dir === dir);
+    const run = live.find(x => x.state === 'run' && x.kind !== 'script');
+    const counts = {};
+    PIPE.forEach(([k]) => { counts[k] = dir ? 0 : (nv[k] || 0); });
+    if (dir) eps.forEach(e => { const k = ST_OF[e.status]; if (k) counts[k]++; });
+    const toks = k => eps.filter(e => ST_OF[e.status] === k && k !== 'aired').slice(0, 1);
+    const act = run ? 'montage' : '';
+    const sts = PIPE.map(([k, t, ic], i) => {
+      const n = counts[k], on = n > 0, isAct = k === act;
+      const pct = isAct && run.pct != null ? Math.max(0, Math.min(100, run.pct)) : null;
+      const ring = pct != null ? `<svg class="p-ring" viewBox="0 0 84 84"><circle cx="42" cy="42" r="39" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="3"/>`
+        + `<circle cx="42" cy="42" r="39" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="${(pct / 100 * 245).toFixed(1)} 245"/></svg>` : '';
+      const tk = toks(k).map(e => `<button type="button" class="p-tok" data-ep="${esc(e.id)}" title="${esc(e.title)}" style="--dc:${esc(e.direction_color || 'var(--faint)')}"><i></i>${esc(e.title.length > 22 ? e.title.slice(0, 21) + '…' : e.title)}</button>`).join('');
+      const val = isAct && pct != null ? Math.round(pct) + ' %' : k === 'aired' ? (n ? n + ' за неделю' : '—') : n ? String(n) : '—';
+      return `<div class="p-st${on ? ' on' : ''}${isAct ? ' act' : ''}" style="--i:${i}"><div class="p-toks">${tk}</div><div class="p-c">${ring}${I[ic] || I.stats}</div>
+        <div class="p-l">${t}</div><div class="p-v">${esc(val)}</div></div>`;
+    }).join('');
+    let now;
+    if (run) now = `<button type="button" class="p-now" data-ep="${esc(run.id)}">${I.cut}<span class="p-nt">${esc(run.head || 'Монтаж')} <span>· «${esc(run.title)}»</span></span>
+      <span class="p-nr">${run.pct != null ? Math.round(run.pct) + ' %' : ''}${run.eta ? ' · ещё ≈ ' + Math.max(1, Math.round(run.eta / 60)) + ' мин' : ''}</span>
+      <span class="p-bar"><i style="width:${Math.max(2, Math.min(100, run.pct || 0))}%"></i></span></button>`;
+    else {
+      const ready = live.find(x => x.kind === 'script' && x.state === 'ready');
+      const bad = live.find(x => x.state === 'err');
+      now = bad ? `<button type="button" class="p-now bad" data-ep="${esc(bad.id)}">${I.alert}<span class="p-nt">Сбой: ${esc(bad.head || '')} <span>· «${esc(bad.title)}»</span></span><span class="p-nr">открыть</span></button>`
+        : ready ? `<a class="p-now" href="#/prompter">${I.mic}<span class="p-nt">Можно записывать <span>· «${esc(ready.title)}»</span></span><span class="p-nr">в суфлёр →</span></a>`
+        : `<div class="p-now calm">${I.check}<span class="p-nt">Сервер монтажа свободен <span>· всё, что пришло, уже обработано</span></span></div>`;
+    }
+    const feed = eps.slice().sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0)).slice(0, 3)
+      .map(e => `<button type="button" class="p-ev" data-ep="${esc(e.id)}"><time>${hm(e.updated_at)}</time><i style="--dc:${esc(e.direction_color || 'var(--faint)')}"></i><b>${esc(e.status_label || e.status)}</b><span>${esc(e.title)}</span></button>`).join('');
+    return `<div class="p-track"><i class="p-flow"></i></div><div class="p-sts">${sts}</div>${now}<div class="p-feed">${feed}</div>`;
+  }
+  function pultLive() {
+    const box = document.querySelector('[data-pult-pipe]');
+    if (box && state.pult && document.body.contains(box)) box.innerHTML = pultPipe(state.pult);
+  }
+  async function pagePult(view) {
+    let dir = '';
+    try { dir = localStorage.getItem(PULT_DIR) || ''; } catch (e) { /* без памяти — все направления */ }
+    const q = QUOTES[Math.floor(Date.now() / 864e5) % QUOTES.length];
+    const day = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+    const sub = `${esc(day[0].toUpperCase() + day.slice(1))} · <q>${esc(q[0])}</q> <span class="faint">— ${esc(q[1])}</span>`;
+    if (!view.querySelector('.pult')) view.innerHTML = head('Пульт', sub, '<span data-pult-dirs></span>') + '<div class="pult">' + loading() + '</div>';
+    let nv, ov, st;
+    try { [nv, ov, st] = await Promise.all([api('/api/nav'), api('/api/overview').catch(() => null), api('/api/stats').catch(() => null)]); }
+    catch (e) { const b = view.querySelector('.pult'); if (b) b.innerHTML = failBox(e.message); return; }
+    state.counts = nv; state.navEps = nv.episodes || [];
+    if (ov) state.errors24 = (ov.errors_24h || []).filter(x => !x.ack).length;
+    markNav();
+    const gdirs = (st && st.directions) || [];
+    if (dir && !gdirs.some(g => g.id === dir)) dir = '';
+    const per = {};
+    (await Promise.all(gdirs.map(g => api('/api/stats/' + encodeURIComponent(g.id)).catch(() => null)))).forEach((x, i) => { if (x) per[gdirs[i].id] = x; });
+    const eps = (nv.episodes || []).filter(e => !dir || e.direction === dir);
+    const dname = id => { const g = gdirs.find(x => x.id === id); return g ? g.name : ''; };
+    state.pult = { nv, eps, dir };
+    // направления — переключатель в шапке
+    const dsel = view.querySelector('[data-pult-dirs]');
+    if (dsel) {
+      dsel.outerHTML = `<div class="seg p-dirs" data-pult-dirs>${[['', 'Все', '']].concat(gdirs.map(g => [g.id, g.name.replace(/ — .*$/, ''), g.color]))
+        .map(([k, t, c]) => `<button type="button" data-pdir="${esc(k)}" class="${k === dir ? 'on' : ''}">${c ? `<i class="p-dd" style="--dc:${esc(c)}"></i>` : ''}${esc(t)}</button>`).join('')}</div>`;
+      view.querySelectorAll('[data-pdir]').forEach(b => b.addEventListener('click', () => {
+        try { localStorage.setItem(PULT_DIR, b.dataset.pdir); } catch (e) { /* не запомним */ }
+        view.querySelectorAll('[data-pdir]').forEach(x => x.classList.toggle('on', x === b));
+        pagePult(view);
+      }));
+    } else view.querySelectorAll('[data-pdir]').forEach(x => x.classList.toggle('on', x.dataset.pdir === dir));
+    // 1. требует внимания
+    const att = [];
+    const live = ((state.live || {}).items || []).filter(x => !dir || x.dir === dir);
+    live.filter(x => x.state === 'err').forEach(x => att.push({ tone: 'err', ic: I.alert, t: `Сбой: «${x.title}»`, s: x.head || '', b: 'Открыть', ep: x.id, dc: x.color }));
+    eps.filter(e => REVIEW_ST.includes(e.status)).forEach(e => att.push({ tone: 'warn', ic: I.eye, t: `«${e.title}» готов — посмотри и реши`,
+      s: (e.direction_name || dname(e.direction)) + ' · смонтирован ' + when(e.updated_at), b: 'Посмотреть', ep: e.id, dc: e.direction_color }));
+    eps.filter(e => SCRIPT_ST.includes(e.status)).forEach(e => att.push({ tone: 'run', ic: I.mic, t: `Сценарий «${e.title}» ждёт записи`,
+      s: (e.direction_name || dname(e.direction)) + (e.inserts_total ? ' · вставки ' + (e.inserts_ok || 0) + ' из ' + e.inserts_total : ''), b: 'В суфлёр', go: '#/prompter', dc: e.direction_color }));
+    if (!dir && ov) {
+      const errs = (ov.errors_24h || []).filter(x => !x.ack);
+      if (errs.length) att.push({ tone: 'err', ic: I.log, t: `В журнале ${errs.length} ${plural(errs.length, 'ошибка', 'ошибки', 'ошибок')} за сутки`,
+        s: (errs[0].workflow || '') + ((errs[0].error || {}).node ? ' · ' + errs[0].error.node : ''), b: 'Разобрать', go: '#/logs' });
+      const b = ov.balance || {};
+      if (b.known && b.low) att.push({ tone: 'warn', ic: I.coin, t: 'Баланс Claude на исходе', s: 'осталось ≈ ' + money(b.estimate), b: 'Расходы', go: '#/costs' });
+      const sv = ov.server || {};
+      if (sv.n8n === false || sv.worker === false) att.push({ tone: 'err', ic: I.plug, t: sv.n8n === false ? 'n8n не отвечает' : 'Сервер монтажа не отвечает',
+        s: 'конвейер может стоять — подробно в «Сервер и ошибки»', b: 'Подробно', go: '#/overview' });
+    }
+    const attHTML = att.slice(0, 5).map((a, i) => `<div class="p-it ${a.tone}"><span class="p-mk">${a.ic}</span><div class="p-tx"><b>${esc(a.t)}</b>
+        <span>${a.dc ? `<i class="p-dd" style="--dc:${esc(a.dc)}"></i>` : ''}${esc(a.s)}</span></div>
+        ${a.ep ? `<button type="button" class="btn small${i ? '' : ' primary'}" data-ep="${esc(a.ep)}">${esc(a.b)}</button>` : `<a class="btn small${i ? '' : ' primary'}" href="${a.go}">${esc(a.b)}</a>`}</div>`).join('')
+      || `<div class="p-calm">${I.check}<div><b>Всё идёт само</b><span>Проверять нечего, сценариев на запись нет, ошибок нет</span></div></div>`;
+    const sv = (ov && ov.server) || {};
+    const okLine = ov ? `<div class="p-foot">${I.check}<span>${sv.n8n !== false && sv.worker !== false ? 'n8n и сервер монтажа работают' : 'Есть сбой сервера'} · обновлено в ${hm(new Date().toISOString())}</span>
+      <a href="#/overview">Сервер и ошибки →</a></div>` : '';
+    // 3. следующая публикация
+    const up = (nv.upcoming || []).filter(u => !dir || u.direction_id === dir)[0];
+    const lastPub = eps.filter(e => e.status === 'published').sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0))[0];
+    const plats = ['yt', 'fb', 'threads', 'tg'].map(k => `<span class="p-pl">${I[k]}</span>`).join('');
+    const nextHTML = up ? `<div class="p-cd" data-countdown="${esc(up.at)}">--:--:--</div><div class="p-cdl"><span>часов</span><span>минут</span><span>секунд</span></div>
+        <div class="p-np"><i class="p-dd" style="--dc:${esc((gdirs.find(g => g.id === up.direction_id) || {}).color || 'var(--faint)')}"></i><b>${esc(up.at_text || dt(up.at))}</b> · ${esc(dname(up.direction_id))}</div>
+        <div class="p-npt">«${esc(up.title)}»</div><div class="p-nf">${plats}<button type="button" class="btn small" data-ep="${esc(up.id)}">${I.clock}Открыть выпуск</button></div>`
+      : `<div class="p-cd idle">--:--:--</div><div class="p-np">По расписанию пока ничего не стоит</div>
+        <div class="p-npt">${lastPub ? `Последний вышел ${when(lastPub.updated_at)}: «${esc(lastPub.title)}»` : 'Опубликованных выпусков ещё нет'}</div>
+        <div class="p-nf">${plats}<a class="btn small" href="#/episodes">${I.film}Выпуски</a></div>`;
+    // 4. цифры: всего по выпускам + подписчики по дням + расходы
+    const G = gdirs.filter(g => !dir || g.id === dir);
+    const sum = k => G.reduce((a, g) => a + (g[k] || 0), 0);
+    const foll = {}, fdays = {};
+    G.forEach(g => {
+      const f = (per[g.id] || {}).followers || {};
+      (f.platforms || []).forEach(p => { const o = foll[p.platform] = foll[p.platform] || { n: 0, d1: 0, has: false }; if (p.n != null) { o.n += p.n; o.has = true; } o.d1 += p.d1 || 0; });
+      (f.days || []).forEach(d => { fdays[d.day] = (fdays[d.day] || 0) + Object.values(d.v || {}).reduce((a, x) => a + ((x && x.n) || 0), 0); });
+    });
+    const fTotal = Object.values(foll).reduce((a, o) => a + (o.has ? o.n : 0), 0), fD1 = Object.values(foll).reduce((a, o) => a + o.d1, 0);
+    const fSeries = Object.keys(fdays).sort().slice(-14).map(k => fdays[k]);
+    const LB = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram', telegram: 'Telegram' };
+    const PI = { youtube: 'yt', facebook: 'fb', threads: 'threads', instagram: 'instagram', telegram: 'tg' };
+    const epViews = [], byPlat = {}, epNums = {};
+    G.forEach(g => ((per[g.id] || {}).episodes || []).forEach(e => {
+      let s = 0; epNums[e.id] = e.platforms || [];
+      (e.platforms || []).forEach(p => { if (typeof p.views === 'number') { s += p.views; byPlat[p.platform] = (byPlat[p.platform] || 0) + p.views; } });
+      epViews.push([Date.parse(e.rec || e.at || 0), s]);
+    }));
+    epViews.sort((a, b) => a[0] - b[0]);
+    const c = (ov && ov.costs) || {}, bal = (ov && ov.balance) || {};
+    const kpi = (lb, v, dl, subTxt, sp) => `<div class="p-k"><div class="p-kl">${lb}</div><div class="p-kv"><b>${v}</b>${dl ? `<span class="p-dl${String(dl).startsWith('−') ? ' neg' : ''}">${dl}</span>` : ''}</div>
+      <div class="p-ks">${subTxt}</div>${sp}</div>`;
+    const fPl = Object.entries(foll).filter(([, o]) => o.has).map(([p, o]) => `${LB[p] || p} ${nf(o.n)}`).join(' · ');
+    const kpis = kpi('Просмотры', nf(sum('views')), '', `всего · ${sum('episodes_n')} ${plural(sum('episodes_n'), 'выпуск', 'выпуска', 'выпусков')}`, sparkSVG(epViews.slice(-12).map(x => x[1]), true))
+      + kpi(dir === 'avtomatizaciya-i-uroki' ? 'Новые подписчики' : 'Подписчики', nf(fTotal), fD1 ? (fD1 > 0 ? '+' : '−') + Math.abs(fD1) + ' за сутки' : '', fPl || 'появятся после первого сбора', sparkSVG(fSeries))
+      + kpi('Лайки', nf(sum('likes')), '', `комментариев ${nf(sum('comments'))} · репостов ${nf(sum('shares'))}`, '')
+      + kpi('Расходы Claude', money(c.today), '', `за 7 дней ${money(c.d7)}${bal.known ? ' · баланс ≈ ' + money(bal.estimate) : ''}`, '');
+    const pmax = Math.max(1, ...Object.values(byPlat));
+    const platHTML = Object.entries(byPlat).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, v]) => `<div class="p-pb">${I[PI[p]] || ''}<span>${LB[p] || p}</span><b>${nf(v)}</b>
+      <i class="p-pt"><i style="width:${Math.max(2, v / pmax * 100).toFixed(1)}%"></i></i></div>`).join('');
+    // 5. последние выпуски
+    const recent = eps.filter(e => e.kind !== 'script').slice(0, 4).map(e => {
+      const nums = (epNums[e.id] || []).filter(p => typeof p.views === 'number').slice(0, 3)
+        .map(p => `<span>${I[PI[p.platform]] || ''}${fmtN(p.views)}</span>`).join('');
+      const d = new Date(e.created_at);
+      return `<button type="button" class="p-ep" data-ep="${esc(e.id)}" style="--dc:${esc(e.direction_color || 'var(--faint)')}"><span class="p-th"><b>${esc((e.direction_name || '').replace(/ — .*$/, ''))}</b>
+        <span>${isNaN(d) ? '' : d.getDate() + '.' + pad2(d.getMonth() + 1)}</span></span><span class="p-et"><b>${esc(e.title)}</b><span>${esc(e.status_label || '')} · ${when(e.updated_at)}</span>
+        <span class="p-en">${nums}</span></span></button>`;
+    }).join('') || '<div class="faint">Выпусков пока нет</div>';
+    const box = view.querySelector('.pult');
+    if (!box) return;
+    box.innerHTML = `
+      <section class="card p-card p-att"><div class="p-h"><h2>Требует внимания</h2>${att.length ? `<span class="p-cnt">${Math.min(att.length, 5)}</span>` : ''}<span class="p-hr">остальное идёт само</span></div>
+        <div class="p-list">${attHTML}</div>${okLine}</section>
+      <section class="card p-card p-pipe"><div class="p-h"><h2>Конвейер</h2><span class="p-hr">${gdirs.map(g => `<span><i class="p-dd" style="--dc:${esc(g.color)}"></i>${esc(g.name.replace(/ — .*$/, ''))}</span>`).join('')}</span></div>
+        <div data-pult-pipe>${pultPipe(state.pult)}</div></section>
+      <section class="card p-card p-next"><div class="p-h"><h2>Следующая публикация</h2></div>${nextHTML}</section>
+      <section class="card p-card p-nums"><div class="p-h"><h2>Цифры</h2><span class="p-hr">${dir ? esc(dname(dir)) : 'все направления'} · <a href="#/stats${dir ? '?dir=' + encodeURIComponent(dir) : ''}">Статистика →</a></span></div>
+        <div class="p-kpis">${kpis}</div>${platHTML ? `<div class="p-plats">${platHTML}</div>` : ''}</section>
+      <section class="card p-card p-recent"><div class="p-h"><h2>Последние выпуски</h2><span class="p-hr"><a href="#/episodes">Все выпуски →</a></span></div>
+        <div class="p-eps">${recent}</div></section>`;
+    if (!box.dataset.bound) {
+      box.dataset.bound = '1';
+      box.addEventListener('click', ev => { const b = ev.target.closest('[data-ep]'); if (b) { ev.preventDefault(); openEpisode(b.dataset.ep); } });
+    }
+    tick();
+  }
+
+  // ---------- режим показа (07.12): почты и суммы заменяются маской — для демонстрации экрана. Ctrl+Shift+D или кнопка в меню ----------
+  const DEMO = 'studio.demo';
+  const demoOn = () => { try { return localStorage.getItem(DEMO) === '1'; } catch (e) { return false; } };
+  let demoObs = null;
+  const maskText = t => t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, m => m[0] + '•••@•••').replace(/\$\s?\d[\d\s.,]*\d|\$\d/g, '$•••');
+  function maskNode(n) {
+    if (!n) return;
+    if (n.nodeType === 3) { const v = maskText(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; return; }
+    if (n.nodeType !== 1 || /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(n.nodeName)) return;
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t; t = w.nextNode()) { const v = maskText(t.nodeValue); if (v !== t.nodeValue) t.nodeValue = v; }
+  }
+  function applyDemo() {
+    const on = demoOn();
+    document.documentElement.toggleAttribute('data-demo', on);
+    document.querySelectorAll('[data-demo-btn]').forEach(b => b.classList.toggle('on', on));
+    if (on && !demoObs) {
+      demoObs = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(maskNode)));
+      demoObs.observe(document.body, { childList: true, subtree: true });
+      maskNode(document.body);
+    } else if (!on && demoObs) { demoObs.disconnect(); demoObs = null; }
+  }
+  function toggleDemo() {
+    try { localStorage.setItem(DEMO, demoOn() ? '0' : '1'); } catch (e) { /* не запомним */ }
+    applyDemo();
+    if (!demoOn()) route();  // выключил — перерисовать раздел с настоящими цифрами
+    toast(demoOn() ? 'Режим показа: почты и суммы скрыты. Выключить — Ctrl+Shift+D' : 'Режим показа выключен');
+  }
+  document.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); toggleDemo(); } });
+
+  const PAGES = { '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
     if (!state.user) return;
     closeDrawer();
     clearInterval(state.timer);
     const [path, qs] = (location.hash.replace(/^#/, '') || '/').split('?');
-    const page = PAGES[path] || pageOverview;
+    const page = PAGES[path] || pagePult;
     markNav();
     // новый контейнер на каждый переход: страница, которая ещё грузится, допишет в старый, а не поверх новой
     const old = $('#view');
@@ -4648,13 +4968,13 @@
     const wasDesk = app && app.classList.contains('on-desk');
     if (app) app.classList.toggle('on-desk', page === pageHome);
     document.documentElement.classList.toggle('is-desk', page === pageHome);
-    roam.sync(page === pageHome);
+    roam.sync(page === pageHome, path);
     // раздел выезжает (с чистого экрана — заметно, между разделами — легко); суфлёр — без анимации, у него свой полный экран
     if (page !== pageHome && !path.startsWith('/prompter') && !path.startsWith('/remote')) view.classList.add(wasDesk ? 'slide-in' : 'fade-in');
     view.addEventListener('animationend', () => view.classList.remove('slide-in', 'fade-in'), { once: true });
     page(view, new URLSearchParams(qs || ''));
-    if (page === pageOverview) {
-      state.timer = setInterval(() => { if (!document.hidden && !document.querySelector('.drawer')) pageOverview(view); }, 60000);
+    if (page === pageOverview || page === pagePult) {
+      state.timer = setInterval(() => { if (!document.hidden && !document.querySelector('.drawer')) page(view); }, 60000);
     }
   }
 
