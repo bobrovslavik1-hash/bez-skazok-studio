@@ -2000,3 +2000,9 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
   .p-tx span { display: block; white-space: normal; } .p-tx span .p-dd { margin-right: 6px; vertical-align: 1px; }
   .head .seg.p-dirs { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .head .seg.p-dirs button { white-space: nowrap; flex: none; }
 }
+/* «Ex Libris» + фото-обои (07.12): фото в этой теме не показывается — убираем размытие слоя, стекло карточек и подложку под заголовком, которые нужны только поверх фото */
+:root[data-family="libris"] body::before { filter: none !important; scale: none !important; }
+:root[data-family="libris"] .card, :root[data-family="libris"] .seg, :root[data-family="libris"] .subnav, :root[data-family="libris"] .seg-tabs,
+:root[data-family="libris"] .note { backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-family="libris"] .head > div:first-child { padding: 0; margin: 0; border-radius: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-family="libris"] .head > div:first-child p { color: var(--muted); opacity: 1; }
