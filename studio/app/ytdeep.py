@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from . import config, db
 
 log = logging.getLogger('studio.ytdeep')
-KINDS = ('reach', 'retention', 'traffic')
+KINDS = ('reach', 'retention', 'traffic', 'status')
 AGES = (('d1', 1), ('d7', 7), ('d30', 30))
 ROLE_RU = {'front': 'фронт', 'ru_inside': 'Россия изнутри', 'world': 'мир и США', 'ua_media': 'Украина внутри', 'resonance': 'Украина внутри',
            'official': 'официально', 'opinion': 'мнения', 'propaganda': 'Z-каналы', 'signal': 'сигналы'}
@@ -65,9 +65,23 @@ def episode_of(video_id: str) -> str:
     return a['episode_id'] if a else ''
 
 
+def save_status(it: dict, ws: str = config.WORKSPACE) -> bool:
+    """Как прошёл сбор (от n8n «К8-Р»): {kind: status, what: reach_news | deep_news …, ok, error, …} — видно в deep_status."""
+    what = str(it.get('what') or '')[:40]
+    if not what:
+        raise ValueError('status: нет what')
+    val = {'ok': bool(it.get('ok')), 'error': str(it.get('error') or '')[:600], 'at': dt.datetime.now(dt.timezone.utc).isoformat(),
+           **{k: it[k] for k in ('action', 'n', 'job_id', 'reports') if k in it and isinstance(it[k], (int, float, str))}}
+    db.x("INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES (%s, %s, %s, now()) "
+         "ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (ws, 'ytdeep:' + what, db.Jsonb(val)))
+    return True
+
+
 def ingest(it: dict, ws: str = config.WORKSPACE) -> bool:
     """Одна запись от n8n: {kind: reach|retention|traffic, video_id, day, …}. Повтор того же дня — перезапись (YouTube
-    присылает исправленные отчёты)."""
+    присылает исправленные отчёты). kind: status — как прошёл сбор."""
+    if it.get('kind') == 'status':
+        return save_status(it, ws)
     kind, vid = str(it.get('kind') or ''), str(it.get('video_id') or '').strip()[:20]
     day = _day(it.get('day')) or dt.date.today()
     if kind not in KINDS or not vid:
@@ -77,9 +91,9 @@ def ingest(it: dict, ws: str = config.WORKSPACE) -> bool:
         ctr = _num(it.get('ctr'))
         if imp is None:
             raise ValueError('reach: нет impressions')
-        if ctr is not None and ctr > 1:   # в отчёте может быть процент — храним долю 0..1
+        if ctr is not None and (ctr > 1 or it.get('ctr_scale') == 'pct'):   # в отчёте может быть процент — храним долю 0..1
             ctr = ctr / 100.0
-        data = {'impressions': max(0, imp), 'ctr': round(ctr, 5) if ctr is not None else None}
+        data = {'impressions': max(0, imp), 'ctr': round(ctr, 5) if ctr is not None else None, 'ctr_raw': it.get('ctr')}
     elif kind == 'retention':
         pts = []
         for p in (it.get('curve') or [])[:200]:
@@ -261,5 +275,9 @@ def status(ws: str = config.WORKSPACE) -> dict:
         return {}
     rows = db.q('SELECT kind, count(DISTINCT video_id)::int AS videos, count(*)::int AS n, max(day) AS last, max(at) AS at '
                 'FROM studio_stats_yt WHERE workspace_id = %s GROUP BY kind', (ws,))
-    return {r['kind']: {'videos': r['videos'], 'rows': r['n'], 'last_day': r['last'].isoformat() if r.get('last') else None,
-                        'at': r['at'].isoformat() if r.get('at') else None} for r in rows}
+    out = {r['kind']: {'videos': r['videos'], 'rows': r['n'], 'last_day': r['last'].isoformat() if r.get('last') else None,
+                       'at': r['at'].isoformat() if r.get('at') else None} for r in rows}
+    st = db.q("SELECT key, value FROM studio_settings WHERE workspace_id = %s AND key LIKE 'ytdeep:%%'", (ws,))
+    if st:
+        out['runs'] = {r['key'][7:]: r['value'] for r in st}
+    return out

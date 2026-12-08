@@ -55,7 +55,7 @@ rows = db.q("SELECT video_id, kind, day, episode_id, data FROM studio_stats_yt W
 check(len(rows) == 7 and all(r['episode_id'] == eid for r in rows), 'записи: 7, все привязаны к выпуску (и шортс)')
 d9 = next(r for r in rows if r['kind'] == 'reach' and r['day'] == dt.date(2026, 12, 9) and r['video_id'] == 'VIDMAIN')
 check(d9['data']['ctr'] == 0.06, 'CTR «процентом» (6.0) → доля 0.06')
-for bad in ({'kind': 'x', 'video_id': 'V'}, {'kind': 'reach', 'video_id': ''}, {'kind': 'reach', 'video_id': 'VIDMAIN'},
+for bad in ({'kind': 'x', 'video_id': 'V'}, {'kind': 'status'}, {'kind': 'reach', 'video_id': ''}, {'kind': 'reach', 'video_id': 'VIDMAIN'},
             {'kind': 'retention', 'video_id': 'VIDMAIN', 'curve': []}):
     try:
         ytdeep.ingest(bad)
@@ -63,6 +63,10 @@ for bad in ({'kind': 'x', 'video_id': 'V'}, {'kind': 'reach', 'video_id': ''}, {
     except ValueError:
         pass
 check(True, 'кривые записи отклоняются')
+
+ytdeep.ingest({'kind': 'status', 'what': 'reach_test', 'ok': False, 'error': 'insufficient scopes', 'action': 'error'})
+check(ytdeep.status().get('runs', {}).get('reach_test', {}).get('error') == 'insufficient scopes', 'статус сбора виден в deep_status')
+db.x("DELETE FROM studio_settings WHERE key = 'ytdeep:reach_test'")
 
 # 2. история по дням → снимки на 1/7/30 день
 db.x("INSERT INTO studio_stats_eps (workspace_id, episode_id, direction_id, title, dests, created_at, published_at) VALUES "
