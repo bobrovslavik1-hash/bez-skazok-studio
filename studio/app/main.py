@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -298,6 +298,10 @@ async def stats_ingest(request: Request):
     ok = 0
     for it in items:
         try:
+            if it.get('kind') in ytdeep.KINDS:   # (08.12, этап 3) CTR обложки, удержание, трафик YouTube: {kind, video_id, day, …}
+                ytdeep.ingest(it, config.WORKSPACE)
+                ok += 1
+                continue
             if it.get('followers') is not None and not it.get('episode_id'):  # (05.12) подписчики канала: {platform, direction_id, followers}
                 stats.save_followers(str(it.get('direction_id') or 'news'), str(it.get('platform') or 'youtube'), it.get('followers'))
                 ok += 1

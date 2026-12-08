@@ -369,6 +369,19 @@ UPDATE studio_directions SET fx_cover_rotation = 'FALSE' WHERE fx_cover_rotation
 UPDATE studio_directions SET fx_cover_rotation = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_rotation_0812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_rotation_0812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 08.12, этап 3 плана: глубокая статистика YouTube (ytdeep.py) — показы и CTR обложки по дням (Reporting API), кривая удержания,
+-- источники трафика (Analytics API); числа шлёт n8n «К8-Р». Переключатель «Статистика YouTube: CTR, удержание, трафик» — только сбор,
+-- выпуски не меняет: включаем у всех направлений с YouTube один раз
+CREATE TABLE IF NOT EXISTS studio_stats_yt (
+  workspace_id TEXT NOT NULL DEFAULT 'main', video_id TEXT NOT NULL, kind TEXT NOT NULL, day DATE NOT NULL,
+  episode_id TEXT, data JSONB NOT NULL DEFAULT '{}'::jsonb, src TEXT, at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, video_id, kind, day));
+CREATE INDEX IF NOT EXISTS studio_stats_yt_ep ON studio_stats_yt (episode_id, kind, day);
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_deep TEXT;
+UPDATE studio_directions SET fx_yt_deep = 'FALSE' WHERE fx_yt_deep IS NULL;
+UPDATE studio_directions SET fx_yt_deep = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:yt_deep_0812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:yt_deep_0812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

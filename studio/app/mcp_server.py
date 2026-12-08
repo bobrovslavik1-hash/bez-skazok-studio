@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, n8n, n8nedit, services, sources, storage, versions
+from . import claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, n8n, n8nedit, services, sources, storage, versions, ytdeep
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -363,3 +363,15 @@ async def cover_preview(episode_id: str, template: str = '', lines: str = '', ma
     if small:
         return [Image(data=base64.b64decode(small), format='jpeg'), info]
     return info
+
+
+@mcp.tool()
+async def yt_deep(episode_id: str = '') -> dict:
+    """Глубокая статистика YouTube (08.12, этап 3): без episode_id — что уже собрано (по видам: reach — показы и CTR обложки
+    по дням, retention — кривая удержания, traffic — источники трафика; последний день). С episode_id — сводка выпуска:
+    CTR (всего и за первую неделю), удержание (доля зрителей на 10/25/50/75/90 %, где сильнее всего уходят), трафик (доли
+    источников), снимки чисел через сутки, 7 и 30 дней после публикации, метки (шаблон и цвет обложки, время записи, длина,
+    сюжеты, рубрики, «новое/развитие/повтор», откуда сюжеты)."""
+    if not episode_id.strip():
+        return await _run(ytdeep.status)
+    return await _run(ytdeep.summary, episode_id.strip())

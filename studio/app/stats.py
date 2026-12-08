@@ -682,8 +682,18 @@ def history(did: str = '', days: int = 60, ws: str = config.WORKSPACE) -> dict:
         if r['episode_id'] in eps:
             eps[r['episode_id']].setdefault('daily', []).append({'day': r['day'].isoformat(), 'platform': r['platform'], 'views': r['views'],
                                                                  'likes': r['likes'], 'comments': r['comments'], 'extra': r['extra']})
+    from . import ytdeep   # (08.12, этап 3) CTR обложки, удержание, трафик, снимки на 1/7/30 день, метки выпуска
+    for eid, e in eps.items():
+        try:
+            e['deep'] = ytdeep.summary(eid, ws)
+        except Exception as ex:  # сводка — дополнение, история по дням важнее
+            log.warning('глубокая статистика %s: %s', eid, ex)
     dirs = [did] if did else [r['id'] for r in db.q("SELECT id FROM studio_directions WHERE workspace_id = %s", (ws,))]
-    return {'followers': {d: followers(d, days, ws) for d in dirs}, 'episodes': eps}
+    try:
+        deep = ytdeep.status(ws)
+    except Exception as ex:
+        deep = {'error': str(ex)[:200]}
+    return {'followers': {d: followers(d, days, ws) for d in dirs}, 'episodes': eps, 'deep_status': deep}
 
 
 FRESH_HOURS = 96  # «свежие» выпуски (записаны за 4 суток) — числа каждый час, остальные — раз в 6 часов
