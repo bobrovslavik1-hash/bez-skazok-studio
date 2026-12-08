@@ -533,7 +533,11 @@ def _render_rot(r: dict, d: dict, old: dict, sh: int, step, actor: str, b64: boo
     od = ch['order']
     if not od:
         raise CoverError('Нет текста для обложки — напиши строки на странице выпуска')
-    k = int(old.get('step') or 0) if step is None else int(step)
+    if step is None:   # «Пересобрать», правка строк — тот же шаблон, что на обложке (обложка до ротации — «два фото»)
+        want = old.get('template') or ('two_photos' if old.get('at') else '')
+        k = next((i for i, c in enumerate(od) if c['template'] == want), int(old.get('step') or 0)) if want else int(old.get('step') or 0)
+    else:
+        k = int(step)
     errs = []
     for i in range(len(od)):
         j = (k + i) % len(od)
@@ -643,8 +647,16 @@ def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int
         if step is not None and step != int(old.get('step') or 0):
             sh = 0   # другой шаблон — фото с начала
         d0 = _dir(r, ws)
+        rot_err = ''
         if rotation_on(d0) and worker_templates():
-            return _render_rot(r, d0, old, sh, step, actor, b64, ws)
+            try:
+                return _render_rot(r, d0, old, sh, step, actor, b64, ws)
+            except CoverError as e:   # ни один шаблон не вышел — выпуск не остаётся без обложки: прежняя «два фото»
+                rot_err = str(e)[:300]
+                log.warning('обложка %s: шаблоны не вышли (%s) — рисую прежнюю', eid, rot_err)
+            except Exception as e:   # ошибка в коде ротации — тоже прежняя обложка
+                log.exception('обложка %s: ротация', eid)
+                rot_err = f'{e.__class__.__name__}: {e}'[:300]
         p = _plan(r, sh)
         if not p['lines']:
             raise CoverError('Нет текста для обложки — напиши строки на странице выпуска')
@@ -668,6 +680,8 @@ def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int
         cov = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'by': actor, 'shift': sh, 'lines': p['lines'], 'quote': p['quote'],
                'photos': used or [c['marker'] for c in p['photos']], 'bytes': res.get('bytes'), 'yt': old.get('yt') or {},
                'picked': bool(used)}
+        if rot_err:   # ротация включена, но не вышла: шаблон и цвет — для паспорта и статистики, причина — для разбора
+            cov.update(template='two_photos', color='red', rot_error=rot_err)
         db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('cover', %s::jsonb), updated_at = now() WHERE id = %s",
              (json.dumps(cov, ensure_ascii=False), eid))
         db.audit(actor, 'cover_render', {'id': eid, 'photos': cov['photos'], 'shift': sh}, ws)

@@ -142,7 +142,36 @@ check(m2['template'] != m['template'] and m2['step'] != st, '«Другой ша
 cover.render(eid, 'main', 'test')
 check(cover._ep(eid)['meta']['cover']['template'] == m2['template'], '«Пересобрать» — тот же шаблон')
 
+# обложка до ротации («два фото», без шаблона в meta): правка строк / «Пересобрать» — остаётся «два фото»
+db.x("UPDATE k_episodes SET meta = jsonb_set(meta, '{cover}', %s::jsonb) WHERE id = %s",
+     (json.dumps({'at': '2026-12-08T15:00:00+00:00', 'lines': ['Старая', 'обложка'], 'photos': []}), eid))
+cover.render(eid, 'main', 'test')
+check(cover._ep(eid)['meta']['cover']['template'] == 'two_photos', 'обложка до ротации: «Пересобрать» — те же «два фото»')
+cover.render(eid, 'main', 'test', None, False, st + 1)
+
+# сервер монтажа «упал» на всех шаблонах — выпуск всё равно с обложкой: прежняя «два фото», причина записана
+class Resp500:
+    status_code = 200
+
+    def json(self):
+        return {'path': '/x/out/cover.jpg', 'used': [], 'bytes': 10}
+
+
+def broken(body):
+    return 500, {}
+
+
+_pw, _post = cover._post_worker, cover.httpx.post
+cover._post_worker = broken
+cover.httpx.post = lambda url, json=None, headers=None, timeout=None: Resp500()
+cover.render(eid, 'main', 'test')
+mb = cover._ep(eid)['meta']['cover']
+check(mb['template'] == 'two_photos' and mb.get('rot_error'), 'шаблоны не вышли → прежняя обложка, причина: %s' % mb.get('rot_error'))
+cover._post_worker, cover.httpx.post = _pw, _post
+cover.render(eid, 'main', 'test', None, False, st + 1)
+
 # 5. варианты для теста — 2 других шаблона отдельными картинками
+m2 = cover._ep(eid)['meta']['cover']
 alts = cover.alternatives(eid, 'main', 'test')
 check(len(alts) == 2 and all(a['template'] != m2['template'] for a in alts) and alts[0]['file'] == 'cover_alt1.jpg',
       'варианты для теста: %s' % [a['template'] for a in alts])
