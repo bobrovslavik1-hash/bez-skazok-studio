@@ -294,6 +294,12 @@ def episode(eid: str) -> dict | None:
             log.warning('сомнительные вставки %s: %s', eid, e)
             out['video']['doubts'] = None
     out['social_todo'] = _social_todo(r, out['video'])
+    try:   # память выпусков (08.12): у сценария — что решил отбор, у записи — паспорт выпуска
+        from . import memory
+        out['memory'] = memory.for_episode(r, sc)
+    except Exception as e:  # память не должна ломать карточку выпуска
+        log.warning('память выпусков %s: %s', eid, e)
+        out['memory'] = None
     try:
         out['report'] = _report(r, sid, out['video'], out['script'] or {})
     except Exception as e:  # учёт не должен ломать карточку выпуска

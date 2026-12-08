@@ -163,6 +163,14 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
     name = d.get('name') or 'Без сказок'
     ctags = ' '.join(channel_tags(d)) or '—'
     n = _n_threads(script)
+    # память выпусков (08.12, fx_memory, правило усталости): тема два выпуска подряд в главных — не первой строкой обложки;
+    # короткие продолжения прошлых тем («Коротко о вчерашнем») и повторы — не для обложки
+    mem = script.get('memory') if isinstance(script.get('memory'), dict) else {}
+    mst = [x for x in (mem.get('stories') or []) if isinstance(x, dict) and x.get('title')]
+    tired = list(dict.fromkeys([str(t) for t in (mem.get('fatigue') or []) if t] + [str(x['title']) for x in mst if x.get('fat')]))[:4]
+    small = [str(x['title']) for x in mst if x.get('cls') in ('dev', 'rep')][:4]
+    mem_rule = (('- Память выпусков: 1-я строка обложки — НЕ о темах, которые уже два выпуска подряд были главными: «' + '», «'.join(tired) + '». ' if tired else '- ')
+                + ('Короткие продолжения прошлых тем — не для обложки: «' + '», «'.join(small) + '».' if small else '')).rstrip() + '\n' if (tired or small) else ''
     system = (
         f'Ты — редактор соцсетей канала «{name}». Видео уже записано; ты пишешь тексты, с которыми оно выйдет на площадках.\n'
         + (f'Стиль канала: {d.get("style_prompt")}\n' if d.get('style_prompt') else '')
@@ -190,6 +198,7 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
         'СНИМКИ ДЛЯ ОБЛОЖКИ: первый — к 1-й строке, второй — ко 2-й. Снимок должен подходить к своей строке: смотри фразу, к которой он стоит, — '
         'если строка о Киеве, не бери снимок к словам Кремля, и наоборот. Лучше снимки людей и мест, чем скриншоты и картинки с текстом. '
         'Цитату на обложку не пиши: рядом с фото она приписалась бы тому, кто на снимке (её может добавить ведущий сам).\n'
+        + mem_rule +
         'Ответь ТОЛЬКО JSON без markdown:\n'
         '{"youtube":{"title":"","description":"","hashtags":["#…"]},'
         '"shorts":[{"name":"short_1","title":"","description":"","tiktok":"","hashtags":["#…"]}],'

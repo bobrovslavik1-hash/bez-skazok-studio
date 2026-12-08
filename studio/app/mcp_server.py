@@ -3,7 +3,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import claudelog, content, costs, stats, db, directions, feeds, logs, n8n, n8nedit, services, sources, storage, versions
+from . import claudelog, content, costs, stats, db, directions, feeds, logs, memory, n8n, n8nedit, services, sources, storage, versions
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -109,7 +109,8 @@ async def add_source(link: str, name: str | None = None, direction_id: str = 'ne
                      note: str = '', role: str | None = None) -> dict:
     """Добавить источник по ссылке (сайт, t.me/канал, youtube.com/@канал) и сразу собрать первые материалы.
     weight: 1 — обычный, 2 — важный, 3 — главный. role — группа: official (первоисточник), ua_media, front, ru_inside,
-    world, opinion (мнения, не факты), signal (пропаганда/непроверенное, только как «утверждают»); не указана —
+    world, opinion (мнения, не факты), signal (пропаганда/непроверенное, только как «утверждают»), resonance (резонанс Украины:
+    только сигнал, сюжет — по подтверждению), propaganda (пропаганда для разбора: только рубрика Z); не указана —
     Студия отнесёт сама, если узнает источник; 'none' — без группы.
     Добавляй только те источники, о которых попросил человек."""
     return await _run(_src_call, sources.add, link, name, direction_id, weight, enabled, note, 'claude-mcp', 'main', role)
@@ -326,3 +327,16 @@ async def stats_history(direction: str = '', days: int = 60) -> dict:
     """Для аналитики: подписчики направления по дням и площадкам (сейчас, +за сутки, +за 7 дней) и числа каждого выпуска по дням
     (просмотры, лайки, комментарии, extra YouTube — subs, досмотр). direction пусто — все направления. История ведётся с 05.12."""
     return await _run(stats.history, direction, days)
+
+
+@mcp.tool()
+async def memory_passports(direction: str = 'news', limit: int = 3, full: bool = False, rebuild: bool = False) -> dict:
+    """Память выпусков (fx_memory): паспорта последних вышедших выпусков — сюжеты (место, начало, обложка, секунды, класс памяти),
+    основы слов, имена, числа, цитаты, обещания — и темы, которые держим (/держи). full — все поля. rebuild — сначала построить
+    паспорта заново (как фоновый проход раз в 5 минут)."""
+    out = {}
+    if rebuild:
+        out['rebuild'] = await _run(memory.run_once)
+    out['passports'] = await _run(memory.passports, direction, limit, full)
+    out['holds'] = await _run(memory.holds, direction)
+    return out

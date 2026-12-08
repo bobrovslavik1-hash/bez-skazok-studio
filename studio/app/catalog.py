@@ -27,7 +27,12 @@ ROLES = {
     'ru_inside': ('Россия изнутри', 'независимые российские редакции'),
     'world': ('Мир и США', 'мировые и американские издания'),
     'opinion': ('Мнения и разборы', 'чужие взгляды для подачи: цитируются как мнение, не как факт'),
+    # 08.12 (план «без повторов», блок 2 — второй эшелон)
+    'resonance': ('Резонанс Украины', 'анонимные и авторские украинские каналы: только сигнал — сюжет идёт, если его подтвердили украинские СМИ '
+                                      'или первоисточник (полиция, ТЦК, суд)'),
     'signal': ('Только сигнал', 'пропаганда и непроверенные ленты: никогда не подаются как факт, только «утверждают»'),
+    'propaganda': ('Пропаганда для разбора', 'Z-военкоры и пропагандисты: только рубрика «Что несут в Z-каналах» — дословная цитата → факт → '
+                                             'ирония; никогда не факт, не подтверждение и не «пишут ещё N»'),
 }
 
 # Reuters, AP и Bloomberg своих открытых лент не дают: берём их заголовки о войне и России через поиск Google Новостей.
@@ -130,12 +135,17 @@ KNOWN = {
     # мнения и разборы
     **{f'tg:{c}': 'opinion' for c in ('glebpiano', 'kazansky2017', 'ssternenko', 'butusovplus')},
     **{f'yt:{c}': 'opinion' for c in ('UCZIFo5MmrUJS5JbLOxgnHuQ',)},  # Дмитрий Гордон (второй канал)
-    # только сигнал: российские госСМИ, военкоры, анонимные пророссийские каналы
+    # только сигнал: российские госСМИ, министерства, анонимные пророссийские каналы (для «Фейка дня»)
     **{f'tg:{c}': 'signal' for c in (
-        'mod_russia', 'rybar', 'breakingmash', 'bazabazon', 'shot_shot', 'truexanewsua', 'rian_ru', 'tass_agency', 'rt_russian',
-        'readovkanews', 'wargonzo', 'sashakots', 'boris_rozhin', 'dva_majors', 'voenkorkotenok', 'grey_zone', 'solovievlive',
-        'margaritasimonyan', 'medvedev_telegram', 'mid_russia', 'izvestia', 'rusich_army', 'milinfolive', 'legitimniy',
-        'rezident_ua', 'readovka', 'lentachold')},
+        'mod_russia', 'breakingmash', 'bazabazon', 'shot_shot', 'rian_ru', 'tass_agency', 'rt_russian', 'mid_russia', 'izvestia',
+        'legitimniy', 'rezident_ua', 'lentachold')},
+    # пропаганда для разбора (08.12): Z-военкоры, «ворчуны», пропагандисты, официальные лица — только рубрика Z
+    **{f'tg:{c}': 'propaganda' for c in (
+        'rybar', 'readovkanews', 'readovka', 'wargonzo', 'sashakots', 'boris_rozhin', 'dva_majors', 'voenkorkotenok', 'grey_zone',
+        'solovievlive', 'margaritasimonyan', 'medvedev_telegram', 'rusich_army', 'milinfolive', 'sladkov_plus', 'mariavladimirovnazakharova',
+        'rkadyrov_95', 'romanov_92', 'philologist_zov', 'zapiskivet', 'vysokygovorit')},
+    # резонанс Украины (08.12): анонимные и авторские украинские каналы — только сигнал, сюжет — по подтверждению
+    **{f'tg:{c}': 'resonance' for c in ('truexanewsua', 'lachentyt', 'voynareal', 'ukraina_seychas', 'uniannet_zero')},
     **{f'site:{d}': 'signal' for d in (
         'ria.ru', 'tass.ru', 'tass.com', 'rt.com', 'iz.ru', '1tv.ru', 'vesti.ru', 'smotrim.ru', 'rg.ru', 'kp.ru', 'aif.ru', 'life.ru',
         'tsargrad.tv', 'regnum.ru', 'ntv.ru', 'lenta.ru', 'gazeta.ru', 'mk.ru', 'ura.news', 'readovka.news', 'sputniknews.com',

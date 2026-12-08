@@ -365,6 +365,50 @@ def _save(s: dict, got: list) -> int:
     return len(res)
 
 
+# 08.12 (второй эшелон): просмотры постов у каналов «Пропаганда для разбора» и «Резонанс Украины» — из страницы t.me/s/<канал>
+# (RSSHub их не отдаёт). Пост с просмотрами в 1,5 раза выше обычного для канала — кандидат в рубрику. Один запрос на канал за сбор.
+VIEW_ROLES = ('propaganda', 'resonance')
+_POST_RE = re.compile(r'data-post="([A-Za-z0-9_]{3,64}/\d+)"')
+_VIEWS_RE = re.compile(r'class="tgme_widget_message_views"[^>]*>\s*([\d.,]+)\s*([KM]?)\s*<', re.I)
+
+
+def _views_num(n: str, suf: str) -> int:
+    try:
+        v = float(n.replace(',', '.'))
+    except ValueError:
+        return 0
+    return int(v * (1000 if suf.upper() == 'K' else 1_000_000 if suf.upper() == 'M' else 1))
+
+
+def tg_views(html: str) -> dict:
+    """Страница t.me/s/<канал> → {«канал/номер»: просмотров}. Просмотры стоят внутри блока поста, после его data-post."""
+    out = {}
+    posts = [(m.start(), m.group(1)) for m in _POST_RE.finditer(html or '')]
+    for k, (pos, key) in enumerate(posts):
+        end = posts[k + 1][0] if k + 1 < len(posts) else len(html)
+        m = _VIEWS_RE.search(html, pos, end)
+        if m:
+            out[key.lower()] = _views_num(m.group(1), m.group(2))
+    return out
+
+
+def _save_views(s: dict) -> int:
+    if s.get('type') != 'telegram' or s.get('role') not in VIEW_ROLES:
+        return 0
+    try:
+        _, body, _ = feeds.fetch(f'https://t.me/s/{s["url"]}', accept='text/html,application/xhtml+xml', timeout=15.0)
+    except feeds.FeedError as e:
+        log.info('просмотры %s: %s', s['url'], e)
+        return 0
+    views = tg_views(body.decode('utf-8', 'replace'))
+    if not views:
+        return 0
+    rows = [{'url': f'https://t.me/{k}', 'v': v} for k, v in views.items() if v > 0]
+    return db.x("""UPDATE k_items k SET views = x.v FROM jsonb_to_recordset(%s::jsonb) AS x(url text, v int)
+                   WHERE k.direction_id = %s AND lower(k.url) = lower(x.url) AND k.views IS DISTINCT FROM x.v""",
+                (Jsonb(rows), s['direction_id']))
+
+
 def _alerts(ids: list) -> None:
     """Раз в сутки на источник: сообщить в Telegram, если он не открывается ~3 часа или молчит трое суток."""
     if not ids:
@@ -422,6 +466,10 @@ def collect(source_id: int | None = None, reason: str = 'schedule', ws: str = co
                     continue
                 n = _save(s, got)
                 total_new += n
+                try:   # просмотры не должны ломать сбор: нет колонки или t.me не ответил — пропускаем
+                    _save_views(s)
+                except Exception as e:  # noqa
+                    log.info('просмотры %s: %s', s.get('url'), e)
                 db.x('UPDATE studio_sources SET last_run_at = now(), last_ok_at = now(), last_error = NULL, fails = 0, last_new = %s '
                      'WHERE id = %s', (n, s['id']))
                 results.append({'id': s['id'], 'name': s['name'], 'fresh': len(got), 'new': n})

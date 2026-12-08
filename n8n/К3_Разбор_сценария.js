@@ -104,6 +104,27 @@ try {
   });
   if (fixed.length) shortsNote = '\n✂️ Шортс ' + fixed.join('; ');
 } catch (e) { shortsNote = ''; }
+// 08.12 «Память выпусков» / «Второй эшелон»: что решил отбор — в сценарий (Студия: паспорт выпуска, карточка, подсказка обложке)
+let memNote = '';
+try {
+  const PO = $('Промпт отбора').first().json || {};
+  const PL = $('Промпт сценария').first().json.plan || null;
+  if ((PO.memory && PO.memory.on) || (PL && PL.ech)) {
+    const st = [], seen = new Set();
+    $('Статьи для чтения').all().forEach(i => { const j = i.json; if (/^\d+$/.test(String(j.story)) && !seen.has(j.story)) { seen.add(j.story); st.push({ n: Number(j.story), title: String(j.story_title || '').slice(0, 120), cls: j.cls || 'new', d: j.delta ?? null, fat: !!j.fat, past: j.past || null, rubric: j.rubric || '' }); } });
+    const M = PO.memory || {};
+    s.memory = { v: 1, at: new Date().toISOString(), since: M.since || '', hours: M.hours || null, passports: M.passports || [], counts: M.counts || {}, fatigue: M.fatigue || [], holds: M.holds || [], stories: st,
+      plan: PL ? { fresh: PL.fresh, dev: PL.dev, rep_dropped: PL.rep_dropped, threshold: PL.threshold, rubrics: PL.rubrics || [], dropped: PL.dropped || [] } : null };
+    // цитаты Z-каналов: ведущий читает дословно — проверяем, что в тексте стоит ровно цитата из поста
+    const norm = t => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[\u00a0\s]+/g, ' ').replace(/[«»“”„"]/g, '"').replace(/[—–]/g, '-').trim();
+    const full = norm(segs.map(x => String(x.text || '').replace(/\s*\[\d+\]/g, '')).join(' '));
+    const zq = Object.keys(sources).filter(k => sources[k] && sources[k].rubric === 'z' && sources[k].quote);
+    const used = zq.filter(k => inserts.some(it => String(it.source) === k) || full.includes(norm(sources[k].quote).slice(0, 40)));
+    const exact = used.filter(k => full.includes(norm(sources[k].quote)));
+    if (used.length) memNote = '\n🗣 Цитаты Z-каналов: дословно ' + exact.length + ' из ' + used.length + (exact.length < used.length ? ' — сверь при чтении с постом (копия в Студии)' : '');
+    s.memory.z_quotes = { used: used.length, exact: exact.length };
+  }
+} catch (e) { memNote = ''; }
 // источники для описания YouTube: те, на которых держатся факты
 const usedIds = [...new Set(claims.flatMap(c => c.sources))];
 s.source_list = usedIds.map(id => ({ sid: id, title: sources[id].title || '', source_name: sources[id].source_name || '', url: sources[id].url })).filter(x => x.url);
@@ -116,7 +137,7 @@ const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
 return [{
   json: {
     episode_id: c.episode_id, direction_id: c.direction_id, mode: c.mode, minutes: c.minutes, topic: c.topic, chat_id: c.chat_id,
-    title: s.title || '', words, facts_text: facts.slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
+    title: s.title || '', words, facts_text: (facts + memNote).slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
     script_b64: b64(JSON.stringify(s, (k, v) => typeof v === 'string' ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') : v)),   // 07.12: половинка эмодзи (обрезанный заголовок источника) ломала запись в базу — убираем
     summary: '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
   },

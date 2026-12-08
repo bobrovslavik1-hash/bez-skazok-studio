@@ -119,6 +119,35 @@
     if (rp.shorts_ready != null && rp.shorts_planned) kv.push(['Шортсы', rp.shorts_ready + ' из ' + rp.shorts_planned]);
     return `<div class="section-t">Как прошёл выпуск</div><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   };
+  // «Память выпусков» (08.12, fx_memory): у сценария — что решил отбор (новое / коротко о вчерашнем / повтор), у записи — её паспорт
+  const MEM_CLS = { new: ['ok', 'новое'], hold: ['ok', 'держим'], devp: ['ok', 'развитие+'], dev: ['warn', 'коротко'], rep: ['err', 'повтор'] };
+  const MEM_RUB = { z: 'Z-каналы', resonance: 'Резонанс Украины', promise: 'Обещали — проверили', fake: 'Фейк дня', number: 'Цифра дня', brief: 'Коротко о вчерашнем' };
+  const memorySection = mm => {
+    if (!mm || (!mm.decision && !mm.passport)) return '';
+    let h = '';
+    const d = mm.decision;
+    if (d) {
+      const c = d.counts || {}, pl = d.plan || {};
+      h += `<dl class="kv"><dt>Окно отбора</dt><dd>${d.hours ? '~' + esc(d.hours) + ' ч' : '—'}${d.since ? ' · с ' + dt(d.since) : ''}</dd>
+        <dt>Сравнил с выпусками</dt><dd>${(d.passports || []).map(p => esc(p.date)).join(', ') || 'паспортов ещё не было'}</dd>
+        <dt>Склейки материалов</dt><dd>новых ${c.new || 0} · развитие ${(c.dev || 0) + (c.devp || 0)} · повторов ${c.rep || 0}</dd>
+        ${(d.fatigue || []).length ? `<dt>Устала тема</dt><dd>${d.fatigue.map(esc).join('; ')} — не первой и не на обложку</dd>` : ''}
+        ${(d.holds || []).length ? `<dt>Держим</dt><dd>${d.holds.map(esc).join(', ')}</dd>` : ''}
+        ${(pl.rubrics || []).length ? `<dt>Второй эшелон</dt><dd>${pl.rubrics.map(r => esc(MEM_RUB[r] || r)).join(' · ')}</dd>` : ''}
+        ${d.z_quotes && d.z_quotes.used ? `<dt>Цитаты Z-каналов</dt><dd>дословно ${d.z_quotes.exact} из ${d.z_quotes.used}</dd>` : ''}</dl>`;
+      const st = d.stories || [];
+      if (st.length) h += `<div class="card"><ul class="rows">${st.map(x => { const [tone, lab] = MEM_CLS[x.cls] || MEM_CLS.new; return `<li><span class="dot ${tone}"></span><div class="grow">
+        <div class="title">${esc(x.n)}. ${esc(x.title)}</div><div class="meta">${esc(lab)}${x.past ? ` · было ${esc(x.past.date)} «${esc(x.past.title)}»` : ''}${x.fat ? ' · не первой' : ''}${x.rubric ? ' · ' + esc(MEM_RUB[x.rubric] || x.rubric) : ''}</div></div></li>`; }).join('')}</ul></div>`;
+      if ((pl.dropped || []).length) h += `<div class="faint" style="margin:6px 0 0">Не взял: ${pl.dropped.map(x => esc(x.t) + (x.past ? ` (было ${esc(x.past.date)})` : '')).join('; ')}</div>`;
+    }
+    const p = mm.passport;
+    if (p && (p.stories || []).length) {
+      h += `<details class="mt"><summary class="section-t">Паспорт выпуска · что память запомнила${p.status && p.status !== 'aired' ? ' (ещё не вышел)' : ''}</summary>
+        <div class="card"><ul class="rows">${p.stories.map(x => `<li><div class="grow"><div class="title">${esc(x.n)}. ${esc(x.title)}${x.opening ? ' · начало' : ''}${x.cover ? ' · обложка' : ''}${x.sec ? ' · ' + took(x.sec) : ''}</div>
+          <div class="meta">${esc((x.names || []).join(', '))}${(x.numbers || []).length ? ' · ' + esc(x.numbers.join(', ')) : ''}</div></div></li>`).join('')}</ul></div></details>`;
+    }
+    return `<div class="section-t">Память выпусков</div>${h}`;
+  };
   // удалить выпуск или сценарий целиком (база, вставки, файлы на сервере); пока идёт монтаж или публикация — нельзя
   const EP_BUSY = ['recording', 'rendering', 'publishing', 'publish_requested', 'redo'];
   const mbText = mb => mb >= 1024 ? (mb / 1024).toFixed(1).replace('.', ',') + ' ГБ' : mb + ' МБ';
@@ -1904,6 +1933,7 @@
         <dt>Стоимость (Claude)</dt><dd class="num">${money(e.cost_usd, 3)}</dd></dl>
       ${sc ? `<div class="section-t">Сценарий</div><dl class="kv"><dt>Заголовок</dt><dd>${esc(sc.yt_title || sc.title || '—')}</dd>
         <dt>Части / главы</dt><dd>${sc.segments} / ${sc.chapters}</dd><dt>Факты</dt><dd>${sc.claims}</dd><dt>Источники</dt><dd>${sc.sources}</dd><dt>Шортсы</dt><dd>${sc.shorts}</dd></dl>` : ''}
+      ${memorySection(e.memory)}
       ${(e.inserts || []).length ? `<div class="section-t">Вставки${fails.length ? ` · не получилось: ${fails.length}` : ''}</div>
         <div class="card"><ul class="rows">${e.inserts.map(i => `<li><span class="dot ${i.status === 'ok' ? 'ok' : 'err'}"></span><div class="grow">
           <div class="title">${esc(i.marker)} · ${esc(INS_KIND[i.kind] || i.kind)}</div><div class="meta">${esc(i.query || i.source || '')}</div>
@@ -2666,7 +2696,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2743,6 +2773,8 @@
         ${row('Не дольше 30 с в кадре', sw('fx_max_host', v.fx_max_host === true), 'где ты больше 30 секунд без вставок, монтаж ставит на 6 с фото, видео или карту этой же темы, а тебя — в окошко в углу. Нет картинок у темы — остаёшься в кадре')}
         ${row('Сквозное выравнивание', sw('fx_align', v.fx_align === true), 'весь сценарий и вся речь выстраиваются слово в слово по порядку: вставка встаёт по соседним словам, а не по похожей фразе; сказал своими словами — встаёт между прочитанными соседями с пометкой «проверь». Выключи — поиск фраз по одной, как раньше')}
         ${row('Вставки по месту в тексте', sw('fx_anchor_order', v.fx_anchor_order !== false), 'фразу для вставки монтаж ищет рядом с прошлой вставкой (до ~4 минут речи) и там, где она стоит по тексту сценария. Если расшифровка записала слово иначе, пропадает одна вставка, а не все после неё. Выключил — как раньше')}
+        ${row('Память выпусков', sw('fx_memory', v.fx_memory === true), 'новости не повторяются: отбор сравнивает свежее с тремя прошлыми выпусками. Нового нет — повтор, уходит вниз; есть новое — коротко в главу «Коротко о вчерашнем»; тема два выпуска подряд в главных — не открывает выпуск и не идёт на обложку. Материалы — с прошлого выпуска (−2 ч запаса, 12–48 ч). Перед сценарием бот пишет, что и почему ушло в повтор; /держи Саров — тема остаётся главной. Код, без Claude')}
+        ${row('Второй эшелон', sw('fx_echelon', v.fx_echelon === true), 'когда свежего мало: «Резонанс Украины» (только с подтверждением), «Обещали — проверили», «Фейк дня», «Цифра дня»; и в конце выпуска 1,5–2 минуты «Что несут Z-каналы» — дословные цитаты из группы «Пропаганда для разбора» → факт → ирония. Отбор — тем же вызовом Haiku')}
         ${row('Холодное открытие', sw('fx_cold_open', v.fx_cold_open === true), 'сценарий начинается с 15–30 секунд самого сильного (сразу живой кадр) и обещания «сегодня: …», потом первая тема; темы — по важности, а не по странам')}
         ${row('Проверка вставок до записи', sw('fx_precheck', v.fx_precheck === true), 'сразу после сценария Claude смотрит фото, видео и скрины: брак убирается до записи, бот пишет, что убрал (можно переделать). После сборки ролик сам не пересобирается — сомнительные места показываются в превью')}
         ${row('Пересборка по кускам', sw('fx_fast_redo', v.fx_fast_redo !== false), 'после проверки кадров и правок на монтажном столе заново собираются только изменённые куски по ~4 минуты, остальные и шортсы берутся готовыми. Выключил — пересобирается весь ролик, как раньше')}
@@ -3826,7 +3858,7 @@
     const hit = roles.find(r => t.includes(r.label.toLowerCase()) || t.includes(r.key));
     if (hit) return hit.key;
     const map = [['первоисточ', 'official'], ['официал', 'official'], ['украин', 'ua_media'], ['фронт', 'front'], ['росси', 'ru_inside'],
-      ['мир', 'world'], ['сша', 'world'], ['мнени', 'opinion'], ['разбор', 'opinion'], ['сигнал', 'signal'], ['пропаганд', 'signal']];
+      ['мир', 'world'], ['сша', 'world'], ['мнени', 'opinion'], ['резонанс', 'resonance'], ['z-канал', 'propaganda'], ['военкор', 'propaganda'], ['разбор', 'opinion'], ['сигнал', 'signal'], ['пропаганд', 'signal']];
     const m = map.find(([k]) => t.includes(k));
     return m ? m[1] : 'auto';
   }
@@ -3888,7 +3920,7 @@
     return badge('текст скоро', 'plain');
   }
   const itemRow = it => `<li class="click${it.in_script === false ? ' off' : ''}" data-item="${it.id}"><div class="grow"><div class="title">${esc(it.title || it.url)}</div>
-    <div class="meta"><span>${esc(it.source_name || '—')}</span><span>${when(it.published_at || it.collected_at)}</span>${itemBadge(it)}${it.source_role === 'signal' ? badge('только сигнал', 'warn') : ''}${it.in_script === false ? badge('источник выключен — не в сценарии', 'plain') : ''}${it.used_in ? badge('в выпуске', 'ok') : ''}</div></div></li>`;
+    <div class="meta"><span>${esc(it.source_name || '—')}</span><span>${when(it.published_at || it.collected_at)}</span>${itemBadge(it)}${it.source_role === 'signal' ? badge('только сигнал', 'warn') : it.source_role === 'propaganda' ? badge('пропаганда: только рубрика Z', 'warn') : it.source_role === 'resonance' ? badge('соцсети: только сигнал', 'warn') : ''}${it.in_script === false ? badge('источник выключен — не в сценарии', 'plain') : ''}${it.used_in ? badge('в выпуске', 'ok') : ''}</div></div></li>`;
 
   function ytLink(url, sec) {
     const m = String(url || '').match(/[?&]v=([A-Za-z0-9_-]{11})/);
@@ -3984,7 +4016,7 @@
     const groupCard = g => {
       const n = g.list.length, gon = g.list.filter(s => s.enabled).length;
       const sorted = [...g.list].sort((a, b) => (b.enabled - a.enabled) || a.name.localeCompare(b.name, 'ru'));
-      return `<div class="card src-group${g.key === 'signal' ? ' sig' : ''}${g.key === 'none' ? ' loose' : ''}" data-role="${esc(g.key)}">
+      return `<div class="card src-group${['signal', 'propaganda', 'resonance'].includes(g.key) ? ' sig' : ''}${g.key === 'none' ? ' loose' : ''}" data-role="${esc(g.key)}">
         <div class="card-h"><div class="grow"><h2>${esc(g.label)} <span class="muted cnt">· включено ${gon} из ${n}</span></h2><div class="muted small">${esc(g.hint)}</div></div>
           ${g.key === 'none' && g.known ? `<button class="btn small primary" data-autogroup>Разложить по группам</button>` : ''}
           <label class="switch" title="${gon ? 'Выключить всю группу' : 'Включить всю группу'}"><input type="checkbox" data-group="${esc(g.key)}" aria-label="Вся группа «${esc(g.label)}»"${gon === n ? ' checked' : ''}${gon && gon < n ? ' data-mixed="1"' : ''}><i></i></label></div>
@@ -4005,7 +4037,7 @@
     }).join('')}</div>`;
     const tools = list.length ? `<div class="src-tabs" role="tablist" aria-label="Группы источников">
         <button role="tab" data-gtab="all">Все группы <span class="num">${on}/${list.length}</span></button>${shownGroups.map(g =>
-          `<button role="tab" data-gtab="${esc(g.key)}"${g.key === 'signal' ? ' class="sig"' : ''}>${esc(g.label)} <span class="num">${g.list.filter(s => s.enabled).length}/${g.list.length}</span></button>`).join('')}
+          `<button role="tab" data-gtab="${esc(g.key)}"${['signal', 'propaganda', 'resonance'].includes(g.key) ? ' class="sig"' : ''}>${esc(g.label)} <span class="num">${g.list.filter(s => s.enabled).length}/${g.list.length}</span></button>`).join('')}
       </div>
       <div class="src-tools"><span class="muted small">Показать:</span><div class="seg" role="group" aria-label="Какие источники показать">${
       [['all', 'Все'], ['on', 'Включённые'], ['off', 'Выключенные']]

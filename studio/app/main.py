@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -53,6 +53,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
     threading.Thread(target=tidy.loop, name='tidy-published', daemon=True).start()   # уборка после публикации (05.12, fx_tidy)
+    threading.Thread(target=memory.loop, name='memory-passports', daemon=True).start()   # паспорта выпусков для памяти (08.12, fx_memory)
     async with mcp.session_manager.run():
         yield
     db.close()
@@ -226,6 +227,28 @@ async def speech_hide(request: Request, user=Depends(auth.current_user)):
     b = await request.json()
     return _src_errors(speech.hide, str(b.get('direction') or ''), str(b.get('phrase') or ''), bool(b.get('on', True)),
                        user.get('login') or 'studio', user['workspace_id'])
+
+
+@app.get('/api/memory')
+def memory_view(direction: str = 'news', user=Depends(auth.current_user)):
+    """Память выпусков: паспорта последних выпусков (что запомнил код) и темы, которые держим (/держи)."""
+    return {'passports': _src_errors(memory.passports, direction or 'news', 7), 'holds': _src_errors(memory.holds, direction or 'news', user['workspace_id'])}
+
+
+@app.post('/api/memory/holds')
+async def memory_hold(request: Request, user=Depends(auth.current_user)):
+    """Держать тему: в отборе новостей она не считается повтором (то же, что /держи в боте)."""
+    auth.require_write(request)
+    b = await request.json()
+    return _src_errors(memory.add_hold, str(b.get('direction') or 'news'), str(b.get('words') or ''), int(b.get('days') or 3),
+                       user.get('login') or 'studio', user['workspace_id'])
+
+
+@app.delete('/api/memory/holds/{hid}')
+def memory_release(hid: int, request: Request, user=Depends(auth.current_user)):
+    """Отпустить тему (то же, что /отпусти в боте)."""
+    auth.require_write(request)
+    return _src_errors(memory.del_hold, hid, user.get('login') or 'studio', user['workspace_id'])
 
 
 @app.get('/api/versions')

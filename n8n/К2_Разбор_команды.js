@@ -25,7 +25,31 @@ const tNoTag = t.replace(/@[a-z0-9_-]+/ig, ' ').replace(/\s+/g, ' ').trim();
 const minutesM = tNoTag.match(/(\d{1,3})\s*(?:мин\S*|min\S*)?\s*$/i);
 const minutesOf = (d) => Math.min(90, Math.max(3, minutesM ? Number(minutesM[1]) : Number(d && d.minutes) || 15));
 const strip = (s) => s.replace(/@[a-z0-9_-]+/ig, ' ').replace(/\s+/g, ' ').trim().replace(/(\d{1,3})\s*(?:мин\S*|min\S*)?\s*$/i, '').replace(/^\S+\s*/, '').trim();
-const help = 'Команды:\n• /news 30 — выпуск из собранных источников на 30 минут\n• /topic Что такое тревожность 15 — сценарий по теме\n• /status — что сейчас в работе\n• /dirs — список направлений\nНаправление можно указать так: /news 20 @science\nБез сценария: просто кинь запись в папку направления на Google Диске.\n🎙 Голосовое — твоё мнение к теме сценария новостей (по порядку тем); ответь голосовым на сообщение бота о теме — заменю.';
+const help = 'Команды:\n• /news 30 — выпуск из собранных источников на 30 минут\n• /topic Что такое тревожность 15 — сценарий по теме\n• /status — что сейчас в работе\n• /dirs — список направлений\n• /держи Саров — тема остаётся главной 3 дня, даже если память считает её повтором (/держи Саров 7 — на 7 дней; /держи — список)\n• /отпусти Саров — снова как обычно (/отпусти все)\nНаправление можно указать так: /news 20 @science\nБез сценария: просто кинь запись в папку направления на Google Диске.\n🎙 Голосовое — твоё мнение к теме сценария новостей (по порядку тем); ответь голосовым на сообщение бота о теме — заменю.';
+// 08.12 «Память выпусков»: /держи Саров [дней] — тема не считается повтором и может открывать выпуск; /держи — список; /отпусти Саров | все
+if (/^(держи|hold|отпусти|release)(?=\s|$)/i.test(low)) {
+  const d = pickDir('sources');
+  if (!d) return [{ json: { action: 'reply', chat_id: chatId, text: 'Нет направления с новостями из источников.' } }];
+  const esc = (x) => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let holds = d.memory_holds;
+  if (typeof holds === 'string') { try { holds = JSON.parse(holds); } catch (e) { holds = []; } }
+  holds = Array.isArray(holds) ? holds : [];
+  const till = (u) => { const x = new Date(u); return isNaN(x) ? '' : x.toLocaleDateString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit' }); };
+  const rest = tNoTag.replace(/^\S+\s*/, '').trim();
+  const dm = rest.match(/\s(\d{1,2})\s*(?:дн\S*|д\.?|day\S*)?\s*$/i);
+  const words = (dm ? rest.slice(0, dm.index) : rest).replace(/[«»"]/g, '').trim().slice(0, 80);
+  const listOf = (hs) => hs.length ? hs.map(h => '• ' + esc(h.words) + ' — до ' + till(h.until)).join('\n') : 'пока ничего';
+  if (/^(держи|hold)/i.test(low)) {
+    if (words.length < 3) return [{ json: { action: 'reply', chat_id: chatId, text: '📌 Держу темы:\n' + listOf(holds) + '\n\nДобавить: /держи Саров (на 3 дня) или /держи Саров 7. Отпустить: /отпусти Саров' } }];
+    const days = dm ? Math.min(14, Math.max(1, Number(dm[1]))) : 3;
+    return [{ json: { action: 'hold', op: 'add', direction_id: d.id, words, days, chat_id: chatId, text: '📌 Держу тему «' + esc(words) + '» ' + days + ' дн.: в отборе она не считается повтором и может открывать выпуск. Отпустить: /отпусти ' + esc(words) } }];
+  }
+  if (!words) return [{ json: { action: 'reply', chat_id: chatId, text: 'Какую тему отпустить? Например: /отпусти Саров или /отпусти все\nСейчас держу:\n' + listOf(holds) } }];
+  const all = /^(все|всё|all)$/i.test(words), lw = words.toLowerCase();
+  const hit = holds.filter(h => all || String(h.words).toLowerCase().includes(lw) || lw.includes(String(h.words).toLowerCase()));
+  if (!hit.length) return [{ json: { action: 'reply', chat_id: chatId, text: 'Такую тему не держу. Сейчас держу:\n' + listOf(holds) } }];
+  return [{ json: { action: 'hold', op: 'del', direction_id: d.id, words, days: 1, chat_id: chatId, text: '🔓 Отпустил: ' + hit.map(h => '«' + esc(h.words) + '»').join(', ') + '. Дальше память решает сама.' } }];
+}
 if (/^(news|выпуск|новости)(?=\s|$)/i.test(low)) { const d = pickDir('sources'); if (!d) return [{ json: { action: 'reply', chat_id: chatId, text: 'Нет включённых направлений. Включи в таблице «🎬 Конвейер — настройки».' } }]; return [{ json: { action: 'script', mode: 'sources', direction_id: d.id, minutes: minutesOf(d), topic: '', chat_id: chatId } }]; }
 if (/^(topic|тема)(?=\s|$)/i.test(low)) { const d = pickDir('topic'); const topic = strip(t); if (!topic) return [{ json: { action: 'reply', chat_id: chatId, text: 'Напиши тему: /topic Что такое тревожность 15' } }]; if (!d) return [{ json: { action: 'reply', chat_id: chatId, text: 'Нет включённых направлений.' } }]; return [{ json: { action: 'script', mode: 'topic', direction_id: d.id, minutes: minutesOf(d), topic, chat_id: chatId } }]; }
 if (/^(status|статус)(?=\s|$)/i.test(low)) return [{ json: { action: 'status', chat_id: chatId } }];

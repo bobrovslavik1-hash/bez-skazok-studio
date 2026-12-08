@@ -331,6 +331,32 @@ DO $$ BEGIN
     CREATE INDEX IF NOT EXISTS k_items_source_time ON k_items (source_id, collected_at DESC);
   END IF;
 END $$;
+-- 08.12 «Память выпусков» (этап 1 плана «новости без повторов»): паспорт каждого вышедшего выпуска (memory.py) — сюжеты, основы слов,
+-- имена, числа, цитаты, секунды, начало и обложка. К3 сравнивает свежие новости с паспортами трёх прошлых выпусков: новое / развитие /
+-- повтор, правило усталости. Один паспорт на сценарий; status: aired — вышел, pending — ещё в монтаже, dead — запись отменена
+CREATE TABLE IF NOT EXISTS studio_passports (
+  script_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', direction_id TEXT NOT NULL, episode_id TEXT,
+  status TEXT NOT NULL DEFAULT 'aired', aired_at TIMESTAMPTZ, script_at TIMESTAMPTZ, data JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_passports_dir ON studio_passports (direction_id, aired_at DESC);
+-- «Держать тему» (/держи в боте): тема остаётся главной, даже если память считает её повтором (по умолчанию 3 дня)
+CREATE TABLE IF NOT EXISTS studio_memory_holds (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', direction_id TEXT NOT NULL DEFAULT 'news',
+  words TEXT NOT NULL, until TIMESTAMPTZ NOT NULL, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_memory_holds_dir ON studio_memory_holds (direction_id, until);
+-- переключатели: «Память выпусков» (К3: окно с прошлого выпуска, новое/развитие/повтор, усталость, лог в бот) — у новостей включена;
+-- «Второй эшелон» (К3: рубрики Z-каналов, резонанс Украины, обещали — проверили, фейк дня, цифра дня, когда свежего мало) — у всех
+-- выключен, пока в группах «Пропаганда для разбора» и «Резонанс Украины» не набрались каналы (включает Алекс или Claude по его «да»)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_memory TEXT;
+UPDATE studio_directions SET fx_memory = CASE WHEN id = 'news' THEN 'TRUE' ELSE 'FALSE' END WHERE fx_memory IS NULL;
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_echelon TEXT;
+UPDATE studio_directions SET fx_echelon = 'FALSE' WHERE fx_echelon IS NULL;
+-- просмотры постов Telegram (для групп «Пропаганда для разбора» и «Резонанс Украины»: пост «залетел» — в 1,5 раза выше обычного)
+DO $$ BEGIN
+  IF to_regclass('k_items') IS NOT NULL THEN
+    ALTER TABLE k_items ADD COLUMN IF NOT EXISTS views INT;
+  END IF;
+END $$;
 -- 06.12 Алекс: «взять у новостей полезное». Один раз включаем у «Автоматизации и уроков»: проверку готового файла (для записи экрана
 -- стоп-кадр — только предупреждение), экран сомнительных вставок, субтитры на YouTube, уход вставки, словарь названий (базовый словарь техники в К5)
 UPDATE studio_directions SET fx_file_check = 'TRUE', fx_doubts = 'TRUE', fx_yt_captions = 'TRUE', fx_exit = 'TRUE', fx_keyterms = 'TRUE', updated_at = now(), updated_by = 'claude'
