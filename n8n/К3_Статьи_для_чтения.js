@@ -3,8 +3,8 @@
 //   НОВОЕ / РАЗВИТИЕ+ — полноценный сюжет; РАЗВИТИЕ — коротко, в главу «Коротко о вчерашнем»; ПОВТОР — вниз, обычно выпадает;
 //   «устала» (2 выпуска подряд в главных) — не первым. Свежие — вперёд, повторы — в конец; Haiku выбирал с запасом (+3).
 // 08.12 «Второй эшелон» (fx_echelon): свежих сильных меньше ~70% сюжетов — свободные места занимают рубрики по очереди:
-//   «Резонанс Украины» (только с подтверждением), «Обещали — проверили», «Фейк дня», «Цифра дня». «Что несут в Z-каналах» —
-//   всегда в конце, если есть цитата, которую код нашёл в посте дословно.
+//   «Резонанс Украины» (только с подтверждением), «Обещали — проверили», «Фейк дня», «Что несут в Z-каналах» (самый последний
+//   вариант — Алекс 08.12; только цитата, которую код нашёл в посте дословно), «Цифра дня».
 const resp = $input.first().json || {};
 const c = $('Конфиг').first().json;
 // у моделей 5.x первым идёт блок размышлений (thinking), поэтому берём именно текстовый блок
@@ -29,14 +29,15 @@ const plan = { mem: MEM, ech: !!ECH, fresh: 0, dev: 0, rep_dropped: 0, threshold
 const RANKC = { hold: 0, new: 0, devp: 1, dev: 2, rep: 3 };
 if (!MEM) stories = stories.slice(0, NS);
 else {
-  // класс сюжета: по строкам, из которых его собрал Haiku. Есть совпавшая с прошлым — тема прошлая; несовпавшие строки — тоже новое (+1)
+  // класс сюжета: по строкам, из которых его собрал Haiku. Есть совпавшая с прошлым — тема прошлая; две и больше несовпавших строк — +1 к новому
+  // (одна несовпавшая — чаще та же новость на другом языке, которую память не узнала: проба 08.12, «Герань-5»)
   stories = stories.map(s => {
     const ids = (s.ids || []).map(String), ms = ids.map(id => MEMO[id]).filter(Boolean);
     let cls = 'new', mm = null;
     if (ms.some(x => x.cls === 'hold')) { cls = 'hold'; mm = ms.find(x => x.cls === 'hold'); }
     else if (ms.length) {
       mm = ms.slice().sort((a, b) => RANKC[a.cls] - RANKC[b.cls] || b.d - a.d)[0];
-      const d = Math.min(5, mm.d + (ids.length > ms.length ? 1 : 0));
+      const d = Math.min(5, mm.d + (ids.length - ms.length >= 2 ? 1 : 0));
       cls = (mm.cls === 'devp' || mm.strong || d >= 3) ? 'devp' : d >= 2 ? 'dev' : 'rep';
     }
     const fat = cls !== 'hold' && ms.some(x => x.fat) && !ms.some(x => x.strong);
@@ -97,20 +98,12 @@ if (!out.length) throw new Error('Не удалось выбрать сюжет�
 
 // ================= второй эшелон =================
 if (ECH) {
-  const norm = t => String(t || '').replace(/[\u00a0\s]+/g, ' ').replace(/[«»“”„"]/g, '"').replace(/[—–]/g, '-').replace(/ё/g, 'е').trim();
+  const norm = t => String(t || '').replace(/\s+/g, ' ').replace(/[«»“”„"]/g, '"').replace(/[—–]/g, '-').replace(/ё/g, 'е').trim();
   // рубрика Z: только цитаты, которые код нашёл в тексте поста дословно; на пост — факт из надёжной склейки
   const zc = {}; (ECH.z || []).forEach(z => { zc[z.id] = z; });
   const zs = (Array.isArray(obj.z) ? obj.z : []).map(z => ({ id: String(z && z.id || ''), quote: String(z && z.quote || '').trim() }))
     .filter(z => zc[z.id] && byId[z.id] && z.quote.split(/\s+/).length >= 4 && norm(byId[z.id].content || byId[z.id].summary || byId[z.id].title).toLowerCase().includes(norm(z.quote).toLowerCase()))
     .slice(0, 3);
-  let zk = 0;
-  zs.forEach(z => {
-    zk++;
-    const post = byId[z.id], cand = zc[z.id];
-    push('Z' + zk, { title: 'Что сегодня несут в Z-каналах', why: '' }, [post], () => ({ rubric: 'z', quote: z.quote, views: Number(post.views) || 0, views_ratio: cand.ratio || 0, post_text: String(post.content || post.summary || '').slice(0, 2500) }));
-    if (cand.fact && byId[cand.fact]) push('Z' + zk + 'f', { title: 'Факт к цитате ' + zk, why: '' }, [byId[cand.fact]], () => ({ rubric: 'z_fact', fact_for: 'Z' + zk }));
-  });
-  if (zk) plan.rubrics.push('z');
   // свободные места (свежих сильных меньше порога) — рубрики по очереди
   let free = MEM ? Math.max(0, NS - plan.fresh - Math.ceil(plan.dev * 0.4)) : 0;
   const take = (cost) => { if (free <= 0) return false; free -= cost; return true; };
@@ -136,6 +129,17 @@ if (ECH) {
         push('F1', { title: 'Фейк дня', why: 'что утверждают — и что на самом деле' }, [byId[String(fk.id)]].concat(ref.slice(0, 2).map(id => byId[id])), (r, k) => ({ rubric: 'fake', fake_role: k === 0 ? 'claim' : 'refute' }));
         plan.rubrics.push('fake');
       }
+    }
+    // «Что несут в Z-каналах» — самый последний вариант: только когда место ещё осталось после остальных рубрик
+    if (zs.length && take(1)) {
+      let zk = 0;
+      zs.forEach(z => {
+        zk++;
+        const post = byId[z.id], cand = zc[z.id];
+        push('Z' + zk, { title: 'Что сегодня несут в Z-каналах', why: '' }, [post], () => ({ rubric: 'z', quote: z.quote, views: Number(post.views) || 0, views_ratio: cand.ratio || 0, post_text: String(post.content || post.summary || '').slice(0, 2500) }));
+        if (cand.fact && byId[cand.fact]) push('Z' + zk + 'f', { title: 'Факт к цитате ' + zk, why: '' }, [byId[cand.fact]], () => ({ rubric: 'z_fact', fact_for: 'Z' + zk }));
+      });
+      plan.rubrics.push('z');
     }
     if (take(0.2)) plan.rubrics.push('number');
   }

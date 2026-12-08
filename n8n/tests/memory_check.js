@@ -4,7 +4,7 @@
 // 2) с памятью: Саров (7.12 — главный, 5.12 — на обложке) — ПОВТОР и «устал»; Storm Shadow, разведка Германии — повтор;
 //    свежая новость дня (WSJ: Хегсет и шатдаун) — новая; Haiku просят 15 сюжетов (12 + 3 про запас); /держи Саров — без штрафа;
 // 3) «Статьи для чтения»: повторы выпадают, развитие — в «Коротко о вчерашнем», Z-цитата — только дословная;
-// 4) «Пакет материалов»: лог для бота, пометки ПАМЯТЬ, рубрика Z с цитатой.
+// 4) «Пакет материалов»: лог для бота, пометки ПАМЯТЬ; 5) свежего мало — рубрики, Z-каналы последними.
 const fs = require('fs'), zlib = require('zlib'), path = require('path');
 const DIR = path.join(__dirname, '..');
 const fx = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'memory_0812.json.gz'))));
@@ -63,12 +63,19 @@ const st = {}; sd.forEach(j => { st[j.story] = st[j.story] || j; });
 ok(!Object.values(st).some(j => /^(Саров|Storm Shadow)$/.test(j.story_title)), 'повторы (Саров, Storm Shadow) выпали из сценария');
 ok(Object.values(st).some(j => j.story_title === 'Самолёт Минюста снова в Москве' && j.cls === 'dev' && /Коротко о вчерашнем/.test(j.memo)), 'самолёт Минюста — развитие → «Коротко о вчерашнем»');
 ok(st[1] && st[1].story_title === 'Хегсет и шатдаун', 'начало выпуска — свежая новость');
-ok(sd.filter(j => j.rubric === 'z').length === 1 && (!z0.fact || sd.some(j => j.rubric === 'z_fact')), 'рубрика Z: одна цитата (дословная), вторая (выдуманная) отброшена' + (z0.fact ? '; есть факт к цитате' : ''));
-ok(sd[0].plan.rep_dropped >= 2 && sd[0].plan.rubrics.includes('z'), 'план: убрано повторов ' + sd[0].plan.rep_dropped + ', рубрики ' + sd[0].plan.rubrics.join(','));
+// свежего хватает (10 из 12, порог 8) — второй эшелон не нужен: Z-каналы — самый последний вариант (Алекс 08.12)
+ok(sd[0].plan.rep_dropped >= 2 && !sd[0].plan.rubrics.length && !sd.some(j => j.rubric), 'свежего хватает: повторов убрано ' + sd[0].plan.rep_dropped + ', рубрик нет (свежих ' + sd[0].plan.fresh + ', порог ' + sd[0].plan.threshold + ')');
 // 4. пакет материалов и лог
 const pm = run('К3_Пакет_материалов.js', Object.assign({}, nodes, { 'Статьи для чтения': sd }), sd.map(() => ({})))[0];
-ok(/Память выпусков/.test(pm.memory_text) && /Не взял/.test(pm.memory_text) && /⟲/.test(pm.memory_text) && pm.memory_text.length < 4000, 'лог для бота: что взял и что ушло в повтор (' + pm.memory_text.length + ' знаков)');
-ok(/ПАМЯТЬ: РАЗВИТИЕ/.test(pm.materials) && /РУБРИКА «Что сегодня несут в Z-каналах», цитата 1\. ЦИТАТА/.test(pm.materials), 'материалы для Opus: пометка ПАМЯТЬ и рубрика Z с цитатой');
+ok(/Память выпусков/.test(pm.memory_text) && /Не взял/.test(pm.memory_text) && /⟲/.test(pm.memory_text) && /не понадобился/.test(pm.memory_text) && pm.memory_text.length < 4000, 'лог для бота: что взял, что ушло в повтор, эшелон не понадобился (' + pm.memory_text.length + ' знаков)');
+ok(/ПАМЯТЬ: РАЗВИТИЕ/.test(pm.materials) && !/РУБРИКА/.test(pm.materials), 'материалы для Opus: пометка ПАМЯТЬ, без рубрик');
 ok(pm.plan.n_brief === 1 && pm.plan.n_full >= 5, 'план: полноценных ' + pm.plan.n_full + ', коротких ' + pm.plan.n_brief);
+// 5. свежего мало (4 из 12): рубрики по очереди, Z-каналы — последними; выдуманная цитата отброшена
+const haiku2 = Object.assign({}, haiku, { stories: haiku.stories.slice(0, 7) });
+const sd2 = run('К3_Статьи_для_чтения.js', nodes, [{ content: [{ type: 'text', text: JSON.stringify(haiku2) }] }]);
+ok(sd2[0].plan.fresh < sd2[0].plan.threshold && sd2.filter(j => j.rubric === 'z').length === 1 && (!z0.fact || sd2.some(j => j.rubric === 'z_fact')), 'свежего мало (' + sd2[0].plan.fresh + '): рубрика Z — одна цитата (дословная), выдуманная отброшена' + (z0.fact ? '; есть факт к цитате' : ''));
+ok(sd2[0].plan.rubrics.includes('z') && sd2[0].plan.rubrics.includes('number') && sd2[0].plan.rubrics.indexOf('z') < sd2[0].plan.rubrics.indexOf('number'), 'план: рубрики ' + sd2[0].plan.rubrics.join(', '));
+const pm2 = run('К3_Пакет_материалов.js', Object.assign({}, nodes, { 'Статьи для чтения': sd2 }), sd2.map(() => ({})))[0];
+ok(/РУБРИКА «Что сегодня несут в Z-каналах», цитата 1\. ЦИТАТА/.test(pm2.materials) && /Второй эшелон: .*Z-каналы/.test(pm2.memory_text), 'материалы для Opus: рубрика Z с цитатой; в логе — «Второй эшелон»');
 console.log(fails ? `\nОШИБОК: ${fails}` : '\nВсё ОК');
 process.exit(fails ? 1 : 0);

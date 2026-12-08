@@ -116,7 +116,7 @@ try {
     s.memory = { v: 1, at: new Date().toISOString(), since: M.since || '', hours: M.hours || null, passports: M.passports || [], counts: M.counts || {}, fatigue: M.fatigue || [], holds: M.holds || [], stories: st,
       plan: PL ? { fresh: PL.fresh, dev: PL.dev, rep_dropped: PL.rep_dropped, threshold: PL.threshold, rubrics: PL.rubrics || [], dropped: PL.dropped || [] } : null };
     // цитаты Z-каналов: ведущий читает дословно — проверяем, что в тексте стоит ровно цитата из поста
-    const norm = t => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[\u00a0\s]+/g, ' ').replace(/[«»“”„"]/g, '"').replace(/[—–]/g, '-').trim();
+    const norm = t => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').replace(/[«»“”„"]/g, '"').replace(/[—–]/g, '-').trim();
     const full = norm(segs.map(x => String(x.text || '').replace(/\s*\[\d+\]/g, '')).join(' '));
     const zq = Object.keys(sources).filter(k => sources[k] && sources[k].rubric === 'z' && sources[k].quote);
     const used = zq.filter(k => inserts.some(it => String(it.source) === k) || full.includes(norm(sources[k].quote).slice(0, 40)));
@@ -137,7 +137,7 @@ const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
 return [{
   json: {
     episode_id: c.episode_id, direction_id: c.direction_id, mode: c.mode, minutes: c.minutes, topic: c.topic, chat_id: c.chat_id,
-    title: s.title || '', words, facts_text: (facts + memNote).slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
+    title: s.title || '', words, facts_text: memNote ? facts.slice(0, 4000 - memNote.length) + memNote : facts.slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
     script_b64: b64(JSON.stringify(s, (k, v) => typeof v === 'string' ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') : v)),   // 07.12: половинка эмодзи (обрезанный заголовок источника) ломала запись в базу — убираем
     summary: '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
   },

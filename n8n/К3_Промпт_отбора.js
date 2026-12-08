@@ -107,10 +107,10 @@ if (!SMART) {
   const MONTHS = /^\s*(январ|феврал|март|апрел|ма[яй]|июн|июл|август|сентябр|октябр|ноябр|декабр|січ|лют|берез|квіт|травн|червн|липн|серпн|вересн|жовтн|листопад|грудн|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
   const numsOf = (txt) => {
     const t = String(txt || '').replace(/\b\d{1,2}:\d{2}\b/g, ' ').replace(/\[\d+\]/g, ' ');
-    const out = [], re = /(?<![\p{L}\p{N}.,])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+(?:[.,]\d+)?)(?![\p{L}])(\s?%|\s?процент)?/gu;   // «Бук-М3», «F-16» — не числа
+    const out = [], re = /(?<![\p{L}\p{N}.,])(\d{1,3}(?:[^\S\r\n\t\f\v]\d{3})+|\d+(?:[.,]\d+)?)(?![\p{L}])(\s?%|\s?процент)?/gu;   // «Бук-М3» — не число; разделитель тысяч — любой пробел, кроме переноса строки
     let m;
     while ((m = re.exec(t))) {
-      let n = m[1].replace(/[ \u00a0\u202f]/g, '').replace(',', '.');
+      let n = m[1].replace(/[^\S\r\n\t\f\v]/g, '').replace(',', '.');
       if (n.includes('.')) n = n.replace(/0+$/, '').replace(/\.$/, '') || '0';
       const tail = t.slice(m.index + m[0].length, m.index + m[0].length + 24);
       if (/^(19|20)\d\d$/.test(n) || MONTHS.test(tail) || /^\s*(?:и|та|and|-|–|—|,)\s*\d{1,2}\s/.test(tail) && MONTHS.test(tail.replace(/^\s*(?:и|та|and|-|–|—|,)\s*\d{1,2}/, ''))) continue;   // «9 и 10 декабря» — даты

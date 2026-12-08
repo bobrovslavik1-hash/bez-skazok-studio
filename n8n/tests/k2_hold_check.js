@@ -1,4 +1,4 @@
-// Проверка команд /держи и /отпусти в боте (К2 «Разбор команды», 08.12, «Память выпусков»): node n8n/tests/k2_hold_check.js
+// Проверка команд /держи, /отпусти и /проба в боте (К2 «Разбор команды», 08.12, «Память выпусков»): node n8n/tests/k2_hold_check.js
 const fs = require('fs'), path = require('path');
 const code = fs.readFileSync(path.join(__dirname, '..', 'К2_Разбор_команды.js'), 'utf8');
 const dirs = [{ id: 'news', enabled: 'TRUE', name: 'Без сказок', mode: 'sources', sources_on: 'TRUE', memory_holds: [{ id: 2, words: 'Татнефть бензин', until: '2026-12-15T15:41:14Z' }] }];
@@ -23,5 +23,10 @@ r = run('/держи <b>x</b> тест');
 ok(!/<b>/.test(r.text), 'имя темы экранируется для HTML в ответе бота');
 r = run('/news 30');
 ok(r.action === 'script' && r.minutes === 30, '/news 30 — как раньше');
+ok(!r.dry_run, '/news 30 — настоящий сценарий, не проба');
+r = run('/проба');
+ok(r.action === 'script' && r.mode === 'sources' && r.dry_run === true && r.direction_id === 'news', '/проба → отбор без сценария (dry_run)');
+r = run('/help');
+ok(/\/держи Саров/.test(r.text) && /\/проба/.test(r.text), 'помощь: /держи, /отпусти, /проба');
 console.log(fails ? `\nОШИБОК: ${fails}` : '\nВсё ОК');
 process.exit(fails ? 1 : 0);

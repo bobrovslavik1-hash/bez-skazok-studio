@@ -1,6 +1,9 @@
 // Промпт для Opus: сценарий для суфлёра + план вставок + шортсы + главы
 const c = $('Конфиг').first().json;
 const m = $input.first().json;
+// 08.12 «проба отбора» (Старт.dry_run = true): сюжеты, пакет и лог памяти — без сценария: Opus не зовём, выпуск не сохраняем
+let DRY = false; try { DRY = $('Старт').first().json.dry_run === true; } catch (e) { DRY = false; }
+if (DRY) return [];
 // 08.12 «Память выпусков» (fx_memory) и «Второй эшелон» (fx_echelon): план из «Статьи для чтения» → «Пакет материалов».
 // Без плана (оба выключены или ролик на тему) промпт — байт в байт прежний.
 const PL = m.plan && (m.plan.mem || m.plan.ech) ? m.plan : null;
