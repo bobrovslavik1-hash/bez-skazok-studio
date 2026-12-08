@@ -11,9 +11,11 @@
 выключен — обложку не рисуем и не ставим, YouTube берёт свой кадр, как раньше.
 """
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
+import random
 import re
 import threading
 import time
@@ -21,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import config, db
+from . import config, db, memory
 
 log = logging.getLogger('studio.cover')
 
@@ -34,6 +36,31 @@ _lock = threading.Lock()
 
 class CoverError(Exception):
     """Понятная причина, почему обложка не вышла."""
+
+
+# ---------- 08.12, этап 2 плана: 8 шаблонов и ротация «не как вчера» (переключатель «Обложка: разные шаблоны», fx_cover_rotation) ----------
+# Шаблон, цвет и данные выбирает Студия (код, бесплатно); сервер монтажа только рисует (worker /cover, gfx.cover_page).
+# Claude в том же вызове, где пишет тексты публикации, предлагает 3 варианта под 3 разных шаблона (pubtexts); код проверяет
+# каждый (цифра и цитата — только из сценария, фраза поста — только из поста) и берёт первый разрешённый:
+#   шаблон — не как у 2 последних обложек, тема 1-й строки — не как у 2 последних, цвет — не как у последней, фото — не похожее;
+#   «усталая» тема (память выпусков) на обложку не идёт. Среди разрешённых — случайный выбор с весами (у каждого выпуска свой,
+#   при «Пересобрать» тот же); «Другой шаблон» — следующий по списку. Шаблон и цвет пишутся в meta.cover → паспорт выпуска →
+#   этап 3 (CTR по шаблонам).
+TEMPLATES = {
+    'two_photos': {'name': 'Два фото со швом', 'colors': ['red', 'blue', 'violet', 'orange'],
+                   'labels': ['Строка на цветной ленте', 'Вторая строка']},
+    'main': {'name': 'Главное', 'colors': ['yellow', 'orange', 'red'], 'labels': ['Главная строка', 'Вторая строка — можно пусто']},
+    'three': {'name': 'Три сюжета', 'colors': ['white', 'yellow', 'cyan'], 'labels': ['Слово 1', 'Слово 2', 'Слово 3']},
+    'number': {'name': 'Крупная цифра', 'colors': ['orange', 'yellow', 'cyan'], 'labels': ['Цифра — только как в выпуске', 'Что это']},
+    'quote': {'name': 'Цитата', 'colors': ['yellow', 'cyan', 'orange'], 'labels': ['Цитата — дословно из выпуска', 'Кто сказал и где']},
+    'post': {'name': 'Скрин поста', 'colors': ['red', 'orange'], 'labels': ['Заголовок над постом', 'Фраза из поста — подсветится']},
+    'map': {'name': 'Карта', 'colors': ['blue', 'red', 'violet'], 'labels': ['Надпись на ленте', 'Строка над лентой — можно пусто']},
+    'face': {'name': 'Лицо ведущего', 'colors': ['yellow', 'cyan', 'orange'], 'labels': ['Крупно', 'Мельче']},
+}
+COLORS = {'red': ('#E53935', 'красный'), 'yellow': ('#FFD60A', 'жёлтый'), 'orange': ('#FF7A1A', 'оранжевый'), 'blue': ('#1E6FFF', 'синий'),
+          'cyan': ('#00C2E0', 'бирюзовый'), 'violet': ('#8E44FF', 'фиолетовый'), 'white': ('#FFFFFF', 'белый')}
+HIST_STATUS = ('recording', 'rendering', 'redo', 'preview_ready', 'partial', 'publish_requested', 'publishing', 'published')
+TOPIC_STOP = {'украи', 'росси', 'сша', 'америк', 'европ', 'киев', 'киеве', 'москв', 'мира', 'войны', 'война'}   # страны — не тема
 
 
 def _ep(eid: str) -> dict:
@@ -143,8 +170,469 @@ def _plan(r: dict, shift: int = 0) -> dict:
     return {'lines': lines, 'quote': str(cv.get('quote') or '').strip(), 'photos': chosen, 'pool': pool}
 
 
-def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int | None = None, b64: bool = False) -> dict:
-    """Нарисовать обложку (сервер монтажа). shift=None — как в прошлый раз (или 0); число — «Другие фото»."""
+# ---------- ротация шаблонов (08.12) ----------
+def rotation_on(d: dict) -> bool:
+    return str(d.get('fx_cover_rotation') or 'FALSE').upper() == 'TRUE'
+
+
+def _toks(text) -> set:
+    return {w for w in memory.toks(text) if not w.startswith('#') and w not in TOPIC_STOP}
+
+
+def same_topic(a, b) -> bool:
+    """Одна тема? Общих основ слов (страны не в счёт) — не меньше половины у более короткой строки.
+    «Взрыв в Сарове» и «Пять погибших в Сарове» — одна тема; «Помощь Украине» и «Удары по Украине» — разные."""
+    A, B = _toks(a), _toks(b)
+    return bool(A and B) and len(A & B) >= max(1, round(min(len(A), len(B)) / 2))
+
+
+def history(r: dict) -> list:
+    """Последние обложки направления (до 5, по одной на сценарий, сделанные раньше этого выпуска): шаблон, цвет, тема 1-й строки,
+    отпечатки фото. Обложки до ротации — «два фото со швом» цвета канала."""
+    if not db.table_exists('k_episodes'):
+        return []
+    sid = str((r.get('meta') or {}).get('script_id') or '')
+    rows = db.q("""SELECT id, meta->'cover' AS cover, COALESCE(meta->>'script_id', id) AS sid FROM k_episodes
+                   WHERE direction_id = %s AND id <> %s AND COALESCE(meta->>'script_id', '') <> %s AND meta ? 'cover'
+                     AND status = ANY(%s) AND created_at < %s ORDER BY created_at DESC LIMIT 40""",
+                (r.get('direction_id'), r['id'], sid or '—', list(HIST_STATUS), r.get('created_at') or dt.datetime.now(dt.timezone.utc)))
+    out, seen = [], set()
+    for x in rows:
+        c = x.get('cover') if isinstance(x.get('cover'), dict) else {}
+        if not c.get('at') or x['sid'] in seen:
+            continue
+        seen.add(x['sid'])
+        tpl = c.get('template') if c.get('template') in TEMPLATES else 'two_photos'
+        out.append({'id': x['id'], 'template': tpl,
+                    'color': c.get('color') if c.get('color') in COLORS else ('red' if tpl == 'two_photos' else ''),
+                    'topic': str(c.get('topic') or (c.get('lines') or [''])[0] or '')[:160],
+                    'hashes': [h for h in (c.get('hashes') or []) if isinstance(h, str)][:3]})
+        if len(out) >= 5:
+            break
+    return out
+
+
+def inserts(r: dict) -> dict:
+    """Вставки выпуска для шаблонов (из сценария — что сказано, из k_inserts — что готово): цифры, цитаты, посты, карты (только
+    нарисованные) и фото людей (wikimedia с именем — для «Цитаты»)."""
+    meta = r.get('meta') or {}
+    sid = meta.get('script_id') or r['id']
+    script = _script(r)
+    srcs = script.get('sources') if isinstance(script.get('sources'), dict) else {}
+    segs = [g for g in (script.get('segments') or []) if isinstance(g, dict)]
+    rows = db.q('SELECT marker, kind, path, status FROM k_inserts WHERE episode_id = %s', (sid,)) if db.table_exists('k_inserts') else []
+    st = {str(x['marker']): x for x in rows}
+    out = {'number': [], 'quote': [], 'post': [], 'map': [], 'person': []}
+    for it in (script.get('inserts') or []):
+        if not isinstance(it, dict):
+            continue
+        m, k = str(it.get('marker') or ''), str(it.get('kind') or '')
+        x = st.get(m) or {}
+        ready = x.get('status') == 'ok' and bool(x.get('path')) and _in_media(x.get('path'))
+        seg = next((g for g in segs if f'[{m}]' in str(g.get('text') or '')), {})
+        sm = srcs.get(str(it.get('source') or ''))
+        sm = sm if isinstance(sm, dict) else {}
+        base = {'marker': m, 'story': str(seg.get('heading') or '').strip(),
+                'source': re.sub(r'\s+', ' ', str(sm.get('source_name') or it.get('source_name') or '')).strip()[:40]}
+        if k == 'number' and str(it.get('number') or '').strip():
+            out['number'].append(dict(base, number=str(it['number']).strip()[:16], label=str(it.get('label') or '').strip()[:60]))
+        elif k == 'quote' and str(it.get('quote') or '').strip():
+            out['quote'].append(dict(base, quote=str(it['quote']).strip()[:400], who=str(it.get('label') or '').strip()[:90]))
+        elif k == 'post' and str(it.get('post_text') or '').strip():
+            out['post'].append(dict(base, channel=str(it.get('channel') or base['source'] or 'Telegram').strip()[:48],
+                                    text=str(it['post_text']).strip()[:1500]))
+        elif k == 'map' and ready:
+            out['map'].append(dict(base, place=str(it.get('place') or '').strip()[:60], path=x['path']))
+        elif k == 'wikimedia' and ready and str(it.get('person') or '').strip():
+            out['person'].append(dict(base, person=str(it['person']).strip()[:90], path=x['path']))
+    return out
+
+
+def _cl(v, n=90) -> str:
+    return re.sub(r'\s+', ' ', str(v or '')).strip().strip('«»"„“”').strip()[:n]
+
+
+def _words(t) -> list:
+    return re.sub(r'[^\w\s]', ' ', str(t or '').lower().replace('ё', 'е')).split()
+
+
+def verbatim(frag, text) -> bool:
+    """Фрагмент есть в тексте дословно (слова подряд; знаки препинания и регистр не в счёт)."""
+    f, t = _words(frag), _words(text)
+    return bool(f) and any(t[i:i + len(f)] == f for i in range(len(t) - len(f) + 1))
+
+
+def exact_part(frag, text) -> str:
+    """Тот же кусок, но как он написан в тексте (для подчёркивания в карточке поста); нет — пусто."""
+    w = _words(frag)
+    if not w:
+        return ''
+    m = re.search(r'(?<!\w)' + r'\W+'.join(re.escape(x) for x in w) + r'(?!\w)', str(text or '').lower().replace('ё', 'е'))
+    return str(text)[m.start():m.end()] if m else ''
+
+
+def _names(who) -> set:
+    """Основы имён из подписи («Владимир Зеленский, президент Украины» → зелен, влади): слова с заглавной."""
+    return {w for w in _toks(' '.join(re.findall(r'[A-ZА-ЯЁІЇЄ][\w\-]{3,}', str(who or ''))))}
+
+
+def _pool(cands, text, first=None, k=8) -> list:
+    """Снимки к теме: сначала что выбрал Claude, дальше снимки, в подписях которых есть слова темы (живые фото раньше скриншотов)."""
+    w = _toks(text)
+    by_m = {c['marker']: c for c in cands}
+    out = [by_m[m]['path'] for m in (first or []) if m in by_m]
+    scored = sorted(((len(w & _toks(c['story'] + ' ' + c['about'] + ' ' + c['said'])), c) for c in cands),
+                    key=lambda t: (-t[0], PHOTO_KINDS.index(t[1]['kind'])))
+    out += [c['path'] for n, c in scored if n > 0 and c['path'] not in out]
+    return out[:k]
+
+
+def _speaker(who, cands, persons, first) -> list:
+    """Фото того, кто сказал цитату: архивное фото с его именем или снимок, который выбрал Claude, если в его фразе есть фамилия.
+    Не нашлось — пусто (шаблон без фото): чужое лицо рядом с цитатой приписало бы её другому."""
+    nm = _names(who)
+    if not nm:
+        return []
+    by_m = {c['marker']: c for c in cands}
+    out = [p['path'] for p in persons if nm & _toks(p['person'])]
+    out += [by_m[m]['path'] for m in (first or []) if m in by_m and nm & _toks(by_m[m]['said'] + ' ' + by_m[m]['about'])]
+    return list(dict.fromkeys(out))[:6]
+
+
+def _checker(ins, cands, host):
+    """Проверка варианта обложки (от Claude или из правки человека) → кандидат или None. Цифра — только как во вставке-цифре,
+    цитата — 1–7 слов дословно из вставки-цитаты, подчёркнутая фраза — дословно из поста, карта — только готовая."""
+    by = {k: {x['marker']: x for x in ins[k]} for k in ('number', 'quote', 'post', 'map')}
+    by_m = {c['marker']: c for c in cands}
+
+    def check(v, human=False):
+        t = str(v.get('template') or '')
+        if t not in TEMPLATES:
+            return None
+        ln = [_cl(x) for x in (v.get('lines') or []) if _cl(x)]
+        ph = [str(m).strip() for m in (v.get('photos') or []) if str(m).strip()]
+        mk = str(v.get('marker') or '').strip()
+        c = {'template': t}
+        if t in ('two_photos', 'main', 'face'):
+            if not ln or (t == 'face' and not host):
+                return None
+            c.update(lines=[x[:40] for x in ln[:2]], topic=ln[0])
+            if t == 'two_photos':
+                c['photos'] = [m for m in ph if m in by_m][:2]
+            elif t == 'main':
+                c['slots'] = [_pool(cands, ' '.join(ln[:2]), ph[:1])]
+            return c
+        if t == 'three':
+            if len(ln) < 3:
+                return None
+            ws = [x[:16] for x in ln[:3]]
+            slots = [_pool(cands, w, ph[i:i + 1]) for i, w in enumerate(ws)]
+            if not all(slots):
+                return None
+            return dict(c, lines=ws, slots=slots, topic=' '.join(ws))
+        x = by[t].get(mk) if t in by else None
+        if t == 'number':
+            if not x:
+                return None
+            dig = re.sub(r'\D', '', ln[0]) if ln else ''
+            n = ln[0] if (human and ln) or (dig and dig == re.sub(r'\D', '', x['number'])) else x['number']
+            lab = ln[1] if len(ln) > 1 else x['label']
+            if not lab:
+                return None
+            return dict(c, lines=[n[:16], lab[:44]], source=x['source'], slots=[_pool(cands, x['story'] + ' ' + lab, ph[:1])],
+                        topic=x['story'] or lab, marker=mk)
+        if t == 'quote':
+            if not x or not ln or not (human or (len(_words(ln[0])) <= 7 and verbatim(ln[0], x['quote']))):
+                return None
+            who = ln[1] if len(ln) > 1 and (human or _names(x['who']) & _toks(ln[1])) else x['who']
+            if x['source'] and x['source'].lower() not in who.lower():
+                who = (who + ' · ' + x['source']) if who else x['source']
+            sp = _speaker(x['who'] or who, cands, ins['person'], ph)
+            return dict(c, lines=[ln[0][:60], who[:110]], slots=[sp] if sp else [], topic=x['story'] or ln[0], marker=mk)
+        if t == 'post':
+            if not x or not ln:
+                return None
+            hl = exact_part(ln[1], x['text']) if len(ln) > 1 else ''
+            return dict(c, lines=[ln[0][:40], hl], post={'channel': x['channel'], 'text': x['text']}, topic=x['story'] or ln[0], marker=mk)
+        if t == 'map':
+            if not x or not ln:
+                return None
+            return dict(c, lines=ln[:2], map=x['path'], topic=x['story'] or ln[0], marker=mk)
+        return None
+    return check
+
+
+def variants(r: dict, d: dict, p: dict, ins: dict, cands: list) -> list:
+    """Кандидаты на обложку: варианты Claude (проверенные; первый весит больше) + запасные, которые код собирает сам из строк
+    обложки и вставок; правки человека — поверх. Один кандидат на шаблон."""
+    meta = r.get('meta') or {}
+    pub = meta.get('pub') if isinstance(meta.get('pub'), dict) else {}
+    cv = pub.get('cover') if isinstance(pub.get('cover'), dict) else {}
+    host = str(d.get('host_on_camera')).upper() in ('TRUE', '1') if d.get('host_on_camera') is not None else True
+    check = _checker(ins, cands, host)
+    out = []
+    for i, v in enumerate([x for x in (cv.get('variants') or []) if isinstance(x, dict)][:4]):
+        c = check(v)
+        if c:
+            out.append(dict(c, w=(3.0, 2.2, 1.6, 1.2)[i], src='claude'))
+    ln = p['lines']
+    if ln:   # запасные — код сам, из строк обложки и вставок главного сюжета
+        mk = [c['marker'] for c in p['photos']]
+        out.append({'template': 'two_photos', 'lines': ln[:2], 'photos': mk[:2], 'topic': ln[0], 'w': 1.0, 'src': 'code'})
+        out.append({'template': 'main', 'lines': ln[:1], 'slots': [_pool(cands, ln[0], mk[:1])], 'topic': ln[0], 'w': .8, 'src': 'code'})
+        if host:
+            out.append({'template': 'face', 'lines': ln[:2], 'topic': ln[0], 'w': .8, 'src': 'code'})
+        top = _toks(ln[0])
+        nb = next((x for x in ins['number'] if top & _toks(x['story']) and x['label'] and len(x['label']) <= 32), None)
+        if nb:
+            out.append({'template': 'number', 'lines': [nb['number'], nb['label']], 'source': nb['source'], 'marker': nb['marker'],
+                        'slots': [_pool(cands, nb['story'])], 'topic': nb['story'] or nb['label'], 'w': .7, 'src': 'code'})
+        mp = next((x for x in ins['map'] if top & _toks(x['story'])), None)
+        if mp:
+            out.append({'template': 'map', 'lines': ln[:1], 'map': mp['path'], 'marker': mp['marker'], 'topic': mp['story'] or ln[0],
+                        'w': .7, 'src': 'code'})
+    best = {}
+    for c in out:
+        if c['template'] not in best or c['w'] > best[c['template']]['w']:
+            best[c['template']] = c
+    ed = cv.get('edits') if isinstance(cv.get('edits'), dict) else {}
+    for t, e in ed.items():   # человек поправил строки шаблона — его слова главнее (проверки «дословно» для него нет)
+        if t in best and isinstance(e, list) and any(_cl(x) for x in e):
+            c = check(dict(best[t], lines=e, photos=best[t].get('photos') or []), human=True)
+            if c:
+                best[t] = dict(best[t], **c, edited=True)
+    return list(best.values())
+
+
+def order(r: dict, cand: list, hist: list, tired: list) -> list:
+    """Порядок кандидатов: сначала разрешённые по всем правилам, потом с послаблениями (тема, затем шаблон не как у последней);
+    внутри — случайно с весами (вес Claude; шаблон, которого не было в 5 последних, — ×1,6). Случай свой у каждого выпуска."""
+    rnd = random.Random(int(hashlib.sha1(str(r['id']).encode()).hexdigest()[:8], 16))
+    last2 = [h['template'] for h in hist[:2]]
+    recent = {h['template'] for h in hist}
+    topics = [h['topic'] for h in hist[:2] if h['topic']]
+
+    def level(c):
+        if any(same_topic(c['topic'], t) for t in tired):
+            return 4
+        if c['template'] in last2[:1]:
+            return 3
+        if c['template'] in last2:
+            return 2
+        return 1 if any(same_topic(c['topic'], t) for t in topics) else 0
+    groups = {}
+    for c in cand:
+        c['level'] = level(c)
+        groups.setdefault(c['level'], []).append(c)
+    out = []
+    for lv in sorted(groups):
+        xs = groups[lv]
+        while xs:
+            k = rnd.choices(range(len(xs)), weights=[c['w'] * (1.6 if c['template'] not in recent else 1.0) for c in xs])[0]
+            out.append(xs.pop(k))
+    return out
+
+
+def pick_color(r: dict, tpl: str, hist: list) -> str:
+    """Цвет шаблона: случайный из его палитры, но не как у последней обложки."""
+    rnd = random.Random(int(hashlib.sha1((str(r['id']) + tpl).encode()).hexdigest()[:8], 16))
+    pal = TEMPLATES[tpl]['colors']
+    last = hist[0]['color'] if hist else ''
+    opts = [c for c in pal if c != last] or pal
+    return opts[rnd.randrange(len(opts))]
+
+
+def choose(r: dict, d: dict) -> dict:
+    p = _plan(r, 0)
+    cands = candidates(r)
+    ins = inserts(r)
+    hist = history(r)
+    mem = _script(r).get('memory')
+    mem = mem if isinstance(mem, dict) else {}
+    tired = [str(t) for t in (mem.get('fatigue') or []) if t] + \
+        [str(x.get('title')) for x in (mem.get('stories') or []) if isinstance(x, dict) and x.get('fat') and x.get('title')]
+    return {'order': order(r, variants(r, d, p, ins, cands), hist, tired), 'hist': hist, 'plan': p, 'cands': cands, 'ins': ins}
+
+
+def _date_short(r: dict) -> str:
+    t = r.get('created_at') or dt.datetime.now(dt.timezone.utc)
+    if isinstance(t, str):
+        t = dt.datetime.fromisoformat(t)
+    t = t.astimezone(ZoneInfo('Europe/Sofia'))
+    return f'{t.day}.{t.month:02d}'
+
+
+def _body(r: dict, d: dict, c: dict, ch: dict, sh: int, b64: bool = False, preview: str = '') -> dict:
+    """Что отправить серверу монтажа для кандидата c (шаблон, цвет, строки, фото по местам, карта, пост)."""
+    tpl, ln = c['template'], list(c.get('lines') or [])
+    by_m = {x['marker']: x for x in ch['cands']}
+    body = {'episode_id': r['id'], 'label': _label(d), 'date': _date(r), 'date_short': _date_short(r), 'b64': b64,
+            'brand': {'accent_color': d.get('accent_color') or '#E53935'}, 'template': tpl, 'color': COLORS[c['color']][0],
+            'avoid': [h for x in ch['hist'][:3] for h in x['hashes']], 'shift': sh}
+    if tpl == 'two_photos':
+        p = _plan(r, sh) if sh else ch['plan']
+        ph = p['photos'] if sh else ([by_m[m] for m in (c.get('photos') or []) if m in by_m] or p['photos'])
+        body.update(photos=[x['path'] for x in ph], lines=ln[:2], quote=ch['plan']['quote'] if c.get('src') == 'code' else '')
+        if str(d.get('fx_cover_pick') if d.get('fx_cover_pick') is not None else 'FALSE').upper() == 'TRUE' and not sh:
+            body['pool'] = [x['path'] for x in ch['plan']['pool']]
+    elif tpl in ('main', 'number', 'quote', 'three'):
+        slots = [list(x) for x in (c.get('slots') or [])]
+        if sh:
+            slots = [x[sh % len(x):] + x[:sh % len(x)] if x else x for x in slots]
+        body['slots'] = slots
+        if tpl == 'number':
+            body.update(number=ln[0] if ln else '', lines=ln[1:2], source=('источник: ' + c['source']) if c.get('source') else '')
+        elif tpl == 'quote':
+            body.update(quote=ln[0] if ln else '', who=ln[1] if len(ln) > 1 else '', lines=[])
+        else:
+            body['lines'] = ln[:3 if tpl == 'three' else 2]
+    elif tpl == 'post':
+        body.update(lines=ln[:1], post=dict(c.get('post') or {}, highlight=ln[1] if len(ln) > 1 else ''))
+    elif tpl == 'map':
+        body.update(lines=ln[:2], map=c.get('map') or '')
+    else:
+        body['lines'] = ln[:2]
+    if preview:
+        body.update(preview=preview, small=True)
+    return body
+
+
+_FEAT = {'at': 0.0, 'ok': False}
+
+
+def worker_templates() -> bool:
+    """Умеет ли сервер монтажа шаблоны обложки (features: cover_templates). Сервер пересобирается, когда свободен, — до этого
+    Студия рисует прежнюю обложку, а не просит у старого сервера то, чего он не знает. Ответ помним 5 минут."""
+    now = time.time()
+    if now - _FEAT['at'] > 300:
+        try:
+            h = httpx.get(config.WORKER_URL + '/health', headers={'X-Worker-Key': config.WORKER_KEY}, timeout=6).json()
+            _FEAT['ok'] = 'cover_templates' in (h.get('features') or [])
+        except (httpx.HTTPError, ValueError, AttributeError):
+            _FEAT['ok'] = False
+        _FEAT['at'] = now
+    return _FEAT['ok']
+
+
+def _post_worker(body: dict) -> tuple:
+    try:
+        resp = httpx.post(config.WORKER_URL + '/cover', json=body, headers={'X-Worker-Key': config.WORKER_KEY}, timeout=240)
+    except httpx.HTTPError as e:
+        raise CoverError(f'сервер монтажа не ответил: {e.__class__.__name__}')
+    try:
+        res = resp.json()
+    except ValueError:
+        res = {}
+    return resp.status_code, res if isinstance(res, dict) else {}
+
+
+def _render_rot(r: dict, d: dict, old: dict, sh: int, step, actor: str, b64: bool, ws: str) -> dict:
+    """Обложка с ротацией: кандидаты по порядку; шаблон, для которого у выпуска нет данных (409: нет кадра ведущего, карты,
+    фото), пропускаем — берём следующий."""
+    ch = choose(r, d)
+    od = ch['order']
+    if not od:
+        raise CoverError('Нет текста для обложки — напиши строки на странице выпуска')
+    k = int(old.get('step') or 0) if step is None else int(step)
+    errs = []
+    for i in range(len(od)):
+        j = (k + i) % len(od)
+        c = od[j]
+        c['color'] = pick_color(r, c['template'], ch['hist'])
+        code, res = _post_worker(_body(r, d, c, ch, sh, b64))
+        if code == 409:
+            errs.append(f"{TEMPLATES[c['template']]['name']}: {res.get('message') or res.get('error') or 'нет данных'}")
+            continue
+        if code != 200 or not res.get('path'):
+            raise CoverError(f'сервер монтажа не нарисовал обложку ({code})')
+        tpl = res.get('template') or 'two_photos'   # старый сервер монтажа шаблонов не знает — нарисовал прежнюю
+        by_path = {x['path']: x['marker'] for x in ch['cands']}
+        cov = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'by': actor, 'shift': sh, 'template': tpl,
+               'color': c['color'] if tpl == c['template'] else 'red', 'step': j, 'n': len(od), 'level': c.get('level', 0),
+               'src': c.get('src') or '', 'lines': c.get('lines') or [], 'topic': str(c.get('topic') or '')[:160],
+               'quote': ch['plan']['quote'] if tpl == 'two_photos' and c.get('src') == 'code' else '',
+               'photos': [by_path[x] for x in (res.get('used') or []) if x in by_path], 'hashes': res.get('hashes') or [],
+               'bytes': res.get('bytes'), 'yt': old.get('yt') or {}, 'picked': bool(res.get('used')), 'skipped': errs[:6],
+               'order': [x['template'] for x in od][:8], 'alts': []}
+        db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('cover', %s::jsonb), updated_at = now() WHERE id = %s",
+             (json.dumps(cov, ensure_ascii=False), r['id']))
+        db.audit(actor, 'cover_render', {'id': r['id'], 'template': tpl, 'color': cov['color'], 'step': j, 'shift': sh}, ws)
+        if b64:
+            cov['b64'] = res.get('b64') or ''
+        return cov
+    raise CoverError('Ни один шаблон обложки не нарисовался: ' + '; '.join(errs)[:300])
+
+
+def preview(eid: str, template: str = '', lines: list | None = None, marker: str = '', photos: list | None = None, color: str = '',
+            ws: str = config.WORKSPACE) -> dict:
+    """Для MCP и проверки: без template — что есть у выпуска для обложки (порядок шаблонов, вставки, снимки, прошлые обложки);
+    с template — превью картинкой (out/cover_pv_<шаблон>.jpg), обложка выпуска не меняется. lines/marker/photos — свой вариант
+    (проверяется так же, как вариант Claude); без них — кандидат этого шаблона из ротации."""
+    r = _ep(eid)
+    if not (r.get('meta') or {}).get('final_url'):
+        raise CoverError('Обложка рисуется после монтажа')
+    if template and not worker_templates():
+        raise CoverError('Сервер монтажа ещё не обновился (нет cover_templates) — подожди, пока он освободится')
+    d = _dir(r, ws)
+    ch = choose(r, d)
+    info = {'order': [{'template': c['template'], 'name': TEMPLATES[c['template']]['name'], 'level': c.get('level'), 'src': c.get('src'),
+                       'lines': c.get('lines'), 'topic': c.get('topic')} for c in ch['order']],
+            'history': ch['hist'], 'inserts': {k: [{x2: y for x2, y in x.items() if x2 not in ('path', 'text')} for x in v][:12] for k, v in ch['ins'].items()},
+            'photos': [{x2: c[x2] for x2 in ('marker', 'kind', 'story', 'said')} for c in ch['cands']][:30]}
+    if not template:
+        return {'info': info}
+    if template not in TEMPLATES:
+        raise CoverError('Нет такого шаблона: ' + ', '.join(TEMPLATES))
+    if lines or marker or photos:
+        host = str(d.get('host_on_camera')).upper() in ('TRUE', '1') if d.get('host_on_camera') is not None else True
+        c = _checker(ch['ins'], ch['cands'], host)({'template': template, 'lines': lines or [], 'marker': marker, 'photos': photos or []})
+        if not c:
+            raise CoverError('Вариант не прошёл проверку (цифра/цитата/фраза должны быть из выпуска, маркер — нужного вида)')
+        c.setdefault('topic', (c.get('lines') or [''])[0])
+    else:
+        c = next((x for x in ch['order'] if x['template'] == template), None)
+        if not c:
+            raise CoverError(f'У выпуска нет данных для шаблона «{TEMPLATES[template]["name"]}»')
+    c['color'] = color if color in COLORS else pick_color(r, template, ch['hist'])
+    code, res = _post_worker(_body(r, d, c, ch, 0, preview='pv_' + template))
+    if code != 200:
+        raise CoverError(res.get('message') or f'сервер монтажа ответил {code}')
+    return {'template': template, 'name': TEMPLATES[template]['name'], 'color': c['color'], 'lines': c.get('lines'),
+            'drawn': res.get('template'), 'small': res.get('small') or '', 'info': info}
+
+
+def alternatives(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> list:
+    """«Варианты для теста»: ещё 2 шаблона (следующие в ротации) отдельными картинками cover_alt1.jpg и cover_alt2.jpg —
+    для «Проверки и сравнения» (Test & Compare) в YouTube Studio. Обложка выпуска не меняется."""
+    with _lock:
+        r = _ep(eid)
+        meta = r.get('meta') or {}
+        cov = meta.get('cover') if isinstance(meta.get('cover'), dict) else {}
+        if not cov.get('at'):
+            raise CoverError('Сначала обложка — «Пересобрать»')
+        if not worker_templates():
+            raise CoverError('Сервер монтажа ещё не обновился — варианты будут, когда он освободится')
+        d = _dir(r, ws)
+        ch = choose(r, d)
+        files = []
+        for c in [x for x in ch['order'] if x['template'] != cov.get('template')]:
+            if len(files) >= 2:
+                break
+            c['color'] = pick_color(r, c['template'], ch['hist'])
+            code, res = _post_worker(_body(r, d, c, ch, 0, preview='alt%d' % (len(files) + 1)))
+            if code == 200 and res.get('template') == c['template']:
+                files.append({'template': c['template'], 'name': TEMPLATES[c['template']]['name'], 'color': c['color'],
+                              'file': 'cover_alt%d.jpg' % (len(files) + 1), 'at': dt.datetime.now(dt.timezone.utc).isoformat()})
+        db.x("UPDATE k_episodes SET meta = jsonb_set(COALESCE(meta, '{}'::jsonb), '{cover,alts}', %s::jsonb, true) WHERE id = %s",
+             (json.dumps(files, ensure_ascii=False), eid))
+        db.audit(actor, 'cover_alts', {'id': eid, 'templates': [x['template'] for x in files]}, ws)
+        return files
+
+
+def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int | None = None, b64: bool = False, step: int | None = None) -> dict:
+    """Нарисовать обложку (сервер монтажа). shift=None — как в прошлый раз (или 0); число — «Другие фото».
+    step — «Другой шаблон» (номер в порядке ротации); None — как в прошлый раз. Ротация — если у направления включено
+    «Обложка: разные шаблоны»; иначе как раньше: «два фото со швом» цвета канала."""
     with _lock:
         r = _ep(eid)
         meta = r.get('meta') or {}
@@ -152,6 +640,11 @@ def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int
             raise CoverError('Обложка рисуется после монтажа')
         old = meta.get('cover') if isinstance(meta.get('cover'), dict) else {}
         sh = int(old.get('shift') or 0) if shift is None else int(shift)
+        if step is not None and step != int(old.get('step') or 0):
+            sh = 0   # другой шаблон — фото с начала
+        d0 = _dir(r, ws)
+        if rotation_on(d0) and worker_templates():
+            return _render_rot(r, d0, old, sh, step, actor, b64, ws)
         p = _plan(r, sh)
         if not p['lines']:
             raise CoverError('Нет текста для обложки — напиши строки на странице выпуска')
@@ -257,11 +750,17 @@ def after_youtube(eid: str, ws: str = config.WORKSPACE) -> None:
 
 
 def view(r: dict, ws: str = config.WORKSPACE) -> dict:
-    """Для страницы выпуска: когда нарисована, что на ней, стоит ли на YouTube, из каких снимков можно выбрать."""
+    """Для страницы выпуска: когда нарисована, что на ней, стоит ли на YouTube, из каких снимков можно выбрать.
+    С ротацией (08.12) — ещё шаблон, цвет, строки и подписи полей этого шаблона, сколько шаблонов в запасе, варианты для теста."""
     meta = r.get('meta') or {}
     cov = meta.get('cover') if isinstance(meta.get('cover'), dict) else {}
+    tpl = cov.get('template') if cov.get('template') in TEMPLATES else 'two_photos'
     return {'enabled': enabled(r, ws), 'at': cov.get('at') or '', 'photos': cov.get('photos') or [], 'error': cov.get('error') or '',
-            'yt': cov.get('yt') or {}, 'candidates': len(candidates(r)) if meta.get('final_url') else 0}
+            'yt': cov.get('yt') or {}, 'candidates': len(candidates(r)) if meta.get('final_url') else 0,
+            'rotation': rotation_on(_dir(r, ws)), 'template': tpl if cov.get('at') else '', 'template_name': TEMPLATES[tpl]['name'],
+            'color': cov.get('color') or '', 'color_name': COLORS.get(cov.get('color') or '', ('', ''))[1], 'lines': cov.get('lines') or [],
+            'labels': TEMPLATES[tpl]['labels'], 'n': int(cov.get('n') or 0), 'alts': cov.get('alts') or [],
+            'uses_photos': tpl in ('two_photos', 'main', 'number', 'quote', 'three', 'face')}
 
 
 def loop() -> None:

@@ -362,6 +362,13 @@ END $$;
 UPDATE studio_directions SET fx_file_check = 'TRUE', fx_doubts = 'TRUE', fx_yt_captions = 'TRUE', fx_exit = 'TRUE', fx_keyterms = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'avtomatizaciya-i-uroki' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:noda_news_flags_0612');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:noda_news_flags_0612', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 08.12, этап 2 плана: «Обложка: разные шаблоны» — 8 шаблонов и ротация «не как вчера» (Студия cover.py, сервер монтажа gfx.cover_page).
+-- Алекс 08.12: «просто бери и делай 8 шаблонов» — у новостей включаем один раз; у остальных выключено (откат — выключить)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cover_rotation TEXT;
+UPDATE studio_directions SET fx_cover_rotation = 'FALSE' WHERE fx_cover_rotation IS NULL;
+UPDATE studio_directions SET fx_cover_rotation = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_rotation_0812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_rotation_0812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

@@ -57,7 +57,7 @@ def _ctx(eid: str, ws: str) -> tuple:
     if not script and sid:
         s = db.q1('SELECT script FROM k_episodes WHERE id = %s', (sid,))
         script = s['script'] if s and isinstance(s.get('script'), dict) else None
-    d = db.q1('SELECT name, style_prompt, hashtags FROM studio_directions WHERE workspace_id = %s AND id = %s',
+    d = db.q1('SELECT name, style_prompt, hashtags, fx_cover_rotation, host_on_camera FROM studio_directions WHERE workspace_id = %s AND id = %s',
               (ws, r['direction_id'])) or {}
     return r, meta, script or {}, d
 
@@ -171,6 +171,41 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
     small = [str(x['title']) for x in mst if x.get('cls') in ('dev', 'rep')][:4]
     mem_rule = (('- Память выпусков: 1-я строка обложки — НЕ о темах, которые уже два выпуска подряд были главными: «' + '», «'.join(tired) + '». ' if tired else '- ')
                 + ('Короткие продолжения прошлых тем — не для обложки: «' + '», «'.join(small) + '».' if small else '')).rstrip() + '\n' if (tired or small) else ''
+    # 08.12, этап 2: «Обложка: разные шаблоны» (fx_cover_rotation) — Claude предлагает 3 варианта под 3 разных шаблона,
+    # код Студии проверяет и выбирает (cover.py). Выключено — просьба к Claude прежняя, слово в слово
+    from . import cover
+    rot = cover.rotation_on(d)
+    rot_rule, rot_parts, rot_json = '', [], ''
+    if rot:
+        ins = cover.inserts(r)
+        hist = cover.history(r)
+        host = str(d.get('host_on_camera')).upper() in ('TRUE', '1') if d.get('host_on_camera') is not None else True
+        avail = {'number': bool(ins['number']), 'quote': bool(ins['quote']), 'post': bool(ins['post']), 'map': bool(ins['map']), 'face': host}
+        tpl_help = [
+            ('two_photos', '«Два фото со швом»: lines — 2 строки по 2–4 слова; photos — 2 снимка (к 1-й и ко 2-й строке)'),
+            ('main', '«Главное» — одна резкая новость дня: lines — 1 строка до 4 слов (можно 2-ю до 5 слов); photos — 1 снимок героя или места этой новости'),
+            ('three', '«Три сюжета» — день без одной главной темы: lines — 3 слова, по одному на сюжет (до 10 букв: «Саров», «Зонтик», «Бензин»); '
+                      'photos — по снимку к каждому слову, в том же порядке'),
+            ('number', '«Крупная цифра»: marker — номер из списка ЦИФРЫ; lines — [цифра как во вставке, что это — 2–4 слова]; photos — 1 снимок к этой теме'),
+            ('quote', '«Цитата» — с подписью, кто сказал, поэтому здесь цитата уместна: marker — номер из списка ЦИТАТЫ; lines — [2–5 слов ДОСЛОВНО из этой цитаты, кто сказал и о чём — коротко]; '
+                      'photos — снимок ТОГО, КТО СКАЗАЛ, только если в СНИМКАХ ДЛЯ ОБЛОЖКИ видно по фразе, что это он; иначе пусто'),
+            ('post', '«Скрин поста» — громкое заявление в Telegram (особенно Z-каналов): marker — номер из списка ПОСТЫ; '
+                     'lines — [заголовок 2–3 слова, фраза из поста ДОСЛОВНО до 12 слов — её подчеркнём]'),
+            ('map', '«Карта» — истории «где и откуда»: marker — номер из списка КАРТЫ; lines — [2–4 слова: что и где]'),
+            ('face', '«Лицо ведущего» — кадр ведущего, когда главное — его реакция: lines — [2–3 слова крупно, 2–4 слова мельче]; снимки не нужны'),
+        ]
+        recent = ('Недавние обложки (не повторяй их шаблоны и темы 1-й строки): ' + '; '.join(
+            f"{cover.TEMPLATES[h['template']]['name']} — «{h['topic']}»" for h in hist[:2]) + '.\n') if hist else ''
+        rot_rule = ('- cover.variants — 3 варианта обложки под 3 РАЗНЫХ шаблона, самый сильный — первым. Каждый: template, lines, photos '
+                    '(номера из СНИМКОВ ДЛЯ ОБЛОЖКИ), marker (номер вставки — где сказано). Шаблоны:\n'
+                    + ''.join(f'  · {t} {h}\n' for t, h in tpl_help if avail.get(t, True))
+                    + '  Те же правила, что для cover.lines: честно, только из выпуска, «усталые» темы — не первой строкой. ' + recent)
+        lst = [('ЦИФРЫ (номер — цифра — что это — сюжет)', [f"- {x['marker']} — {x['number']} — {x['label']} — {x['story']}" for x in ins['number'][:12]]),
+               ('ЦИТАТЫ (номер — цитата — кто — сюжет)', [f"- {x['marker']} — «{x['quote']}» — {x['who']} — {x['story']}" for x in ins['quote'][:10]]),
+               ('ПОСТЫ (номер — канал — текст — сюжет)', [f"- {x['marker']} — {x['channel']} — «{x['text'][:400]}» — {x['story']}" for x in ins['post'][:8]]),
+               ('КАРТЫ (номер — место — сюжет)', [f"- {x['marker']} — {x['place']} — {x['story']}" for x in ins['map'][:8]])]
+        rot_parts = [h + ':\n' + '\n'.join(v) for h, v in lst if v]
+        rot_json = ',"variants":[{"template":"","marker":"","lines":[""],"photos":["номер"]}]'
     system = (
         f'Ты — редактор соцсетей канала «{name}». Видео уже записано; ты пишешь тексты, с которыми оно выйдет на площадках.\n'
         + (f'Стиль канала: {d.get("style_prompt")}\n' if d.get('style_prompt') else '')
@@ -198,12 +233,12 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
         'СНИМКИ ДЛЯ ОБЛОЖКИ: первый — к 1-й строке, второй — ко 2-й. Снимок должен подходить к своей строке: смотри фразу, к которой он стоит, — '
         'если строка о Киеве, не бери снимок к словам Кремля, и наоборот. Лучше снимки людей и мест, чем скриншоты и картинки с текстом. '
         'Цитату на обложку не пиши: рядом с фото она приписалась бы тому, кто на снимке (её может добавить ведущий сам).\n'
-        + mem_rule +
+        + mem_rule + rot_rule +
         'Ответь ТОЛЬКО JSON без markdown:\n'
         '{"youtube":{"title":"","description":"","hashtags":["#…"]},'
         '"shorts":[{"name":"short_1","title":"","description":"","tiktok":"","hashtags":["#…"]}],'
         '"facebook":{"text":""},"telegram":{"text":""},"threads":["…"],'
-        '"cover":{"lines":["",""],"photos":["номер"]}}')
+        '"cover":{"lines":["",""],"photos":["номер"]' + rot_json + '}}')
     parts = ['НАЗВАНИЕ ВЫПУСКА: ' + str(script.get('yt_title') or script.get('title') or r['id'])]
     if script.get('yt_description'):
         parts.append('ЧЕРНОВИК ОПИСАНИЯ ОТ СЦЕНАРИСТА:\n' + str(script['yt_description']))
@@ -231,7 +266,7 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
     if sh:
         parts.append('ШОРТСЫ (отдельные короткие ролики из выпуска):\n' + '\n\n'.join(
             f"{s['name']} — «{s['title']}»\n{s['text'] or '(текста нет — ориентируйся на название)'}" for s in sh))
-    from . import cover
+    parts += rot_parts
     cands = cover.candidates(r)[:30]
     if cands:
         parts.append('СНИМКИ ДЛЯ ОБЛОЖКИ (номер — что это — источник — сюжет — фраза ведущего, к которой стоит снимок; по ней понятно, '
@@ -314,6 +349,19 @@ def _norm(raw: dict, sh: list) -> dict:
     out['cover'] = {'lines': [x for x in (_s(v, LIM['cover_line']).strip('«»"., ') for v in (cv.get('lines') or [])[:2]) if x],
                     'quote': _s(cv.get('quote'), LIM['cover_quote']).strip('«»" '),
                     'photos': [str(m).strip() for m in (cv.get('photos') or []) if str(m).strip()][:2]}
+    # 08.12, ротация шаблонов: варианты Claude под разные шаблоны (проверяет и выбирает cover.py) и правки человека по шаблонам
+    vs = []
+    for v in (cv.get('variants') if isinstance(cv.get('variants'), list) else [])[:4]:
+        if isinstance(v, dict) and str(v.get('template') or '').strip():
+            vs.append({'template': _s(v.get('template'), 20), 'marker': _s(v.get('marker'), 8),
+                       'lines': [_s(x, 120) for x in (v.get('lines') if isinstance(v.get('lines'), list) else [])[:3]],
+                       'photos': [_s(m, 8) for m in (v.get('photos') if isinstance(v.get('photos'), list) else [])[:3] if _s(m, 8)]})
+    if vs:
+        out['cover']['variants'] = vs
+    ed = cv.get('edits') if isinstance(cv.get('edits'), dict) else {}
+    ed = {_s(k, 20): [_s(x, 120) for x in v[:3]] for k, v in ed.items() if isinstance(v, list)}
+    if ed:
+        out['cover']['edits'] = ed
     return out
 
 
@@ -350,7 +398,8 @@ def generate(eid: str, actor: str = 'owner', part: str | None = None, ws: str = 
             from . import cover
             try:
                 if cover.enabled(r, ws):
-                    cover.render(eid, ws, actor)
+                    # новые варианты Claude — ротация с начала (лучший разрешённый шаблон), фото с начала
+                    cover.render(eid, ws, actor, 0, False, 0) if cover.rotation_on(d) else cover.render(eid, ws, actor)
             except (cover.CoverError, LookupError) as e:
                 log.warning('обложка %s: %s', eid, e)
         return view(eid, ws)
@@ -364,8 +413,18 @@ def save(eid: str, data: dict, actor: str = 'owner', ws: str = config.WORKSPACE)
     sh = shorts(meta, script)
     old = meta.get('pub') if isinstance(meta.get('pub'), dict) else {}
     merged = {k: data.get(k, old.get(k)) for k in PARTS}
-    if isinstance(data.get('cover'), dict) and 'photos' not in data['cover']:
-        merged['cover'] = dict(data['cover'], photos=(old.get('cover') or {}).get('photos') or [])
+    ocv = old.get('cover') if isinstance(old.get('cover'), dict) else {}
+    if isinstance(data.get('cover'), dict) and data['cover'].get('template'):
+        # 08.12, ротация шаблонов: человек правит строки того шаблона, что сейчас на обложке. Его строки хранятся отдельно
+        # (cover.edits[шаблон]) и главнее вариантов Claude; у «двух фото» — заодно прежние строки обложки
+        t = str(data['cover']['template'])[:20]
+        lines = [str(x or '')[:120] for x in (data['cover'].get('lines') or [])][:3]
+        merged['cover'] = dict(ocv, edits=dict(ocv.get('edits') if isinstance(ocv.get('edits'), dict) else {}, **{t: lines}))
+        if t == 'two_photos':
+            merged['cover'].update(lines=lines[:2], quote=str(data['cover'].get('quote', ocv.get('quote')) or ''))
+    elif isinstance(data.get('cover'), dict) and 'photos' not in data['cover']:
+        merged['cover'] = dict(data['cover'], photos=ocv.get('photos') or [], variants=ocv.get('variants') or [],
+                               edits=ocv.get('edits') or {})
     tgx = merged.get('telegram') if isinstance(merged.get('telegram'), dict) else {}
     if len(str(tgx.get('text') or '').strip()) > LIM['tg']:
         raise ValueError(f'Telegram: текст длиннее {LIM["tg"]} знаков — к нему ещё добавятся заголовок, ссылка и хэштеги')

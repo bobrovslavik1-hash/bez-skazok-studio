@@ -920,7 +920,8 @@ async def cover_internal(request: Request):
 
 @app.post('/api/episodes/{eid}/cover')
 async def episode_cover(eid: str, request: Request, user=Depends(auth.current_user)):
-    """Обложка на странице выпуска: render — перерисовать, photos — другие фото, youtube — поставить на YouTube."""
+    """Обложка на странице выпуска: render — перерисовать, photos — другие фото, template — другой шаблон (ротация),
+    alts — ещё 2 шаблона картинками для «Проверки и сравнения» в YouTube Studio, youtube — поставить на YouTube."""
     auth.require_write(request)
     b = await _body(request)
     act = str(b.get('action') or 'render')
@@ -934,6 +935,11 @@ async def episode_cover(eid: str, request: Request, user=Depends(auth.current_us
             await run_in_threadpool(cover.render, eid, user['workspace_id'], user['login'], sh)
         elif act == 'render':
             await run_in_threadpool(cover.render, eid, user['workspace_id'], user['login'])
+        elif act == 'template':
+            st = int(((r.get('meta') or {}).get('cover') or {}).get('step') or 0) + 1
+            await run_in_threadpool(cover.render, eid, user['workspace_id'], user['login'], None, False, st)
+        elif act == 'alts':
+            await run_in_threadpool(cover.alternatives, eid, user['workspace_id'], user['login'])
         else:
             raise HTTPException(400, 'Неизвестное действие')
     except cover.CoverError as e:

@@ -629,6 +629,11 @@ details.conn-more[open] summary { margin-bottom: 8px; }
 .pub { display: grid; gap: 12px; }
 .pub-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--panel); display: grid; gap: 10px; }
 .pub-cover { display: block; width: 100%; max-width: 560px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: calc(var(--radius) - 2px); border: 1px solid var(--line); background: #0d0d0d; }
+/* 08.12: ротация шаблонов обложки — шаблон и цвет, варианты для «Проверки и сравнения» */
+.pub-tpl { margin: 10px 0 2px; font-size: 14px; }
+.pub-alts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.pub-alts a { display: flex; flex-direction: column; gap: 4px; width: calc(50% - 5px); max-width: 275px; color: inherit; text-decoration: none; font-size: 13px; }
+.pub-alts img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: calc(var(--radius) - 4px); border: 1px solid var(--line); background: #0d0d0d; }
 .pub-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .pub-h b { font-weight: 600; }
 .pub-btns { display: flex; gap: 6px; flex-wrap: wrap; }

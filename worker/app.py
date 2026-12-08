@@ -1051,17 +1051,18 @@ def pick_cover(chosen, pool):
     return ok
 
 
-def cover_images(paths, ep, pool=None):
+def cover_images(paths, ep, pool=None, avoid=None):
     """Фото для обложки → data: URI. Берём только файлы с общего тома выпусков; видео — кадр на 1-й секунде.
     Значки и аватарки (меньше 480 px по ширине) пропускаем. Нет ни одного фото — кадр самого выпуска (out/thumb.jpg).
-    pool — все снимки выпуска: тогда фото выбирает pick_cover (картинки-текст и флаги не берём, лицо — справа)."""
+    pool — все снимки выпуска: тогда фото выбирает pick_cover (картинки-текст и флаги не берём, лицо — справа).
+    avoid — «отпечатки» фото прошлых обложек (08.12, ротация): похожие снимки берём, только если других нет."""
     from PIL import Image, ImageOps
     root = os.path.realpath(MEDIA)
     out, tmp = [], []
     cand = [p for p in (paths or []) if isinstance(p, str)][:3]
     thumb = os.path.join(epdir(ep, 'out'), 'thumb.jpg')
     if pool:
-        return cover_pick_images(cand, [p for p in pool if isinstance(p, str)][:16], ep, root)
+        return cover_pick_images(cand, [p for p in pool if isinstance(p, str)][:16], ep, root, avoid)
     for p in cand + ([thumb] if not cand else []):
         rp = os.path.realpath(p)
         if not rp.startswith(root + os.sep) or not os.path.isfile(rp):
@@ -1079,7 +1080,8 @@ def cover_images(paths, ep, pool=None):
             buf = io.BytesIO()
             im.save(buf, 'JPEG', quality=88)
             sx, sy = face_point(im) or salient(im)
-            out.append({'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height, 'x': sx, 'y': sy})
+            out.append({'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height, 'x': sx, 'y': sy,
+                        'hash': dhash(im)})
         except Exception as e:
             print('фото для обложки не открылось:', p, e, flush=True)
         if len(out) == 2:
@@ -1111,7 +1113,7 @@ def _open_cover_photo(p, ep, root, tmp):
         return None
 
 
-def cover_pick_images(chosen, pool, ep, root):
+def cover_pick_images(chosen, pool, ep, root, avoid=None):
     from PIL import ImageFilter
     tmp, seen, items = [], {}, []
     for i, p in enumerate(list(chosen) + [x for x in pool if x not in chosen]):
@@ -1119,7 +1121,9 @@ def cover_pick_images(chosen, pool, ep, root):
         if im is None:
             continue
         im.thumbnail((1600, 1600))
-        c = {'path': p, 'im': im, 'q': photo_quality(im), 'i': pool.index(p) if p in pool else 0}
+        c = {'path': p, 'im': im, 'q': photo_quality(im), 'i': pool.index(p) if p in pool else 0, 'h': dhash(im)}
+        if avoid and similar_photo(c['h'], avoid):   # такое фото уже было на недавней обложке — только если других нет
+            c['q'] = dict(c['q'], graphic=True, score=round(c['q']['score'] - 3, 3))
         seen[p] = c
         items.append(c)
     for f in tmp:
@@ -1140,8 +1144,233 @@ def cover_pick_images(chosen, pool, ep, root):
         f = face_info(im)
         sx, sy = (f[0], f[1]) if f else salient(im)
         out.append({'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height,
-                    'x': sx, 'y': sy, 'path': c['path']})
+                    'x': sx, 'y': sy, 'path': c['path'], 'hash': c['h']})
     return out
+
+
+# ---------- 08.12, этап 2 плана: обложки по 8 шаблонам (шаблон и цвет выбирает Студия, здесь — картинки и отрисовка) ----------
+def dhash(im):
+    """«Отпечаток» снимка (64 бита, hex): у похожих снимков отпечатки близки (расстояние ≤ 10 из 64).
+    Нужен ротации обложек: не ставить то же фото, что было на одной из прошлых обложек."""
+    from PIL import Image
+    g = im.convert('L').resize((9, 8), Image.BILINEAR)
+    px = list(g.getdata())
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = (bits << 1) | (1 if px[y * 9 + x] > px[y * 9 + x + 1] else 0)
+    return '%016x' % bits
+
+
+def similar_photo(h, avoid, lim=10):
+    for a in avoid or []:
+        try:
+            if bin(int(h, 16) ^ int(a, 16)).count('1') <= lim:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def _cover_dict(im, path=None, sharpen=True, h=None, point=None):
+    """Картинка PIL → то, что ест gfx: data: URI, размер, точка интереса (лицо или «интересное» место), отпечаток."""
+    from PIL import ImageFilter
+    if sharpen and im.width < 1000:   # маленькое фото браузер растянет — чуть добавим резкости
+        im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=70, threshold=2))
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=90)
+    if point is None:
+        f = face_info(im)
+        point = (f[0], f[1]) if f else salient(im)
+    return {'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height,
+            'x': point[0], 'y': point[1], 'path': path, 'hash': h or dhash(im)}
+
+
+def cover_slots(slots, ep, avoid=None):
+    """Фото по местам шаблона (главное фото, фото к цифре или цитате, три полосы «Трёх сюжетов»): slots — для каждого места
+    список снимков по порядку (первым — что выбрал Claude, дальше — снимки того же сюжета). На место идёт первый живой снимок
+    (не картинка с текстом, не флаг), не похожий на фото прошлых обложек и на уже взятые; нет такого — первый, что открылся.
+    Место без снимков — None (шаблон нарисует там тёмный фон со свечением)."""
+    root = os.path.realpath(MEDIA)
+    tmp, cache, out, used, hs = [], {}, [], set(), list(avoid or [])
+
+    def item(p):
+        if p not in cache:
+            im = _open_cover_photo(p, ep, root, tmp)
+            if im is not None:
+                im.thumbnail((1600, 1600))
+                cache[p] = {'path': p, 'im': im, 'q': photo_quality(im), 'h': dhash(im)}
+            else:
+                cache[p] = None
+        return cache[p]
+    try:
+        for lst in slots:
+            best = first = None
+            for p in [x for x in (lst or []) if isinstance(x, str)][:12]:
+                if p in used:
+                    continue
+                it = item(p)
+                if not it:
+                    continue
+                first = first or it
+                if it['q']['graphic'] or similar_photo(it['h'], hs):
+                    continue
+                best = it
+                break
+            pick = best or first
+            if pick:
+                used.add(pick['path'])
+                hs.append(pick['h'])
+                out.append(_cover_dict(pick['im'], pick['path'], h=pick['h']))
+            else:
+                out.append(None)
+    finally:
+        for f in tmp:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+    print('обложка: места %s → %s' % ([len(x or []) for x in slots], [os.path.basename(x['path']) if x else None for x in out]), flush=True)
+    return out
+
+
+def rank_host_frames(src, ep, n=36):
+    """«Лицо ведущего»: оценка кадров записи кодом, без ИИ. n кадров по всей записи → детектор YuNet (лицо и 5 точек):
+    крупное, анфас (нос между глазами, глаза на одной линии), резкое (дисперсия лапласиана), глаза открыты (контраст в области
+    глаз против всего лица), рот между словами (тихо в звуке ±0,1 с — ведущий не на середине слова).
+    Ответ: до 8 лучших [{t, score}]."""
+    import math
+    import cv2
+    import numpy as np
+    dur = probe(src)['duration']
+    if not dur or dur < 20:
+        return []
+    env, speak = None, 0.0
+    aud = os.path.join(epdir(ep), 'audio.mp3')
+    try:
+        pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', aud if os.path.isfile(aud) else src, '-vn', '-ac', '1', '-ar', '8000',
+                              '-f', 's16le', '-'], capture_output=True, timeout=600).stdout
+        a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        m = len(a) // 400
+        if m:
+            env = np.sqrt((a[:m * 400].reshape(m, 400) ** 2).mean(axis=1))   # громкость по 50 мс
+            speak = float(np.percentile(env, 75)) or 0.0
+    except Exception as e:
+        print('обложка «лицо»: звук не прочитался —', e, flush=True)
+    tmpd = os.path.join(epdir(ep, 'out'), '_face_frames')
+    os.makedirs(tmpd, exist_ok=True)
+    rows, det = [], None
+    try:
+        for i in range(n):
+            t = dur * (0.04 + 0.9 * i / max(1, n - 1))
+            fp = os.path.join(tmpd, '%02d.jpg' % i)
+            try:
+                sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % t, '-i', src, '-frames:v', '1', '-vf', 'scale=960:-2', '-q:v', '3', fp],
+                   timeout=90)
+                img = cv2.imread(fp)
+            except Exception:
+                continue
+            if img is None:
+                continue
+            h, w = img.shape[:2]
+            if det is None:
+                det = cv2.FaceDetectorYN.create(FACE_MODEL, '', (w, h), 0.7, 0.3, 50)
+            else:
+                det.setInputSize((w, h))
+            _, f = det.detect(img)
+            if f is None or not len(f):
+                continue
+            r = max(f, key=lambda z: z[2] * z[3])
+            x, y, fw, fh = (float(v) for v in r[:4])
+            if fw * fh < 0.004 * w * h:
+                continue
+            rex, rey, lex, ley, nx = (float(v) for v in r[4:9])
+            eye = max(1.0, math.hypot(lex - rex, ley - rey))
+            g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            face = g[max(0, int(y)):min(h, int(y + fh)), max(0, int(x)):min(w, int(x + fw))]
+            if face.size < 400:
+                continue
+            pr = max(3, int(eye * 0.22))
+
+            def patch(cx, cy):
+                p_ = g[max(0, int(cy) - pr):int(cy) + pr, max(0, int(cx) - pr):int(cx) + pr]
+                return float(p_.std()) if p_.size else 0.0
+            loud = 1.0
+            if env is not None and speak > 0:
+                j = int(t / 0.05)
+                seg = env[max(0, j - 2):j + 3]
+                loud = float(seg.mean()) / speak if len(seg) else 1.0
+            rows.append({'t': round(t, 2), 'area': fw * fh / (w * h), 'det': float(r[14]), 'roll': abs(math.degrees(math.atan2(ley - rey, lex - rex))),
+                         'yaw': abs(nx - (rex + lex) / 2) / eye, 'sharp': float(cv2.Laplacian(face, cv2.CV_64F).var()),
+                         'eyes': (patch(rex, rey) + patch(lex, ley)) / 2 / (float(face.std()) + 1e-6), 'loud': loud})
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
+    if not rows:
+        return []
+    for k in ('sharp', 'eyes', 'loud', 'area'):   # место среди кадров этой записи, 0..1 (свет и камера у всех кадров одни)
+        vals = sorted(r[k] for r in rows)
+        for r in rows:
+            r['r_' + k] = vals.index(r[k]) / max(1, len(vals) - 1)
+    for r in rows:
+        r['score'] = round(r['r_sharp'] + .9 * r['r_eyes'] + .8 * (1 - r['r_loud']) + .3 * r['r_area'] + .4 * r['det']
+                           - 2.5 * min(1.0, r['yaw']) - .04 * r['roll'], 3)
+    rows.sort(key=lambda r: -r['score'])
+    print('обложка «лицо»: %d кадров с лицом из %d, лучшие %s' % (len(rows), n, [(r['t'], r['score']) for r in rows[:3]]), flush=True)
+    return [{'t': r['t'], 'score': r['score']} for r in rows[:8]]
+
+
+def host_frame(ep, shift=0):
+    """Кадр ведущего для обложки «Лицо ведущего». Запись — raw.mp4 (лёгкая копия 1080p SDR: у оригинала iPhone цвета HDR).
+    Оценка кадров — один раз (out/cover_face.json); выбранный кадр — out/cover_face_N.jpg: после публикации уборка удаляет
+    запись, а кадр для «Пересобрать» остаётся. shift — «Другие фото»: следующий из 5 лучших. Нет ни записи, ни кадра — None."""
+    from PIL import Image
+    out = epdir(ep, 'out')
+    rk, src = os.path.join(out, 'cover_face.json'), os.path.join(epdir(ep), 'raw.mp4')
+    rank = None
+    if os.path.isfile(rk):
+        try:
+            with open(rk, encoding='utf-8') as f:
+                rank = json.load(f)
+        except (OSError, ValueError):
+            rank = None
+    if not rank and os.path.isfile(src):
+        rank = rank_host_frames(src, ep)
+        with open(rk, 'w', encoding='utf-8') as f:
+            json.dump(rank, f)
+    if not rank:
+        return None
+    k = int(shift or 0) % min(5, len(rank))
+    jpg = os.path.join(out, 'cover_face_%d.jpg' % k)
+    if not os.path.isfile(jpg):
+        if os.path.isfile(src):
+            sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % float(rank[k]['t']), '-i', src, '-frames:v', '1', '-q:v', '2', jpg], timeout=90)
+        else:   # запись уже убрана — любой сохранённый кадр
+            have = sorted(f for f in os.listdir(out) if re.fullmatch(r'cover_face_\d+\.jpg', f))
+            if not have:
+                return None
+            jpg = os.path.join(out, have[0])
+    im = Image.open(jpg).convert('RGB')
+    im.thumbnail((1600, 1600))
+    return _cover_dict(im, None, sharpen=False)
+
+
+def map_frame(path, ep):
+    """«Карта»: последний кадр карты-вставки этого выпуска (ролик mp4 держит конечный кадр; или картинка png) → картинка."""
+    from PIL import Image
+    root = os.path.realpath(MEDIA)
+    rp = os.path.realpath(str(path or ''))
+    if not rp.startswith(root + os.sep) or not os.path.isfile(rp):
+        return None
+    try:
+        if os.path.splitext(rp)[1].lower() in VIDEO_EXT:
+            fr = os.path.join(epdir(ep, 'out'), '_cover_map.jpg')
+            sh(['ffmpeg', '-y', '-v', 'error', '-sseof', '-0.3', '-i', rp, '-frames:v', '1', '-q:v', '2', fr], timeout=60)
+            rp = fr
+        im = Image.open(rp).convert('RGB')
+    except Exception as e:
+        print('обложка «карта»: кадр не достался —', e, flush=True)
+        return None
+    return _cover_dict(im, path, sharpen=False, point=(.5, .5))
 
 
 async def shoot_cover(page_html, out):
@@ -1171,15 +1400,53 @@ async def cover(req: Request):
     ep = str(b.get('episode_id') or '')
     if not ep or clean(ep) != ep:
         return JSONResponse({'error': 'bad episode_id'}, status_code=400)
-    imgs = await bg(cover_images, b.get('photos') or [], ep, b.get('pool') or None)
-    d = {'photos': imgs, 'lines': [str(x)[:60] for x in (b.get('lines') or [])][:2], 'quote': str(b.get('quote') or '')[:90],
-         'label': str(b.get('label') or '')[:30], 'date': str(b.get('date') or '')[:20]}
-    out = os.path.join(epdir(ep, 'out'), 'cover.jpg')
-    await shoot_cover(gfx.cover_html(d, b.get('brand') or {}), out)
-    res = {'path': out, 'bytes': os.path.getsize(out), 'photos': len(imgs), 'used': [i.get('path') for i in imgs if i.get('path')]}
+    # 08.12, этап 2: шаблон обложки (template) и цвет (color) выбирает Студия; без template — прежняя обложка «два фото со швом»
+    tpl = str(b.get('template') or 'two_photos')
+    if tpl not in gfx.COVER_TEMPLATES:
+        tpl = 'two_photos'
+    avoid = [str(x) for x in (b.get('avoid') or []) if re.fullmatch(r'[0-9a-f]{16}', str(x))][:20]
+    if tpl == 'face':
+        f = await bg(host_frame, ep, int(b.get('shift') or 0))
+        if not f:
+            return JSONResponse({'error': 'no_face', 'message': 'нет записи или кадра с лицом ведущего'}, status_code=409)
+        imgs = [f]
+    elif tpl == 'map':
+        f = await bg(map_frame, b.get('map') or '', ep)
+        if not f:
+            return JSONResponse({'error': 'no_map', 'message': 'нет готовой карты-вставки'}, status_code=409)
+        imgs = [f]
+    elif tpl in ('main', 'number', 'quote', 'three'):
+        slots = [x for x in (b.get('slots') or []) if isinstance(x, list)][:3]
+        imgs = await bg(cover_slots, slots, ep, avoid) if slots else []
+        if sum(1 for x in imgs if x) < {'three': 3, 'main': 1}.get(tpl, 0):
+            return JSONResponse({'error': 'no_photos', 'message': 'не хватает фото для шаблона'}, status_code=409)
+        if tpl != 'three':
+            imgs = [x for x in imgs if x]
+    elif tpl == 'post':
+        imgs = []
+    else:
+        imgs = await bg(cover_images, b.get('photos') or [], ep, b.get('pool') or None, avoid)
+    pst = b.get('post') if isinstance(b.get('post'), dict) else {}
+    d = {'photos': imgs, 'lines': [str(x)[:60] for x in (b.get('lines') or [])][:3 if tpl == 'three' else 2], 'quote': str(b.get('quote') or '')[:90],
+         'label': str(b.get('label') or '')[:30], 'date': str(b.get('date') or '')[:20], 'template': tpl, 'color': str(b.get('color') or '')[:9],
+         'number': str(b.get('number') or '')[:18], 'source': str(b.get('source') or '')[:48], 'who': str(b.get('who') or '')[:110],
+         'date_short': str(b.get('date_short') or '')[:8], 'kicker': str(b.get('kicker') or '')[:32],
+         'post': {'channel': str(pst.get('channel') or '')[:48], 'text': str(pst.get('text') or '')[:1500], 'highlight': str(pst.get('highlight') or '')[:240]}}
+    pv = clean(b.get('preview'), 24) if b.get('preview') else ''   # превью (MCP, «Варианты»): своя картинка, обложка выпуска не меняется
+    out = os.path.join(epdir(ep, 'out'), ('cover_%s.jpg' % pv) if pv else 'cover.jpg')
+    await shoot_cover(gfx.cover_page(d, b.get('brand') or {}), out)
+    res = {'path': out, 'bytes': os.path.getsize(out), 'photos': len([i for i in imgs if i]), 'template': tpl,
+           'used': [i.get('path') for i in imgs if i and i.get('path')], 'hashes': [i.get('hash') for i in imgs if i and i.get('hash')]}
     if b.get('b64'):
         with open(out, 'rb') as f:
             res['b64'] = base64.b64encode(f.read()).decode()
+    if b.get('small'):   # уменьшенная копия 640×360 — посмотреть обложку через MCP, не гоняя 2 МБ
+        from PIL import Image
+        im = Image.open(out).convert('RGB')
+        im.thumbnail((640, 360))
+        buf = io.BytesIO()
+        im.save(buf, 'JPEG', quality=78)
+        res['small'] = base64.b64encode(buf.getvalue()).decode()
     return res
 
 
@@ -3840,7 +4107,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))

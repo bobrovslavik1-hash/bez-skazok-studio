@@ -1,9 +1,11 @@
 """MCP-вход Студии: через него Claude сам читает журнал, выпуски и расходы (и делает разрешённые действия)."""
+import base64
+
 import anyio
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import claudelog, content, costs, stats, db, directions, feeds, logs, memory, n8n, n8nedit, services, sources, storage, versions
+from . import claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, n8n, n8nedit, services, sources, storage, versions
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -340,3 +342,24 @@ async def memory_passports(direction: str = 'news', limit: int = 3, full: bool =
     out['passports'] = await _run(memory.passports, direction, limit, full)
     out['holds'] = await _run(memory.holds, direction)
     return out
+
+
+@mcp.tool()
+async def cover_preview(episode_id: str, template: str = '', lines: str = '', marker: str = '', photos: str = '', color: str = ''):
+    """Обложки по шаблонам (08.12, «Обложка: разные шаблоны»). Без template — что есть у выпуска для обложки: порядок шаблонов
+    в ротации (уровень 0 — все правила соблюдены), вставки (цифры, цитаты, посты, карты), снимки, 5 прошлых обложек.
+    С template (two_photos, main, three, number, quote, post, map, face) — превью картинкой 640×360; обложка выпуска НЕ меняется.
+    Свой вариант: lines — строки через «|», marker — номер вставки (для number, quote, post, map), photos — номера снимков через
+    запятую; проверяется так же, как вариант Claude (цифра и цитата — только из выпуска). color — red, yellow, orange, blue, cyan,
+    violet, white."""
+    ln = [x.strip() for x in lines.split('|')] if lines.strip() else None
+    ph = [x.strip() for x in photos.split(',') if x.strip()] if photos.strip() else None
+    try:
+        res = await anyio.to_thread.run_sync(lambda: cover.preview(episode_id, template.strip(), ln, marker.strip(), ph, color.strip()))
+    except (cover.CoverError, LookupError) as e:
+        return {'error': str(e)}
+    small = res.pop('small', '') if isinstance(res, dict) else ''
+    info = logs.redact(res)
+    if small:
+        return [Image(data=base64.b64decode(small), format='jpeg'), info]
+    return info

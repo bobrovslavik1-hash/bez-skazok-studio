@@ -704,7 +704,10 @@ def cover_html(d, brand):
     первая на ленте цвета канала, вторая белая с чёрной обводкой; справа сверху — плашка канала с датой,
     слева сверху — короткая цитата, если есть. Размер текста подбирает скрипт в самой странице; когда подобрал —
     у body появляется data-ready=1, после этого сервер делает снимок. d.photos — картинки (data: URI)."""
-    ac = hexc((brand or {}).get('accent_color'), '#E53935')
+    bc = hexc((brand or {}).get('accent_color'), '#E53935')
+    # 08.12 этап 2: цвет ленты — из ротации обложек (d.color); плашка «канал | дата» — всегда цвет канала (узнаваемость).
+    # Без d.color всё как раньше: и лента, и плашка цвета канала
+    ac = hexc(d.get('color'), bc)
     photos = [p for p in (d.get('photos') or []) if p][:2]
     lines = [str(x).strip() for x in (d.get('lines') or []) if str(x or '').strip()][:2]
     quote = str(d.get('quote') or '').strip().strip('«»"„“” ')
@@ -741,21 +744,283 @@ def cover_html(d, brand):
            '.badge{position:absolute;top:24px;right:30px;display:flex;transform:skewX(-10deg);box-shadow:0 8px 22px rgba(0,0,0,.5)}'
            '.badge b,.badge i{display:block;font-style:normal;font-weight:900;font-size:38px;line-height:1;padding:9px 16px 11px;'
            'text-transform:uppercase;letter-spacing:.5px}'
-           '.badge b{background:#0d0d0d;color:#fff}.badge i{background:ACCENT;color:#fff}'
+           '.badge b{background:#0d0d0d;color:#fff}.badge i{background:BADGE;color:#fff}'
            '.badge span{display:block;transform:skewX(10deg)}'
            '.q{position:absolute;top:22px;left:32px;width:600px;font-weight:800;font-size:50px;line-height:1.02;'
            'text-transform:uppercase;text-shadow:OUT5,0 6px 18px rgba(0,0,0,.6)}'
            '.hl{position:absolute;left:34px;right:34px;bottom:30px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}'
            '.l1{background:ACCENT;transform:skewX(-10deg);padding:2px 26px 8px;box-shadow:0 12px 30px rgba(0,0,0,.55)}'
            '.l1 span{display:inline-block;transform:skewX(10deg);font-weight:900;font-size:120px;line-height:1;white-space:nowrap;'
-           'text-transform:uppercase;letter-spacing:.5px;text-shadow:0 3px 0 rgba(0,0,0,.25)}'
+           'text-transform:uppercase;letter-spacing:.5px;text-shadow:0 3px 0 rgba(0,0,0,.25);color:INK1}'
            '.l2{padding-left:8px}'
            '.l2 span{display:inline-block;font-weight:900;font-size:112px;line-height:1;white-space:nowrap;text-transform:uppercase;'
            'letter-spacing:.5px;text-shadow:OUT7,0 8px 24px rgba(0,0,0,.7)}'
-           ).replace('FONT', COVER_FONT).replace('ACCENT', ac).replace('OUT5', _outline(5)).replace('OUT7', _outline(7))
+           ).replace('FONT', COVER_FONT).replace('ACCENT', ac).replace('BADGE', bc).replace('INK1', cover_ink(ac) if d.get('color') else '#fff') \
+        .replace('OUT5', _outline(5)).replace('OUT7', _outline(7))
     fit = _COVER_FIT % {'m1': 126, 'w1': 1140, 'm2': 118, 'w2': 1190, 'qh': 160}
     return ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>%s</style></head><body>%s<div class="shade"></div>%s%s%s%s</body></html>'
             % (css, bg, q, badge, hl, fit))
+
+
+# ---------- 08.12, этап 2 плана: 8 шаблонов обложки (PDF «план улучшений», блок 3) ----------
+# Узнаваемость остаётся: шрифт Fira Sans Extra Condensed, плашка «канал | дата» цвета канала, не больше 4 слов крупно.
+# Меняются композиция и акцентный цвет. two_photos — прежняя обложка (cover_html); остальные семь — ниже.
+# Шаблон и цвет выбирает Студия (ротация «не как вчера», studio/app/cover.py); сервер только рисует.
+COVER_TEMPLATES = ('two_photos', 'main', 'three', 'number', 'quote', 'post', 'map', 'face')
+
+# размер текста подбирает сама страница: у элемента data-max/data-min (кегль), data-w (ширина в одну строку) или data-h
+# (высота блока, перенос слов разрешён); data-group — один кегль на группу (три слова «Трёх сюжетов»). Готово — data-ready=1
+_FIT_ALL = """<script>(function(){
+  function fit(el){
+    var mx=+el.dataset.max||100, mn=+el.dataset.min||28, w=+el.dataset.w||0, h=+el.dataset.h||0, s=mx;
+    function over(){ if(h){ return el.scrollHeight>h+1 || el.scrollWidth>el.clientWidth+1; } return w && el.scrollWidth>w+1; }
+    el.style.fontSize=s+'px';
+    while(over() && s>mn){ s-=2; el.style.fontSize=s+'px'; }
+    return s;
+  }
+  function go(){
+    var els=[].slice.call(document.querySelectorAll('[data-max]')), g={};
+    els.forEach(function(el){ var s=fit(el), k=el.dataset.group; if(k){ g[k]=Math.min(g[k]||1e9, s); } });
+    els.forEach(function(el){ var k=el.dataset.group; if(k && g[k]){ el.style.fontSize=g[k]+'px'; } });
+    document.body.setAttribute('data-ready','1');
+  }
+  (document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(go,go);
+})();</script>"""
+
+
+def cover_ink(h):
+    """Текст на цветной ленте: на светлом цвете (жёлтый, оранжевый, бирюзовый, белый) — почти чёрный, на тёмном — белый."""
+    return '#141414' if lum(h) > .3 else '#ffffff'
+
+
+def _cover_base(bc):
+    return ('*{margin:0;padding:0;box-sizing:border-box}'
+            'html,body{width:1280px;height:720px;overflow:hidden;background:#0b0b0b}'
+            'body{font-family:FONT;-webkit-font-smoothing:antialiased;color:#fff}'
+            '.ph{position:absolute;top:0;bottom:0;overflow:hidden}'
+            '.ph img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;filter:contrast(1.08) saturate(1.12)}'
+            '.ph img.fix{position:absolute;max-width:none;object-fit:fill}'
+            '.badge{position:absolute;top:24px;right:30px;display:flex;transform:skewX(-10deg);box-shadow:0 8px 22px rgba(0,0,0,.5);z-index:5}'
+            '.badge b,.badge i{display:block;font-style:normal;font-weight:900;font-size:38px;line-height:1;padding:9px 16px 11px;'
+            'text-transform:uppercase;letter-spacing:.5px}'
+            '.badge b{background:#0d0d0d;color:#fff}.badge i{background:BADGE;color:#fff}'
+            '.badge span{display:block;transform:skewX(10deg)}'
+            '.up{font-weight:900;text-transform:uppercase;letter-spacing:.5px;line-height:.96}'
+            '.one{display:inline-block;white-space:nowrap}'
+            ).replace('FONT', COVER_FONT).replace('BADGE', bc)
+
+
+def _cover_badge(d):
+    label, date = str(d.get('label') or '').strip(), str(d.get('date') or '').strip()
+    if not (label or date):
+        return ''
+    return ('<div class="badge">' + ('<b><span>%s</span></b>' % e(label) if label else '')
+            + ('<i><span>%s</span></i>' % e(date) if date else '') + '</div>')
+
+
+def _cover_doc(css, body):
+    return ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>%s</style></head><body>%s%s</body></html>'
+            % (css, body, _FIT_ALL))
+
+
+def _cv_lines(d, n=3):
+    return [str(x).strip() for x in (d.get('lines') or []) if str(x or '').strip()][:n]
+
+
+def _glow(ac):
+    """Нет фото — тёмный фон со свечением акцентного цвета (чтобы панель не была пустой)."""
+    return 'background:radial-gradient(circle at 62%% 42%%,%s 0%%,%s 38%%,#0b0b0b 74%%)' % (rgba(ac, .55), rgba(ac, .12))
+
+
+def _cv_face(d, ac, base, badge):
+    """«Лицо ведущего»: кадр из записи слева (сервер выбрал: лицо крупно, резко, глаза открыты, между словами), справа чёрная
+    панель — крупная строка акцентным цветом (по умолчанию жёлтым) и строка помельче белым."""
+    ph = (d.get('photos') or [None])[0]
+    ln = _cv_lines(d, 2)
+    img = _cover_img('pf', ph, 720, .5, .4) if ph else '<div class="ph pf" style="%s"></div>' % _glow(ac)
+    css = base + ('.pf{left:0;width:720px}'
+                  '.fade{position:absolute;top:0;bottom:0;left:500px;width:230px;background:linear-gradient(90deg,rgba(11,11,11,0),#0b0b0b 90%)}'
+                  '.panel{position:absolute;top:0;bottom:0;left:720px;right:0;background:#0b0b0b}'
+                  '.vig{position:absolute;top:0;bottom:0;left:0;width:730px;background:radial-gradient(ellipse at 45% 40%,rgba(0,0,0,0) 50%,rgba(0,0,0,.5) 100%)}'
+                  '.tx{position:absolute;left:650px;right:40px;top:96px;bottom:40px;display:flex;flex-direction:column;justify-content:center;gap:20px}'
+                  '.a{color:AC;width:590px;text-shadow:0 6px 24px rgba(0,0,0,.6)}.b{color:#fff;width:590px}').replace('AC', ac)
+    body = (img + '<div class="vig"></div><div class="fade"></div><div class="panel"></div><div class="tx">'
+            + ('<div class="up a" data-max="156" data-min="56" data-h="340">%s</div>' % e(ln[0]) if ln else '')
+            + ('<div class="up b" data-max="88" data-min="40" data-h="200">%s</div>' % e(ln[1]) if len(ln) > 1 else '')
+            + '</div>' + badge)
+    return _cover_doc(css, body)
+
+
+def _cv_number(d, ac, base, badge):
+    """«Крупная цифра»: цифра на всю высоту акцентным цветом (по умолчанию оранжевым), под ней — откуда цифра,
+    снизу — что это; справа фото к теме с затемнением к цифре. Цифру Студия берёт только из сценария (вставка «цифра»)."""
+    ph = (d.get('photos') or [None])[0]
+    ln = _cv_lines(d, 1)
+    num = re.sub(r'\s+', ' ', str(d.get('number') or '')).strip()
+    if num[:1] in '-–':   # минус — настоящий знак минуса, а не дефис
+        num = '−' + num[1:].lstrip()
+    src = str(d.get('source') or '').strip()
+    img = _cover_img('pr', ph, 700, .62, .42) if ph else '<div class="ph pr" style="%s"></div>' % _glow(ac)
+    css = base + ('.pr{left:580px;right:0}'
+                  '.shade{position:absolute;inset:0;background:linear-gradient(90deg,#0b0b0b 0%,#0b0b0b 44%,rgba(11,11,11,.62) 60%,rgba(11,11,11,0) 82%),'
+                  'linear-gradient(0deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,0) 35%)}'
+                  '.col{position:absolute;left:54px;top:84px;bottom:50px;width:680px;display:flex;flex-direction:column;justify-content:space-between}'
+                  '.n{color:AC;font-weight:900;line-height:.84;letter-spacing:-2px;white-space:nowrap;display:inline-block;'
+                  'text-shadow:0 10px 40px rgba(0,0,0,.5)}'
+                  '.src{font-weight:700;font-size:30px;color:rgba(255,255,255,.66);text-transform:uppercase;letter-spacing:1px;margin-top:14px}'
+                  '.lab{color:#fff;width:680px}').replace('AC', ac)
+    body = (img + '<div class="shade"></div><div class="col"><div><div class="n" data-max="330" data-min="110" data-w="680">%s</div>' % e(num)
+            + ('<div class="src">%s</div>' % e(src) if src else '') + '</div>'
+            + ('<div class="up lab" data-max="98" data-min="44" data-h="210">%s</div>' % e(ln[0]) if ln else '')
+            + '</div>' + badge)
+    return _cover_doc(css, body)
+
+
+def _cv_quote(d, ac, base, badge):
+    """«Цитата»: огромные кавычки, 2–4 слова цитаты крупно (последняя фраза или слово — акцентным цветом), снизу подпись
+    «кто, о чём · где»; справа фото того, кто сказал (только если Студия уверена, что на снимке он), иначе свечение."""
+    ph = (d.get('photos') or [None])[0]
+    q = re.sub(r'\s+', ' ', str(d.get('quote') or '')).strip().strip('«»"„“” ')
+    who = str(d.get('who') or '').strip()
+    parts = re.split(r'(?<=[.!?…])\s+', q)
+    if len(parts) > 1:
+        qh = e(' '.join(parts[:-1])) + ' <em>%s</em>' % e(parts[-1])
+    else:
+        w = q.split(' ')
+        qh = (e(' '.join(w[:-1])) + ' <em>%s</em>' % e(w[-1])) if len(w) > 1 else '<em>%s</em>' % e(q)
+    img = _cover_img('pr', ph, 640, .6, .4) if ph else '<div class="ph pr" style="%s"></div>' % _glow(ac)
+    css = base + ('.pr{left:640px;right:0}'
+                  '.shade{position:absolute;inset:0;background:linear-gradient(90deg,#0b0b0b 0%,#0b0b0b 48%,rgba(11,11,11,.6) 62%,rgba(11,11,11,0) 84%)}'
+                  '.qm{position:absolute;left:40px;top:-6px;font-weight:900;font-size:260px;line-height:1;color:AC}'
+                  '.qt{position:absolute;left:54px;top:222px;width:700px;color:#fff}.qt em{font-style:normal;color:AC}'
+                  '.who{position:absolute;left:58px;bottom:42px;width:640px;font-weight:700;font-size:29px;line-height:1.15;'
+                  'color:rgba(255,255,255,.78)}').replace('AC', ac)
+    body = (img + '<div class="shade"></div><div class="qm">«</div>'
+            '<div class="up qt" data-max="156" data-min="54" data-h="350">%s</div>' % qh
+            + ('<div class="who">%s</div>' % e(who) if who else '') + badge)
+    return _cover_doc(css, body)
+
+
+def _post_excerpt(text, hl, n=230):
+    """Кусок поста вокруг подсвеченной фразы (до n знаков) → HTML с <u>фразой</u>."""
+    t = re.sub(r'\s+', ' ', str(text or '')).strip()
+    h = re.sub(r'\s+', ' ', str(hl or '')).strip().strip('«»"„“”.… ')
+    i = t.lower().find(h.lower()) if h else -1
+    if i < 0:
+        s = t[:n].rsplit(' ', 1)[0] + ('…' if len(t) > n else '')
+        return e(s)
+    a = max(0, i - max(0, (n - len(h)) // 2))
+    if a:
+        a = t.find(' ', a) + 1 or a
+    b = min(len(t), max(i + len(h), a + n))
+    if b < len(t):
+        b = t.rfind(' ', i + len(h), b) if t.rfind(' ', i + len(h), b) > 0 else b
+    return (('…' if a else '') + e(t[a:i]) + '<u>%s</u>' % e(t[i:i + len(h)]) + e(t[i + len(h):b]) + ('…' if b < len(t) else ''))
+
+
+def _cv_post(d, ac, base, badge):
+    """«Скрин поста»: тёмно-красный фон, сверху лента-заголовок, по центру белая карточка поста Telegram (канал, текст)
+    с подчёркнутой фразой. Для дней с рубрикой «Что несут Z-каналы» и громких заявлений в Telegram."""
+    ln = _cv_lines(d, 1)
+    p = d.get('post') if isinstance(d.get('post'), dict) else {}
+    ch = str(p.get('channel') or 'Telegram').strip()
+    css = base + ('body{background:radial-gradient(circle at 28% 18%,#5a1010 0%,#1c0707 52%,#0b0b0b 100%)}'
+                  '.rib{position:absolute;left:44px;top:34px;background:AC;transform:skewX(-10deg);padding:4px 28px 12px;'
+                  'box-shadow:0 12px 30px rgba(0,0,0,.55)}'
+                  '.rib span{transform:skewX(10deg);color:INK}'
+                  '.card{position:absolute;left:92px;top:206px;width:960px;background:#fff;color:#161616;border-radius:22px;'
+                  'padding:30px 42px 38px;transform:rotate(-1.6deg);box-shadow:0 36px 80px rgba(0,0,0,.62)}'
+                  ".hd{display:flex;align-items:center;gap:16px;font-family:'Montserrat',sans-serif;font-size:30px;line-height:1.1}"
+                  '.av{flex:none;width:64px;height:64px;border-radius:50%;background:#2f80ed;color:#fff;font-weight:800;font-size:27px;'
+                  'display:flex;align-items:center;justify-content:center}'
+                  '.hd b{font-weight:800}.hd s{text-decoration:none;color:#8a8a8a;font-weight:600}'
+                  ".tx{margin-top:20px;font-family:'Montserrat',sans-serif;font-weight:600;line-height:1.34;width:876px;color:#262626}"
+                  '.tx u{text-decoration:underline;text-decoration-color:AC;text-decoration-thickness:6px;text-underline-offset:8px;'
+                  'font-weight:800;color:#000;background:linear-gradient(transparent 60%,ACL 60%)}'
+                  ).replace('ACL', rgba(ac, .18)).replace('AC', ac).replace('INK', cover_ink(ac))
+    body = (('<div class="rib"><span class="up one" data-max="98" data-min="48" data-w="820">%s</span></div>' % e(ln[0]) if ln else '')
+            + '<div class="card"><div class="hd"><div class="av">%s</div><b>%s</b><s>· пост в Telegram</s></div>' % (e(initials(ch)), e(ch))
+            + '<div class="tx" data-max="44" data-min="24" data-h="300">%s</div></div>' % _post_excerpt(p.get('text'), p.get('highlight'))
+            + badge)
+    return _cover_doc(css, body)
+
+
+def _cv_three(d, ac, base, badge):
+    """«Три сюжета»: три вертикальные полосы с фото, внизу каждой — одно слово (один кегль на все три). Для дней без одной
+    главной темы. Нейтральный тёмно-серый; слова — акцентным цветом (по умолчанию белым)."""
+    ph = (list(d.get('photos') or []) + [None, None, None])[:3]
+    ws = (_cv_lines(d, 3) + ['', '', ''])[:3]
+    box = ((0, 427), (427, 426), (853, 427))
+    imgs = ''.join((_cover_img('s%d' % i, p, w, .5, .36) if p else '<div class="ph s%d" style="%s"></div>' % (i, _glow(ac)))
+                   for i, (p, (_, w)) in enumerate(zip(ph, box)))
+    css = base + ''.join('.s%d{left:%dpx;width:%dpx}' % (i, x, w) for i, (x, w) in enumerate(box)) + (
+        '.tint{position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.9) 0%,rgba(0,0,0,.5) 28%,rgba(0,0,0,0) 56%),'
+        'rgba(28,28,30,.22)}'
+        '.sep{position:absolute;top:0;bottom:0;width:7px;background:#0b0b0b}'
+        '.w{position:absolute;bottom:40px;text-align:center}.w span{color:AC;text-shadow:0 6px 22px rgba(0,0,0,.7)}').replace('AC', ac)
+    body = (imgs + '<div class="tint"></div><div class="sep" style="left:424px"></div><div class="sep" style="left:850px"></div>'
+            + ''.join('<div class="w" style="left:%dpx;width:%dpx"><span class="up one" data-max="124" data-min="46" data-w="%d" '
+                      'data-group="w">%s</span></div>' % (x, w, w - 40, e(t)) for (x, w), t in zip(box, ws) if t)
+            + badge)
+    return _cover_doc(css, body)
+
+
+def _cv_main(d, ac, base, badge):
+    """«Главное»: тёмный фон слева, справа фото героя дня с косым краем, по диагонали лента «Главное за 8.12» (по умолчанию
+    жёлтая), снизу крупная белая строка с обводкой. Только для действительно резкой новости."""
+    ph = (d.get('photos') or [None])[0]
+    ln = _cv_lines(d, 2)
+    tag = str(d.get('kicker') or '').strip() or ('Главное за ' + str(d.get('date_short') or '').strip()).strip()
+    img = _cover_img('pm', ph, 820, .55, .38) if ph else '<div class="ph pm" style="%s"></div>' % _glow(ac)
+    css = base + ('.pm{left:460px;right:0;clip-path:polygon(22% 0,100% 0,100% 100%,0 100%)}'
+                  '.edge{position:absolute;inset:0;background:AC;clip-path:polygon(640px 0,650px 0,470px 720px,460px 720px);opacity:.95}'
+                  '.shade{position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.6) 26%,rgba(0,0,0,0) 54%)}'
+                  '.rib{position:absolute;left:-60px;top:176px;background:AC;transform:rotate(-8deg);padding:8px 60px 14px 104px;'
+                  'box-shadow:0 18px 44px rgba(0,0,0,.6)}'
+                  '.rib span{color:INK}'
+                  '.hl{position:absolute;left:46px;right:46px;bottom:34px;display:flex;flex-direction:column;align-items:flex-start;gap:10px}'
+                  '.h1{color:#fff;width:1188px;text-shadow:OUT7,0 8px 26px rgba(0,0,0,.7)}'
+                  '.h2{color:AC;width:1188px;text-shadow:OUT5,0 6px 20px rgba(0,0,0,.7)}'
+                  ).replace('AC', ac).replace('INK', cover_ink(ac)).replace('OUT7', _outline(7)).replace('OUT5', _outline(5))
+    body = (img + '<div class="edge"></div><div class="shade"></div>'
+            + ('<div class="rib"><span class="up one" data-max="74" data-min="40" data-w="560">%s</span></div>' % e(tag) if tag else '')
+            + '<div class="hl">'
+            + ('<div class="up h1" data-max="132" data-min="56" data-h="262">%s</div>' % e(ln[0]) if ln else '')
+            + ('<div class="up h2" data-max="70" data-min="36" data-h="80">%s</div>' % e(ln[1]) if len(ln) > 1 else '')
+            + '</div>' + badge)
+    return _cover_doc(css, body)
+
+
+def _cv_map(d, ac, base, badge):
+    """«Карта»: последний кадр карты-вставки этого выпуска (наша светлая «газетная» карта: место, расстояние) во весь кадр,
+    снизу лента акцентным цветом (по умолчанию синим): что и где. Для историй «где и откуда»."""
+    ph = (d.get('photos') or [None])[0]
+    ln = _cv_lines(d, 2)
+    img = _cover_img('mp', ph, CW, .5, .45) if ph else '<div class="ph mp" style="background:#e9e2d2"></div>'
+    css = base + ('.mp{left:0;right:0}.mp img{filter:none}'
+                  '.sh{position:absolute;left:0;right:0;bottom:0;height:320px;background:linear-gradient(0deg,rgba(0,0,0,.42),rgba(0,0,0,0))}'
+                  '.bl{position:absolute;left:40px;right:40px;bottom:40px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}'
+                  '.sub{background:#0d0d0d;transform:skewX(-10deg);padding:4px 20px 8px;box-shadow:0 10px 26px rgba(0,0,0,.4)}'
+                  '.sub span{transform:skewX(10deg);color:#fff}'
+                  '.rib{background:AC;transform:skewX(-10deg);padding:4px 28px 12px;box-shadow:0 14px 34px rgba(0,0,0,.45)}'
+                  '.rib span{transform:skewX(10deg);color:INK}').replace('AC', ac).replace('INK', cover_ink(ac))
+    body = (img + '<div class="sh"></div><div class="bl">'
+            + ('<div class="sub"><span class="up one" data-max="58" data-min="30" data-w="900">%s</span></div>' % e(ln[1]) if len(ln) > 1 else '')
+            + ('<div class="rib"><span class="up one" data-max="112" data-min="48" data-w="1100">%s</span></div>' % e(ln[0]) if ln else '')
+            + '</div>' + badge)
+    return _cover_doc(css, body)
+
+
+def cover_page(d, brand):
+    """Обложка нужного шаблона (d.template). Нет шаблона или он неизвестен — прежняя обложка «два фото со швом»."""
+    tpl = str(d.get('template') or 'two_photos')
+    if tpl not in COVER_TEMPLATES or tpl == 'two_photos':
+        return cover_html(d, brand)
+    bc = hexc((brand or {}).get('accent_color'), '#E53935')
+    ac = hexc(d.get('color'), bc)
+    base, badge = _cover_base(bc), _cover_badge(d)
+    return {'face': _cv_face, 'number': _cv_number, 'quote': _cv_quote, 'post': _cv_post, 'three': _cv_three,
+            'main': _cv_main, 'map': _cv_map}[tpl](d, ac, base, badge)
 
 
 # ---------- карта-локатор (03.12): страна, точка города, название по-русски, наезд от страны к городу ----------

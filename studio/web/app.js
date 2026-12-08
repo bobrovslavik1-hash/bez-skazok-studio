@@ -1280,16 +1280,31 @@
     if (cs.enabled) {
       const img = cs.at && e.video && e.video.thumb_url ? e.video.thumb_url.replace(/thumb\.jpg(\?.*)?$/, 'cover.jpg') + '?v=' + encodeURIComponent(cs.at) : '';
       const ytc = cs.yt || {};
+      // 08.12, этап 2: «Обложка: разные шаблоны» — 8 шаблонов и ротация «не как вчера»; «Другой шаблон» — следующий по ротации,
+      // «Варианты для теста» — ещё 2 шаблона картинками для «Проверки и сравнения» в YouTube Studio
+      const rot = cs.rotation && cs.at;
       let cvFoot = p.video_ready ? `<button class="btn" data-cover="render">${I.refresh}Пересобрать</button>`
-        + (cs.candidates > 2 ? `<button class="btn" data-cover="photos">Другие фото</button>` : '') : `<span class="faint">Обложка появится после монтажа</span>`;
+        + (rot && cs.n > 1 ? `<button class="btn" data-cover="template">Другой шаблон</button>` : '')
+        + (cs.candidates > 2 && (!rot || cs.uses_photos) ? `<button class="btn" data-cover="photos">${rot && cs.template === 'face' ? 'Другой кадр' : 'Другие фото'}</button>` : '')
+        + (rot && cs.n > 1 ? `<button class="btn" data-cover="alts">Варианты для теста</button>` : '') : `<span class="faint">Обложка появится после монтажа</span>`;
       if (pd.youtube && pd.youtube.id && cs.at) cvFoot += ytc.ok && ytc.cover_at === cs.at ? `<span class="dot ok"></span><span>Стоит на YouTube</span>`
         : `<button class="btn primary" data-cover="youtube">Поставить на YouTube</button>` + (ytc.error ? `<span class="pub-err">${esc(ytc.error)}</span>` : '');
       else if (cs.at) cvFoot += `<span class="faint">на YouTube встанет сама после загрузки выпуска</span>`;
+      const alts = rot && (cs.alts || []).length && img ? `<div class="pub-alts">${cs.alts.map(a => `<a href="${esc(img.replace(/cover\.jpg(\?.*)?$/, a.file) + '?v=' + encodeURIComponent(a.at))}" target="_blank" rel="noopener">`
+        + `<img src="${esc(img.replace(/cover\.jpg(\?.*)?$/, a.file) + '?v=' + encodeURIComponent(a.at))}" alt="${esc(a.name)}" loading="lazy"><span>${esc(a.name)}</span></a>`).join('')}</div>`
+        + `<div class="faint pub-hint">Варианты для теста: открой картинку, сохрани и загрузи в YouTube Studio → выпуск → «Проверка и сравнение» вместе с обложкой выше. Победитель — по доле времени просмотра.</div>` : '';
+      const fields = rot
+        ? `<div class="pub-tpl"><b>Шаблон: «${esc(cs.template_name)}»</b>${cs.color_name ? ` · ${esc(cs.color_name)}` : ''}${cs.n > 1 ? ` · в запасе ещё ${cs.n - 1}` : ''}</div>`
+          + (cs.labels || []).map((lb, i) => pubFld('cover.l' + i, esc(lb), (cs.lines || [])[i], { lim: cs.template === 'quote' && i === 1 ? 110 : (cs.template === 'post' && i === 1 ? 160 : 44) })).join('')
+          + (cs.template === 'two_photos' ? pubFld('cover.quote', 'Цитата сверху — можно пусто', cv.quote, { lim: L.cover_quote }) : '')
+          + `<input type="hidden" data-f="cover.template" value="${esc(cs.template)}">`
+          + `<div class="faint pub-hint">Заглавными обложка сделает сама. Сохранишь правки — обложка перерисуется в этом же шаблоне.</div>`
+        : pubFld('cover.line1', 'Строка на красной ленте', (cv.lines || [])[0], { lim: L.cover_line })
+          + pubFld('cover.line2', 'Вторая строка', (cv.lines || [])[1], { lim: L.cover_line })
+          + pubFld('cover.quote', 'Цитата сверху — можно пусто', cv.quote, { lim: L.cover_quote })
+          + `<div class="faint pub-hint">Заглавными обложка сделает сама. Сохранишь правки — обложка перерисуется.</div>`;
       cvCard = card('cover', 'Обложка YouTube', (img ? `<img class="pub-cover" src="${esc(img)}" alt="Обложка выпуска" loading="lazy">` : '')
-        + pubFld('cover.line1', 'Строка на красной ленте', (cv.lines || [])[0], { lim: L.cover_line })
-        + pubFld('cover.line2', 'Вторая строка', (cv.lines || [])[1], { lim: L.cover_line })
-        + pubFld('cover.quote', 'Цитата сверху — можно пусто', cv.quote, { lim: L.cover_quote })
-        + `<div class="faint pub-hint">Заглавными обложка сделает сама. Сохранишь правки — обложка перерисуется.</div>`, cvFoot);
+        + fields + alts, cvFoot);
     }
     const who = [t.generated_at ? `написал Claude ${dt(t.generated_at)}` : '', t.edited_at ? `правил ${esc(t.edited_by || '')} ${dt(t.edited_at)}` : ''].filter(Boolean).join(' · ');
     return head + `<div class="pub" data-pub>${cvCard}${ytCard}${shCard}${fbCard}${thCard}${tgCard}
@@ -1331,7 +1346,10 @@
         const [a, b, c] = el.dataset.f.split('.');
         if (a === 'cover') {
           out.cover = out.cover || { lines: ['', ''], quote: '' };
-          if (b === 'quote') out.cover.quote = el.value; else out.cover.lines[b === 'line2' ? 1 : 0] = el.value;
+          if (b === 'quote') out.cover.quote = el.value;
+          else if (b === 'template') out.cover.template = el.value;
+          else if (/^l\d$/.test(b)) out.cover.lines[+b.slice(1)] = el.value;   // ротация: строки шаблона, что сейчас на обложке
+          else out.cover.lines[b === 'line2' ? 1 : 0] = el.value;
         }
         else if (a === 'threads') { if (el.value.trim()) out.threads.push(el.value); }
         else if (a === 'shorts') (out.shorts[b] = out.shorts[b] || {})[c] = el.value;
@@ -1356,9 +1374,9 @@
       const was = b.innerHTML;
       b.disabled = true; b.textContent = act === 'youtube' ? 'ставлю…' : 'рисую…';
       try {
-        if (root.dataset.dirty) await save();
+        if (root.dataset.dirty && act !== 'template') await save();
         await api(base + '/cover', { body: { action: act } });
-        toast(act === 'youtube' ? 'Обложка отправлена на YouTube' : 'Обложка готова');
+        toast(act === 'youtube' ? 'Обложка отправлена на YouTube' : act === 'alts' ? 'Варианты для теста готовы' : 'Обложка готова');
         openEpisode(id);
       } catch (err) { toast(err.message, true); b.disabled = false; b.innerHTML = was; }
     }));
@@ -2696,7 +2714,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2785,6 +2803,7 @@
         ${row('Обложка выпуска', sw('fx_cover', v.fx_cover !== false), 'после монтажа Студия рисует обложку: фото из источников и две строки крупного текста; на YouTube ставится сама. Выключи — YouTube возьмёт свой кадр')}
         ${row('Обложка в Facebook', sw('fx_fb_thumb', v.fx_fb_thumb !== false), 'Facebook показывает у видео первый кадр (у нас — красная или тёмная заставка). Студия загружает видео сразу с обложкой выпуска. Уже вышедшим видео Facebook обложку через программу не меняет. Выключи — первый кадр')}
         ${row('Facebook: обложка первым кадром', sw('fx_fb_intro', v.fx_fb_intro !== false), 'в Facebook уходит версия ролика, где первая секунда — обложка: превью у Reels Facebook берёт с первого кадра. Ролик не пережимается, +2–4 минуты к загрузке. Выключи — ролик как на YouTube')}
+        ${row('Обложка: разные шаблоны', sw('fx_cover_rotation', v.fx_cover_rotation === true), '8 шаблонов: два фото со швом, главное, три сюжета, крупная цифра, цитата, скрин поста, карта, лицо ведущего. Каждый выпуск — не как вчера: шаблон не как у двух прошлых обложек, тема первой строки тоже, цвет не как у прошлой. Claude предлагает 3 варианта, код проверяет (цифра и цитата — только из выпуска) и выбирает. На странице выпуска — «Другой шаблон» и «Варианты для теста». Выключи — прежняя обложка «два фото со швом»')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}
         ${row('Отметка «ИИ-контент»', sw('fx_ai_label', v.fx_ai_label !== false), 'если в выпуске стоят картинки ИИ, после загрузки YouTube получает отметку «изменённый или синтетический контент» — так требуют правила YouTube. Без картинок ИИ ничего не делает')}
