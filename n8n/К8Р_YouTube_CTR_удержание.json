@@ -1,0 +1,717 @@
+{
+ "nodes": [
+  {
+   "id": "note",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -420,
+    -420
+   ],
+   "parameters": {
+    "content": "## К8-Р · YouTube: CTR, удержание, трафик (этап 3 плана 8.12)\n**Раз в час** (:20). Ничего не меняет на YouTube — только читает и шлёт числа в Студию (`/internal/stats`, `kind`).\n- **Удержание и трафик** (Analytics API, входы YouTube как у К8): раз в сутки, ролики 2–31 дня, у направлений с переключателем «Статистика YouTube: CTR, удержание, трафик».\n- **CTR обложки** (Reporting API, отчёт `channel_reach_basic_a1`): задание на канал «Без сказок» — создаётся само; отчёты по дню — CSV → Студия. Нужно право `yt-analytics.readonly` и включённый «YouTube Reporting API» в Google Cloud. Нет права — статус с ошибкой в Студии (deep_status), остальное работает.\n- Память процесса (static data): какие отчёты уже взяты, в какой день брали удержание.\nСтудия: `studio/app/ytdeep.py`. Копия — `n8n/К8Р_YouTube_CTR_удержание.json`.",
+    "height": 330,
+    "width": 760,
+    "color": 5
+   }
+  },
+  {
+   "id": "trg",
+   "name": "Каждый час (:20)",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    -420,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "20 * * * *"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "pg",
+   "name": "Ролики YouTube",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    -180,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT e.id AS episode_id, e.youtube_id AS video_id, coalesce(e.direction_id, 'news') AS direction_id,\n  coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred,\n  round(coalesce((e.meta->'stats'->>'total_ms')::numeric / 1000, 0))::int AS duration, e.created_at\nFROM k_episodes e JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = e.direction_id\nWHERE e.status IN ('published', 'partial') AND coalesce(e.youtube_id, '') <> ''\n  AND upper(coalesce(to_jsonb(d)->>'fx_yt_deep', 'FALSE')) = 'TRUE'\n  AND e.created_at > now() - interval '32 days'\nORDER BY e.created_at DESC LIMIT 60",
+    "options": {}
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "pn",
+   "name": "План: удержание и трафик",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    60,
+    -100
+   ],
+   "parameters": {
+    "jsCode": "// К8-Р, этап 3 (08.12): кривая удержания и источники трафика — раз в сутки, для роликов 2–31 дня (аналитика YouTube\n// приходит с задержкой 1–2 дня). Канал: news. Отметка «сегодня уже брали» — в памяти процесса (static data).\nconst CH = 'news', OWN = [\"\", \"Ayp26tMcBVjCtBBM\"];\nconst sd = $getWorkflowStaticData('global');\nconst today = new Date().toISOString().slice(0, 10);\nif (sd['deep_' + CH] === today) return [];\nconst day = ms => new Date(ms).toISOString().slice(0, 10);\nconst now = Date.now(), out = [];\nfor (const it of $input.all()) {\n  const v = it.json;\n  if (!OWN.includes(String(v.yt_cred || ''))) continue;\n  const t0 = new Date(v.created_at).getTime(), age = (now - t0) / 86400000;\n  if (!(age >= 2 && age <= 31)) continue;\n  const base = { video_id: v.video_id, episode_id: v.episode_id, duration: v.duration || 0, since: day(t0 - 86400000), until: day(now - 86400000) };\n  out.push({ json: Object.assign({ kind: 'retention', metrics: 'audienceWatchRatio,relativeRetentionPerformance', dimensions: 'elapsedVideoTimeRatio' }, base) });\n  out.push({ json: Object.assign({ kind: 'traffic', metrics: 'views,estimatedMinutesWatched', dimensions: 'insightTrafficSourceType' }, base) });\n}\nreturn out.slice(0, 60);"
+   }
+  },
+  {
+   "id": "an",
+   "name": "Analytics: удержание и трафик",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    300,
+    -100
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "https://youtubeanalytics.googleapis.com/v2/reports",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "ids",
+       "value": "channel==MINE"
+      },
+      {
+       "name": "startDate",
+       "value": "={{ $json.since }}"
+      },
+      {
+       "name": "endDate",
+       "value": "={{ $json.until }}"
+      },
+      {
+       "name": "metrics",
+       "value": "={{ $json.metrics }}"
+      },
+      {
+       "name": "dimensions",
+       "value": "={{ $json.dimensions }}"
+      },
+      {
+       "name": "filters",
+       "value": "=video=={{ $json.video_id }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "fn",
+   "name": "Удержание и трафик → Студия",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    -100
+   ],
+   "parameters": {
+    "jsCode": "// Ответы YouTube Analytics → записи для Студии (POST /internal/stats: kind retention | traffic) + как прошло (kind status).\n// Ответ с ошибкой или без строк (мало просмотров) пропускаем. Канал: news.\nconst CH = 'news';\nconst plan = $('План: удержание и трафик').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst items = [], errs = [];\n$input.all().forEach((r, i) => {\n  const p = (plan[i] || {}).json || {};\n  const j = r.json || {};\n  if (j.error || !Array.isArray(j.rows) || !j.rows.length) {\n    if (j.error) errs.push(p.kind + ' ' + p.video_id + ': ' + String((j.error && (j.error.message || j.error.description)) || JSON.stringify(j.error)).slice(0, 160));\n    return;\n  }\n  const h = (j.columnHeaders || []).map(c => c.name);\n  if (p.kind === 'retention') {\n    const a = h.indexOf('elapsedVideoTimeRatio'), b = h.indexOf('audienceWatchRatio'), c = h.indexOf('relativeRetentionPerformance');\n    const curve = j.rows.map(x => c >= 0 ? [x[a], x[b], x[c]] : [x[a], x[b]]);\n    items.push({ kind: 'retention', video_id: p.video_id, episode_id: p.episode_id, day: today, curve, duration: p.duration, src: 'analytics' });\n  } else {\n    const a = h.indexOf('insightTrafficSourceType'), b = h.indexOf('views'), c = h.indexOf('estimatedMinutesWatched');\n    const sources = {};\n    for (const x of j.rows) sources[x[a]] = [x[b], x[c]];\n    items.push({ kind: 'traffic', video_id: p.video_id, episode_id: p.episode_id, day: today, sources, src: 'analytics' });\n  }\n});\n$getWorkflowStaticData('global')['deep_' + CH] = today;   // раз в сутки, даже если что-то не ответило (причина — в статусе)\nitems.push({ kind: 'status', what: 'deep_' + CH, ok: !errs.length, n: items.length, error: errs.slice(0, 5).join('; ') });\nreturn [{ json: { items } }];"
+   }
+  },
+  {
+   "id": "sn",
+   "name": "В Студию",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    780,
+    -100
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "pa",
+   "name": "План: удержание и трафик (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    60,
+    140
+   ],
+   "parameters": {
+    "jsCode": "// К8-Р, этап 3 (08.12): кривая удержания и источники трафика — раз в сутки, для роликов 2–31 дня (аналитика YouTube\n// приходит с задержкой 1–2 дня). Канал: auto. Отметка «сегодня уже брали» — в памяти процесса (static data).\nconst CH = 'auto', OWN = [\"RrI6NYu65WD1L8nw\"];\nconst sd = $getWorkflowStaticData('global');\nconst today = new Date().toISOString().slice(0, 10);\nif (sd['deep_' + CH] === today) return [];\nconst day = ms => new Date(ms).toISOString().slice(0, 10);\nconst now = Date.now(), out = [];\nfor (const it of $input.all()) {\n  const v = it.json;\n  if (!OWN.includes(String(v.yt_cred || ''))) continue;\n  const t0 = new Date(v.created_at).getTime(), age = (now - t0) / 86400000;\n  if (!(age >= 2 && age <= 31)) continue;\n  const base = { video_id: v.video_id, episode_id: v.episode_id, duration: v.duration || 0, since: day(t0 - 86400000), until: day(now - 86400000) };\n  out.push({ json: Object.assign({ kind: 'retention', metrics: 'audienceWatchRatio,relativeRetentionPerformance', dimensions: 'elapsedVideoTimeRatio' }, base) });\n  out.push({ json: Object.assign({ kind: 'traffic', metrics: 'views,estimatedMinutesWatched', dimensions: 'insightTrafficSourceType' }, base) });\n}\nreturn out.slice(0, 60);"
+   }
+  },
+  {
+   "id": "aa",
+   "name": "Analytics: удержание и трафик (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    300,
+    140
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "https://youtubeanalytics.googleapis.com/v2/reports",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "ids",
+       "value": "channel==MINE"
+      },
+      {
+       "name": "startDate",
+       "value": "={{ $json.since }}"
+      },
+      {
+       "name": "endDate",
+       "value": "={{ $json.until }}"
+      },
+      {
+       "name": "metrics",
+       "value": "={{ $json.metrics }}"
+      },
+      {
+       "name": "dimensions",
+       "value": "={{ $json.dimensions }}"
+      },
+      {
+       "name": "filters",
+       "value": "=video=={{ $json.video_id }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "fa",
+   "name": "Удержание и трафик → Студия (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    140
+   ],
+   "parameters": {
+    "jsCode": "// Ответы YouTube Analytics → записи для Студии (POST /internal/stats: kind retention | traffic) + как прошло (kind status).\n// Ответ с ошибкой или без строк (мало просмотров) пропускаем. Канал: auto.\nconst CH = 'auto';\nconst plan = $('План: удержание и трафик (Автоматизация)').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst items = [], errs = [];\n$input.all().forEach((r, i) => {\n  const p = (plan[i] || {}).json || {};\n  const j = r.json || {};\n  if (j.error || !Array.isArray(j.rows) || !j.rows.length) {\n    if (j.error) errs.push(p.kind + ' ' + p.video_id + ': ' + String((j.error && (j.error.message || j.error.description)) || JSON.stringify(j.error)).slice(0, 160));\n    return;\n  }\n  const h = (j.columnHeaders || []).map(c => c.name);\n  if (p.kind === 'retention') {\n    const a = h.indexOf('elapsedVideoTimeRatio'), b = h.indexOf('audienceWatchRatio'), c = h.indexOf('relativeRetentionPerformance');\n    const curve = j.rows.map(x => c >= 0 ? [x[a], x[b], x[c]] : [x[a], x[b]]);\n    items.push({ kind: 'retention', video_id: p.video_id, episode_id: p.episode_id, day: today, curve, duration: p.duration, src: 'analytics' });\n  } else {\n    const a = h.indexOf('insightTrafficSourceType'), b = h.indexOf('views'), c = h.indexOf('estimatedMinutesWatched');\n    const sources = {};\n    for (const x of j.rows) sources[x[a]] = [x[b], x[c]];\n    items.push({ kind: 'traffic', video_id: p.video_id, episode_id: p.episode_id, day: today, sources, src: 'analytics' });\n  }\n});\n$getWorkflowStaticData('global')['deep_' + CH] = today;   // раз в сутки, даже если что-то не ответило (причина — в статусе)\nitems.push({ kind: 'status', what: 'deep_' + CH, ok: !errs.length, n: items.length, error: errs.slice(0, 5).join('; ') });\nreturn [{ json: { items } }];"
+   }
+  },
+  {
+   "id": "sa",
+   "name": "В Студию (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    780,
+    140
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "cj",
+   "name": "CTR: задания",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    -180,
+    420
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "https://youtubereporting.googleapis.com/v1/jobs",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "cw",
+   "name": "CTR: что делать",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    60,
+    420
+   ],
+   "parameters": {
+    "jsCode": "// Reporting API: на канал одно задание — отчёт охвата channel_reach_basic_a1 (показы обложки и CTR по дням).\n// Нет задания — создать (первые отчёты через ~48 ч, YouTube даёт и 30 дней назад); есть — смотреть отчёты.\n// Ошибка (нет права на отчёты, API не включён в Google Cloud) — в статус для Студии.\nconst j = $input.first().json || {};\nif (j.error) {\n  const e = j.error;\n  return [{ json: { action: 'error', error: String((e && [e.description, e.message].filter(Boolean).join(' — ')) || JSON.stringify(e)).slice(0, 400) } }];\n}\nconst job = (j.jobs || []).find(x => x.reportTypeId === 'channel_reach_basic_a1');\nreturn [{ json: job ? { action: 'reports', job_id: job.id } : { action: 'create' } }];"
+   }
+  },
+  {
+   "id": "cs",
+   "name": "CTR: статус",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    300,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const a = $input.first().json || {};\nreturn [{ json: { items: [{ kind: 'status', what: 'reach_news', ok: a.action !== 'error', action: a.action, job_id: a.job_id || '', error: a.error || '' }] } }];"
+   }
+  },
+  {
+   "id": "cc",
+   "name": "CTR: создать?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    300,
+    440
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().filter(i => i.json.action === 'create');"
+   }
+  },
+  {
+   "id": "cn",
+   "name": "CTR: создать задание",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    540,
+    440
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "https://youtubereporting.googleapis.com/v1/jobs",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "{\"reportTypeId\": \"channel_reach_basic_a1\", \"name\": \"bez-skazok reach\"}",
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "cr",
+   "name": "CTR: отчёты?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    300,
+    580
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().filter(i => i.json.action === 'reports');"
+   }
+  },
+  {
+   "id": "cl",
+   "name": "CTR: отчёты",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    540,
+    580
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "=https://youtubereporting.googleapis.com/v1/jobs/{{ $json.job_id }}/reports",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "startTimeAtOrAfter",
+       "value": "={{ new Date(Date.now() - 40 * 86400000).toISOString() }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "cf",
+   "name": "CTR: новые отчёты",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    780,
+    580
+   ],
+   "parameters": {
+    "jsCode": "// Новые отчёты (по дню на файл): которых ещё не брали — память процесса; старые первыми, не больше 12 за раз.\n// YouTube может прислать исправленный отчёт за тот же день — у него новый id, он тоже придёт и перезапишет день в Студии.\nconst sd = $getWorkflowStaticData('global');\nconst done = sd.reach_done_news || {};\nconst j = $input.first().json || {};\nif (j.error) return [];\nconst reps = (j.reports || []).filter(r => r.id && r.downloadUrl && !done[r.id]);\nreps.sort((a, b) => String(a.createTime).localeCompare(String(b.createTime)));\nreturn reps.slice(0, 12).map(r => ({ json: { url: r.downloadUrl, report_id: r.id, start: r.startTime } }));"
+   }
+  },
+  {
+   "id": "cd",
+   "name": "CTR: скачать",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    1020,
+    580
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "={{ $json.url }}",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 60000,
+     "response": {
+      "response": {
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "cv",
+   "name": "CTR: CSV → Студия",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1260,
+    580
+   ],
+   "parameters": {
+    "jsCode": "// Отчёт охвата (CSV): date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr — порядок по заголовку.\n// CTR в файле — доля или процент: есть значение больше 1 — проценты. В Студию — доля 0..1 (по видео и дню, взвешенно).\nconst sd = $getWorkflowStaticData('global');\nconst done = sd.reach_done_news || (sd.reach_done_news = {});\nconst plan = $('CTR: новые отчёты').all();\nconst items = [], bad = [];\nlet ok = 0;\n$input.all().forEach((r, i) => {\n  const p = (plan[i] || {}).json || {};\n  const t = typeof r.json.data === 'string' ? r.json.data : '';\n  if (r.json.error || !t) { bad.push(p.report_id + ': ' + String((r.json.error && (r.json.error.message || r.json.error)) || 'пустой файл').slice(0, 140)); return; }\n  const lines = t.split(/\\r?\\n/).filter(Boolean);\n  const h = (lines.shift() || '').split(',');\n  const D = h.indexOf('date'), V = h.indexOf('video_id'), I = h.indexOf('video_thumbnail_impressions'), C = h.indexOf('video_thumbnail_impressions_ctr');\n  if (D < 0 || V < 0 || I < 0) { bad.push(p.report_id + ': нет колонок ' + h.join(',')); return; }\n  const rows = lines.map(l => l.split(','));\n  const pct = C >= 0 && rows.some(x => Number(x[C]) > 1);\n  const agg = {};\n  for (const x of rows) {\n    if (!x[V]) continue;\n    const d = String(x[D] || '');\n    const day = d.length === 8 ? d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) : d.slice(0, 10);\n    const imp = Number(x[I]) || 0, ctr = C >= 0 ? Number(x[C]) || 0 : 0;\n    const a = agg[x[V] + '|' + day] || (agg[x[V] + '|' + day] = { video_id: x[V], day, imp: 0, clk: 0 });\n    a.imp += imp; a.clk += imp * (pct ? ctr / 100 : ctr);\n  }\n  for (const a of Object.values(agg)) items.push({ kind: 'reach', video_id: a.video_id, day: a.day, impressions: a.imp,\n    ctr: a.imp ? +(a.clk / a.imp).toFixed(5) : 0, ctr_scale: 'ratio', src: 'reach:' + p.report_id });\n  done[p.report_id] = Date.now();\n  ok++;\n});\nconst keys = Object.keys(done);\nif (keys.length > 400) keys.sort((a, b) => done[a] - done[b]).slice(0, keys.length - 400).forEach(k => delete done[k]);\nitems.push({ kind: 'status', what: 'reach_news', ok: !bad.length, action: 'download', n: ok, reports: ok, error: bad.slice(0, 4).join('; ') });\nreturn [{ json: { items } }];"
+   }
+  },
+  {
+   "id": "sc",
+   "name": "В Студию (CTR)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    1500,
+    420
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Каждый час (:20)": {
+   "main": [
+    [
+     {
+      "node": "Ролики YouTube",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "CTR: задания",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ролики YouTube": {
+   "main": [
+    [
+     {
+      "node": "План: удержание и трафик",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "План: удержание и трафик (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "План: удержание и трафик": {
+   "main": [
+    [
+     {
+      "node": "Analytics: удержание и трафик",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Analytics: удержание и трафик": {
+   "main": [
+    [
+     {
+      "node": "Удержание и трафик → Студия",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Удержание и трафик → Студия": {
+   "main": [
+    [
+     {
+      "node": "В Студию",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "План: удержание и трафик (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "Analytics: удержание и трафик (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Analytics: удержание и трафик (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "Удержание и трафик → Студия (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Удержание и трафик → Студия (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В Студию (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: задания": {
+   "main": [
+    [
+     {
+      "node": "CTR: что делать",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: что делать": {
+   "main": [
+    [
+     {
+      "node": "CTR: статус",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "CTR: создать?",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "CTR: отчёты?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: статус": {
+   "main": [
+    [
+     {
+      "node": "В Студию (CTR)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: создать?": {
+   "main": [
+    [
+     {
+      "node": "CTR: создать задание",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: отчёты?": {
+   "main": [
+    [
+     {
+      "node": "CTR: отчёты",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: отчёты": {
+   "main": [
+    [
+     {
+      "node": "CTR: новые отчёты",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: новые отчёты": {
+   "main": [
+    [
+     {
+      "node": "CTR: скачать",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: скачать": {
+   "main": [
+    [
+     {
+      "node": "CTR: CSV → Студия",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: CSV → Студия": {
+   "main": [
+    [
+     {
+      "node": "В Студию (CTR)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
