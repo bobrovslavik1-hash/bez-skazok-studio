@@ -66,5 +66,31 @@ ok(cv[cv.length - 1].kind === 'status' && cv[cv.length - 1].reports === 2, 'ст
 ok(run('CTR: новые отчёты', [reps]).length === 0, 'взятые отчёты второй раз не скачиваются');
 cv = run('CTR: CSV → Студия', [{ error: { message: 'Not Found' } }], { 'CTR: новые отчёты': [{ report_id: 'R3' }] })[0].items;
 ok(cv.length === 1 && !cv[0].ok && /R3/.test(cv[0].error), 'файл не скачался → статус с причиной, отчёт не помечен');
+// 5. (09.12) входы: CTR — «Google OAuth2 API» (право yt-analytics.readonly); у «Автоматизации» — своя ветка своим входом (когда вход есть)
+const hasAuto = g.nodes.some(x => x.name === 'CTR: задания (Автоматизация)');
+const http = g.nodes.filter(x => x.name.startsWith('CTR: ') && x.type === 'n8n-nodes-base.httpRequest');
+ok(http.length === (hasAuto ? 8 : 4) && http.every(x => x.parameters.nodeCredentialType === 'googleOAuth2Api' && (x.credentials || {}).googleOAuth2Api),
+  `CTR: ${http.length} запроса(ов) к YouTube — все входом «Google OAuth2 API»`);
+if (hasAuto) {
+  const cid = n => g.nodes.find(x => x.name === n).credentials.googleOAuth2Api.id;
+  ok(cid('CTR: задания') !== cid('CTR: задания (Автоматизация)') && cid('CTR: скачать') === cid('CTR: задания'), 'у каждого канала свой вход');
+  ok((g.connections['Каждый час (:20)'].main[0] || []).some(c => c.node === 'CTR: задания (Автоматизация)'), 'ветка «Автоматизации» запускается по расписанию');
+  st = run('CTR: статус (Автоматизация)', [{ action: 'create' }])[0].items[0];
+  ok(st.what === 'reach_auto' && st.ok, 'статус «Автоматизации» — reach_auto');
+  ok(/noda reach/.test(g.nodes.find(x => x.name === 'CTR: создать задание (Автоматизация)').parameters.jsonBody), 'своё имя задания отчётов');
+  const repsA = { reports: [{ id: 'R1', downloadUrl: 'u1', createTime: '2026-12-09T01:00:00Z', startTime: '2026-12-07T08:00:00Z' }] };
+  nr = run('CTR: новые отчёты (Автоматизация)', [repsA]);
+  ok(nr.length === 1, 'память отчётов у «Автоматизации» своя: R1 новостей не мешает');
+  cv = run('CTR: CSV → Студия (Автоматизация)', [{ data: csv1 }], { 'CTR: новые отчёты (Автоматизация)': nr })[0].items;
+  ok(cv[cv.length - 1].what === 'reach_auto' && cv[cv.length - 1].reports === 1 && SD.reach_done_auto && SD.reach_done_auto.R1 && SD.reach_done_news.R1,
+    'CSV «Автоматизации» → статус reach_auto, отчёт помечен в её памяти');
+  // вход вошёл не в тот канал: у канала задание отчётов с именем другого канала — ошибка в статус, ничего не создаём и не качаем
+  w = run('CTR: что делать (Автоматизация)', [{ jobs: [{ id: 'JN', reportTypeId: 'channel_reach_basic_a1', name: 'bez-skazok reach' }] }]);
+  ok(w[0].action === 'error' && /не в тот канал/.test(w[0].error), 'вход «Автоматизации» вошёл в канал новостей → ошибка «не в тот канал»');
+  w = run('CTR: что делать (Автоматизация)', [{ jobs: [{ id: 'JA', reportTypeId: 'channel_reach_basic_a1', name: 'noda reach' }] }]);
+  ok(w[0].action === 'reports' && w[0].job_id === 'JA', 'своё задание «Автоматизации» → отчёты');
+} else console.log('—   ветки CTR «Автоматизации» в копии нет (ждёт свой вход) — её проверки пропущены');
+w = run('CTR: что делать', [{ jobs: [{ id: 'JA', reportTypeId: 'channel_reach_basic_a1', name: 'noda reach' }] }]);
+ok(w[0].action === 'error' && /не в тот канал/.test(w[0].error), 'вход новостей вошёл в канал «Автоматизации» → ошибка «не в тот канал»');
 console.log(fails ? `\nОШИБОК: ${fails}` : '\nВСЁ ОК');
 process.exit(fails ? 1 : 0);

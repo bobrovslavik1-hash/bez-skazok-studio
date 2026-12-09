@@ -10,7 +10,7 @@
     -420
    ],
    "parameters": {
-    "content": "## К8-Р · YouTube: CTR, удержание, трафик (этап 3 плана 8.12)\n**Раз в час** (:20). Ничего не меняет на YouTube — только читает и шлёт числа в Студию (`/internal/stats`, `kind`).\n- **Удержание и трафик** (Analytics API, входы YouTube как у К8): раз в сутки, ролики 2–31 дня, у направлений с переключателем «Статистика YouTube: CTR, удержание, трафик».\n- **CTR обложки** (Reporting API, отчёт `channel_reach_basic_a1`): задание на канал «Без сказок» — создаётся само; отчёты по дню — CSV → Студия. Нужно право `yt-analytics.readonly` и включённый «YouTube Reporting API» в Google Cloud. Нет права — статус с ошибкой в Студии (deep_status), остальное работает.\n- Память процесса (static data): какие отчёты уже взяты, в какой день брали удержание.\nСтудия: `studio/app/ytdeep.py`. Копия — `n8n/К8Р_YouTube_CTR_удержание.json`.",
+    "content": "## К8-Р · YouTube: CTR, удержание, трафик (этап 3 плана 8.12)\n**Раз в час** (:20). Ничего не меняет на YouTube — только читает и шлёт числа в Студию (`/internal/stats`, `kind`).\n- **Удержание и трафик** (Analytics API, входы YouTube как у К8): раз в сутки, ролики 2–31 дня, у направлений с переключателем «Статистика YouTube: CTR, удержание, трафик».\n- **CTR обложки** (Reporting API, отчёт `channel_reach_basic_a1`): задание на канал — создаётся само (ветка «Без сказок» — вход «YouTube отчёты — Без сказок», ветка «(Автоматизация)» — вход «отчёты «n8n Автоматизация»»); отчёты по дню — CSV → Студия. Вход — «Google OAuth2 API» с правом `yt-analytics.readonly` (у входов YouTube его нет) и включённый «YouTube Reporting API» в Google Cloud. Нет права — статус с ошибкой в Студии (deep_status), остальное работает.\n- Память процесса (static data): какие отчёты уже взяты, в какой день брали удержание.\nСтудия: `studio/app/ytdeep.py`. Копия — `n8n/К8Р_YouTube_CTR_удержание.json`.",
     "height": 330,
     "width": 760,
     "color": 5
@@ -288,15 +288,15 @@
    "parameters": {
     "url": "https://youtubereporting.googleapis.com/v1/jobs",
     "authentication": "predefinedCredentialType",
-    "nodeCredentialType": "youTubeOAuth2Api",
+    "nodeCredentialType": "googleOAuth2Api",
     "options": {
      "timeout": 30000
     }
    },
    "credentials": {
-    "youTubeOAuth2Api": {
-     "id": "Ayp26tMcBVjCtBBM",
-     "name": "YouTube — канал «Без сказок»"
+    "googleOAuth2Api": {
+     "id": "u3FOMw4FYXvhjofe",
+     "name": "YouTube отчёты — Без сказок"
     }
    }
   },
@@ -310,7 +310,7 @@
     420
    ],
    "parameters": {
-    "jsCode": "// Reporting API: на канал одно задание — отчёт охвата channel_reach_basic_a1 (показы обложки и CTR по дням).\n// Нет задания — создать (первые отчёты через ~48 ч, YouTube даёт и 30 дней назад); есть — смотреть отчёты.\n// Ошибка (нет права на отчёты, API не включён в Google Cloud) — в статус для Студии.\nconst j = $input.first().json || {};\nif (j.error) {\n  const e = j.error;\n  return [{ json: { action: 'error', error: String((e && [e.description, e.message].filter(Boolean).join(' — ')) || JSON.stringify(e)).slice(0, 400) } }];\n}\nconst job = (j.jobs || []).find(x => x.reportTypeId === 'channel_reach_basic_a1');\nreturn [{ json: job ? { action: 'reports', job_id: job.id } : { action: 'create' } }];"
+    "jsCode": "// Reporting API: на канал одно задание — отчёт охвата channel_reach_basic_a1 (показы обложки и CTR по дням).\n// Нет задания — создать (первые отчёты через ~48 ч, YouTube даёт и 30 дней назад); есть — смотреть отчёты.\n// Ошибка (нет права на отчёты, API не включён в Google Cloud) — в статус для Студии.\nconst j = $input.first().json || {};\nif (j.error) {\n  const e = j.error;\n  return [{ json: { action: 'error', error: String((e && [e.description, e.message].filter(Boolean).join(' — ')) || JSON.stringify(e)).slice(0, 400) } }];\n}\nconst job = (j.jobs || []).find(x => x.reportTypeId === 'channel_reach_basic_a1');\n// (09.12) у канала задание отчётов с именем другого канала — значит, вход вошёл не в тот канал YouTube\nif (job && job.name === 'noda reach') return [{ json: { action: 'error', error: 'вход вошёл не в тот канал YouTube: у него задание «noda reach» другого канала — переподключи вход аккаунтом своего канала' } }];\nreturn [{ json: job ? { action: 'reports', job_id: job.id } : { action: 'create' } }];"
    }
   },
   {
@@ -353,7 +353,7 @@
     "method": "POST",
     "url": "https://youtubereporting.googleapis.com/v1/jobs",
     "authentication": "predefinedCredentialType",
-    "nodeCredentialType": "youTubeOAuth2Api",
+    "nodeCredentialType": "googleOAuth2Api",
     "sendBody": true,
     "specifyBody": "json",
     "jsonBody": "{\"reportTypeId\": \"channel_reach_basic_a1\", \"name\": \"bez-skazok reach\"}",
@@ -362,9 +362,9 @@
     }
    },
    "credentials": {
-    "youTubeOAuth2Api": {
-     "id": "Ayp26tMcBVjCtBBM",
-     "name": "YouTube — канал «Без сказок»"
+    "googleOAuth2Api": {
+     "id": "u3FOMw4FYXvhjofe",
+     "name": "YouTube отчёты — Без сказок"
     }
    }
   },
@@ -394,7 +394,7 @@
    "parameters": {
     "url": "=https://youtubereporting.googleapis.com/v1/jobs/{{ $json.job_id }}/reports",
     "authentication": "predefinedCredentialType",
-    "nodeCredentialType": "youTubeOAuth2Api",
+    "nodeCredentialType": "googleOAuth2Api",
     "sendQuery": true,
     "queryParameters": {
      "parameters": [
@@ -409,9 +409,9 @@
     }
    },
    "credentials": {
-    "youTubeOAuth2Api": {
-     "id": "Ayp26tMcBVjCtBBM",
-     "name": "YouTube — канал «Без сказок»"
+    "googleOAuth2Api": {
+     "id": "u3FOMw4FYXvhjofe",
+     "name": "YouTube отчёты — Без сказок"
     }
    }
   },
@@ -441,7 +441,7 @@
    "parameters": {
     "url": "={{ $json.url }}",
     "authentication": "predefinedCredentialType",
-    "nodeCredentialType": "youTubeOAuth2Api",
+    "nodeCredentialType": "googleOAuth2Api",
     "options": {
      "timeout": 60000,
      "response": {
@@ -453,9 +453,9 @@
     }
    },
    "credentials": {
-    "youTubeOAuth2Api": {
-     "id": "Ayp26tMcBVjCtBBM",
-     "name": "YouTube — канал «Без сказок»"
+    "googleOAuth2Api": {
+     "id": "u3FOMw4FYXvhjofe",
+     "name": "YouTube отчёты — Без сказок"
     }
    }
   },
@@ -500,6 +500,232 @@
      "name": "Конвейер — ключ сервера монтажа"
     }
    }
+  },
+  {
+   "id": "cjA",
+   "name": "CTR: задания (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    -180,
+    840
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "https://youtubereporting.googleapis.com/v1/jobs",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleOAuth2Api",
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "googleOAuth2Api": {
+     "id": "D2InnPkqk5X2ZxqW",
+     "name": "отчёты «n8n Автоматизация»"
+    }
+   }
+  },
+  {
+   "id": "cwA",
+   "name": "CTR: что делать (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    60,
+    840
+   ],
+   "parameters": {
+    "jsCode": "// Канал «Автоматизации» (@gnosis_key), свой вход. Reporting API: на канал одно задание — отчёт охвата channel_reach_basic_a1 (показы обложки и CTR по дням).\n// Нет задания — создать (первые отчёты через ~48 ч, YouTube даёт и 30 дней назад); есть — смотреть отчёты.\n// Ошибка (нет права на отчёты, API не включён в Google Cloud) — в статус для Студии.\nconst j = $input.first().json || {};\nif (j.error) {\n  const e = j.error;\n  return [{ json: { action: 'error', error: String((e && [e.description, e.message].filter(Boolean).join(' — ')) || JSON.stringify(e)).slice(0, 400) } }];\n}\nconst job = (j.jobs || []).find(x => x.reportTypeId === 'channel_reach_basic_a1');\n// (09.12) у канала задание отчётов с именем другого канала — значит, вход вошёл не в тот канал YouTube\nif (job && job.name === 'bez-skazok reach') return [{ json: { action: 'error', error: 'вход вошёл не в тот канал YouTube: у него задание «bez-skazok reach» другого канала — переподключи вход аккаунтом своего канала' } }];\nreturn [{ json: job ? { action: 'reports', job_id: job.id } : { action: 'create' } }];"
+   }
+  },
+  {
+   "id": "csA",
+   "name": "CTR: статус (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    300,
+    720
+   ],
+   "parameters": {
+    "jsCode": "const a = $input.first().json || {};\nreturn [{ json: { items: [{ kind: 'status', what: 'reach_auto', ok: a.action !== 'error', action: a.action, job_id: a.job_id || '', error: a.error || '' }] } }];"
+   }
+  },
+  {
+   "id": "ccA",
+   "name": "CTR: создать? (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    300,
+    860
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().filter(i => i.json.action === 'create');"
+   }
+  },
+  {
+   "id": "cnA",
+   "name": "CTR: создать задание (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    540,
+    860
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "https://youtubereporting.googleapis.com/v1/jobs",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleOAuth2Api",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "{\"reportTypeId\": \"channel_reach_basic_a1\", \"name\": \"noda reach\"}",
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "googleOAuth2Api": {
+     "id": "D2InnPkqk5X2ZxqW",
+     "name": "отчёты «n8n Автоматизация»"
+    }
+   }
+  },
+  {
+   "id": "crA",
+   "name": "CTR: отчёты? (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    300,
+    1000
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().filter(i => i.json.action === 'reports');"
+   }
+  },
+  {
+   "id": "clA",
+   "name": "CTR: отчёты (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    540,
+    1000
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "=https://youtubereporting.googleapis.com/v1/jobs/{{ $json.job_id }}/reports",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleOAuth2Api",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "startTimeAtOrAfter",
+       "value": "={{ new Date(Date.now() - 40 * 86400000).toISOString() }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "googleOAuth2Api": {
+     "id": "D2InnPkqk5X2ZxqW",
+     "name": "отчёты «n8n Автоматизация»"
+    }
+   }
+  },
+  {
+   "id": "cfA",
+   "name": "CTR: новые отчёты (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    780,
+    1000
+   ],
+   "parameters": {
+    "jsCode": "// Новые отчёты (по дню на файл): которых ещё не брали — память процесса; старые первыми, не больше 12 за раз.\n// YouTube может прислать исправленный отчёт за тот же день — у него новый id, он тоже придёт и перезапишет день в Студии.\nconst sd = $getWorkflowStaticData('global');\nconst done = sd.reach_done_auto || {};\nconst j = $input.first().json || {};\nif (j.error) return [];\nconst reps = (j.reports || []).filter(r => r.id && r.downloadUrl && !done[r.id]);\nreps.sort((a, b) => String(a.createTime).localeCompare(String(b.createTime)));\nreturn reps.slice(0, 12).map(r => ({ json: { url: r.downloadUrl, report_id: r.id, start: r.startTime } }));"
+   }
+  },
+  {
+   "id": "cdA",
+   "name": "CTR: скачать (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    1020,
+    1000
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "url": "={{ $json.url }}",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleOAuth2Api",
+    "options": {
+     "timeout": 60000,
+     "response": {
+      "response": {
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   },
+   "credentials": {
+    "googleOAuth2Api": {
+     "id": "D2InnPkqk5X2ZxqW",
+     "name": "отчёты «n8n Автоматизация»"
+    }
+   }
+  },
+  {
+   "id": "cvA",
+   "name": "CTR: CSV → Студия (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1260,
+    1000
+   ],
+   "parameters": {
+    "jsCode": "// Отчёт охвата (CSV): date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr — порядок по заголовку.\n// CTR в файле — доля или процент: есть значение больше 1 — проценты. В Студию — доля 0..1 (по видео и дню, взвешенно).\nconst sd = $getWorkflowStaticData('global');\nconst done = sd.reach_done_auto || (sd.reach_done_auto = {});\nconst plan = $('CTR: новые отчёты (Автоматизация)').all();\nconst items = [], bad = [];\nlet ok = 0;\n$input.all().forEach((r, i) => {\n  const p = (plan[i] || {}).json || {};\n  const t = typeof r.json.data === 'string' ? r.json.data : '';\n  if (r.json.error || !t) { bad.push(p.report_id + ': ' + String((r.json.error && (r.json.error.message || r.json.error)) || 'пустой файл').slice(0, 140)); return; }\n  const lines = t.split(/\\r?\\n/).filter(Boolean);\n  const h = (lines.shift() || '').split(',');\n  const D = h.indexOf('date'), V = h.indexOf('video_id'), I = h.indexOf('video_thumbnail_impressions'), C = h.indexOf('video_thumbnail_impressions_ctr');\n  if (D < 0 || V < 0 || I < 0) { bad.push(p.report_id + ': нет колонок ' + h.join(',')); return; }\n  const rows = lines.map(l => l.split(','));\n  const pct = C >= 0 && rows.some(x => Number(x[C]) > 1);\n  const agg = {};\n  for (const x of rows) {\n    if (!x[V]) continue;\n    const d = String(x[D] || '');\n    const day = d.length === 8 ? d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) : d.slice(0, 10);\n    const imp = Number(x[I]) || 0, ctr = C >= 0 ? Number(x[C]) || 0 : 0;\n    const a = agg[x[V] + '|' + day] || (agg[x[V] + '|' + day] = { video_id: x[V], day, imp: 0, clk: 0 });\n    a.imp += imp; a.clk += imp * (pct ? ctr / 100 : ctr);\n  }\n  for (const a of Object.values(agg)) items.push({ kind: 'reach', video_id: a.video_id, day: a.day, impressions: a.imp,\n    ctr: a.imp ? +(a.clk / a.imp).toFixed(5) : 0, ctr_scale: 'ratio', src: 'reach:' + p.report_id });\n  done[p.report_id] = Date.now();\n  ok++;\n});\nconst keys = Object.keys(done);\nif (keys.length > 400) keys.sort((a, b) => done[a] - done[b]).slice(0, keys.length - 400).forEach(k => delete done[k]);\nitems.push({ kind: 'status', what: 'reach_auto', ok: !bad.length, action: 'download', n: ok, reports: ok, error: bad.slice(0, 4).join('; ') });\nreturn [{ json: { items } }];"
+   }
+  },
+  {
+   "id": "scA",
+   "name": "В Студию (CTR, Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    1500,
+    840
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
   }
  ],
  "connections": {
@@ -513,6 +739,11 @@
      },
      {
       "node": "CTR: задания",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "CTR: задания (Автоматизация)",
       "type": "main",
       "index": 0
      }
@@ -704,6 +935,115 @@
     [
      {
       "node": "В Студию (CTR)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: задания (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "CTR: что делать (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: что делать (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "CTR: статус (Автоматизация)",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "CTR: создать? (Автоматизация)",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "CTR: отчёты? (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: статус (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В Студию (CTR, Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: создать? (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "CTR: создать задание (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: отчёты? (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "CTR: отчёты (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: отчёты (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "CTR: новые отчёты (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: новые отчёты (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "CTR: скачать (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: скачать (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "CTR: CSV → Студия (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "CTR: CSV → Студия (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В Студию (CTR, Автоматизация)",
       "type": "main",
       "index": 0
      }
