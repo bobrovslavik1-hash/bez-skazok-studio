@@ -77,5 +77,39 @@ ok(sd2[0].plan.fresh < sd2[0].plan.threshold && sd2.filter(j => j.rubric === 'z'
 ok(sd2[0].plan.rubrics.includes('z') && sd2[0].plan.rubrics.includes('number') && sd2[0].plan.rubrics.indexOf('z') < sd2[0].plan.rubrics.indexOf('number'), 'план: рубрики ' + sd2[0].plan.rubrics.join(', '));
 const pm2 = run('К3_Пакет_материалов.js', Object.assign({}, nodes, { 'Статьи для чтения': sd2 }), sd2.map(() => ({})))[0];
 ok(/РУБРИКА «Что сегодня несут в Z-каналах», цитата 1\. ЦИТАТА/.test(pm2.materials) && /Второй эшелон: .*Z-каналы/.test(pm2.memory_text), 'материалы для Opus: рубрика Z с цитатой; в логе — «Второй эшелон»');
+// 6. (09.12) «уже рассказали» фактами: Haiku — суть фактов прошлого выпуска и правило «по смыслу»; Opus — факты двух прошлых
+//    выпусков в начале МАТЕРИАЛОВ и запрет повторять их как фон. Без памяти оба промпта — байт в байт прежние (сравнение с HEAD).
+const { execSync } = require('child_process');
+const runSrc = (src, nodes, input) => {
+  const wrap = a => (a || []).map(j => ({ json: j }));
+  const $ = n => { if (!(n in nodes)) throw new Error('нет узла ' + n); const it = wrap(nodes[n]); return { first: () => it[0], all: () => it, itemMatching: i => it[i] || it[0] }; };
+  const $input = { all: () => wrap(input), first: () => wrap(input)[0] };
+  return new Function('$', '$input', 'Buffer', src)($, $input, Buffer).map(x => x.json);
+};
+const head = f => { try { return execSync('git show HEAD:n8n/' + f, { cwd: DIR, encoding: 'utf8' }); } catch (e) { return null; } };
+const cur = f => fs.readFileSync(path.join(DIR, f), 'utf8');
+const firstClaim = fx.passports[0].stories.find(st => st.rank >= 1 && (st.claims || []).length).claims[0];
+ok(P.includes(String(firstClaim).replace(/\s+/g, ' ').slice(0, 60)) && /по смыслу, а не по словам/.test(P), 'Haiku: факты прошлого выпуска в «Уже рассказали» и правило «по смыслу»');
+const hOtb = head('К3_Промпт_отбора.js');
+if (hOtb) {
+  const nodesOff = { 'Конфиг': [conf], 'Направления': dirOf({ fx_memory: 'FALSE' }) };
+  ok(JSON.stringify(runSrc(hOtb, nodesOff, items)) === JSON.stringify(runSrc(cur('К3_Промпт_отбора.js'), nodesOff, items)), 'Haiku без памяти — байт в байт как до правки');
+}
+const confS = Object.assign({}, conf, { delivery: 'opinion', style: 'новости', words: 3900, minutes: 30, kinds: ['screenshot', 'source_media', 'quote', 'card', 'number', 'map', 'post', 'callout'] });
+const nodesS = { 'Конфиг': [confS], 'Старт': [{}], 'Направления': dirOf({}) };
+const os = run('К3_Промпт_сценария.js', nodesS, [pm])[0];
+const U = os.body.messages[0].content, S = os.body.system;
+ok(/^УЖЕ РАССКАЗАНО В ПРОШЛЫХ ВЫПУСКАХ — не повторять:/.test(U) && U.includes(String(firstClaim).slice(0, 50)) && /МАТЕРИАЛЫ \(номер источника/.test(U),
+  'Opus: факты прошлых выпусков в начале материалов (' + (U.split('МАТЕРИАЛЫ (')[0].length) + ' знаков)');
+ok(/- УЖЕ РАССКАЗАНО — в начале МАТЕРИАЛОВ/.test(S) && /лучше выпуск короче нормы, чем повтор вчерашнего/.test(S), 'Opus: правило «не повторять как фон, лучше короче»');
+ok(U.split('МАТЕРИАЛЫ (')[0].length < 4700 && S.length < 20000, 'Opus: размер — факты ' + U.split('МАТЕРИАЛЫ (')[0].length + ', system ' + S.length);
+const hSc = head('К3_Промпт_сценария.js');
+if (hSc) {
+  const nodesOffS = { 'Конфиг': [confS], 'Старт': [{}], 'Направления': dirOf({ fx_memory: 'FALSE' }) };
+  const mOff = { materials: 'М', sources: [] };
+  ok(JSON.stringify(runSrc(hSc, nodesOffS, [mOff])) === JSON.stringify(runSrc(cur('К3_Промпт_сценария.js'), nodesOffS, [mOff])), 'Opus без памяти — байт в байт как до правки');
+  const nodesNoPass = { 'Конфиг': [confS], 'Старт': [{}], 'Направления': dirOf({ memory: [] }) };
+  ok(!/УЖЕ РАССКАЗАНО/.test(JSON.stringify(run('К3_Промпт_сценария.js', nodesNoPass, [pm])[0].body)), 'паспортов нет — блока «уже рассказано» нет');
+}
 console.log(fails ? `\nОШИБОК: ${fails}` : '\nВсё ОК');
 process.exit(fails ? 1 : 0);
