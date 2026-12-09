@@ -100,6 +100,37 @@ check(lb.get('stories') == 3 and lb.get('memory') == {'new': 2, 'dev': 1} and lb
 h = stats.history('news', 30)
 check('deep' in h['episodes'].get(eid, {}) and h.get('deep_status', {}).get('reach', {}).get('videos', 0) >= 2, 'stats_history отдаёт «deep» и что собрано')
 
+# 5. (09.12) страница «YouTube подробно»: кривая целиком, 30 секунд, сравнение с похожими, трафик по-русски, обложка, CTR по шаблонам
+pg = ytdeep.page('news')
+ep = next((e for e in pg.get('episodes') or [] if e['id'] == eid), {})
+rt = ep.get('retention') or {}
+check(ep.get('youtube_id') == 'VIDMAIN' and len(rt.get('curve') or []) == 100 and rt.get('duration') == 1059, 'страница: выпуск, кривая целиком (100 точек), длина ролика')
+check(rt.get('at30s') is not None and rt['at30s'] > rt['at50'] and rt.get('rel_median') == 0.5, 'страница: «через 30 с» и сравнение с похожими по длине: %s' % rt.get('at30s'))
+tl = (ep.get('traffic') or {}).get('list') or []
+check([x['name'] for x in tl] == ['Похожие видео', 'Главная и подписки', 'Внешние сайты и соцсети'] and tl[0]['share'] == 0.5, 'страница: трафик по-русски, по убыванию')
+lb = ep.get('labels') or {}
+check(lb.get('cover_name') == 'Цитата' and lb.get('cover_hex') == '#FFD60A' and lb.get('cover_color_name') == 'жёлтый', 'страница: обложка — имя шаблона и цвет')
+bt = pg.get('by_template') or []
+check(len(bt) == 1 and bt[0]['template'] == 'quote' and bt[0]['impressions'] == 2500 and abs(bt[0]['ctr'] - 0.0528) < 1e-4,
+      'CTR по шаблонам — за первую неделю у выпуска (как в таблице): %s' % bt)
+check('curve' not in (ytdeep.summary(eid).get('retention') or {}), 'MCP-сводка без кривой целиком (коротко)')
+# как идёт сбор: у направления без отчётов — по статусу n8n; есть отчёты — «приходят»
+db.x("DELETE FROM studio_settings WHERE key IN ('ytdeep:reach_news', 'ytdeep:deep_news')")
+check(ytdeep.collect_state('ytest-none')['ctr']['state'] == 'off', 'сбор: статуса нет — «не подключён»')
+ytdeep.ingest({'kind': 'status', 'what': 'reach_news', 'ok': False, 'error': 'Request had insufficient authentication scopes.', 'action': 'error'})
+check(ytdeep.collect_state('ytest-none')['ctr']['state'] == 'need_cred', 'сбор: «insufficient scopes» — ждёт вход')
+ytdeep.ingest({'kind': 'status', 'what': 'reach_news', 'ok': True, 'action': 'create'})
+s1 = ytdeep.status()['runs']['reach_news']
+ytdeep.ingest({'kind': 'status', 'what': 'reach_news', 'ok': True, 'action': 'reports', 'job_id': 'J1'})
+s2 = ytdeep.status()['runs']['reach_news']
+cs = ytdeep.collect_state('ytest-none')['ctr']
+check(cs['state'] == 'waiting' and s1.get('first_ok') and s2.get('first_ok') == s1['first_ok'], 'сбор: задание создано — «ждём отчёты», время первого успеха держится')
+ytdeep.ingest({'kind': 'status', 'what': 'reach_news', 'ok': False, 'error': 'boom', 'action': 'error'})
+check(ytdeep.status()['runs']['reach_news'].get('first_ok') == s1['first_ok'], 'сбор: ошибка потом — время первого успеха не теряется')
+check(ytdeep.collect_state('news')['ctr']['state'] == 'ok', 'сбор: у новостей отчёты есть — «приходят»')
+check(ytdeep.collect_state('news')['deep']['state'] == 'off', 'сбор удержания: статуса нет — «ещё не собирали»')
+db.x("DELETE FROM studio_settings WHERE key IN ('ytdeep:reach_news', 'ytdeep:deep_news')")
+
 for t, c in (('k_episodes', 'id'), ('studio_stats_yt', 'episode_id'), ('studio_stats_daily', 'episode_id'), ('studio_stats_eps', 'episode_id')):
     db.x(f'DELETE FROM {t} WHERE {c} LIKE %s', (P + '%',))
 db.x("DELETE FROM studio_passports WHERE script_id = %s", (sid,))

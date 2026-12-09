@@ -220,6 +220,13 @@ def speech_report(direction: str = '', user=Depends(auth.current_user)):
     return _src_errors(speech.report, direction, 30, user['workspace_id'])
 
 
+@app.get('/api/ytdeep')
+def ytdeep_page(direction: str = 'news', user=Depends(auth.current_user)):
+    """(09.12, этап 3) «YouTube подробно»: CTR обложки, кривая удержания, откуда пришли, снимки на 1/7/30 день, метки — по выпускам
+    направления; CTR по шаблонам обложки; как идёт сбор. Только чтение."""
+    return _src_errors(ytdeep.page, direction or 'news', user['workspace_id'])
+
+
 @app.post('/api/speech/hide')
 async def speech_hide(request: Request, user=Depends(auth.current_user)):
     """Убрать фразу из списков «твои обороты» / «не писать» (и из промпта К3) или вернуть."""

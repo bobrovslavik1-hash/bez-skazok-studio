@@ -2011,3 +2011,71 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 :root[data-family="libris"] .note { backdrop-filter: none; -webkit-backdrop-filter: none; }
 :root[data-family="libris"] .head > div:first-child { padding: 0; margin: 0; border-radius: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 :root[data-family="libris"] .head > div:first-child p { color: var(--muted); opacity: 1; }
+
+/* ===================== «YouTube подробно» (09.12, этап 3): CTR обложки, удержание, откуда пришли ===================== */
+.yd-state { margin-bottom: 16px; }
+.yd-state .card-b { display: grid; gap: 8px; }
+.yd-st { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; line-height: 1.45; }
+.yd-st .badge { flex: none; }
+.yd-cmpw { padding: 0; }
+.yd-cmp .yd-row { cursor: pointer; }
+.yd-cmp .yd-row:hover td { background: var(--panel-2); }
+.yd-cmp .yd-t { max-width: 440px; min-width: 260px; }
+.yd-cmp .yd-t > b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; }
+.yd-cmp td { font-size: 14px; }
+.yd-cmp td, .yd-tpl td, .yd-snap td { font-variant-numeric: tabular-nums; }
+.yd-top { margin-top: 16px; }
+.yd-help p { margin: 0 0 8px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.yd-help p:last-child { margin-bottom: 0; }
+.yd-help b { color: var(--text); }
+.yd-ep { margin-bottom: 16px; scroll-margin-top: 16px; }
+.yd-ep.flash { animation: mt-flash 1.8s ease-out; }
+@media (prefers-reduced-motion: reduce) { .yd-ep.flash { animation: none; outline: 2px solid var(--accent); } }
+.yd-ks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.yd-k { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--panel-2); border: 1px solid var(--line-2); min-width: 0; }
+.yd-k > span { font-size: 12.5px; }
+.yd-k b { font: 700 24px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.yd-k small { font-size: 12px; line-height: 1.35; }
+.yd-two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.yd-two .label, .yd-gap { font-weight: 600; font-size: 13px; color: var(--muted); }
+.yd-gap { margin: 14px 0 6px; }
+.yd-sub { font-size: 12.5px; margin-top: 6px; }
+.yd-none { font-size: 13.5px; margin-bottom: 4px; }
+.yd-chart .yd-gl { stroke: var(--line-2); stroke-width: 1; }
+.yd-chart .yd-area { fill: color-mix(in srgb, var(--accent-fill) 18%, transparent); stroke: none; }
+.yd-chart .yd-mk { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
+.yd-chart .yd-mkt { fill: var(--muted); }
+.yd-chart .yd-dot { opacity: 0; transition: opacity .12s; }
+.yd-chart .sp-pt:hover .yd-dot { opacity: 1; }
+.yd-tr { display: grid; gap: 7px; margin-top: 8px; }
+.yd-tr-r { display: grid; grid-template-columns: minmax(0, 12em) minmax(48px, 1fr) 4.2em; align-items: center; gap: 10px; font-size: 13.5px; }
+.yd-tr-n { line-height: 1.25; }
+.yd-tr-b { height: 8px; border-radius: 4px; background: var(--line-2); overflow: hidden; }
+.yd-tr-b i { display: block; height: 100%; border-radius: 4px; background: var(--accent-fill); }
+.yd-tr-r b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.yd-snap th, .yd-snap td { padding: 8px 12px; }
+.yd-snap td small { display: block; }
+.yd-lbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.yd-lb { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line-2);
+  font-size: 12.5px; color: var(--muted); max-width: 100%; }
+.yd-lb.sm { padding: 2px 8px; font-size: 12px; white-space: nowrap; }
+.yd-sw { width: 10px; height: 10px; border-radius: 3px; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
+/* телефон: таблица сравнения → строки «название + числа»; таблицы — плотнее */
+.yd-cmp-m { display: none; }
+.yd-m { padding: 12px 16px; border-bottom: 1px solid var(--line-2); cursor: pointer; font-size: 14px; line-height: 1.4; }
+.yd-m:last-child { border-bottom: 0; }
+.yd-m-n { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.yd-m-n b { color: var(--text); font-variant-numeric: tabular-nums; }
+.yd-mb { white-space: nowrap; }
+@media (max-width: 700px) {
+  .yd-cmp { display: none; }
+  .yd-cmp-m { display: block; }
+  .yd-tpl th, .yd-tpl td, .yd-snap th, .yd-snap td { padding: 8px 8px; }
+  .yd-tpl td:first-child { white-space: nowrap; }
+  .yd-tr-r { grid-template-columns: minmax(0, 9.5em) minmax(36px, 1fr) 3.8em; gap: 8px; font-size: 13px; }
+}
+@media (max-width: 900px) {
+  .yd-ks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .yd-two { grid-template-columns: minmax(0, 1fr); }
+  .yd-k b { font-size: 21px; }
+}

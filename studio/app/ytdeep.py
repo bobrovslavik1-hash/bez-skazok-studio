@@ -24,6 +24,17 @@ from . import config, db
 log = logging.getLogger('studio.ytdeep')
 KINDS = ('reach', 'retention', 'traffic', 'status')
 AGES = (('d1', 1), ('d7', 7), ('d30', 30))
+# (09.12) откуда пришли зрители — по-русски, как в YouTube Studio (insightTrafficSourceType)
+TRAFFIC_RU = {'RELATED_VIDEO': 'Похожие видео', 'SUBSCRIBER': 'Главная и подписки', 'YT_SEARCH': 'Поиск YouTube',
+              'EXT_URL': 'Внешние сайты и соцсети', 'NO_LINK_OTHER': 'Прямые заходы', 'NO_LINK_EMBEDDED': 'Встроенный плеер',
+              'NOTIFICATION': 'Уведомления', 'YT_CHANNEL': 'Страница канала', 'YT_OTHER_PAGE': 'Другие страницы YouTube',
+              'PLAYLIST': 'Плейлисты', 'YT_PLAYLIST_PAGE': 'Страница плейлиста', 'END_SCREEN': 'Конечные заставки',
+              'ANNOTATION': 'Подсказки', 'CAMPAIGN_CARD': 'Карточки', 'HASHTAGS': 'Хештеги', 'SHORTS': 'Лента шортсов',
+              'SHORTS_CONTENT_LINKS': 'Ссылки из шортсов', 'ADVERTISING': 'Реклама', 'PROMOTED': 'Продвижение',
+              'LIVE_REDIRECT': 'С трансляции', 'PRODUCT_PAGE': 'Страница товара', 'SOUND_PAGE': 'Страница звука',
+              'VIDEO_REMIXES': 'Ремиксы', 'IMMERSIVE_LIVE': 'Трансляции'}
+# канал YouTube направления → ключ сбора в n8n «К8-Р» (статусы deep_<ключ>, reach_<ключ>); свой канал есть у «Автоматизации»
+CHANNEL = {'avtomatizaciya-i-uroki': 'auto'}
 ROLE_RU = {'front': 'фронт', 'ru_inside': 'Россия изнутри', 'world': 'мир и США', 'ua_media': 'Украина внутри', 'resonance': 'Украина внутри',
            'official': 'официально', 'opinion': 'мнения', 'propaganda': 'Z-каналы', 'signal': 'сигналы'}
 
@@ -72,6 +83,11 @@ def save_status(it: dict, ws: str = config.WORKSPACE) -> bool:
         raise ValueError('status: нет what')
     val = {'ok': bool(it.get('ok')), 'error': str(it.get('error') or '')[:600], 'at': dt.datetime.now(dt.timezone.utc).isoformat(),
            **{k: it[k] for k in ('action', 'n', 'job_id', 'reports') if k in it and isinstance(it[k], (int, float, str))}}
+    # (09.12) когда сбор впервые прошёл без ошибки (для CTR — задание отчётов создано): страница пишет «первые цифры — через 1–2 суток»
+    old = db.q1('SELECT value FROM studio_settings WHERE workspace_id = %s AND key = %s', (ws, 'ytdeep:' + what)) or {}
+    first = (old.get('value') or {}).get('first_ok') if isinstance(old.get('value'), dict) else None
+    if first or val['ok']:
+        val['first_ok'] = first or val['at']
     db.x("INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES (%s, %s, %s, now()) "
          "ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (ws, 'ytdeep:' + what, db.Jsonb(val)))
     return True
@@ -137,7 +153,7 @@ def _reach(rows: list, pub: dt.date | None) -> dict | None:
     return out
 
 
-def _retention(rows: list) -> dict | None:
+def _retention(rows: list, full: bool = False) -> dict | None:
     rs = sorted((r for r in rows if r['kind'] == 'retention'), key=lambda r: r['day'])
     if not rs:
         return None
@@ -150,20 +166,32 @@ def _retention(rows: list) -> dict | None:
         return min(c, key=lambda p: abs(p[0] - x))[1]
     drop = max(((c[i][1] - c[i + 1][1], c[i][0]) for i in range(len(c) - 1)), default=(0, 0))
     dur = last.get('duration') or 0
-    return {'day': rs[-1]['day'].isoformat(), 'at10': at(.1), 'at25': at(.25), 'at50': at(.5), 'at75': at(.75), 'at90': at(.9),
-            'avg': round(sum(p[1] for p in c) / len(c), 4), 'steepest_at': drop[1],
-            'steepest_min': round(drop[1] * dur / 60, 1) if dur else None, 'points': [p[:2] for p in c[::10]]}
+    out = {'day': rs[-1]['day'].isoformat(), 'at10': at(.1), 'at25': at(.25), 'at50': at(.5), 'at75': at(.75), 'at90': at(.9),
+           'avg': round(sum(p[1] for p in c) / len(c), 4), 'steepest_at': drop[1],
+           'steepest_min': round(drop[1] * dur / 60, 1) if dur else None, 'points': [p[:2] for p in c[::10]]}
+    if dur and dur > 60:   # (09.12) первые 30 секунд — главное место, где уходят с новостей
+        out['at30s'] = at(30 / dur)
+    if full:   # (09.12) страница «YouTube подробно»: кривая целиком и сравнение с похожими по длине роликами YouTube
+        out.update(curve=[p[:2] for p in c], duration=dur or None)
+        rel = sorted(p[2] for p in c if len(p) > 2)
+        if rel:
+            out['rel_median'] = rel[len(rel) // 2]
+    return out
 
 
-def _traffic(rows: list) -> dict | None:
+def _traffic(rows: list, full: bool = False) -> dict | None:
     rs = sorted((r for r in rows if r['kind'] == 'traffic'), key=lambda r: r['day'])
     if not rs:
         return None
     src = rs[-1]['data'].get('sources') or {}
     tot = sum(v[0] for v in src.values()) or 0
     top = sorted(src.items(), key=lambda kv: -kv[1][0])[:6]
-    return {'day': rs[-1]['day'].isoformat(), 'views': tot,
-            'share': {k: round(v[0] / tot, 3) if tot else 0 for k, v in top}}
+    out = {'day': rs[-1]['day'].isoformat(), 'views': tot,
+           'share': {k: round(v[0] / tot, 3) if tot else 0 for k, v in top}}
+    if full:
+        out['list'] = [{'key': k, 'name': TRAFFIC_RU.get(k, k), 'views': v[0], 'minutes': v[1] if len(v) > 1 else None,
+                        'share': round(v[0] / tot, 3) if tot else 0} for k, v in sorted(src.items(), key=lambda kv: -kv[1][0])]
+    return out
 
 
 def snapshots(eid: str, pub: dt.date | None, ws: str = config.WORKSPACE) -> dict:
@@ -251,8 +279,10 @@ def _pub_day(eid: str, ws: str) -> dt.date | None:
     return None
 
 
-def summary(eid: str, ws: str = config.WORKSPACE) -> dict:
-    """Всё «глубокое» по выпуску: CTR (всего и за первую неделю), удержание (точки, где уходят), трафик, снимки на 1/7/30 день, метки."""
+def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video: str = '') -> dict:
+    """Всё «глубокое» по выпуску: CTR (всего и за первую неделю), удержание (точки, где уходят), трафик, снимки на 1/7/30 день, метки.
+    full — для страницы «YouTube подробно»: кривая удержания целиком и все источники трафика. main_video — id самого выпуска на
+    YouTube (иначе главный — ролик с большим числом показов: шортсы бывают «громче»)."""
     rows = db.q('SELECT video_id, kind, day, data FROM studio_stats_yt WHERE workspace_id = %s AND episode_id = %s ORDER BY day',
                 (ws, eid)) if db.table_exists('studio_stats_yt') else []
     pub = _pub_day(eid, ws)
@@ -260,13 +290,113 @@ def summary(eid: str, ws: str = config.WORKSPACE) -> dict:
     for r in rows:   # главный ролик — тот, у которого больше всего показов/записей (шортсы — отдельно)
         main[r['video_id']] = main.get(r['video_id'], 0) + (int(r['data'].get('impressions') or 0) if r['kind'] == 'reach' else 1)
     vids = sorted(main, key=lambda v: -main[v])
+    if main_video and main_video in vids:
+        vids.remove(main_video)
+        vids.insert(0, main_video)
     out = {'published': pub.isoformat() if pub else None, 'labels': labels(eid, ws), 'snapshots': snapshots(eid, pub, ws)}
     if vids:
         top = [r for r in rows if r['video_id'] == vids[0]]
-        out.update(video_id=vids[0], reach=_reach(top, pub), retention=_retention(top), traffic=_traffic(top))
+        out.update(video_id=vids[0], reach=_reach(top, pub), retention=_retention(top, full), traffic=_traffic(top, full))
         if len(vids) > 1:
             out['other_videos'] = {v: _reach([r for r in rows if r['video_id'] == v], pub) for v in vids[1:6]}
     return out
+
+
+# ---------- страница «YouTube подробно» (09.12): выпуски направления, сравнение, CTR по шаблонам обложки, как идёт сбор ----------
+def _fmt_day(v) -> str:
+    try:
+        return dt.datetime.fromisoformat(str(v).replace('Z', '+00:00')).astimezone(ZoneInfo('Europe/Sofia')).strftime('%d.%m %H:%M')
+    except ValueError:
+        return str(v or '')[:16]
+
+
+def collect_state(did: str, ws: str = config.WORKSPACE) -> dict:
+    """Как идёт сбор у канала направления — словами для страницы: CTR (ждёт входа / ждёт отчётов / идёт) и удержание с трафиком."""
+    ch = CHANNEL.get(did, 'news')
+    st = status(ws)
+    runs = st.get('runs') or {}
+    rch, deep = runs.get('reach_' + ch) or {}, runs.get('deep_' + ch) or {}
+    last_reach = None
+    if db.table_exists('studio_stats_yt'):
+        r = db.q1("SELECT max(y.day) AS d FROM studio_stats_yt y JOIN k_episodes e ON e.id = y.episode_id WHERE y.workspace_id = %s "
+                  "AND y.kind = 'reach' AND coalesce(e.direction_id, 'news') = %s", (ws, did)) if db.table_exists('k_episodes') else None
+        last_reach = (r or {}).get('d')
+    err = str(rch.get('error') or '')
+    if last_reach:
+        ctr = {'state': 'ok', 'text': f'отчёты приходят, последний — за {last_reach.strftime("%d.%m")}' +
+               (f'; последняя попытка с ошибкой: {err[:140]}' if rch and not rch.get('ok') else '')}
+    elif not rch:
+        ctr = {'state': 'off', 'text': 'для этого канала CTR ещё не подключён: нужен вход n8n с правом на отчёты YouTube'}
+    elif not rch.get('ok') and any(s in err for s in ('insufficient', 'scope', 'SCOPE', 'PERMISSION_DENIED', 'Forbidden')):
+        ctr = {'state': 'need_cred', 'text': 'ждёт вход n8n «Google OAuth2 API» с правом на отчёты YouTube (yt-analytics.readonly)'}
+    elif not rch.get('ok') and any(s in err for s in ('has not been used', 'disabled', 'SERVICE_DISABLED', 'accessNotConfigured')):
+        ctr = {'state': 'need_api', 'text': 'в Google Cloud не включён «YouTube Reporting API»'}
+    elif not rch.get('ok'):
+        ctr = {'state': 'error', 'text': 'ошибка: ' + err[:200]}
+    else:
+        since = rch.get('first_ok') or rch.get('at')
+        ctr = {'state': 'waiting', 'text': f'задание отчётов создано {_fmt_day(since)}; первые цифры YouTube отдаёт через 1–2 суток, '
+                                           'сразу и за 30 дней назад'}
+    if rch.get('at'):
+        ctr['at'] = rch['at']
+    if not deep:
+        dp = {'state': 'off', 'text': 'ещё не собирали: начнётся, когда ролику исполнится 2 дня'}
+    elif deep.get('ok'):
+        dp = {'state': 'ok', 'text': f'собираются раз в сутки, последний сбор — {_fmt_day(deep.get("at"))}'}
+    else:
+        dp = {'state': 'error', 'text': f'последний сбор {_fmt_day(deep.get("at"))} с ошибкой: {str(deep.get("error") or "")[:200]}'}
+    return {'channel': ch, 'ctr': ctr, 'deep': dp}
+
+
+def page(did: str, ws: str = config.WORKSPACE, limit: int = 20) -> dict:
+    """Страница «YouTube подробно»: опубликованные на YouTube выпуски направления (новые сверху) — у каждого сводка с кривой
+    удержания целиком; CTR по шаблонам обложки (когда есть показы); как идёт сбор. Только чтение, без ИИ."""
+    from . import cover, stats
+    dirs = db.q('SELECT id, name, accent_color, fx_yt_deep FROM studio_directions WHERE workspace_id = %s ORDER BY id', (ws,)) \
+        if db.table_exists('studio_directions') else []
+    d = next((x for x in dirs if x['id'] == did), None) or {'id': did, 'name': did}
+    eps = []
+    for item in stats._published(ws):
+        r = item['row']
+        if (r.get('direction_id') or '—') != did:
+            continue
+        yt = (item.get('dests') or {}).get('youtube') or {}
+        vid = yt.get('id') or r.get('youtube_id')
+        if not vid:
+            continue
+        try:
+            s = summary(r['id'], ws, full=True, main_video=vid)
+        except Exception as e:   # одна сводка с ошибкой не роняет страницу
+            log.warning('страница YouTube подробно, %s: %s', r['id'], e)
+            s = {'error': str(e)[:200]}
+        lab = s.get('labels') or {}
+        if lab.get('cover_template'):
+            t = cover.TEMPLATES.get(lab['cover_template']) or {}
+            c = cover.COLORS.get(lab.get('cover_color') or '')
+            lab.update(cover_name=t.get('name') or lab['cover_template'], cover_hex=c[0] if c else '', cover_color_name=c[1] if c else '')
+        eps.append({'id': r['id'], 'title': stats._title(r), 'deleted': r.get('status') == 'deleted', 'youtube_id': vid,
+                    'url': yt.get('url') or 'https://youtu.be/' + vid,
+                    'recorded': r['created_at'].isoformat() if isinstance(r.get('created_at'), dt.datetime) else None, **s})
+        if len(eps) >= limit:
+            break
+    by_tpl = {}   # CTR по шаблонам обложки — взвешенно по показам; за первую неделю выпуска (одинаковый возраст), нет её — за всё время
+    for e in eps:
+        rc, lab = e.get('reach') or {}, e.get('labels') or {}
+        rc = rc.get('week1') or rc
+        if not rc.get('impressions') or not lab.get('cover_template'):
+            continue
+        b = by_tpl.setdefault(lab['cover_template'], {'template': lab['cover_template'], 'name': lab.get('cover_name') or lab['cover_template'],
+                                                      'episodes': 0, 'impressions': 0, 'clicks': 0.0})
+        b['episodes'] += 1
+        b['impressions'] += rc['impressions']
+        b['clicks'] += rc['impressions'] * (rc.get('ctr') or 0)
+    tpl = [{**{k: v for k, v in b.items() if k != 'clicks'}, 'ctr': round(b['clicks'] / b['impressions'], 4) if b['impressions'] else None}
+           for b in sorted(by_tpl.values(), key=lambda b: -b['impressions'])]
+    return {'direction': {'id': d['id'], 'name': d.get('name') or did, 'color': d.get('accent_color') or '',
+                          'on': str(d.get('fx_yt_deep') or 'FALSE').upper() == 'TRUE'},
+            'directions': [{'id': x['id'], 'name': x.get('name') or x['id'], 'on': str(x.get('fx_yt_deep') or 'FALSE').upper() == 'TRUE'}
+                           for x in dirs],
+            'state': collect_state(did, ws), 'by_template': tpl, 'episodes': eps}
 
 
 def status(ws: str = config.WORKSPACE) -> dict:

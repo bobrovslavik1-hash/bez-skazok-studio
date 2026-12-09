@@ -2108,11 +2108,13 @@
   }
 
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
-  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь']].map(([k, h, t]) =>
+  // (09.12) третья половина — «YouTube подробно»: CTR обложки, удержание, откуда пришли зрители (этап 3 плана)
+  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь']].map(([k, h, t]) =>
     `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
+    if (params.get('yt') != null) return pageYtDeep(view, params);
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
     let d;
     let spP = null;  // разбор речи — строкой у каждого выпуска (если есть), по направлению вкладки
@@ -2165,6 +2167,9 @@
         r.stops_n != null ? `остановок ${r.stops_n}` : '', r.facts_pct != null ? `по тексту ${String(r.facts_pct).replace('.', ',')}%` : ''].filter(Boolean);
       return bits.length ? `<a class="st-sp" href="#/stats?speech=1&ep=${encodeURIComponent(r.id)}">🎙 ${bits.join(' · ')} →</a>` : '';
     };
+    // (09.12) у выпуска на YouTube — ссылка на «YouTube подробно» (CTR обложки, удержание, откуда пришли)
+    const ydLine = x => (x.platforms || []).some(p => p.platform === 'youtube' && !p.no_counts)
+      ? `<a class="st-sp" href="#/stats?yt=1&dir=${encodeURIComponent(did)}&ep=${encodeURIComponent(x.id)}">📈 CTR обложки, удержание, откуда пришли →</a>` : '';
     // (05.12) подписчики: пятая карточка сверху (сумма и по площадкам); нажал — подробно по дням вместо таблицы выпусков
     const FL = e.followers || {}, fp = FL.platforms || [];
     const sign = n => n == null ? '' : (n > 0 ? '+' : n < 0 ? '−' : '±') + fmtN(Math.abs(n));
@@ -2192,7 +2197,7 @@
     }
     $('#st-eps', view).outerHTML = (eps.length ? `<div class="card st-table-wrap"><table class="st-table">
         <thead><tr><th>Выпуск</th>${used.map(pl => `<th class="st-c"><span class="conn-ic ${pl}">${(PLAT_ICON[pl] || (() => ''))()}</span>${LBL[pl]}</th>`).join('')}</tr></thead>
-        <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}${x.status === 'deleted' ? ' · выпуск удалён из Студии, числа ведутся дальше' : ''}</span>${yt(x)}${spLine(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
+        <tbody>${eps.map(x => `<tr><td class="st-t"><b>${esc(x.title)}</b><span class="faint">${dt(x.at)}${x.status === 'deleted' ? ' · выпуск удалён из Студии, числа ведутся дальше' : ''}</span>${yt(x)}${ydLine(x)}${spLine(x)}</td>${used.map(pl => cell(x, pl)).join('')}</tr>`).join('')}</tbody>
       </table></div>`
       : `<div class="card"><div class="empty"><b>У направления «${esc(g.name)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`);
   }
@@ -2235,6 +2240,119 @@
     view.lastElementChild.outerHTML = `<div class="stat-dir-head" style="--dc:${esc(dir.color || 'var(--faint)')}"><span class="sd-mark"></span><h2>${esc(dir.name || did)}</h2></div>` + (eps.length
       ? `<div class="grid stat-eps">${eps.map(row).join('')}</div>`
       : `<div class="card"><div class="empty"><b>У направления «${esc(dir.name || did)}» пока нет опубликованных выпусков</b>Как опубликуешь — появятся числа по площадкам</div></div>`);
+  }
+
+  // ---------- YouTube подробно (09.12, этап 3 плана PDF 8.12): CTR обложки, удержание, откуда пришли, снимки на 1/7/30 день ----------
+  // Собирает n8n «К8-Р» (удержание и трафик — раз в сутки, CTR — отчётами YouTube), считает код Студии (ytdeep.py), без Claude.
+  const ydPct = v => v == null ? '—' : String(Math.round(v * 1000) / 10).replace('.', ',') + '%';
+  const ydDay = iso => iso ? String(iso).slice(8, 10) + '.' + String(iso).slice(5, 7) : '—';
+  const YD_WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+  function ydCurve(r) {   // кривая удержания: доля зрителей в каждой точке ролика; отметка «30 с»; наведи — минута и доля
+    const c = (r && r.curve) || [];
+    if (c.length < 2) return '<div class="sp-nochart faint">кривой удержания пока нет: YouTube отдаёт её на 2-й день</div>';
+    const narrow = window.matchMedia && matchMedia('(max-width: 700px)').matches;   // на телефоне — крупнее подписи
+    const W = narrow ? 360 : 600, H = narrow ? 200 : 190, L = 38, R = 12, T = 12, B = 24, top = Math.max(1, ...c.map(p => p[1]));
+    const X = x => L + x * (W - L - R), Y = v => T + (1 - Math.min(v, top) / top) * (H - T - B);
+    const dur = r.duration || 0, tl = x => dur ? mmss(x * dur) : Math.round(x * 100) + '%';
+    const line = c.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+    const area = `${line} L${X(c[c.length - 1][0]).toFixed(1)} ${Y(0).toFixed(1)} L${X(c[0][0]).toFixed(1)} ${Y(0).toFixed(1)} Z`;
+    const grid = [0, .25, .5, .75, 1].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="yd-gl"/>` +
+      `<text x="${L - 6}" y="${(Y(v) + 3).toFixed(1)}" class="sp-ax" text-anchor="end">${Math.round(v * 100)}%</text>`).join('');
+    const xt = [0, .25, .5, .75, 1].map(x => `<text x="${X(x).toFixed(1)}" y="${H - 6}" class="sp-ax" text-anchor="${x === 0 ? 'start' : x === 1 ? 'end' : 'middle'}">${tl(x)}</text>`).join('');
+    const s30 = dur > 60 ? `<line x1="${X(30 / dur).toFixed(1)}" x2="${X(30 / dur).toFixed(1)}" y1="${T}" y2="${Y(0).toFixed(1)}" class="yd-mk"/>` +
+      `<text x="${(X(30 / dur) + 4).toFixed(1)}" y="${T + 9}" class="sp-ax yd-mkt">30 с</text>` : '';
+    const hits = c.filter((_, i) => i % 3 === 0 || i === c.length - 1).map(p => `<g class="sp-pt"><circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="8" class="sp-hit"/>` +
+      `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.5" class="sp-dot yd-dot"/><title>${esc(tl(p[0]))} — смотрят ${ydPct(p[1])}</title></g>`).join('');
+    return `<svg class="sp-chart yd-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Кривая удержания">${grid}${xt}${s30}<path d="${area}" class="yd-area"/><path d="${line}" class="sp-line"/>${hits}</svg>`;
+  }
+  function ydTraffic(t) {   // откуда пришли: доли источников, как в YouTube Studio → «Источники трафика»
+    const l = (t && t.list) || [];
+    if (!l.length) return '<div class="sp-nochart faint">пока нет данных</div>';
+    return `<div class="yd-tr">${l.slice(0, 7).map(s => `<div class="yd-tr-r" title="${esc(s.key)}: ${s.views} просм.${s.minutes != null ? ', ' + Math.round(s.minutes) + ' мин просмотра' : ''}">
+        <span class="yd-tr-n">${esc(s.name)}</span><span class="yd-tr-b"><i style="width:${Math.max(2, Math.round(s.share * 100))}%"></i></span><b class="num">${ydPct(s.share)}</b></div>`).join('')}</div>
+      <div class="faint yd-sub">${fmtN(t.views)} ${plural(t.views || 0, 'просмотр', 'просмотра', 'просмотров')} по данным YouTube на ${ydDay(t.day)}</div>`;
+  }
+  function ydSnaps(s) {   // числа на одинаковый возраст выпуска: через сутки, 7 и 30 дней после публикации
+    const ages = [['d1', '1 день'], ['d7', '7 дней'], ['d30', '30 дней']];
+    const LB = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram', telegram: 'Telegram' };
+    const pls = Object.keys(LB).filter(p => ages.some(([k]) => ((s || {})[k] || {})[p]));
+    if (!pls.length) return '<div class="faint yd-sub">первый снимок — через сутки после публикации</div>';
+    return `<div class="scroll-x"><table class="table yd-snap"><thead><tr><th>Просмотры через</th>${ages.map(([, t]) => `<th class="r">${t}</th>`).join('')}</tr></thead>
+      <tbody>${pls.map(p => `<tr><td>${LB[p]}</td>${ages.map(([k]) => { const v = ((s || {})[k] || {})[p];
+        return `<td class="r num">${v ? (v.views == null ? '—' : fmtN(v.views)) + (p === 'youtube' && v.avg_pct != null ? `<small class="faint"> · досмотр ${Math.round(v.avg_pct)}%</small>` : '') : '<span class="faint">—</span>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
+  const ydCover = (l, sm) => l && l.cover_template ? `<span class="yd-lb${sm ? ' sm' : ''}"><i class="yd-sw" style="background:${esc(l.cover_hex || 'var(--faint)')}"></i>${sm ? '' : 'обложка: '}${esc(l.cover_name || l.cover_template)}${!sm && l.cover_color_name ? ' · ' + esc(l.cover_color_name) : ''}${!sm && l.cover_by === 'legacy' ? ' (прежняя)' : ''}</span>` : '';
+  function ydLabels(l) {   // метки выпуска: по ним месячный разбор ищет, что сработало
+    if (!l || !Object.keys(l).length) return '';
+    const bits = [ydCover(l)];
+    if (l.recorded_hour != null) bits.push(`<span class="yd-lb">записан: ${YD_WD[((l.weekday || 1) - 1) % 7]}, ${l.recorded_hour}:00</span>`);
+    if (l.minutes != null) bits.push(`<span class="yd-lb">${String(l.minutes).replace('.', ',')} мин</span>`);
+    if (l.stories) bits.push(`<span class="yd-lb">сюжетов: ${l.stories}</span>`);
+    if (l.shorts) bits.push(`<span class="yd-lb">шортсов: ${l.shorts}</span>`);
+    const mem = Object.entries(l.memory || {});
+    if (mem.length) bits.push(`<span class="yd-lb">память: ${mem.map(([k, n]) => `${esc((MEM_CLS[k] || [0, k])[1])} ${n}`).join(' · ')}</span>`);
+    const mix = Object.entries(l.sources_mix || {}).slice(0, 3);
+    if (mix.length) bits.push(`<span class="yd-lb">откуда сюжеты: ${mix.map(([k, v]) => `${esc(k)} ${Math.round(v * 100)}%`).join(' · ')}</span>`);
+    if (l.opening) bits.push(`<span class="yd-lb">начало: «${esc(l.opening)}»</span>`);
+    return `<div class="yd-lbs">${bits.filter(Boolean).join('')}</div>`;
+  }
+  const ydCtr = e => { const r = (e && e.reach) || {}, w = r.week1 || {};
+    return w.ctr != null ? { v: w.ctr, imp: w.impressions, wk: true } : r.ctr != null ? { v: r.ctr, imp: r.impressions } : null; };
+
+  async function pageYtDeep(view, params) {
+    view.innerHTML = head('Статистика', 'YouTube подробно: как кликают на обложку, где уходят зрители и откуда приходят — по каждому выпуску. Собирает n8n раз в сутки, считает код, без Claude',
+      statModes('yt', params.get('dir'))) + loading();
+    let d;
+    try { d = await api('/api/ytdeep?direction=' + encodeURIComponent(params.get('dir') || 'news')); }
+    catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const dir = d.direction || {}, eps = d.episodes || [], st = d.state || {}, bt = d.by_template || [];
+    const dirPick = (d.directions || []).length > 1 ? `<div class="sp-dirs">${d.directions.map(x =>
+      `<a class="chip${x.id === dir.id ? ' on' : ''}" href="#/stats?yt=1&dir=${encodeURIComponent(x.id)}">${esc(x.name)}${x.on ? '' : ' · выкл'}</a>`).join('')}</div>` : '';
+    const tone = s => ({ ok: 'ok', waiting: 'warn', need_cred: 'err', need_api: 'err', error: 'err' }[s] || '');
+    const stLine = (lbl, x) => x ? `<div class="yd-st"><span class="badge ${tone(x.state)}">${esc(lbl)}</span><span>${esc(x.text)}</span></div>` : '';
+    const stateCard = `<div class="card yd-state"><div class="card-b">${stLine('CTR обложки', st.ctr)}${stLine('Удержание и трафик', st.deep)}</div></div>`;
+    const topSrc = e => { const s = ((e.traffic || {}).list || [])[0]; return s ? `${esc(s.name)} <span class="faint">${ydPct(s.share)}</span>` : '<span class="faint">—</span>'; };
+    const cmp = `<div class="card"><div class="card-h"><h2>Сравнение выпусков</h2><span class="faint">нажми строку — подробно ниже</span></div>
+      <div class="card-b scroll-x yd-cmpw"><table class="table yd-cmp"><thead><tr><th>Выпуск</th><th>Обложка</th><th class="r">CTR</th><th class="r">Показы</th><th class="r">Через 30 с</th><th class="r">До середины</th><th class="r">Средний досмотр</th><th>Откуда больше всего</th></tr></thead>
+      <tbody>${eps.map(e => { const c = ydCtr(e), r = e.retention || {};
+        return `<tr class="yd-row" data-ep="${esc(e.id)}"><td class="yd-t"><span class="faint">${ydDay(e.published)}</span><b title="${esc(e.title)}">${esc(e.title)}</b></td><td>${ydCover(e.labels, true) || '<span class="faint">—</span>'}</td>
+          <td class="r num">${c ? `<b>${ydPct(c.v)}</b>` : '—'}</td><td class="r num">${c && c.imp != null ? fmtN(c.imp) : '—'}</td>
+          <td class="r num">${ydPct(r.at30s)}</td><td class="r num">${ydPct(r.at50)}</td><td class="r num">${ydPct(r.avg)}</td><td>${topSrc(e)}</td></tr>`; }).join('')}</tbody></table>
+      <div class="yd-cmp-m">${eps.map(e => { const c = ydCtr(e), r = e.retention || {};   // телефон: те же числа строкой под названием
+        const bits = [c ? `CTR <b>${ydPct(c.v)}</b>` : '', r.at30s != null ? `30 с <b>${ydPct(r.at30s)}</b>` : '', r.at50 != null ? `середина <b>${ydPct(r.at50)}</b>` : '',
+          r.avg != null ? `досмотр <b>${ydPct(r.avg)}</b>` : ''].filter(Boolean);
+        return `<div class="yd-row yd-m" data-ep="${esc(e.id)}"><div><span class="faint">${ydDay(e.published)}</span> ${esc(e.title)}</div>
+          <div class="yd-m-n">${ydCover(e.labels, true)}${bits.length ? bits.map(b => `<span class="yd-mb">${b}</span>`).join('') : '<span class="faint">YouTube ещё не отдал цифры</span>'}</div></div>`; }).join('')}</div></div></div>`;
+    const tplCard = `<div class="card"><div class="card-h"><h2>CTR по шаблонам обложки</h2><span class="faint">клики ÷ показы за первую неделю выпусков</span></div><div class="card-b">${bt.length
+      ? `<div class="scroll-x"><table class="table yd-tpl"><thead><tr><th>Шаблон</th><th class="r">CTR</th><th class="r">Показы</th><th class="r">Выпуски</th></tr></thead><tbody>${bt.map(b =>
+          `<tr><td>${esc(b.name)}</td><td class="r num"><b>${ydPct(b.ctr)}</b></td><td class="r num">${fmtN(b.impressions)}</td><td class="r num">${b.episodes}</td></tr>`).join('')}</tbody></table></div>
+        <div class="faint yd-sub">Вывод «шаблон работает» — когда у него 3–4 выпуска и больше: один выпуск решает тема, а не обложка.</div>`
+      : `<div class="faint">Появится с первыми отчётами CTR: сравним шаблоны (два фото, цитата, крупная цифра…) по доле кликов.</div>`}</div></div>`;
+    const help = `<div class="card"><div class="card-h"><h2>Как читать</h2></div><div class="card-b yd-help">
+      <p><b>CTR обложки</b> — сколько из увидевших обложку нажали. По справке YouTube, у половины каналов и видео он от 2 до 10%.</p>
+      <p><b>Через 30 с</b> — сколько зрителей ещё смотрят на 30-й секунде: здесь уходит больше всего людей.</p>
+      <p><b>Средний досмотр</b> — какую часть ролика смотрят в среднем. «Лучше, чем у N% роликов той же длины» — сравнение от самого YouTube, 50% — середина.</p>
+      <p><b>Цифры через сутки, 7 и 30 дней</b> — свежий выпуск сравниваем со старым на одинаковом возрасте.</p></div></div>`;
+    const epCard = e => {
+      const r = e.retention, c = ydCtr(e);
+      const k = (lbl, v, sub) => `<div class="yd-k"><span class="faint">${lbl}</span><b class="num">${v}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
+      const none = !r && !c && !e.traffic;   // свежий выпуск: YouTube ещё ничего не отдал — коротко, без пустых графиков
+      return `<div class="card yd-ep" id="yd-${esc(e.id)}"><div class="card-h"><h2>${esc(e.title)}</h2><span class="faint">${e.published ? 'вышел ' + ydDay(e.published) + ' · ' : ''}<a href="${esc(e.url)}" target="_blank" rel="noopener">▶ YouTube</a></span></div>
+        <div class="card-b">${e.error ? `<div class="note">Не удалось посчитать: ${esc(e.error)}</div>` : ''}${none ? `<div class="faint yd-none">Удержание и откуда пришли зрители появятся на 2-й день после публикации, CTR обложки — с отчётами YouTube.</div>` : `
+          <div class="yd-ks">${k('CTR обложки', c ? ydPct(c.v) : '—', c ? `${fmtN(c.imp)} ${plural(c.imp || 0, 'показ', 'показа', 'показов')}${c.wk ? ' за 1-ю неделю' : ''}` : 'ждём отчёты YouTube')}
+            ${k('Через 30 с', r ? ydPct(r.at30s) : '—', 'ещё смотрят')}${k('До середины', r ? ydPct(r.at50) : '—', 'досмотрели до половины')}
+            ${k('Средний досмотр', r ? ydPct(r.avg) : '—', r && r.rel_median != null ? `лучше, чем у ${Math.round(r.rel_median * 100)}% роликов той же длины` : '')}</div>
+          <div class="yd-two"><div><div class="label">Удержание${r ? ` <span class="faint">· на ${ydDay(r.day)}</span>` : ''}</div>${ydCurve(r)}${r && r.steepest_min != null ? `<div class="faint yd-sub">Сильнее всего уходят около ${mmss(r.steepest_min * 60)}</div>` : ''}</div>
+            <div><div class="label">Откуда пришли</div>${ydTraffic(e.traffic)}</div></div>`}
+          <div class="label yd-gap">Цифры на одинаковый возраст выпуска</div>${ydSnaps(e.snapshots)}
+          ${ydLabels(e.labels)}</div></div>`;
+    };
+    view.lastElementChild.outerHTML = dirPick + (dir.on ? '' : `<div class="note" style="margin-bottom:14px"><b>У направления «${esc(dir.name || '')}» сбор выключен</b> Включается в «Направлениях»: «Статистика YouTube: CTR, удержание, трафик».</div>`) + stateCard +
+      (eps.length ? cmp + `<div class="grid two yd-top">${tplCard}${help}</div><div class="sp-group">По выпускам</div>${eps.map(epCard).join('')}`
+        : `<div class="card"><div class="empty"><b>Выпусков на YouTube у направления «${esc(dir.name || '')}» пока нет</b>Как опубликуешь — через 2 дня появятся удержание и источники трафика, CTR — с отчётами YouTube</div></div>`);
+    const go = id => { const el = view.querySelector('#yd-' + CSS.escape(id)); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } };
+    view.querySelectorAll('.yd-row').forEach(tr => tr.addEventListener('click', () => go(tr.dataset.ep)));
+    if (params.get('ep')) setTimeout(() => go(params.get('ep')), 60);   // пришёл из «Площадок» по строке выпуска
   }
 
   // ---------- разбор речи (03.12, план 10г, п. 4): сценарий против записи, считает n8n К9 кодом ----------
