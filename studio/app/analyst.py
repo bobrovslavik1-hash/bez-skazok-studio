@@ -37,7 +37,7 @@ log = logging.getLogger('studio.analyst')
 TZ = monthpack.TZ
 WEBHOOK = '/webhook/studio-analyst'
 WEBHOOK_PDF = '/webhook/studio-analyst-pdf'
-CFG = {'writer': 'claude-opus-5-5', 'checker': 'claude-sonnet-5-5', 'max_tokens': 16000, 'day': 3, 'hour': 6, 'retries_per_day': 2}
+CFG = {'writer': 'claude-opus-5-5', 'checker': 'claude-sonnet-5-5', 'max_tokens': 16000, 'checker_max_tokens': 16000, 'day': 3, 'hour': 6, 'retries_per_day': 2}
 MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
 MON_GEN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре']
 REC_STATUS = {'proposed': 'предложен', 'accepted': 'принят', 'rejected': 'отклонён', 'done': 'сделан', 'not_done': 'не сделан'}
@@ -745,7 +745,7 @@ def run(did: str, month: str = '', send: bool = False, actor: str = 'auto', ws: 
         _stage(rid, 'Sonnet проверяет')
         remarks, rnote = [], ''
         try:
-            remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, 4000).get('remarks') or []
+            remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, int(c['checker_max_tokens']))   # Sonnet 5.5 сначала думает: 4000 не хватало.get('remarks') or []
         except AnalystError as e:
             rnote = f'проверка Sonnet не прошла: {e}'
         retried = False
@@ -762,7 +762,7 @@ def run(did: str, month: str = '', send: bool = False, actor: str = 'auto', ws: 
                     draft, chk, retried = draft2, chk2, True
                     _stage(rid, 'Sonnet проверяет ещё раз')
                     try:
-                        remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, 4000).get('remarks') or []
+                        remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, int(c['checker_max_tokens']))   # Sonnet 5.5 сначала думает: 4000 не хватало.get('remarks') or []
                     except AnalystError as e:
                         rnote = f'повторная проверка Sonnet не прошла: {e}'
             except AnalystError as e:
