@@ -102,7 +102,7 @@ const U = os.body.messages[0].content, S = os.body.system;
 ok(/^УЖЕ РАССКАЗАНО В ПРОШЛЫХ ВЫПУСКАХ — не повторять:/.test(U) && U.includes(String(firstClaim).slice(0, 50)) && /МАТЕРИАЛЫ \(номер источника/.test(U),
   'Opus: факты прошлых выпусков в начале материалов (' + (U.split('МАТЕРИАЛЫ (')[0].length) + ' знаков)');
 ok(/- УЖЕ РАССКАЗАНО — в начале МАТЕРИАЛОВ/.test(S) && /лучше выпуск короче нормы, чем повтор вчерашнего/.test(S), 'Opus: правило «не повторять как фон, лучше короче»');
-ok(U.split('МАТЕРИАЛЫ (')[0].length < 4700 && S.length < 20000, 'Opus: размер — факты ' + U.split('МАТЕРИАЛЫ (')[0].length + ', system ' + S.length);
+ok(U.split('МАТЕРИАЛЫ (')[0].length < 7200 && S.length < 20000, 'Opus: размер — факты ' + U.split('МАТЕРИАЛЫ (')[0].length + ', system ' + S.length);
 const hSc = head('К3_Промпт_сценария.js');
 if (hSc) {
   const nodesOffS = { 'Конфиг': [confS], 'Старт': [{}], 'Направления': dirOf({ fx_memory: 'FALSE' }) };

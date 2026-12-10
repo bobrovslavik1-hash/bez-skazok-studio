@@ -26,14 +26,16 @@ const TOLD = (() => {
   if (!(PL && PL.mem)) return '';
   let ps = DIRX.memory; if (typeof ps === 'string') { try { ps = JSON.parse(ps); } catch (e) { ps = []; } }
   const out = [];
-  (Array.isArray(ps) ? ps : []).slice(0, 2).forEach((p, pi) => ((p && p.stories) || []).forEach(st => {
-    if (!st || !(st.rank >= 1)) return;
+  // 10.12: не только 2 прошлых выпуска — все за 10 дней (до 7): из старших — четыре главных сюжета по 2 факта (стенограмма
+  //   Макрона была 3–5.12 и 10.12 снова ушла в фон Калининграда). Обрезка по длине — сначала самые старые
+  (Array.isArray(ps) ? ps : []).slice(0, 7).forEach((p, pi) => ((p && p.stories) || []).forEach(st => {
+    if (!st || !(st.rank >= 1) || (pi >= 2 && st.rank > 4)) return;
     const cl = (st.claims || []).slice(0, pi ? 2 : 4).map(x => String(x).replace(/\s+/g, ' ').slice(0, 200)).filter(Boolean);
     const d = String(p.date || '');
     if (cl.length || !pi) out.push('- ' + d.slice(8, 10) + '.' + d.slice(5, 7) + ', «' + String(st.title || '').slice(0, 70) + '»' + (cl.length ? ': ' + cl.join('; ') : ''));
   }));
   let t = '';
-  for (const l of out) { if (t.length + l.length > 4500) break; t += l + '\n'; }
+  for (const l of out) { if (t.length + l.length > 7000) break; t += l + '\n'; }
   return t;
 })();
 // 05.12 «Холодное открытие» (fx_cold_open): первые 15-30 с — самое сильное с живым кадром + обещание «сегодня: …»;

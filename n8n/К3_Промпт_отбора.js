@@ -156,7 +156,9 @@ if (!SMART) {
   // страны, столицы и главные лица войны — в каждой второй теме: якорем не бывают, даже если сегодня о них мало пишут
   const GENERIC = new Set('росси росій украи украї амери европ брита англи герма франц китая китай польш киев київ москв вашин лондо париж берли кремл белог нато зелен путин трамп russi ukrai ameri europ trump putin zelen white house'.split(' '));
   const anchor = w => !/^#/.test(w) && !GENERIC.has(w) && (!rdf[w] || rdf[w] <= Math.max(8, rows.length * 0.02));
-  const P3 = MEM ? PS.slice(0, 3) : [];
+  // 10.12: сравниваем со ВСЕМИ паспортами за 10 дней (узел «Направления» отдаёт до 7), а не с тремя последними: «стенограмма Макрона»
+  //   была 3, 4 и 5.12, а 10.12 её сравнили только с 7–9.12 — и Калининград с пересказом фейка пошёл как НОВОЕ
+  const P3 = MEM ? PS.slice(0, 7) : [];
   const past = [];
   P3.forEach((p, pi) => (p.stories || []).forEach(st => {
     if (!st || st.rubric === 'z' || st.rubric === 'number') return;
@@ -237,11 +239,19 @@ if (!SMART) {
     cnt[cls] = (cnt[cls] || 0) + 1;
     if (fat) cnt.fat++;
     const pastT = h0 ? h0.ps.st.title : '';
-    const m = { cls, d: delta, f: feats, past: h0 ? { date: h0.ps.date, title: pastT, rank: h0.ps.st.rank || 0, sec: h0.ps.st.sec || null } : null, fat, strong,
-      nn: newNums.slice(0, 4), nm: newNames.slice(0, 4), told: h0 ? [].concat((h0.ps.st.numbers || []).slice(0, 3), (h0.ps.st.quotes || []).slice(0, 1).map(q => '«' + String(q).slice(0, 80) + '»')) : [],
+    // 10.12: «уже рассказали» — сутью фактами (claims) из ВСЕХ совпавших прошлых сюжетов, с датой: Opus видит, что было 3–5.12
+    //   (Medium, японский текст, Песков…), и не пересказывает это как фон. Нет фактов в паспорте — числа и цитата, как раньше
+    const toldF = [], seenC = new Set();
+    hits.slice(0, 4).forEach(h => (h.ps.st.claims || []).slice(0, 3).forEach(x => {
+      const t = String(x).replace(/\s+/g, ' ').slice(0, 170);
+      if (t && !seenC.has(t) && toldF.length < 6) { seenC.add(t); toldF.push(h.ps.date + ': ' + t); }
+    }));
+    const dates = [...new Set(hits.map(h => h.ps.date).filter(Boolean))].slice(0, 3);
+    const m = { cls, d: delta, f: feats, past: h0 ? { date: h0.ps.date, dates, title: pastT, rank: h0.ps.st.rank || 0, sec: h0.ps.st.sec || null } : null, fat, strong,
+      nn: newNums.slice(0, 4), nm: newNames.slice(0, 4), told: toldF.length ? toldF : h0 ? [].concat((h0.ps.st.numbers || []).slice(0, 3), (h0.ps.st.quotes || []).slice(0, 1).map(q => '«' + String(q).slice(0, 80) + '»')) : [],
       hold: hold ? hold.words : '' };
     memo[String(lead.id)] = m;
-    const was = h0 ? 'было ' + h0.ps.date + ' «' + String(pastT).slice(0, 60) + '»' : '';
+    const was = h0 ? 'было ' + (dates.length ? dates.join(', ') : h0.ps.date) + ' «' + String(pastT).slice(0, 60) + '»' : '';
     row.tag = cls === 'hold' ? ' 📌 держим тему' + (was ? ' (' + was + ')' : '')
       : cls === 'rep' ? ' ⟲ ПОВТОР: ' + was + ', нового нет'
       : (cls === 'dev' ? ' ↻ РАЗВИТИЕ: ' : ' ↻ РАЗВИТИЕ+: ') + was + '; новое: ' + (feats.join(', ') || 'жертвы') + (m.nn.length ? ' (' + m.nn.slice(0, 3).join(', ') + ')' : '');
@@ -273,7 +283,7 @@ if (!SMART) {
     // 09.12: прошлый выпуск — весь (не только 7 главных) и сутью фактами (claims): Haiku сравнивает по смыслу — «Конгресс и помощь»
     //   то же, что вчерашние «шатдаун и помощь», хотя слова и имена другие (9.12 код по словам такое пропустил)
     past.filter(ps => ps.st.rank >= 1 && ps.st.rank <= (ps.pi === 0 ? 12 : 3)).forEach(ps => {
-      if (recap.length >= 16 || seenK.some(x => sameTopic(x, ps))) return;
+      if (recap.length >= 26 || seenK.some(x => sameTopic(x, ps))) return;   // 10.12: паспортов до 7 — строк до 26
       seenK.push(ps);
       const facts = ps.pi === 0 ? (ps.st.claims || []).slice(0, 2).map(x => String(x).replace(/\s+/g, ' ').slice(0, 130)) : [];
       const told = facts.length ? facts : [].concat((ps.st.numbers || []).slice(0, 2), (ps.st.quotes || []).slice(0, 1).map(q => '«' + String(q).slice(0, 70) + '»'));
