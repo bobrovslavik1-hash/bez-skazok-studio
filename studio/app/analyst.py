@@ -442,6 +442,7 @@ def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_s
     lines += [f'- {k}: {v}' for k, v in monthpack.METRICS.items()]
     lines.append('\nПАКЕТ (ключ = значение | что это | n — выпусков, ± — разброс):')
     lines += [_fmt_line(k, it) for k, it in keys.items()]
+    lines.append('\nОтветь одним вызовом инструмента report.')
     return '\n'.join(lines)
 
 
@@ -459,7 +460,7 @@ def review_prompt(keys: dict, checked: dict, user: str) -> str:
     for i, r in enumerate(rep.get('recs') or []):
         out.append(f'recs[{i}] [{r["area"]}, {r["kind"]}] «{r["title"]}»: {r["text"]} | меняем: {r["change"]} | метрика {r["metric_key"]} ({r["expect"]}), '
                    f'порог: {r["threshold"]}, срок {r["days"]} дн., откат: {r["rollback"]}')
-    return user + '\n\nЧЕРНОВИК ОТЧЁТА (числа уже подставлены кодом):\n' + '\n'.join(out)
+    return user + '\n\nЧЕРНОВИК ОТЧЁТА (числа уже подставлены кодом):\n' + '\n'.join(out) + '\n\nОтветь одним вызовом инструмента remarks.'
 
 
 REVIEW_SYSTEM = """Ты проверяешь месячный отчёт канала перед отправкой автору. Тебе даны ПАКЕТ (все числа посчитаны кодом, им верь) и ЧЕРНОВИК.
@@ -485,7 +486,7 @@ def _n8n_base() -> str:
 def _claude(model: str, system: str, user: str, tool: dict, purpose: str, tag: str, max_tokens: int) -> dict:
     body = {'episode_id': tag, 'purpose': purpose,
             'body': {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': [{'role': 'user', 'content': user}],
-                     'tools': [tool], 'tool_choice': {'type': 'tool', 'name': tool['name']}}}
+                     'tools': [tool], 'tool_choice': {'type': 'auto'}}}   # Opus 5.5 не принимает tool_choice tool/any — просим инструментом в тексте
     try:
         r = httpx.post(_n8n_base() + WEBHOOK, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=900)
     except httpx.HTTPError as e:
@@ -502,11 +503,21 @@ def _claude(model: str, system: str, user: str, tool: dict, purpose: str, tag: s
         j = j[0] if j else {}
     if j.get('error'):
         e = j['error']
-        raise AnalystError('Claude: ' + str(e.get('message') if isinstance(e, dict) else e)[:300])
+        msg = ' — '.join(str(e.get(k)) for k in ('message', 'description') if e.get(k)) if isinstance(e, dict) else str(e)
+        raise AnalystError('Claude: ' + msg[:400])
     blk = next((b for b in j.get('content') or [] if isinstance(b, dict) and b.get('type') == 'tool_use' and b.get('name') == tool['name']), None)
-    if not blk or not isinstance(blk.get('input'), dict):
-        raise AnalystError('Claude не вернул отчёт по схеме' + (' (кончились токены)' if j.get('stop_reason') == 'max_tokens' else ''))
-    return blk['input']
+    if blk and isinstance(blk.get('input'), dict):
+        return blk['input']
+    txt = '\n'.join(b.get('text') or '' for b in j.get('content') or [] if isinstance(b, dict) and b.get('type') == 'text')
+    m = re.search(r'\{[\s\S]*\}', re.sub(r'^```(?:json)?|```\s*$', '', txt.strip(), flags=re.M))   # запасной ход: JSON текстом
+    if m:
+        try:
+            x = json.loads(m.group(0))
+            if isinstance(x, dict) and (('summary' in x and 'sections' in x) if tool['name'] == 'report' else 'remarks' in x):
+                return x
+        except ValueError:
+            pass
+    raise AnalystError('Claude не вернул отчёт по схеме' + (' (кончились токены)' if j.get('stop_reason') == 'max_tokens' else ''))
 
 
 # ---------- 4. память советов ----------

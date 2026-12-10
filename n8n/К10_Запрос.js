@@ -1,5 +1,5 @@
 // Что отправим в Claude. Модель, потолок токенов и инструмент ставим здесь, а не берём из запроса как есть:
-// только Opus 5.5 / Sonnet 5.5, не больше 16000 токенов ответа, ответ — только инструментом report или remarks.
+// только Opus 5.5 / Sonnet 5.5, не больше 16000 токенов ответа, один инструмент report или remarks (tool_choice auto: Opus 5.5 не принимает tool/any).
 const b = $input.first().json.body || {};
 const req = b.body || {};
 const ALLOWED = ['claude-opus-5-5', 'claude-sonnet-5-5'];
@@ -12,5 +12,5 @@ const tools = (Array.isArray(req.tools) ? req.tools : []).filter(t => t && (t.na
 if (!system || !messages.length || !tools.length) throw new Error('Пустой запрос: нужны system, messages и инструмент report или remarks');
 return [{ json: {
   episode_id: String(b.episode_id || '').slice(0, 120), purpose: String(b.purpose || '').slice(0, 40),
-  body: { model, max_tokens, system, messages, tools, tool_choice: { type: 'tool', name: tools[0].name } }
+  body: { model, max_tokens, system, messages, tools, tool_choice: { type: 'auto' } }
 } }];

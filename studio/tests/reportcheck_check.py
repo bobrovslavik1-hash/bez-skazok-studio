@@ -320,6 +320,35 @@ except analyst.AnalystError:
     check(r['status'] == 'error' and 'К10' in r['error'], 'ошибка Claude — отчёт со статусом «ошибка» и причиной')
 analyst._claude = fake_claude
 
+# ответ Claude: инструментом или (запасной ход) JSON текстом; ошибка Anthropic — с описанием
+class J:
+    status_code = 200
+
+    def __init__(self, j):
+        self.j = j
+
+    def json(self):
+        return self.j
+
+
+import importlib  # noqa: E402
+fresh = importlib.reload(analyst)
+SEEN = []
+fresh.httpx.post = lambda url, **kw: (SEEN.append(kw['json']), J({'content': [{'type': 'tool_use', 'name': 'report', 'input': {'summary': []}}]}))[1]
+check(fresh._claude('claude-opus-5-5', 's', 'u', fresh.REPORT_TOOL, 'p', 't', 100) == {'summary': []} and SEEN[0]['body']['tool_choice'] == {'type': 'auto'},
+      'ответ инструментом; tool_choice auto (Opus 5.5 не принимает tool/any)')
+fresh.httpx.post = lambda url, **kw: J({'content': [{'type': 'text', 'text': '```json\n{"summary": [], "sections": []}\n```'}]})
+check(fresh._claude('m', 's', 'u', fresh.REPORT_TOOL, 'p', 't', 100) == {'summary': [], 'sections': []}, 'запасной ход: JSON текстом')
+fresh.httpx.post = lambda url, **kw: J({'error': {'message': 'Bad request', 'description': 'tool_choice: type "tool" is not supported'}})
+try:
+    fresh._claude('m', 's', 'u', fresh.REPORT_TOOL, 'p', 't', 100)
+    check(False, 'ошибка Anthropic — исключение')
+except fresh.AnalystError as e:
+    check('not supported' in str(e), 'ошибка Anthropic — с описанием причины')
+fresh.httpx.post = real_post
+analyst = fresh
+monthpack.build = lambda did, month='', detail=False, ws='main': json.loads(json.dumps(PACKS[monthpack.month_range(month)[0]]))
+
 # ======================= 10. API и MCP =======================
 from app import main, mcp_server  # noqa: E402
 u = {'workspace_id': 'main', 'login': 'test', 'role': 'owner'}
