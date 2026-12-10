@@ -432,6 +432,35 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_retake_window TEXT NOT
 -- 10.12 пересборка: куски по склейкам записи (сервер монтажа edl.chunk_by_cuts, только вместе с fx_fast_redo). Правка в одном месте
 -- пересобирает один кусок, «Пересобрать» берёт готовые куски прошлого номера. Включено у всех; выключил — куски как раньше
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_chunk_by_cuts TEXT NOT NULL DEFAULT 'TRUE';
+-- 10.12, «Аналитик» шаг 3 (docs/АНАЛИТИК/03_АВТООТЧЁТ.md): месячный отчёт сам, 3-го числа (analyst.py). Отчёты, память советов,
+-- итоги A/B-тестов обложек YouTube (вносит Алекс формой). Переключатель «Месячный отчёт сам» (fx_auto_report) — вкл. у новостей
+-- и «Автоматизации» один раз; выключен — отчёт не пишется, разбор вручную в чате (docs/МЕСЯЧНЫЙ_РАЗБОР.md)
+CREATE TABLE IF NOT EXISTS studio_reports (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', direction_id TEXT NOT NULL, month TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running', stage TEXT NOT NULL DEFAULT '', actor TEXT, error TEXT NOT NULL DEFAULT '',
+  draft JSONB, report JSONB, issues JSONB NOT NULL DEFAULT '[]'::jsonb, remarks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  past JSONB NOT NULL DEFAULT '[]'::jsonb, mini JSONB NOT NULL DEFAULT '{}'::jsonb, keys_n INT, retried BOOLEAN NOT NULL DEFAULT FALSE,
+  html TEXT, pdf BYTEA, sent_at TIMESTAMPTZ, send_error TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_reports_dm ON studio_reports (workspace_id, direction_id, month, id DESC);
+CREATE TABLE IF NOT EXISTS studio_strategy_recs (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', direction_id TEXT NOT NULL, month TEXT NOT NULL, report_id BIGINT,
+  area TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'tweak', title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '',
+  change TEXT NOT NULL DEFAULT '', metric_key TEXT NOT NULL DEFAULT '', expect TEXT NOT NULL DEFAULT 'up', threshold TEXT NOT NULL DEFAULT '',
+  days INT NOT NULL DEFAULT 14, rollback TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'proposed', experiment_id BIGINT,
+  started DATE, stopped DATE, result JSONB NOT NULL DEFAULT '{}'::jsonb, verdict TEXT NOT NULL DEFAULT '', episodes INT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_strategy_recs_dm ON studio_strategy_recs (workspace_id, direction_id, month);
+CREATE TABLE IF NOT EXISTS studio_ab_tests (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', direction_id TEXT NOT NULL, episode_id TEXT NOT NULL DEFAULT '',
+  day DATE, variants TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT 'unclear', winner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  created_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_ab_tests_d ON studio_ab_tests (workspace_id, direction_id, day);
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_auto_report TEXT;
+UPDATE studio_directions SET fx_auto_report = 'FALSE' WHERE fx_auto_report IS NULL;
+UPDATE studio_directions SET fx_auto_report = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:auto_report_1012');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:auto_report_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

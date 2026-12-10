@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, storage, versions, ytdeep
+from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, ytdeep
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -388,6 +388,19 @@ async def alerts_log(days: int = 7, episode: str = '') -> dict:
     if episode:
         out['peers'] = await _run(peers.vs_peers, episode)
     return out
+
+
+@mcp.tool()
+async def auto_report(direction: str = 'news', month: str = '', action: str = 'get', send: bool = False, id: int = 0) -> dict:
+    """Месячный отчёт сам (10.12, «Аналитик» шаг 3; analyst.py, n8n К10). action: get — последний отчёт месяца (утверждения с
+    подставленными числами, уверенность, замечания проверки, советы и их статусы, A/B-тесты); run — собрать сейчас в фоне (Opus пишет,
+    код и Sonnet проверяют, ~$0,5; send=True — сразу PDF в Telegram; только по просьбе Алекса); send — отправить готовый отчёт id в
+    Telegram. month '2026-12'; пусто — прошлый месяц, если сегодня 1–7 число, иначе текущий."""
+    if action == 'run':
+        return await _run(analyst.run_bg, direction or 'news', month, send, 'claude')
+    if action == 'send':
+        return await _run(analyst.send_report, id)
+    return await _run(analyst.view, direction or 'news', month)
 
 
 @mcp.tool()

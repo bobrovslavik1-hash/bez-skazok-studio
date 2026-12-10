@@ -2107,6 +2107,9 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .mp-form .form-row { gap: 8px; flex-wrap: wrap; align-items: center; }
 .mp-form label { display: inline-flex; align-items: center; gap: 6px; }
 .mp-prod { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.an-sum { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 6px; }
+.card-b h3 { margin: 16px 0 4px; font-size: 15px; }
+.yd-lb.ok { color: var(--ok); } .yd-lb.warn { color: var(--warn, #b7791f); }
 @media (max-width: 700px) {
   .mp-two { grid-template-columns: minmax(0, 1fr); }
   .mp-mon { min-width: 0; }

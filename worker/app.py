@@ -836,6 +836,29 @@ def geo_from(d, pfx=''):
             'from_gen': str(d.get('from_gen') or '') if pfx else ''}
 
 
+@app.post('/pdf')
+async def pdf(req: Request):
+    """(10.12, «Аналитик» шаг 3) HTML-страница → PDF (A4) тем же Chrome, что рисует карточки. Без интернета: всё внутри страницы."""
+    from fastapi.responses import Response
+    b = await req.json()
+    page_html = str(b.get('html') or '')
+    if not page_html.strip():
+        return JSONResponse({'error': 'нет страницы'}, status_code=400)
+    if len(page_html) > 8_000_000:
+        return JSONResponse({'error': 'страница слишком большая'}, status_code=400)
+    async with SHOT:
+        ctx = await (await browser()).new_context()
+        try:
+            page = await ctx.new_page()
+            await page.route('**/*', block_all)
+            await page.set_content(page_html, wait_until='load')
+            await page.evaluate('() => document.fonts ? document.fonts.ready.then(() => 1) : 1')
+            data = await page.pdf(format='A4', print_background=True, prefer_css_page_size=True)
+        finally:
+            await ctx.close()
+    return Response(data, media_type='application/pdf')
+
+
 @app.post('/graphic')
 async def graphic(req: Request):
     """Карточка-вставка: анимированный ролик (mp4) на весь кадр. Тема и раскладка зависят от номера вставки —
@@ -4373,7 +4396,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))

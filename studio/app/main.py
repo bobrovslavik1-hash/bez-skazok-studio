@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
+from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -56,6 +56,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=memory.loop, name='memory-passports', daemon=True).start()   # паспорта выпусков для памяти (08.12, fx_memory)
     threading.Thread(target=monthpack.loop, name='month-daybook', daemon=True).start()   # фон дня для месячной статистики (10.12, fx_month_stats)
     threading.Thread(target=alerts.loop, name='alerts', daemon=True).start()   # алерты в Telegram: только срочное (10.12, Аналитик шаги 1–2, fx_alerts)
+    threading.Thread(target=analyst.loop, name='month-report', daemon=True).start()   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
     async with mcp.session_manager.run():
         yield
     db.close()
@@ -266,6 +267,57 @@ async def experiments_mark(xid: int, request: Request, user=Depends(auth.current
     auth.require_write(request)
     b = await request.json()
     return _src_errors(monthpack.exp_mark, xid, str(b.get('episode_id') or ''), str(b.get('arm') or ''), user.get('login') or 'studio', user['workspace_id'])
+
+
+# ---------- (10.12, «Аналитик» шаг 3) месячный отчёт сам: analyst.py ----------
+@app.get('/api/analyst')
+def analyst_view(direction: str = 'news', month: str = '', user=Depends(auth.current_user)):
+    """Последний месячный отчёт направления, его советы (принять / отклонить), A/B-тесты обложек месяца, переключатель."""
+    return _src_errors(analyst.view, direction or 'news', month, user['workspace_id'])
+
+
+@app.post('/api/analyst/run')
+async def analyst_run(request: Request, user=Depends(auth.current_user)):
+    """Собрать отчёт сейчас (в фоне, ~3–6 мин; Opus + Sonnet, ~$0,5). send — сразу отправить PDF в Telegram."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    return _src_errors(analyst.run_bg, str(b.get('direction') or 'news'), str(b.get('month') or ''), bool(b.get('send')),
+                       user.get('login') or 'studio', user['workspace_id'])
+
+
+@app.post('/api/analyst/send')
+async def analyst_send(request: Request, user=Depends(auth.current_user)):
+    """Отправить готовый отчёт в Telegram (PDF; нет PDF — коротким сообщением)."""
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_src_errors, analyst.send_report, int(b.get('id') or 0), user['workspace_id'])
+
+
+@app.get('/api/analyst/file')
+def analyst_file(direction: str = 'news', month: str = '', kind: str = 'pdf', id: int = 0, inline: bool = False, user=Depends(auth.current_user)):
+    """Отчёт файлом: kind pdf или html (та же страница, что в PDF)."""
+    data, name = _src_errors(analyst.file, direction or 'news', month, kind, id, user['workspace_id'])
+    disp = 'inline' if inline else 'attachment'
+    if kind == 'pdf':
+        return Response(data, media_type='application/pdf', headers={'Content-Disposition': f'{disp}; filename="{name}"'})
+    return Response(data, media_type='text/html; charset=utf-8', headers={'Content-Disposition': f'{disp}; filename="{name}"'})
+
+
+@app.post('/api/analyst/recs')
+async def analyst_recs(request: Request, user=Depends(auth.current_user)):
+    """Совет из отчёта: action accept (→ эксперимент «в плане» в журнале), reject, edit (title, text, change, threshold, rollback), done, not_done."""
+    auth.require_write(request)
+    b = await _body(request)
+    return _src_errors(analyst.rec_action, int(b.get('id') or 0), str(b.get('action') or ''), b, user.get('login') or 'studio', user['workspace_id'])
+
+
+@app.post('/api/analyst/ab')
+async def analyst_ab(request: Request, user=Depends(auth.current_user)):
+    """Итог A/B-теста обложки YouTube (через API его не получить): выпуск, варианты, итог winner / same / unclear, победитель."""
+    auth.require_write(request)
+    b = await _body(request)
+    return _src_errors(analyst.ab_save, b, user.get('login') or 'studio', user['workspace_id'])
 
 
 @app.post('/api/speech/hide')

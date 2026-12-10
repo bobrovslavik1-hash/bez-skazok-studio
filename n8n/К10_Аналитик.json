@@ -1,0 +1,218 @@
+{
+ "nodes": [
+  {
+   "id": "k10n",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -40,
+    -300
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## 🧮 К10 · Аналитик (месячный отчёт)\nСтудия (analyst.py) 3-го числа в 06:00 собирает месячный пакет и просит здесь Claude: Opus 5.5 пишет отчёт по схеме, Sonnet 5.5 проверяет.\nКлюч Anthropic — только здесь. Модель, потолок токенов и инструмент ставит узел «Запрос», что бы ни прислали.\nВторая ветка — PDF отчёта в Telegram Алексу (sendDocument, бот конвейера).\nВызывает Студия с ключом сервера монтажа. Расход Студия считает по запускам (вкладка «Расходы»).\nВыключить — отчёт не пишется (Студия покажет причину); переключатель «Месячный отчёт сам» — в «Направлениях».",
+    "height": 240,
+    "width": 640
+   }
+  },
+  {
+   "id": "k10a",
+   "name": "Студия просит отчёт",
+   "webhookId": "14052ed3-2b86-4bef-a269-ab393c9c0510",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "options": {},
+    "path": "studio-analyst",
+    "responseMode": "lastNode"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "k10b",
+   "name": "Запрос",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    240,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Что отправим в Claude. Модель, потолок токенов и инструмент ставим здесь, а не берём из запроса как есть:\n// только Opus 5.5 / Sonnet 5.5, не больше 16000 токенов ответа, ответ — только инструментом report или remarks.\nconst b = $input.first().json.body || {};\nconst req = b.body || {};\nconst ALLOWED = ['claude-opus-5-5', 'claude-sonnet-5-5'];\nconst model = ALLOWED.includes(req.model) ? req.model : 'claude-sonnet-5-5';\nconst max_tokens = Math.min(16000, Math.max(1000, Number(req.max_tokens) || 8000));\nconst system = String(req.system || '').slice(0, 30000);\nconst messages = (Array.isArray(req.messages) ? req.messages : []).slice(0, 1)\n  .map(m => ({ role: 'user', content: String((m && m.content) || '').slice(0, 300000) })).filter(m => m.content);\nconst tools = (Array.isArray(req.tools) ? req.tools : []).filter(t => t && (t.name === 'report' || t.name === 'remarks') && t.input_schema).slice(0, 1);\nif (!system || !messages.length || !tools.length) throw new Error('Пустой запрос: нужны system, messages и инструмент report или remarks');\nreturn [{ json: {\n  episode_id: String(b.episode_id || '').slice(0, 120), purpose: String(b.purpose || '').slice(0, 40),\n  body: { model, max_tokens, system, messages, tools, tool_choice: { type: 'tool', name: tools[0].name } }\n} }];\n"
+   }
+  },
+  {
+   "id": "k10c",
+   "name": "Claude",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    480,
+    0
+   ],
+   "retryOnFail": true,
+   "maxTries": 2,
+   "waitBetweenTries": 5000,
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "anthropicApi",
+    "method": "POST",
+    "url": "https://api.anthropic.com/v1/messages",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "anthropic-version",
+       "value": "2023-06-01"
+      },
+      {
+       "name": "content-type",
+       "value": "application/json"
+      }
+     ]
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ $json.body }}",
+    "options": {
+     "timeout": 900000
+    }
+   },
+   "credentials": {
+    "anthropicApi": {
+     "id": "h8HyOj0gPyUxFIVO",
+     "name": "Anthropic — бот"
+    }
+   }
+  },
+  {
+   "id": "k10d",
+   "name": "Студия шлёт PDF",
+   "webhookId": "96cc227c-642e-4627-8aae-7994d79f0c3b",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    260
+   ],
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "options": {},
+    "path": "studio-analyst-pdf",
+    "responseMode": "lastNode"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "k10e",
+   "name": "Файл",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    240,
+    260
+   ],
+   "parameters": {
+    "jsCode": "// PDF отчёта из Студии → файл для Telegram. Чат — только Алекса (что бы ни прислали).\nconst b = $input.first().json.body || {};\nconst pdf = String(b.pdf_b64 || '');\nif (!pdf || pdf.length > 30000000) throw new Error('Нет PDF или он слишком большой');\nconst name = String(b.file_name || 'report.pdf').replace(/[\\\\/:*?\"<>|]/g, ' ').slice(0, 100);\nreturn [{ json: { chat_id: '6293812767', caption: String(b.caption || '').slice(0, 1000) },\n  binary: { data: { data: pdf, mimeType: 'application/pdf', fileName: name.endsWith('.pdf') ? name : name + '.pdf', fileExtension: 'pdf' } } }];\n"
+   }
+  },
+  {
+   "id": "k10f",
+   "name": "PDF в Telegram",
+   "webhookId": "fbdf9653-2320-4f48-8eb4-5fc067dd5a76",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "position": [
+    480,
+    260
+   ],
+   "parameters": {
+    "operation": "sendDocument",
+    "chatId": "={{ $json.chat_id }}",
+    "binaryData": true,
+    "binaryPropertyName": "data",
+    "additionalFields": {
+     "caption": "={{ $json.caption }}"
+    }
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Студия просит отчёт": {
+   "main": [
+    [
+     {
+      "node": "Запрос",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Запрос": {
+   "main": [
+    [
+     {
+      "node": "Claude",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Студия шлёт PDF": {
+   "main": [
+    [
+     {
+      "node": "Файл",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Файл": {
+   "main": [
+    [
+     {
+      "node": "PDF в Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "all",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

@@ -2381,14 +2381,103 @@
   const mpName = m => MP_MON[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4);
   const mpV = (k, v) => v == null ? '—' : /ctr|^ret_/.test(k) ? ydPct(v) : k === 'yt_d7_avg_pct' ? Math.round(v) + '%' : fmtN(Math.round(v));
 
+  // (10.12, «Аналитик» шаг 3) месячный отчёт сам: Opus пишет по готовым числам, код и Sonnet проверяют; советы — «Принять / Отклонить / Изменить»
+  const AN_ST = { running: ['собирается', 'warn'], ready: ['готов', 'ok'], sent: ['отправлен в Telegram', 'ok'], error: ['ошибка', 'err'] };
+  const AN_CONF = { 'уверенно': 'ok', 'похоже': '', 'пока непонятно': 'warn' };
+  const AN_RS = { proposed: ['предложен', ''], accepted: ['принят', 'ok'], rejected: ['отклонён', ''], done: ['сделан', 'ok'], not_done: ['не сделан', 'warn'] };
+  let anPoll = null;
+  function mpAutoCard(an, did, m) {
+    const r = an.report, q = encodeURIComponent, mets = an.metrics || {};
+    const fileUrl = (k, inl) => `/api/analyst/file?direction=${q(did)}&month=${q(m)}&kind=${k}${inl ? '&inline=1' : ''}`;
+    const [sl, tone] = r ? (AN_ST[r.status] || [r.status, '']) : ['ещё не было', ''];
+    const head = `<div class="mp-exp-h"><span class="badge ${tone}">${esc(sl)}</span>${r && r.stage && r.status === 'running' ? `<span class="faint">${esc(r.stage)}…</span>` : ''}
+      ${r && r.updated_at ? `<span class="faint">${esc(dt(r.updated_at) || '')}</span>` : ''}${r && r.error ? `<span class="faint">${esc(r.error)}</span>` : ''}</div>`;
+    const acts = [r && r.has_html ? `<a class="btn small" href="${fileUrl('html', 1)}" target="_blank" rel="noopener">Открыть отчёт</a>` : '',
+      r && r.has_pdf ? `<a class="btn small" href="${fileUrl('pdf')}" download>${I.download}PDF</a>` : '',
+      r && ['ready', 'sent'].includes(r.status) ? `<button class="btn small" id="an-send" data-id="${r.id}">Отправить в Telegram</button>` : '',
+      an.running || (r && r.status === 'running') ? '' : `<button class="btn small primary" id="an-run">${r ? 'Собрать заново' : 'Собрать отчёт сейчас'}</button>`].filter(Boolean).join('');
+    const rep = (r && r.report) || {};
+    const sum = (rep.summary || []).filter(c => !c.struck);
+    const sumHtml = sum.length ? `<ul class="an-sum">${sum.map(c => `<li>${esc(c.text)} <span class="yd-lb sm ${AN_CONF[c.confidence] || ''}">${esc(c.confidence)}</span></li>`).join('')}</ul>` : '';
+    const recs = an.recs || [];
+    const recRow = x => {
+      const [rs, rt] = AN_RS[x.status] || [x.status, ''];
+      const btn = x.status === 'proposed' ? `<button class="btn small primary" data-rec="${x.id}" data-ra="accept">Принять</button><button class="btn small" data-rec="${x.id}" data-ra="reject">Отклонить</button><button class="btn small" data-rec="${x.id}" data-ra="edit">Изменить</button>`
+        : x.status === 'accepted' ? `<button class="btn small" data-rec="${x.id}" data-ra="edit">Изменить</button><span class="faint">в журнале экспериментов «в плане» — начни его там, когда готов</span>` : '';
+      return `<div class="mp-exp" data-recbox="${x.id}"><div class="mp-exp-h"><span class="badge ${rt}">${esc(rs)}</span><span class="yd-lb sm">${x.kind === 'experiment' ? 'эксперимент' : 'правка'} · ${esc(x.area)}</span><b>${esc(x.title)}</b></div>
+        <div class="mp-exp-t">${esc(x.text)}</div>${x.change ? `<div class="mp-exp-t faint">Меняем: ${esc(x.change)}</div>` : ''}
+        <div class="faint mp-exp-s">Метрика: ${esc(mets[x.metric_key] || x.metric_key)} (${x.expect === 'down' ? 'ждём снижение' : 'ждём рост'}) · порог: ${esc(x.threshold || '—')} · срок ${x.days} дн.${x.rollback ? ' · откат: ' + esc(x.rollback) : ''}</div>
+        ${btn ? `<div class="form-row mp-acts">${btn}</div>` : ''}</div>`;
+    };
+    const recHtml = recs.length ? `<h3>Советы на следующий месяц</h3>${recs.map(recRow).join('')}` : '';
+    const marks = r ? (r.remarks || []).filter(x => x.problem).length + (r.issues || []).filter(x => !x.hard).length : 0;
+    const ab = an.ab || [], abr = an.ab_results || {};
+    const abList = ab.length ? `<ul class="mp-top">${ab.map(x => `<li><span class="faint">${ydDay(x.day)}</span> ${esc(x.variants)} → <b>${esc(abr[x.result] || x.result)}</b>${x.winner ? ' «' + esc(x.winner) + '»' : ''}${x.note ? ` <small class="faint">· ${esc(x.note)}</small>` : ''}</li>`).join('')}</ul>` : '<div class="faint">За этот месяц итогов A/B-тестов нет.</div>';
+    const abForm = `<details class="mp-new"><summary class="btn small">＋ Итог A/B-теста обложки</summary><div class="mp-form">
+      <div class="faint">YouTube не отдаёт итог «Тестирования и сравнения» через API — запиши его здесь, он войдёт в месячный отчёт.</div>
+      <div class="form-row"><label class="faint">День выпуска <input class="input" type="date" id="ab-day"></label>
+        <input class="input" id="ab-var" placeholder="Варианты: «лицо» против «карта»" style="flex:1;min-width:200px" maxlength="300"></div>
+      <div class="form-row"><select class="input" id="ab-res"><option value="winner">Победитель</option><option value="same">Одинаково</option><option value="unclear">Неясно</option></select>
+        <input class="input" id="ab-win" placeholder="Какой победил" style="flex:1;min-width:140px" maxlength="120">
+        <input class="input" id="ab-note" placeholder="Заметка (необязательно)" style="flex:1;min-width:160px" maxlength="500">
+        <button class="btn primary" id="ab-save">Записать</button></div></div></details>`;
+    return `<div class="card"><div class="card-h"><h2>Отчёт за месяц</h2><span class="faint">${an.flag_on ? `сам — ${an.cfg.day}-го числа в 0${an.cfg.hour}:00, PDF в Telegram` : 'переключатель «Месячный отчёт сам» в «Направлениях» выключен — собрать можно кнопкой'}</span></div>
+      <div class="card-b">${head}${acts ? `<div class="form-row mp-acts">${acts}</div>` : ''}${sumHtml}
+      ${marks ? `<div class="faint">Пометок проверки: ${marks} — в конце отчёта.</div>` : ''}${recHtml}
+      <h3>A/B-тесты обложек</h3>${abList}${abForm}</div></div>`;
+  }
+  function mpAutoBind(view, an, did, m, reload) {
+    clearTimeout(anPoll);
+    const r = an.report;
+    if (an.running || (r && r.status === 'running')) anPoll = setTimeout(() => { if (document.body.contains(view) && location.hash.includes('month')) reload(); }, 10000);
+    const run = $('#an-run', view);
+    if (run) run.addEventListener('click', async () => {
+      if (!confirm('Собрать отчёт за этот месяц сейчас? Claude Opus напишет, Claude Sonnet проверит — около $0,5 с баланса Anthropic API и 3–6 минут.')) return;
+      run.disabled = true;
+      try { await api('/api/analyst/run', { body: { direction: did, month: m, send: false } }); toast('Собираю отчёт — страница обновится сама'); setTimeout(reload, 1500); }
+      catch (e) { toast(e.message, true); run.disabled = false; }
+    });
+    const snd = $('#an-send', view);
+    if (snd) snd.addEventListener('click', async () => {
+      snd.disabled = true;
+      try { const x = await api('/api/analyst/send', { body: { id: Number(snd.dataset.id) } }); toast(x.via === 'pdf' ? 'PDF отправлен в Telegram' : 'Отправил сообщением (PDF не ушёл)'); reload(); }
+      catch (e) { toast(e.message, true); snd.disabled = false; }
+    });
+    view.querySelectorAll('[data-rec]').forEach(b => b.addEventListener('click', async () => {
+      const id = Number(b.dataset.rec), act = b.dataset.ra, x = (an.recs || []).find(y => y.id === id) || {};
+      if (act === 'edit') {
+        const box = b.closest('.mp-acts');
+        box.innerHTML = `<input class="input re-t" value="${esc(x.title || '')}" style="flex:1;min-width:200px"><input class="input re-h" value="${esc(x.threshold || '')}" placeholder="Порог" style="min-width:160px">
+          <button class="btn small primary re-ok">Сохранить</button>`;
+        box.querySelector('.re-ok').addEventListener('click', async ev => {
+          ev.target.disabled = true;
+          try { await api('/api/analyst/recs', { body: { id, action: 'edit', title: box.querySelector('.re-t').value, threshold: box.querySelector('.re-h').value } }); toast('Совет изменён'); reload(); }
+          catch (e) { toast(e.message, true); ev.target.disabled = false; }
+        });
+        return;
+      }
+      if (act === 'accept' && !confirm('Принять совет? Он попадёт в журнал экспериментов «в плане». Начинаешь его сам кнопкой «Начать сегодня»; переключатель, если нужен, — в «Направлениях».')) return;
+      b.disabled = true;
+      try { await api('/api/analyst/recs', { body: { id, action: act } }); toast(act === 'accept' ? 'Принят — в журнале экспериментов' : 'Отклонён'); reload(); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+    const abs = $('#ab-save', view);
+    if (abs) abs.addEventListener('click', async () => {
+      const g = id => ($('#' + id, view) || {}).value || '';
+      abs.disabled = true;
+      try { await api('/api/analyst/ab', { body: { direction_id: did, day: g('ab-day'), variants: g('ab-var'), result: g('ab-res'), winner: g('ab-win'), note: g('ab-note') } }); toast('Итог A/B записан'); reload(); }
+      catch (e) { toast(e.message, true); abs.disabled = false; }
+    });
+  }
+
   async function pageMonth(view, params) {
     const did = params.get('dir') || 'news', q = encodeURIComponent;
     view.innerHTML = head('Статистика', 'Месяц: все цифры месяца одним пакетом — для месячного разбора с Claude — и журнал экспериментов. Считает код, без Claude',
       statModes('month', did)) + loading();
-    let d, ex, st;
+    let d, ex, st, an;
     try {
-      [d, ex, st] = await Promise.all([api(`/api/monthpack?direction=${q(did)}&month=${q(params.get('m') || '')}`), api('/api/experiments?direction=' + q(did)),
-        api('/api/stats').catch(() => null)]);
+      [d, ex, st, an] = await Promise.all([api(`/api/monthpack?direction=${q(did)}&month=${q(params.get('m') || '')}`), api('/api/experiments?direction=' + q(did)),
+        api('/api/stats').catch(() => null), api(`/api/analyst?direction=${q(did)}&month=${q(params.get('m') || '')}`).catch(() => null)]);
     } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const m = d.month || '', cp = d.completeness || {}, cov = cp.coverage || {}, mets = ex.metrics || {};
     const root = location.hash.startsWith('#/month') ? '#/month?' : '#/stats?month=1&';   // отдельный пункт меню или вкладка «Статистики»
@@ -2463,8 +2552,10 @@
       <span>от записи до публикации: <b>${pr.rec_to_pub_min_median != null ? pr.rec_to_pub_min_median + ' мин' : '—'}</b></span>
       <span>ИИ за месяц: <b>$${String(pr.cost_usd_month ?? 0).replace('.', ',')}</b></span><span>ИИ на выпуск: <b>${pr.cost_usd_per_episode_median != null ? '$' + String(pr.cost_usd_per_episode_median).replace('.', ',') : '—'}</b></span>
       <span>вставок встало: <b>${pr.inserts_placed_share_median != null ? ydPct(pr.inserts_placed_share_median) : '—'}</b></span></div></div>`;
-    const how = `<div class="note">Месячный разбор: 1-го числа — новый чат Claude (Opus): «Проведи месячный разбор за ${esc(mpName(mpShift(m, 0)).toLowerCase())}: Без сказок и Автоматизация». Claude возьмёт этот же пакет через коннектор Студии, прочитает прошлый отчёт и журнал, напишет отчёт и стратегию в <code>docs/отчёты/</code> и предложит 1–2 эксперимента. Без твоего «да» эксперименты не начинаются.</div>`;
-    view.lastElementChild.outerHTML = dirPick + bar + kpis + noteBox + platCard + topCard + expCard + spCard + prCard + how;
+    const how = `<div class="note">Отчёт за месяц пишется сам (карточка «Отчёт за месяц» вверху), если включён «Месячный отчёт сам». Вручную: новый чат Claude (Opus): «Проведи месячный разбор за ${esc(mpName(mpShift(m, 0)).toLowerCase())}: Без сказок и Автоматизация». Claude возьмёт этот же пакет через коннектор Студии, прочитает прошлый отчёт и журнал, напишет отчёт и стратегию в <code>docs/отчёты/</code> и предложит 1–2 эксперимента. Без твоего «да» эксперименты не начинаются.</div>`;
+    const auto = an ? mpAutoCard(an, did, m) : '';
+    view.lastElementChild.outerHTML = dirPick + bar + auto + kpis + noteBox + platCard + topCard + expCard + spCard + prCard + how;
+    if (an) mpAutoBind(view, an, did, m, () => pageMonth(view, params));
     view.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
       const id = Number(b.dataset.x), act = b.dataset.act;
       if (act === 'done') {   // итог — тут же, строкой: сработало / не сработало / пока непонятно + одна фраза
@@ -2974,7 +3065,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_auto_report: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -3069,6 +3160,7 @@
         ${row('Месячная статистика: фон дня и эксперименты', sw('fx_month_stats', v.fx_month_stats === true), 'каждый час Студия запоминает новостной фон дня (сколько материалов и сильных новостей собрали источники — материалы хранятся 30 дней), а в «Статистике» → «🗓 Месяц» ведётся журнал экспериментов. Месячный пакет для разбора собирается всегда; выключено — фон дня не снимается. Выпуски не меняет')}
         ${row('Алерты в Telegram', sw('fx_alerts', v.fx_alerts === true), 'только редкое и важное, без ежедневных отчётов: не опубликовалось, сломался сбор статистики, кончается квота YouTube, не встало больше 20 % вставок; выпуск взлетает или проседает, всплеск в Facebook / Threads, шортс выстрелил. Одно и то же — не чаще раза в сутки, ночью (00–07) копится до утра. Выключи — ничего не придёт')}
         ${row('Просмотры первых суток', sw('fx_early_stats', v.fx_early_stats === true), 'первые 24 часа после публикации Студия и n8n «К8-Б» снимают просмотры каждые 15 минут и сравнивают выпуск с «ровесниками» — прошлыми выпусками того же возраста (1, 3, 6, 24 ч). Строка «Против ровесников» — на странице выпуска. Квота YouTube — около 100 единиц в сутки из 10 000')}
+        ${row('Месячный отчёт сам', sw('fx_auto_report', v.fx_auto_report === true), '3-го числа в 06:00 Claude Opus пишет отчёт и стратегию за прошлый месяц по готовым числам (цифры подставляет код), код и Claude Sonnet проверяют, PDF приходит в Telegram и лежит в «Месяц · отчёт» с кнопками «Принять / Отклонить» у советов. Около $0,5–1 в месяц на направление (баланс Anthropic API). Выключи — отчёт не пишется, разбор вручную в чате')}
         ${row('Обложка: разные шаблоны', sw('fx_cover_rotation', v.fx_cover_rotation === true), '8 шаблонов: два фото со швом, главное, три сюжета, крупная цифра, цитата, скрин поста, карта, лицо ведущего. Каждый выпуск — не как вчера: шаблон не как у двух прошлых обложек, тема первой строки тоже, цвет не как у прошлой. Claude предлагает 3 варианта, код проверяет (цифра и цитата — только из выпуска) и выбирает. На странице выпуска — «Другой шаблон» и «Варианты для теста». Выключи — прежняя обложка «два фото со швом»')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}
