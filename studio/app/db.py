@@ -426,6 +426,9 @@ UPDATE studio_directions SET fx_early_stats = 'FALSE' WHERE fx_early_stats IS NU
 UPDATE studio_directions SET fx_alerts = 'TRUE', fx_early_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:alerts_early_1012');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:alerts_early_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 10.12 дубли: перечитал 2–5 предложений назад — остаётся последний дубль (К5 «Монтажный план», fx_retake_window). Включено у всех
+-- (К5 без значения тоже считает включённым); выключил — дубли ищутся по-старому (начало фразы буква в букву, 80 слов)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_retake_window TEXT NOT NULL DEFAULT 'TRUE';
 """
 
 

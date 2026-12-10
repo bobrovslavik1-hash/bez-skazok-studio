@@ -120,7 +120,58 @@ const segs = Array.isArray(script.segments) ? script.segments : [];
 const sentences = [];
 for (const sg of segs) for (const s of String(sg.text || '').replace(/\s*\[\d+\]/g, '').split(/(?<=[.!?…])\s+/)) if (norm0(s).length >= 3) sentences.push(s);
 let cur = 0;
-for (const s of sentences) {
+// 10.12 перечитка до 5 предложений назад (fx_retake_window, без значения — включено; выключено — как было ниже).
+// Было: начало фразы (4 слова) сравнивалось буква в букву и только в 80 словах — «Kyiv Independent со ссылкой» (латиница)
+// и «Киев Индепендентса. Ссылка…» не совпали, оба дубля остались. Теперь слова сравниваются по ключу (латиница → кириллица,
+// гласные свёрнуты, первые 5 букв), окно — до 250 слов и 120 с. Повтор начала предложения считается дублем, только если
+// дальше идёт то же предложение (продолжение похоже) и это не начало соседнего предложения сценария. Вырезается всё от первого
+// прочтения до последнего (обрывки и посторонние слова между ними тоже), остаётся последний дубль.
+const RETAKE_WIN = FX('fx_retake_window');
+const rkey = (w) => { const x = lat2cyr(String(w || '')).replace(/[йиыеэяю]/g, 'и').replace(/[оа]/g, 'а').replace(/ь|ъ/g, ''); return x.length <= 3 ? x : x.slice(0, 5); };
+const TK = WT.map(w => w ? rkey(w) : '');   // числа словами и цифрами — одно (как у вставок)
+const sentKeys = sentences.map(s => norm(s).map(rkey).filter(Boolean));
+function startsOf(A, from, to) {   // где в записи начинается предложение (первые 6 ключей, 60% по порядку, 2+ слова не короче 3 букв)
+  const a = A.slice(0, 6); if (a.length < 4) return [];
+  const thr = Math.max(3, Math.ceil(a.length * 0.6)); const L = a.length + 2; const res = [];
+  for (let p = Math.max(0, from); p < Math.min(TK.length, to); p++) {
+    if (!TK[p] || (TK[p] !== a[0] && TK[p] !== a[1])) continue;
+    const j0 = TK[p] === a[0] ? 1 : 2;   // начало привязано: следующее слово фразы — в ближайших 3 словах записи
+    if (!TK.slice(p + 1, p + 4).some(x => x === a[j0] || x === a[j0 + 1])) continue;
+    const win = TK.slice(p, p + L); const sc = lcs(a, win);
+    if (sc < thr) continue;
+    if (a.filter(k => k.length >= 3 && win.includes(k)).length < 2) continue;
+    const last = res[res.length - 1];   // одно прочтение — одна находка: «то же начало со второго слова» не считаем
+    if (last && (p - last.p <= 1 || (p - last.p <= 4 && TK[p] !== a[0]))) continue;   // заново — с первого слова, или не ближе 5 слов
+    res.push({ p, sc });
+  }
+  return res;
+}
+const contSc = (A, p) => { const a = A.slice(0, 12); return a.length ? lcs(a, TK.slice(p, p + a.length + 3)) / a.length : 0; };   // насколько дальше то же предложение
+if (RETAKE_WIN) {
+  for (let i = 0; i < sentences.length; i++) {
+    const A = sentKeys[i]; let all = startsOf(A, cur, cur + 400);   // сначала рядом (до 400 слов), дальше — только уверенное совпадение
+    if (!all.length) { all = startsOf(A, cur + 400, TK.length); const f = all.findIndex(x => contSc(A, x.p) >= 0.7); all = f < 0 ? [] : all.slice(f); }
+    if (!all.length) continue;
+    const first = all[0]; let pick = first;
+    for (const m of all.slice(1)) {
+      if (m.p - first.p > 250 || W[m.p].s - W[first.p].s > 120000) break;
+      if (m.sc < first.sc - 1 || contSc(A, m.p) < 0.6) continue;
+      // не начало соседнего предложения сценария (одинаково начинающиеся фразы: «По данным Генштаба…»)
+      let other = false;
+      for (let k = i + 1; k <= Math.min(sentences.length - 1, i + 8); k++) if (contSc(sentKeys[k], m.p) > contSc(A, m.p) + 0.05) { other = true; break; }
+      if (other) continue;
+      // между дублями ведущий не ушёл дальше чем на 6 предложений вперёд (иначе это не перечитка)
+      let far = false;
+      for (let k = i + 7; k <= Math.min(sentences.length - 1, i + 14); k++) if (startsOf(sentKeys[k], first.p + 1, m.p).some(x => contSc(sentKeys[k], x.p) >= 0.7)) { far = true; break; }
+      if (far) break;
+      pick = m;
+    }
+    let cs = first.p;   // дубль начат не с первого слова («Киев назвал мою цену… назвал свою цену») — первое слово оставляем
+    if (TK[pick.p] !== A[0]) for (let q = first.p; q < Math.min(pick.p, first.p + 4); q++) if (TK[q] === TK[pick.p]) { cs = q; break; }
+    if (CUT_RETAKES && pick.p > cs) { cuts.push([cs > first.p ? Math.max(W[cs].s - 120, W[cs - 1].e) : W[cs].s - 120, W[pick.p].s - 120]); retakes.push(cuts[cuts.length - 1]); }
+    cur = pick.p + 1;
+  }
+} else for (const s of sentences) {
   const startPhrase = norm0(s).slice(0, 4).join(' ');
   const r = findOne(startPhrase, cur, 80, WT0, norm0);
   if (!r) continue;
