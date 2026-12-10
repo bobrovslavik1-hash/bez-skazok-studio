@@ -11,9 +11,10 @@ YouTube отдаёт кривую удержания ровно 100 точкам
 - признаки выпуска для месячного пакета: вступление до первого сюжета, первая вставка, вставок в минуту, средняя длина плана,
   доля ведущего во весь кадр, длины сюжетов, слов в минуту, паузы, «крючок» (точки 1–3) и что в нём сказано.
 
-Время. Слова (edl.words), вставки (edl.inserts at_ms) и разбор речи (studio_speech: fillers/stumbles/stops ms) — во времени
-готового ролика БЕЗ вклеек «Радар» (edl.gaps [{at_ms, dur_ms}]); на YouTube к моменту прибавляются вклейки до него. Заставка
-идёт поверх первых секунд и время не сдвигает. Главы (chapters_text) уже во времени YouTube.
+Время. Слова (edl.words), вставки (edl.inserts at_ms), паразиты и запинки (studio_speech fillers/stumbles ms) и главы
+(chapters_text) — уже во времени готового ролика, как на YouTube: К5 считает план с вклейками «Радар». Сами вклейки (edl.gaps
+[{at_ms, dur_ms}]) и остановки К9 (stops ms — по кускам записи) — во времени БЕЗ вклеек: к ним прибавляются вклейки до момента.
+Заставка идёт поверх первых секунд и время не сдвигает. Длина ролика (meta.stats.total_ms) — замер готового файла.
 """
 import logging
 import re
@@ -67,7 +68,7 @@ class Timeline:
                            for g in (edl.get('gaps') or []) if isinstance(g, dict) and _f(g.get('dur_ms')))
 
     def yt(self, s: float) -> float:
-        """Секунда ролика без вклеек → секунда на YouTube."""
+        """Секунда ролика без вклеек (вклейки, остановки К9) → секунда на YouTube."""
         return s + sum(d for a, d in self.gaps if a <= s + 1e-6)
 
     def raw(self, y: float):
@@ -90,7 +91,7 @@ class Timeline:
 
 
 def _words(edl: dict) -> list:
-    """edl.words: [[s, e, w]] (К5) или [{s, e, w}] → [(s_сек, e_сек, слово)] во времени без вклеек."""
+    """edl.words: [[s, e, w]] (К5) или [{s, e, w}] → [(s_сек, e_сек, слово)], время — как на YouTube (с вклейками)."""
     out = []
     for w in (edl or {}).get('words') or []:
         if isinstance(w, (list, tuple)) and len(w) >= 3:
@@ -113,7 +114,7 @@ def _inserts(edl: dict, tl: Timeline) -> list:
         kind = str(i.get('kind') or '')
         if kind == 'stinger':
             continue
-        a = tl.yt(float(i['at_ms']) / 1000.0)
+        a = float(i['at_ms']) / 1000.0   # план К5 — уже с вклейками
         d = float(_f(i.get('dur_ms')) or 6000) / 1000.0
         lab = str(i.get('label') or i.get('title') or i.get('heading') or i.get('quote') or i.get('number') or i.get('query') or '')[:60]
         out.append((a, a + d, kind, lab))
@@ -193,7 +194,7 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
     words = _words(edl)
     ins = _inserts(edl, tl)
     chs = chapters(meta.get('chapters_text'))
-    yt_words = [(tl.yt(a), tl.yt(b), w) for a, b, w in words]
+    yt_words = words   # уже время YouTube
 
     def phrase(sec, before=4.0, after=3.0):
         ws = [w for a, b, w in yt_words if sec - before <= a <= sec + after]
@@ -227,10 +228,10 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
     marks = []
     for x in ((speech.get('fillers') or {}).get('at') or []):
         if _f(x.get('ms')) is not None:
-            marks.append({'sec': round(tl.yt(float(x['ms']) / 1000.0), 1), 'kind': 'filler', 'text': str(x.get('w') or '')[:40]})
+            marks.append({'sec': round(float(x['ms']) / 1000.0, 1), 'kind': 'filler', 'text': str(x.get('w') or '')[:40]})
     for x in ((speech.get('stumbles') or {}).get('at') or []):
         if _f(x.get('ms')) is not None:
-            marks.append({'sec': round(tl.yt(float(x['ms']) / 1000.0), 1), 'kind': 'stumble', 'text': str(x.get('text') or '')[:40]})
+            marks.append({'sec': round(float(x['ms']) / 1000.0, 1), 'kind': 'stumble', 'text': str(x.get('text') or '')[:40]})
     for x in ((speech.get('stops') or {}).get('top') or []):
         if _f(x.get('ms')) is not None:
             marks.append({'sec': round(tl.yt(float(x['ms']) / 1000.0), 1), 'kind': 'pause', 's': _f(x.get('s')),
@@ -326,7 +327,8 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
         rows.append(row)
     if rows:
         out['chapters'] = rows
-        cand = [r for r in rows if r.get('loss_rel_min') is not None and r['len_s'] >= 30 and r['sec'] > 0]
+        # «сильнейший / слабейший» — только где ещё смотрят ≥ 5 % начавших: на хвосте кривой 1–2 зрителя, доли там скачут
+        cand = [r for r in rows if r.get('loss_rel_min') is not None and r['len_s'] >= 30 and r['sec'] > 0 and r['r_start'] >= 0.05]
         if cand:
             best = min(cand, key=lambda r: r['loss_rel_min'])
             k = rows.index(best)
@@ -338,7 +340,7 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
 
     # «голые» куски: ведущий без вставок (и без вклейки, и не под заставкой) дольше 20 с
     if ins or words:
-        content_end = tl.yt(words[-1][1]) if words else dur
+        content_end = min(dur, words[-1][1]) if words else dur
         covered = _union([(a, b) for a, b, _, _ in ins] + tl.gap_spans() + [(0, INTRO_S)])
         bare, pos = [], 0.0
         for a, b in covered + [[content_end, content_end]]:

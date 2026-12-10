@@ -2316,8 +2316,9 @@
       <div class="yd-legend faint"><span><i class="yd-lg-bare"></i>ведущий без вставок дольше 20 с</span><span>▼ резкий уход</span><span>▲ пересматривают</span>${org.length > 1 ? '<span><i class="yd-lg-org"></i>без рекламы</span>' : ''}<span><i class="yd-lg-sf"></i>паразит</span><span><i class="yd-lg-ss"></i>запинка</span><span><i class="yd-lg-sp"></i>пауза</span>${cm.length && !narrow ? '<span>цифры сверху — главы</span>' : ''}</div>
       <div class="faint yd-sub">YouTube отдаёт кривую ровно 100 точками: здесь точка — каждые ${String(d.step_s).replace('.', ',')} с. Наведи на точку — глава, что на экране и что сказано.</div>`;
   }
-  function ydPlus(d) {   // горячие места, сюжеты на кривой, «голые» куски, признаки выпуска
+  function ydPlus(d, views) {   // горячие места, сюжеты на кривой, «голые» куски, признаки выпуска
     if (!d || d.error) return d && d.error ? `<div class="note">Удержание подробно не посчиталось: ${esc(d.error)}</div>` : '';
+    const few = views != null && views < 300 ? `<div class="faint yd-sub">Зрителей пока мало (${fmtN(views)}): один ушедший человек — заметный скачок кривой, поэтому выводы по сюжетам и местам грубые. Смотри на повторяющееся из выпуска в выпуск.</div>` : '';
     const f = d.features || {}, hs = d.hotspots || {}, pp = v => v == null ? '—' : String(v).replace('.', ',');
     const hook = (d.hook || []).map(h => `${h.t} — <b>${ydPct(h.r)}</b>`).join(' · ');
     const chip = (t, v) => v == null || v === '' ? '' : `<span class="yd-lb">${t}: <b>${v}</b></span>`;
@@ -2338,7 +2339,7 @@
       <td class="r num">${c.t}</td><td class="r num">${mmss(c.len_s)}</td><td class="r num">${ydPct(c.r_start)}</td><td class="r num"><b>${pp(c.loss_rel_min)}%</b></td>
       <td class="r num">${c.accel_t || '—'}</td><td class="r num">${c.wpm != null ? Math.round(c.wpm) : '—'}</td><td class="r num">${(c.speech || {}).fillers || 0}</td></tr>`).join('');
     const bare = d.bare || [];
-    return `${feats ? `<div class="yd-lbs">${feats}</div>` : ''}
+    return `${feats ? `<div class="yd-lbs">${feats}</div>` : ''}${few}
       ${hsRows ? `<div class="label yd-gap">Горячие места</div><div class="yd-hss">${hsRows}</div>` : ''}
       ${chRows ? `<div class="label yd-gap">Сюжеты на кривой</div><div class="scroll-x"><table class="table yd-chs"><thead><tr><th>Сюжет</th><th class="r">Начало</th><th class="r">Длина</th><th class="r">Смотрят в начале</th><th class="r">Уходят в минуту</th><th class="r">Ускоряется с</th><th class="r">Слов/мин</th><th class="r">Паразитов</th></tr></thead><tbody>${chRows}</tbody></table></div>
         <div class="faint yd-sub">«Уходят в минуту» — доля тех, кто смотрел в начале сюжета.${st ? ` Сильнее всего держит «${esc(st.title)}» (${pp(st.loss_rel_min)}% в минуту)${st.next ? `, после него «${esc(st.next.title)}» — ${pp(st.next.loss_rel_min)}%` : ''}.` : ''}${wk ? ` Хуже всего — «${esc(wk.title)}» (${pp(wk.loss_rel_min)}%).` : ''}</div>` : ''}
@@ -2422,7 +2423,7 @@
           <div class="yd-ks">${k('CTR обложки', c ? ydPct(c.v) : '—', c ? `${fmtN(c.imp)} ${plural(c.imp || 0, 'показ', 'показа', 'показов')}${c.wk ? ' за 1-ю неделю' : ''}` : 'ждём отчёты YouTube')}
             ${k('Через 30 с', r ? ydPct(r.at30s) : '—', 'ещё смотрят')}${k('До середины', r ? ydPct(r.at50) : '—', 'досмотрели до половины')}
             ${k('Средний досмотр', r ? ydPct(r.avg) : '—', r && r.rel_median != null ? `лучше, чем у ${Math.round(r.rel_median * 100)}% роликов той же длины` : '')}</div>
-          ${e.detail && e.detail.points ? `<div class="label">Удержание по точкам <span class="faint">· на ${ydDay(e.detail.day || (r || {}).day)}</span></div>${ydCurvePlus(e.detail)}${ydPlus(e.detail)}
+          ${e.detail && e.detail.points ? `<div class="label">Удержание по точкам <span class="faint">· на ${ydDay(e.detail.day || (r || {}).day)}</span></div>${ydCurvePlus(e.detail)}${ydPlus(e.detail, (e.traffic || {}).views)}
             <div class="label yd-gap">Откуда пришли</div>${ydTraffic(e.traffic)}`
           : `<div class="yd-two"><div><div class="label">Удержание${r ? ` <span class="faint">· на ${ydDay(r.day)}</span>` : ''}</div>${ydCurve(r)}${r && r.steepest_min != null ? `<div class="faint yd-sub">Сильнее всего уходят около ${mmss(r.steepest_min * 60)}</div>` : ''}</div>
             <div><div class="label">Откуда пришли</div>${ydTraffic(e.traffic)}</div></div>${e.detail && e.detail.error ? ydPlus(e.detail) : ''}`}`}

@@ -153,7 +153,7 @@ check(len(c0) == 100 and len(c0[54]) == 5 and c0[54][4] == 0.05 and c0[10][2] is
 ytdeep.ingest({'kind': 'retention', 'video_id': 'VIDOLD', 'day': '2026-12-11', 'curve': [[0.5, 0.4], [1, 0.1, None]], 'episode_id': 'x'})
 check(db.q1("SELECT data FROM studio_stats_yt WHERE video_id = 'VIDOLD'")['data']['curve'] == [[0.5, 0.4], [1.0, 0.1]], 'старые точки [x, r] — как были')
 db.x("DELETE FROM studio_stats_yt WHERE video_id = 'VIDOLD'")
-# выпуск: вклейка «Радар» 4 с на 5:00 (время без вклеек), вставки, слова, главы, паспорт, разбор речи
+# выпуск: вклейка «Радар» 4 с на 5:00 (её время — без вклеек; слова, вставки, паразиты — уже с вклейками, остановки К9 — без), главы, паспорт, речь
 words, t = [], 0.0
 hook = 'Шатдаун в США остановит помощь Украине через 4 дня почему так ?'.split()
 k = 0
@@ -183,7 +183,7 @@ db.x("DELETE FROM studio_speech WHERE episode_id = %s", (eid2,))
 db.x("INSERT INTO studio_speech (episode_id, direction_id, data) VALUES (%s, %s, %s)", (eid2, D2, Jsonb({
     'fillers': {'n': 2, 'at': [{'ms': 620000, 'w': 'ну'}, {'ms': 1500000, 'w': 'вот'}]},
     'stumbles': {'n': 1, 'at': [{'ms': 615000, 'text': 'пре президент'}]},
-    'stops': {'n': 1, 'total_s': 6, 'long': 1, 'top': [{'ms': 618000, 's': 4.5, 'kind': 'cut', 'before': 'и вот', 'after': 'дальше'}]}})))
+    'stops': {'n': 1, 'total_s': 6, 'long': 1, 'top': [{'ms': 614000, 's': 4.5, 'kind': 'cut', 'before': 'и вот', 'after': 'дальше'}]}})))
 d = ytdeep.detail(eid2)
 pts = d.get('points') or []
 check(d.get('duration') == DUR and d.get('step_s') == 18 and len(pts) == 100 and pts[0]['sec'] == 18 and pts[1]['sec'] == 36 and pts[-1]['sec'] == 1800,
@@ -195,7 +195,7 @@ hs = d.get('hotspots') or {}
 dr = hs.get('drops') or []
 check(dr and dr[0]['n'] == 34 and dr[0]['t'] == '10:30' and dr[0]['from_t'] == '10:12', 'резкое падение на 35-й точке (10:12–10:30): %s' % [(h['n'], h['t']) for h in dr])
 check(dr[0].get('chapter') == 'Новая атака на Винницу' and dr[0]['speech'] == {'fillers': 1, 'stumbles': 1, 'pause_s': 4.5},
-      'у падения: глава и речь (паразит, запинка, пауза 4,5 с — время с вклейкой): %s' % dr[0].get('speech'))
+      'у падения: глава и речь (паразит, запинка, пауза 4,5 с — остановке К9 прибавлена вклейка): %s' % dr[0].get('speech'))
 check(len(dr) <= 5 and 'phrase' in dr[0] and 'insert' in dr[0], 'падений не больше 5, есть фраза и что на экране')
 check([h['n'] for h in hs.get('rises') or []][:1] == [69] and [h['n'] for h in hs.get('stopped') or []][:1] == [54]
       and [h['n'] for h in hs.get('started') or []][:1] == [79], 'рост (пересмотр) на 70-й, бросают на 55-й, перематывают на 80-ю')
@@ -209,7 +209,7 @@ check(vin['loss_pp_min'] > ch[3]['loss_pp_min'] and vin.get('memo') == 'dev' and
 check(vin.get('accel_t'), 'с какой минуты сюжета уход ускоряется: %s' % vin.get('accel_t'))
 check(d.get('strongest') and d['strongest']['title'] != 'Новая атака на Винницу', 'сильнейший сюжет и что после него: %s' % d.get('strongest'))
 br = d.get('bare') or []
-check(any(370 <= b['sec'] <= 395 and b['len_s'] >= 90 for b in br), '«голый» кусок 6:16–8:09 найден: %s' % [(b['t'], b['len_s']) for b in br])
+check(any(370 <= b['sec'] <= 395 and b['len_s'] >= 90 for b in br), '«голый» кусок 6:12–8:05 найден: %s' % [(b['t'], b['len_s']) for b in br])
 f = d.get('features') or {}
 check(f.get('intro_s') == 40 and f.get('first_insert_s') == 5 and 3 < f.get('inserts_per_min', 0) < 5 and 0 < f.get('host_share', 0) < 0.6,
       'признаки: вступление 40 с, первая вставка 5 с, вставок в минуту, доля ведущего: %s' % {k: f.get(k) for k in ('intro_s', 'first_insert_s', 'inserts_per_min', 'host_share', 'avg_shot_s')})
