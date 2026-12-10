@@ -35,7 +35,7 @@ DEFAULTS = {
     'quiet_from': 0, 'quiet_to': 7,                  # тишина ночью, часы по Софии
     'urgent_warn': 3,                                # больше 3 срочных за день — подсказка поднять пороги
     'pub_wait_min': 15, 'pub_max_h': 48,             # «не опубликовалось»: ждём 15 мин, старше 48 ч не смотрим
-    'collect_wfs': ['Ap1dkyGC7V8tSNRu', 'MZ4I9BOoHeBnYWk7'],   # К8, К8-Р (К8-Б добавляется в 'early_wf')
+    'collect_wfs': ['Ap1dkyGC7V8tSNRu', 'MZ4I9BOoHeBnYWk7', 'DHw51MX7j19PgNND'],   # К8, К8-Р, К8-Б (ранние просмотры)
     'early_wf': '',
     'daily_stale_h': 26, 'reach_stale_h': 72, 'token_err_h': 2,
     'quota_units': 10000, 'quota_share': 0.8, 'quota_upload': 1600, 'quota_thumb': 50, 'quota_captions': 400, 'quota_reads': 300,

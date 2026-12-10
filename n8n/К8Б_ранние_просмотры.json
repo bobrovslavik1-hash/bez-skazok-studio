@@ -1,0 +1,344 @@
+{
+ "nodes": [
+  {
+   "id": "note",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -420,
+    -240
+   ],
+   "parameters": {
+    "width": 560,
+    "height": 200,
+    "color": 4,
+    "content": "## К8-Б · ранние просмотры (10.12, «Аналитик» шаг 2)\nКаждые 15 минут — просмотры, лайки, комментарии роликов YouTube, вышедших меньше суток назад (выпуск и шортсы), у направлений с переключателем «Просмотры первых суток». Студия сравнивает выпуск с «ровесниками» (1/3/6/24 ч) и шлёт срочное: взлёт, провал, шортс выстрелил.\nКвота: 1 единица за запрос (до 50 роликов) — около 100 в сутки из 10 000.\nОткат: выключить этот процесс (К8 раз в час работает как раньше). Код — n8n/К8Б_*.js в репозитории."
+   }
+  },
+  {
+   "id": "trig",
+   "name": "Каждые 15 минут",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "4,19,34,49 * * * *"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "pg",
+   "name": "Ролики моложе суток",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- К8-Б: ролики YouTube, вышедшие меньше суток назад, у направлений с «Просмотрами первых суток» (fx_early_stats)\nSELECT e.id AS episode_id, e.youtube_id, e.meta->'yt_shorts' AS shorts, coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred\nFROM k_episodes e JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = coalesce(e.direction_id, 'news')\nWHERE coalesce(e.youtube_id, '') <> '' AND coalesce(to_jsonb(d)->>'fx_early_stats', 'FALSE') = 'TRUE'\n  AND (SELECT min((x->>'at')::timestamptz) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.meta->'timeline') = 'array' THEN e.meta->'timeline' ELSE '[]'::jsonb END) x\n       WHERE x->>'s' = 'published') > now() - interval '25 hours'\nORDER BY e.updated_at DESC LIMIT 20",
+    "options": {}
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "ids0",
+   "name": "Собрать id",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// К8-Б · ранние просмотры (10.12, «Аналитик» шаг 2): ролики одного YouTube-канала, вышедшие меньше суток назад, — выпуск и его шортсы.\n// CRED — вход YouTube канала («Без сказок» — пусто или Ayp26tMcBVjCtBBM; «Автоматизация» — RrI6NYu65WD1L8nw). Нет роликов — тихо стоп.\n// map: id ролика -> {episode_id, platform: youtube | youtube_short, item: ключ шортса}. До 50 id — один запрос videos.list (1 единица квоты).\nconst CRED = ['', 'Ayp26tMcBVjCtBBM'];\nconst rows = $input.all().map(i => i.json).filter(r => r && r.youtube_id && CRED.includes(String(r.yt_cred || '')));\nconst map = {};\nfor (const r of rows) {\n  map[String(r.youtube_id)] = { episode_id: r.episode_id, platform: 'youtube', item: '' };\n  let sh = r.shorts;\n  if (typeof sh === 'string') { try { sh = JSON.parse(sh); } catch (e) { sh = null; } }\n  for (const [k, v] of Object.entries(sh || {})) if (v) map[String(v)] = { episode_id: r.episode_id, platform: 'youtube_short', item: String(k) };\n}\nconst ids = Object.keys(map).slice(0, 50);\nif (!ids.length) return [];\nreturn [{ json: { ids: ids.join(','), map } }];\n"
+   }
+  },
+  {
+   "id": "yt0",
+   "name": "YouTube: статистика",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    320,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "url": "https://www.googleapis.com/youtube/v3/videos",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "statistics,snippet"
+      },
+      {
+       "name": "id",
+       "value": "={{ $json.ids }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "fmt0",
+   "name": "В формат Студии",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// К8-Б: числа YouTube -> формат Студии (kind: early). Возраст считает Студия по publishedAt ролика (snippet).\n// Лайки и комментарии могут быть скрыты — тогда null. Ответ без items (ошибка входа, квота) — тихо стоп: К8 раз в час всё равно соберёт.\nconst base = $('Собрать id').first().json || {};\nconst map = base.map || {};\nconst num = x => (x === undefined || x === null || x === '') ? null : Number(x);\nconst items = (($json && $json.items) || []).map(v => {\n  const m = map[String(v.id)];\n  if (!m) return null;\n  const s = v.statistics || {};\n  return { kind: 'early', episode_id: m.episode_id, platform: m.platform, item: m.item, video_id: String(v.id),\n           published_at: (v.snippet || {}).publishedAt || null, views: num(s.viewCount), likes: num(s.likeCount), comments: num(s.commentCount) };\n}).filter(Boolean);\nif (!items.length) return [];\nreturn [{ json: { items } }];\n"
+   }
+  },
+  {
+   "id": "post0",
+   "name": "В Студию",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    760,
+    0
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "ids1",
+   "name": "Собрать id (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    240
+   ],
+   "parameters": {
+    "jsCode": "// К8-Б · ранние просмотры (10.12, «Аналитик» шаг 2): ролики одного YouTube-канала, вышедшие меньше суток назад, — выпуск и его шортсы.\n// CRED — вход YouTube канала («Без сказок» — пусто или Ayp26tMcBVjCtBBM; «Автоматизация» — RrI6NYu65WD1L8nw). Нет роликов — тихо стоп.\n// map: id ролика -> {episode_id, platform: youtube | youtube_short, item: ключ шортса}. До 50 id — один запрос videos.list (1 единица квоты).\nconst CRED = ['RrI6NYu65WD1L8nw'];\nconst rows = $input.all().map(i => i.json).filter(r => r && r.youtube_id && CRED.includes(String(r.yt_cred || '')));\nconst map = {};\nfor (const r of rows) {\n  map[String(r.youtube_id)] = { episode_id: r.episode_id, platform: 'youtube', item: '' };\n  let sh = r.shorts;\n  if (typeof sh === 'string') { try { sh = JSON.parse(sh); } catch (e) { sh = null; } }\n  for (const [k, v] of Object.entries(sh || {})) if (v) map[String(v)] = { episode_id: r.episode_id, platform: 'youtube_short', item: String(k) };\n}\nconst ids = Object.keys(map).slice(0, 50);\nif (!ids.length) return [];\nreturn [{ json: { ids: ids.join(','), map } }];\n"
+   }
+  },
+  {
+   "id": "yt1",
+   "name": "YouTube: статистика (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    320,
+    240
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "url": "https://www.googleapis.com/youtube/v3/videos",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "statistics,snippet"
+      },
+      {
+       "name": "id",
+       "value": "={{ $json.ids }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "fmt1",
+   "name": "В формат Студии (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    240
+   ],
+   "parameters": {
+    "jsCode": "// К8-Б: числа YouTube -> формат Студии (kind: early). Возраст считает Студия по publishedAt ролика (snippet).\n// Лайки и комментарии могут быть скрыты — тогда null. Ответ без items (ошибка входа, квота) — тихо стоп: К8 раз в час всё равно соберёт.\nconst base = $('Собрать id (Автоматизация)').first().json || {};\nconst map = base.map || {};\nconst num = x => (x === undefined || x === null || x === '') ? null : Number(x);\nconst items = (($json && $json.items) || []).map(v => {\n  const m = map[String(v.id)];\n  if (!m) return null;\n  const s = v.statistics || {};\n  return { kind: 'early', episode_id: m.episode_id, platform: m.platform, item: m.item, video_id: String(v.id),\n           published_at: (v.snippet || {}).publishedAt || null, views: num(s.viewCount), likes: num(s.likeCount), comments: num(s.commentCount) };\n}).filter(Boolean);\nif (!items.length) return [];\nreturn [{ json: { items } }];\n"
+   }
+  },
+  {
+   "id": "post1",
+   "name": "В Студию (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    760,
+    240
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Каждые 15 минут": {
+   "main": [
+    [
+     {
+      "node": "Ролики моложе суток",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ролики моложе суток": {
+   "main": [
+    [
+     {
+      "node": "Собрать id",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Собрать id (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Собрать id": {
+   "main": [
+    [
+     {
+      "node": "YouTube: статистика",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: статистика": {
+   "main": [
+    [
+     {
+      "node": "В формат Студии",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В формат Студии": {
+   "main": [
+    [
+     {
+      "node": "В Студию",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Собрать id (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "YouTube: статистика (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: статистика (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В формат Студии (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В формат Студии (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В Студию (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Europe/Sofia"
+ }
+}

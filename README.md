@@ -348,6 +348,13 @@
 - **Коннектор:** `month_pack(direction, month, detail, fmt)`, `experiments`, `experiment_save`, `experiment_mark`. API: `GET /api/monthpack?direction=&month=&fmt=brief|json|full|csv`, `GET/POST /api/experiments`, `POST /api/experiments/{id}/mark`.
 - **Проверка:** `python3 studio/tests/monthpack_check.py` (нужен Postgres). Подробно — карта, 10я+++++++++++.
 
+## Алерты и «ровесники» (10.12, «Аналитик» шаги 1–2; `fx_alerts`, `fx_early_stats` — вкл. у новостей и «Автоматизации»)
+- **В Telegram только редкое и важное** (вечерней сводки нет — решение Алекса). Одно и то же — не чаще раза в сутки; ночью (00–07 по Софии) копится и приходит утром одним сообщением, кроме «не опубликовалось».
+- **Срочные:** не опубликовалось (через 15 мин нет ссылки на площадку), сбор статистики сломан (К8 / К8-Р / К8-Б упал 2 раза подряд, нет свежих чисел 26 ч, CTR не приходит 72 ч, ошибка токена Meta 2 ч), квота YouTube > 80 % (оценка), не встало > 20 % вставок; выпуск взлетает / проседает против ровесников, всплеск Facebook / Threads, шортс выстрелил.
+- **Только запись** (`studio_alerts`, для месячного отчёта и бота): итог суток, CTR, крючок, отписки, стоимость ИИ.
+- **Ровесники:** просмотры выпуска в 1 / 3 / 6 / 24 ч и 7 дн против медианы 20 прошлых выпусков в том же возрасте (`studio_stats_early`; YouTube каждые 15 мин — n8n «К8-Б» `DHw51MX7j19PgNND`, остальное — Студия). Карточка выпуска → «Против ровесников».
+- Код: `studio/app/alerts.py`, `studio/app/peers.py`; пороги — `studio_settings` `alerts:cfg`, `alerts:peers`; MCP `alerts_log`. Тесты: `studio/tests/alerts_check.py`, `peers_check.py`, `node n8n/tests/k8b_check.js`.
+
 ## Версии
 
 Служебное → «Версии» (`#/versions`, 03.12, `studio/app/versions.py`): «сейчас 48 источников и такие настройки — версия 1; поменяли — версия 2; откатиться в любой момент».
