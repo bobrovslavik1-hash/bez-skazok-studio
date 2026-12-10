@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
+from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -54,6 +54,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
     threading.Thread(target=tidy.loop, name='tidy-published', daemon=True).start()   # уборка после публикации (05.12, fx_tidy)
     threading.Thread(target=memory.loop, name='memory-passports', daemon=True).start()   # паспорта выпусков для памяти (08.12, fx_memory)
+    threading.Thread(target=monthpack.loop, name='month-daybook', daemon=True).start()   # фон дня для месячной статистики (10.12, fx_month_stats)
     async with mcp.session_manager.run():
         yield
     db.close()
@@ -225,6 +226,45 @@ def ytdeep_page(direction: str = 'news', user=Depends(auth.current_user)):
     """(09.12, этап 3) «YouTube подробно»: CTR обложки, кривая удержания, откуда пришли, снимки на 1/7/30 день, метки — по выпускам
     направления; CTR по шаблонам обложки; как идёт сбор. Только чтение."""
     return _src_errors(ytdeep.page, direction or 'news', user['workspace_id'])
+
+
+@app.get('/api/monthpack')
+def monthpack_get(direction: str = 'news', month: str = '', fmt: str = 'brief', user=Depends(auth.current_user)):
+    """(10.12, этап 4) Месячный пакет направления: brief — сводка для экрана «Месяц», json — весь пакет файлом, csv — таблица выпусков
+    файлом (Excel / Google Таблицы). Только чтение: числа считает код."""
+    full = fmt in ('json', 'full')
+    pack = _src_errors(monthpack.build, direction or 'news', month, fmt == 'full', user['workspace_id'])
+    name = f"month-{pack['direction']['id']}-{pack['month']}"
+    if fmt == 'csv':
+        return Response(monthpack.to_csv(pack), media_type='text/csv; charset=utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="{name}.csv"'})
+    if full:
+        return Response(json.dumps(pack, ensure_ascii=False, indent=1, default=str), media_type='application/json; charset=utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="{name}.json"'})
+    return monthpack.brief(pack)
+
+
+@app.get('/api/experiments')
+def experiments_list(direction: str = '', user=Depends(auth.current_user)):
+    """Журнал экспериментов направления (что меняли, с какого числа, метрика и порог, чем закончилось)."""
+    return {'experiments': _src_errors(monthpack.exp_list, direction, user['workspace_id']), 'metrics': monthpack.METRICS,
+            'flag_on': monthpack.flag_on(direction or 'news', user['workspace_id'])}
+
+
+@app.post('/api/experiments')
+async def experiments_save(request: Request, user=Depends(auth.current_user)):
+    """Новый эксперимент (без id) или правка: статус, итог, даты. Выключить переключатель эксперимента — отдельно, в «Направлениях»."""
+    auth.require_write(request)
+    b = await request.json()
+    return _src_errors(monthpack.exp_save, b if isinstance(b, dict) else {}, user.get('login') or 'studio', user['workspace_id'])
+
+
+@app.post('/api/experiments/{xid}/mark')
+async def experiments_mark(xid: int, request: Request, user=Depends(auth.current_user)):
+    """Метка выпуска в эксперименте «по меткам»: arm test — вариант, base — база, пусто — снять."""
+    auth.require_write(request)
+    b = await request.json()
+    return _src_errors(monthpack.exp_mark, xid, str(b.get('episode_id') or ''), str(b.get('arm') or ''), user.get('login') or 'studio', user['workspace_id'])
 
 
 @app.post('/api/speech/hide')

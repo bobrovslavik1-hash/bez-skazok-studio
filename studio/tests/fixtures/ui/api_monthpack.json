@@ -1,0 +1,1031 @@
+{
+ "v": 1,
+ "direction": {
+  "id": "news",
+  "name": "Без сказок — новости",
+  "flag_on": true
+ },
+ "month": "2026-11",
+ "period": {
+  "from": "2026-11-01",
+  "to": "2026-11-30",
+  "counted_to": "2026-11-30"
+ },
+ "built_at": "2026-12-10T06:56:47+02:00",
+ "completeness": {
+  "days": 30,
+  "days_with_episode": 7,
+  "days_without_episode": [
+   "2026-11-01",
+   "2026-11-02",
+   "2026-11-06",
+   "2026-11-10",
+   "2026-11-11",
+   "2026-11-13",
+   "2026-11-14",
+   "2026-11-15",
+   "2026-11-16",
+   "2026-11-17",
+   "2026-11-18",
+   "2026-11-19",
+   "2026-11-20",
+   "2026-11-21",
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25",
+   "2026-11-26",
+   "2026-11-27",
+   "2026-11-28",
+   "2026-11-29",
+   "2026-11-30"
+  ],
+  "episodes": 7,
+  "young_episodes": [],
+  "coverage": {
+   "yt_d1_views": {
+    "label": "YouTube 1-й день",
+    "have": 7,
+    "of": 7,
+    "missing": []
+   },
+   "yt_d7_views": {
+    "label": "YouTube 7-й день",
+    "have": 7,
+    "of": 7,
+    "missing": []
+   },
+   "ctr_w1": {
+    "label": "CTR 1-й недели",
+    "have": 6,
+    "of": 7,
+    "missing": [
+     "news-202611del"
+    ]
+   },
+   "ret_avg": {
+    "label": "удержание",
+    "have": 6,
+    "of": 7,
+    "missing": [
+     "news-202611del"
+    ]
+   },
+   "yt_d7_avg_pct": {
+    "label": "% просмотра",
+    "have": 6,
+    "of": 7,
+    "missing": [
+     "news-202611del"
+    ]
+   },
+   "fb_d7_views": {
+    "label": "Facebook 7-й день",
+    "have": 6,
+    "of": 7,
+    "missing": [
+     "news-202611del"
+    ]
+   },
+   "th_d7_views": {
+    "label": "Threads 7-й день",
+    "have": 0,
+    "of": 7,
+    "missing": [
+     "news-202611003",
+     "news-202611004",
+     "news-202611005",
+     "news-202611007",
+     "news-202611008",
+     "news-202611009",
+     "news-202611del"
+    ]
+   },
+   "speech_fillers_per_min": {
+    "label": "разбор речи",
+    "have": 3,
+    "of": 7,
+    "missing": [
+     "news-202611005",
+     "news-202611007",
+     "news-202611008",
+     "news-202611del"
+    ]
+   },
+   "cost_usd": {
+    "label": "стоимость ИИ",
+    "have": 6,
+    "of": 7,
+    "missing": [
+     "news-202611del"
+    ]
+   },
+   "cover_template": {
+    "label": "метка обложки",
+    "have": 6,
+    "of": 7,
+    "missing": [
+     "news-202611del"
+    ]
+   },
+   "stories": {
+    "label": "паспорт (сюжеты)",
+    "have": 6,
+    "of": 7,
+    "missing": [
+     "news-202611del"
+    ]
+   },
+   "news_items": {
+    "label": "фон дня",
+    "have": 7,
+    "of": 7,
+    "missing": []
+   }
+  },
+  "news_bg_days": {
+   "snapshot": 2,
+   "by_items": 28,
+   "none": 0
+  },
+  "notes": [
+   "История по дням ведётся с 05.12.2026, удержание и трафик — с 08.12, CTR — с 09.12: в начале декабря снимков нет.",
+   "1 выпуск(ов) удалены из Студии: числа есть, меток (обложка, сюжеты, монтаж) нет."
+  ]
+ },
+ "followers": {
+  "facebook": {
+   "start": 500,
+   "start_day": "2026-11-10",
+   "end": 540,
+   "end_day": "2026-11-30",
+   "delta": 40,
+   "days": 2,
+   "partial": true
+  },
+  "telegram": {
+   "start": 40,
+   "start_day": "2026-10-31",
+   "end": 70,
+   "end_day": "2026-11-30",
+   "delta": 30,
+   "days": 3,
+   "partial": false
+  }
+ },
+ "platforms": {
+  "youtube": {
+   "episodes_d7": 7,
+   "views_d7_sum": 20300,
+   "views_d7_median": 2000,
+   "views_d1_median": 1000,
+   "episodes_d1": 7,
+   "likes_d7_median": 44,
+   "comments_d7_median": 1,
+   "shares_d7_median": null,
+   "spikes": [
+    {
+     "id": "news-202611008",
+     "title": "news-202611008",
+     "published": "2026-11-08",
+     "views_d7": 9000,
+     "x": 4.5
+    }
+   ]
+  },
+  "facebook": {
+   "episodes_d7": 6,
+   "views_d7_sum": 19580,
+   "views_d7_median": 315,
+   "views_d1_median": null,
+   "episodes_d1": 0,
+   "likes_d7_median": 3,
+   "comments_d7_median": 0,
+   "shares_d7_median": null,
+   "spikes": [
+    {
+     "id": "news-202611004",
+     "title": "news-202611004",
+     "published": "2026-11-04",
+     "views_d7": 18000,
+     "x": 57.1
+    }
+   ]
+  }
+ },
+ "top": {
+  "by": "yt_d7_views",
+  "top3": [
+   {
+    "id": "news-202611008",
+    "title": "news-202611008",
+    "published": "2026-11-08",
+    "yt_d7_views": 9000,
+    "ctr_w1": 0.09,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 38,
+    "cover_template": "quote",
+    "opening": "Главный сюжет news-202611008",
+    "fb_d7_views": 400,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611004",
+    "title": "news-202611004",
+    "published": "2026-11-04",
+    "yt_d7_views": 2600,
+    "ctr_w1": 0.07,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 34,
+    "cover_template": "quote",
+    "opening": "Главный сюжет news-202611004",
+    "fb_d7_views": 18000,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611007",
+    "title": "news-202611007",
+    "published": "2026-11-07",
+    "yt_d7_views": 2400,
+    "ctr_w1": 0.06,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 37,
+    "cover_template": "number",
+    "opening": "Главный сюжет news-202611007",
+    "fb_d7_views": 320,
+    "th_d7_views": null
+   }
+  ],
+  "bottom3": [
+   {
+    "id": "news-202611del",
+    "title": "Удалённый",
+    "published": "2026-11-12",
+    "yt_d7_views": 1100,
+    "ctr_w1": null,
+    "ret_avg": null,
+    "yt_d7_avg_pct": null,
+    "cover_template": null,
+    "opening": null,
+    "fb_d7_views": null,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611005",
+    "title": "news-202611005",
+    "published": "2026-11-05",
+    "yt_d7_views": 1500,
+    "ctr_w1": 0.04,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 35,
+    "cover_template": "two_photos",
+    "opening": "Главный сюжет news-202611005",
+    "fb_d7_views": 250,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611009",
+    "title": "news-202611009",
+    "published": "2026-11-09",
+    "yt_d7_views": 1700,
+    "ctr_w1": 0.045,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 39,
+    "cover_template": "two_photos",
+    "opening": "Главный сюжет news-202611009",
+    "fb_d7_views": 310,
+    "th_d7_views": null
+   }
+  ],
+  "top3_d1": [
+   {
+    "id": "news-202611008",
+    "title": "news-202611008",
+    "published": "2026-11-08",
+    "yt_d1_views": 3000,
+    "ctr_w1": 0.09,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 38,
+    "cover_template": "quote",
+    "opening": "Главный сюжет news-202611008",
+    "fb_d7_views": 400,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611004",
+    "title": "news-202611004",
+    "published": "2026-11-04",
+    "yt_d1_views": 1500,
+    "ctr_w1": 0.07,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 34,
+    "cover_template": "quote",
+    "opening": "Главный сюжет news-202611004",
+    "fb_d7_views": 18000,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611007",
+    "title": "news-202611007",
+    "published": "2026-11-07",
+    "yt_d1_views": 1200,
+    "ctr_w1": 0.06,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 37,
+    "cover_template": "number",
+    "opening": "Главный сюжет news-202611007",
+    "fb_d7_views": 320,
+    "th_d7_views": null
+   }
+  ],
+  "bottom3_d1": [
+   {
+    "id": "news-202611del",
+    "title": "Удалённый",
+    "published": "2026-11-12",
+    "yt_d1_views": 600,
+    "ctr_w1": null,
+    "ret_avg": null,
+    "yt_d7_avg_pct": null,
+    "cover_template": null,
+    "opening": null,
+    "fb_d7_views": null,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611005",
+    "title": "news-202611005",
+    "published": "2026-11-05",
+    "yt_d1_views": 800,
+    "ctr_w1": 0.04,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 35,
+    "cover_template": "two_photos",
+    "opening": "Главный сюжет news-202611005",
+    "fb_d7_views": 250,
+    "th_d7_views": null
+   },
+   {
+    "id": "news-202611009",
+    "title": "news-202611009",
+    "published": "2026-11-09",
+    "yt_d1_views": 900,
+    "ctr_w1": 0.045,
+    "ret_avg": 0.6275,
+    "yt_d7_avg_pct": 39,
+    "cover_template": "two_photos",
+    "opening": "Главный сюжет news-202611009",
+    "fb_d7_views": 310,
+    "th_d7_views": null
+   }
+  ]
+ },
+ "production": {
+  "recordings_by_status": {
+   "published": 6
+  },
+  "published": 7,
+  "rec_to_pub_min_median": 90,
+  "cost_usd_month": 4.5,
+  "cost_usd_per_episode_median": 0.75,
+  "inserts_placed_share_median": 0.95,
+  "montage_cut_min_median": 4,
+  "doubts_median": 2
+ },
+ "experiments": [
+  {
+   "id": 8,
+   "direction_id": "mtest",
+   "code": "",
+   "title": "ТЕСТ через MCP",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "th_d7_comments",
+   "threshold": "",
+   "flag": "",
+   "mode": "period",
+   "started": null,
+   "ends": null,
+   "stopped": null,
+   "status": "planned",
+   "verdict": "",
+   "result": "",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:20.191836+02:00",
+   "created_by": "claude",
+   "arms": {
+    "note": "нет даты старта — не с чем сравнить"
+   }
+  },
+  {
+   "id": 5,
+   "direction_id": "mtest",
+   "code": "C",
+   "title": "ТЕСТ обложка-цитата",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "ctr_w1",
+   "threshold": "+1 п.п.",
+   "flag": "fx_cover_rotation",
+   "mode": "period",
+   "started": "2026-11-07",
+   "ends": "2026-11-09",
+   "stopped": "2026-12-20",
+   "status": "done",
+   "verdict": "unclear",
+   "result": "мало выпусков",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:18.813217+02:00",
+   "created_by": "test",
+   "arms": {
+    "how": "вариант 07.11–09.11, база — 3 дн. до старта (04.11–06.11)",
+    "test": {
+     "n": 3,
+     "ids": [
+      "news-202611007",
+      "news-202611008",
+      "news-202611009"
+     ],
+     "median": {
+      "ctr_w1": 0.06,
+      "yt_d7_views": 2400,
+      "ret_avg": 0.6275,
+      "ret_at30s": 0.985,
+      "yt_d7_avg_pct": 38,
+      "yt_d7_subs": 8,
+      "fb_d7_views": 320,
+      "th_d7_comments": null
+     },
+     "have": {
+      "ctr_w1": 3,
+      "yt_d7_views": 3,
+      "ret_avg": 3,
+      "ret_at30s": 3,
+      "yt_d7_avg_pct": 3,
+      "yt_d7_subs": 3,
+      "fb_d7_views": 3,
+      "th_d7_comments": 0
+     }
+    },
+    "base": {
+     "n": 2,
+     "ids": [
+      "news-202611004",
+      "news-202611005"
+     ],
+     "median": {
+      "ctr_w1": 0.055,
+      "yt_d7_views": 2050,
+      "ret_avg": 0.6275,
+      "ret_at30s": 0.985,
+      "yt_d7_avg_pct": 34.5,
+      "yt_d7_subs": 4.5,
+      "fb_d7_views": 9125,
+      "th_d7_comments": null
+     },
+     "have": {
+      "ctr_w1": 2,
+      "yt_d7_views": 2,
+      "ret_avg": 2,
+      "ret_at30s": 2,
+      "yt_d7_avg_pct": 2,
+      "yt_d7_subs": 2,
+      "fb_d7_views": 2,
+      "th_d7_comments": 0
+     }
+    },
+    "enough": false,
+    "main": {
+     "metric": "ctr_w1",
+     "label": "CTR обложки за 1-ю неделю",
+     "test": 0.06,
+     "base": 0.055,
+     "change_pct": 9.1
+    },
+    "note": "пока непонятно: нужно по 5 выпусков в варианте и в базе (сейчас 3 и 2)"
+   }
+  },
+  {
+   "id": 7,
+   "direction_id": "mtest",
+   "code": "O",
+   "title": "ТЕСТ с октябрём",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "",
+   "threshold": "",
+   "flag": "",
+   "mode": "period",
+   "started": "2026-11-03",
+   "ends": "2026-11-09",
+   "stopped": null,
+   "status": "running",
+   "verdict": "",
+   "result": "",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:18.858696+02:00",
+   "created_by": "test",
+   "arms": {
+    "how": "вариант 03.11–09.11, база — 7 дн. до старта (27.10–02.11)",
+    "test": {
+     "n": 6,
+     "ids": [
+      "news-202611003",
+      "news-202611004",
+      "news-202611005",
+      "news-202611007",
+      "news-202611008",
+      "news-202611009"
+     ],
+     "median": {
+      "yt_d7_views": 2200,
+      "ctr_w1": 0.055,
+      "ret_avg": 0.6275,
+      "ret_at30s": 0.985,
+      "yt_d7_avg_pct": 36,
+      "yt_d7_subs": 6,
+      "fb_d7_views": 315,
+      "th_d7_comments": null
+     },
+     "have": {
+      "yt_d7_views": 6,
+      "ctr_w1": 6,
+      "ret_avg": 6,
+      "ret_at30s": 6,
+      "yt_d7_avg_pct": 6,
+      "yt_d7_subs": 6,
+      "fb_d7_views": 6,
+      "th_d7_comments": 0
+     }
+    },
+    "base": {
+     "n": 1,
+     "ids": [
+      "news-202611o28"
+     ],
+     "median": {
+      "yt_d7_views": 1400,
+      "ctr_w1": 0.05,
+      "ret_avg": 0.6275,
+      "ret_at30s": 0.985,
+      "yt_d7_avg_pct": 58,
+      "yt_d7_subs": 28,
+      "fb_d7_views": 200,
+      "th_d7_comments": null
+     },
+     "have": {
+      "yt_d7_views": 1,
+      "ctr_w1": 1,
+      "ret_avg": 1,
+      "ret_at30s": 1,
+      "yt_d7_avg_pct": 1,
+      "yt_d7_subs": 1,
+      "fb_d7_views": 1,
+      "th_d7_comments": 0
+     }
+    },
+    "enough": false,
+    "main": {
+     "metric": "yt_d7_views",
+     "label": "YouTube: просмотры на 7-й день",
+     "test": 2200,
+     "base": 1400,
+     "change_pct": 57.1
+    },
+    "note": "пока непонятно: нужно по 5 выпусков в варианте и в базе (сейчас 6 и 1)"
+   }
+  },
+  {
+   "id": 6,
+   "direction_id": "mtest",
+   "code": "B",
+   "title": "ТЕСТ чередование",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "",
+   "threshold": "",
+   "flag": "",
+   "mode": "marks",
+   "started": "2026-11-01",
+   "ends": null,
+   "stopped": null,
+   "status": "running",
+   "verdict": "",
+   "result": "",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:18.806038+02:00",
+   "created_by": "test",
+   "arms": {
+    "how": "по меткам у выпусков",
+    "test": {
+     "n": 2,
+     "ids": [
+      "news-202611003",
+      "news-202611007"
+     ],
+     "median": {
+      "yt_d7_views": 2200,
+      "ctr_w1": 0.055,
+      "ret_avg": 0.6275,
+      "ret_at30s": 0.985,
+      "yt_d7_avg_pct": 35,
+      "yt_d7_subs": 5,
+      "fb_d7_views": 310,
+      "th_d7_comments": null
+     },
+     "have": {
+      "yt_d7_views": 2,
+      "ctr_w1": 2,
+      "ret_avg": 2,
+      "ret_at30s": 2,
+      "yt_d7_avg_pct": 2,
+      "yt_d7_subs": 2,
+      "fb_d7_views": 2,
+      "th_d7_comments": 0
+     }
+    },
+    "base": {
+     "n": 1,
+     "ids": [
+      "news-202611005"
+     ],
+     "median": {
+      "yt_d7_views": 1500,
+      "ctr_w1": 0.04,
+      "ret_avg": 0.6275,
+      "ret_at30s": 0.985,
+      "yt_d7_avg_pct": 35,
+      "yt_d7_subs": 5,
+      "fb_d7_views": 250,
+      "th_d7_comments": null
+     },
+     "have": {
+      "yt_d7_views": 1,
+      "ctr_w1": 1,
+      "ret_avg": 1,
+      "ret_at30s": 1,
+      "yt_d7_avg_pct": 1,
+      "yt_d7_subs": 1,
+      "fb_d7_views": 1,
+      "th_d7_comments": 0
+     }
+    },
+    "enough": false,
+    "main": {
+     "metric": "yt_d7_views",
+     "label": "YouTube: просмотры на 7-й день",
+     "test": 2200,
+     "base": 1500,
+     "change_pct": 46.7
+    },
+    "note": "пока непонятно: нужно по 5 выпусков в варианте и в базе (сейчас 2 и 1)"
+   }
+  }
+ ],
+ "errors": {},
+ "speech_weeks": [
+  {
+   "week": "2026-W45",
+   "n": 2,
+   "fillers_per_min": 3,
+   "wpm": 145,
+   "stumbles_per_min": 0.5,
+   "stops_long": 2,
+   "facts_pct": 90,
+   "opinion_own_pct": 70,
+   "retakes_per_min": 0.5
+  },
+  {
+   "week": "2026-W46",
+   "n": 1,
+   "fillers_per_min": 5,
+   "wpm": 130,
+   "stumbles_per_min": 0.5,
+   "stops_long": 2,
+   "facts_pct": 90,
+   "opinion_own_pct": 70,
+   "retakes_per_min": 0.5
+  }
+ ],
+ "news_bg": [
+  {
+   "day": "2026-11-01",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-02",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-03",
+   "items": 15,
+   "roles": {
+    "front": 3,
+    "world": 12,
+    "propaganda": 2
+   },
+   "viral": 1,
+   "strong": 3,
+   "sources": 2,
+   "propaganda": 2,
+   "src": "снимок"
+  },
+  {
+   "day": "2026-11-04",
+   "items": 30,
+   "roles": {
+    "world": 30
+   },
+   "viral": 0,
+   "strong": 0,
+   "sources": 1,
+   "propaganda": 0,
+   "src": "снимок"
+  },
+  {
+   "day": "2026-11-05",
+   "items": 6,
+   "sources": 1,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {
+    "world": 6
+   },
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-06",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-07",
+   "items": 20,
+   "sources": 1,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {
+    "world": 20
+   },
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-08",
+   "items": 25,
+   "sources": 1,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {
+    "world": 25
+   },
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-09",
+   "items": 18,
+   "sources": 1,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {
+    "world": 18
+   },
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-10",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-11",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-12",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-13",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-14",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-15",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-16",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-17",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-18",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-19",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-20",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-21",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-22",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-23",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-24",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-25",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-26",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-27",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-28",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-29",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  },
+  {
+   "day": "2026-11-30",
+   "items": 0,
+   "sources": 0,
+   "strong": 0,
+   "viral": 0,
+   "propaganda": 0,
+   "roles": {},
+   "src": "по материалам"
+  }
+ ],
+ "episodes_n": 7
+}

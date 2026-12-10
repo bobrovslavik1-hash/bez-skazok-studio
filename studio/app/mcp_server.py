@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, n8n, n8nedit, services, sources, storage, versions, ytdeep
+from . import claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, services, sources, storage, versions, ytdeep
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -375,3 +375,54 @@ async def yt_deep(episode_id: str = '') -> dict:
     if not episode_id.strip():
         return await _run(ytdeep.status)
     return await _run(ytdeep.summary, episode_id.strip())
+
+
+@mcp.tool()
+async def month_pack(direction: str = 'news', month: str = '', detail: bool = False, fmt: str = 'json') -> dict:
+    """Месячный пакет для месячного разбора (10.12, этап 4; инструкция — docs/МЕСЯЧНЫЙ_РАЗБОР.md). month — '2026-12'; пусто — прошлый
+    месяц, если сегодня 1–7 число, иначе текущий. Числа считает код: выпуски месяца (числа на 1/7/30 день по площадкам, CTR 1-й недели,
+    удержание, трафик, метки, речь, монтаж, стоимость, фон дня), подписчики (начало → конец), суммы и медианы, всплески, топ-3 и
+    анти-топ-3 на 7-й день, группы (шаблон и цвет обложки, формат Threads, рубрика, день, время записи и публикации, длина, сюжеты,
+    новостной день) с enough (≥5 выпусков), речь по неделям, производство, эксперименты (вариант против базы), полнота и errors.
+    detail — ещё сюжеты с секундами, главы и точки кривой удержания. fmt: json — весь пакет, brief — без строк выпусков,
+    csv — таблица выпусков текстом (как файл «Скачать CSV» в Студии)."""
+    pack = await _run(monthpack.build, direction or 'news', month, detail)
+    if fmt == 'csv':
+        return {'month': pack['month'], 'direction': pack['direction'], 'csv': monthpack.to_csv(pack).lstrip('\ufeff')}
+    return monthpack.brief(pack) if fmt == 'brief' else pack
+
+
+@mcp.tool()
+async def experiments(direction: str = '') -> dict:
+    """Журнал экспериментов (этап 4): что меняли, с какого числа (started, ends — план, stopped — факт), метрика и порог, переключатель
+    направления (flag), режим (period — по датам, marks — метки «вариант/база» у выпусков), статус (planned, running, done, dropped),
+    итог (verdict worked / failed / unclear, result словами). direction пусто — все направления. Цифры «вариант против базы» — в month_pack."""
+    return {'experiments': await _run(monthpack.exp_list, direction), 'metrics': monthpack.METRICS}
+
+
+@mcp.tool()
+async def experiment_save(id: int = 0, direction: str = '', title: str = '', code: str = '', hypothesis: str = '', change: str = '',
+                          metric: str = '', metric_key: str = '', threshold: str = '', flag: str = '', mode: str = '', started: str = '',
+                          ends: str = '', stopped: str = '', status: str = '', verdict: str = '', result: str = '', rollback: str = '') -> dict:
+    """Записать эксперимент в журнал (id 0 — новый, иначе правка; меняются только непустые поля). Новый — только после «да» Алекса
+    в чате. metric_key — главная метрика для сравнения (ключ из experiments → metrics), mode period | marks, даты '2026-12-15'.
+    status running без started — стартует сегодня; done/dropped без stopped — сегодня. Переключатель (flag) включает/выключает
+    отдельно — в «Направлениях»; здесь только запись."""
+    data = {k: v for k, v in dict(direction_id=direction, title=title, code=code, hypothesis=hypothesis, change=change, metric=metric,
+                                  metric_key=metric_key, threshold=threshold, flag=flag, mode=mode, started=started, ends=ends, stopped=stopped,
+                                  status=status, verdict=verdict, result=result, rollback=rollback).items() if str(v or '').strip()}
+    if id:
+        data['id'] = int(id)
+    try:
+        return await _run(monthpack.exp_save, data, 'claude')
+    except (ValueError, LookupError) as e:
+        return {'error': str(e)}
+
+
+@mcp.tool()
+async def experiment_mark(experiment_id: int, episode_id: str, arm: str = 'test') -> dict:
+    """Метка выпуска в эксперименте с mode marks: arm test — вариант, base — база, пусто — снять метку."""
+    try:
+        return await _run(monthpack.exp_mark, experiment_id, episode_id, arm, 'claude')
+    except (ValueError, LookupError) as e:
+        return {'error': str(e)}

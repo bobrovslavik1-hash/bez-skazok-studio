@@ -382,6 +382,28 @@ UPDATE studio_directions SET fx_yt_deep = 'FALSE' WHERE fx_yt_deep IS NULL;
 UPDATE studio_directions SET fx_yt_deep = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:yt_deep_0812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:yt_deep_0812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 10.12, этап 4 плана («CRM»): месячная статистика (monthpack.py). Журнал экспериментов (что меняли, с какого числа, метрика и порог,
+-- чем закончилось) и метки выпусков «вариант / база»; фон дня (studio_daybook: сколько материалов и сильных новостей было за день —
+-- k_items убираются через 30 дней, поэтому снимок каждый час). Переключатель «Месячная статистика: фон дня и эксперименты»
+-- (fx_month_stats) — только сбор и журнал, выпуски не меняет: включаем у новостей и «Автоматизации» один раз
+CREATE TABLE IF NOT EXISTS studio_experiments (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', direction_id TEXT NOT NULL, code TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL, hypothesis TEXT NOT NULL DEFAULT '', change TEXT NOT NULL DEFAULT '', metric TEXT NOT NULL DEFAULT '',
+  metric_key TEXT NOT NULL DEFAULT '', threshold TEXT NOT NULL DEFAULT '', flag TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT 'period',
+  started DATE, ends DATE, stopped DATE, status TEXT NOT NULL DEFAULT 'planned', verdict TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
+  rollback TEXT NOT NULL DEFAULT '', created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
+CREATE INDEX IF NOT EXISTS studio_experiments_dir ON studio_experiments (workspace_id, direction_id, started);
+CREATE TABLE IF NOT EXISTS studio_experiment_marks (
+  experiment_id BIGINT NOT NULL, episode_id TEXT NOT NULL, arm TEXT NOT NULL DEFAULT 'test', created_by TEXT, at TIMESTAMPTZ DEFAULT now(),
+  PRIMARY KEY (experiment_id, episode_id));
+CREATE TABLE IF NOT EXISTS studio_daybook (
+  workspace_id TEXT NOT NULL DEFAULT 'main', day DATE NOT NULL, direction_id TEXT NOT NULL, kind TEXT NOT NULL, data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, day, direction_id, kind));
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_month_stats TEXT;
+UPDATE studio_directions SET fx_month_stats = 'FALSE' WHERE fx_month_stats IS NULL;
+UPDATE studio_directions SET fx_month_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:month_stats_1012');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:month_stats_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

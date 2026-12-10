@@ -2109,12 +2109,13 @@
 
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
   // (09.12) третья половина — «YouTube подробно»: CTR обложки, удержание, откуда пришли зрители (этап 3 плана)
-  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь']].map(([k, h, t]) =>
+  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц']].map(([k, h, t]) =>
     `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
     if (params.get('yt') != null) return pageYtDeep(view, params);
+    if (params.get('month') != null) return pageMonth(view, params);   // (10.12, этап 4) месячный пакет и журнал экспериментов
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
     let d;
     let spP = null;  // разбор речи — строкой у каждого выпуска (если есть), по направлению вкладки
@@ -2354,6 +2355,131 @@
     view.querySelectorAll('.yd-row').forEach(tr => tr.addEventListener('click', () => go(tr.dataset.ep)));
     if (params.get('ep')) setTimeout(() => go(params.get('ep')), 60);   // пришёл из «Площадок» по строке выпуска
   }
+  // ---------- Месяц (10.12, этап 4 плана PDF 8.12 — «CRM»): месячный пакет для разбора и журнал экспериментов ----------
+  // Считает код Студии (monthpack.py), без Claude. Раз в месяц Claude берёт тот же пакет через коннектор (month_pack) и пишет
+  // отчёт и стратегию (docs/МЕСЯЧНЫЙ_РАЗБОР.md). Здесь: полнота, площадки, лучшие и худшие, журнал экспериментов, речь, производство.
+  const MP_PL = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram', telegram: 'Telegram' };
+  const MP_ST = { planned: ['в плане', ''], running: ['идёт', 'warn'], done: ['закончен', 'ok'], dropped: ['отменён', ''] };
+  const MP_VD = { worked: 'сработало', failed: 'не сработало', unclear: 'пока непонятно' };
+  const MP_MON = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+  const mpShift = (m, k) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7); };
+  const mpName = m => MP_MON[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4);
+  const mpV = (k, v) => v == null ? '—' : /ctr|^ret_/.test(k) ? ydPct(v) : k === 'yt_d7_avg_pct' ? Math.round(v) + '%' : fmtN(Math.round(v));
+
+  async function pageMonth(view, params) {
+    const did = params.get('dir') || 'news', q = encodeURIComponent;
+    view.innerHTML = head('Статистика', 'Месяц: все цифры месяца одним пакетом — для месячного разбора с Claude — и журнал экспериментов. Считает код, без Claude',
+      statModes('month', did)) + loading();
+    let d, ex, st;
+    try {
+      [d, ex, st] = await Promise.all([api(`/api/monthpack?direction=${q(did)}&month=${q(params.get('m') || '')}`), api('/api/experiments?direction=' + q(did)),
+        api('/api/stats').catch(() => null)]);
+    } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const m = d.month || '', cp = d.completeness || {}, cov = cp.coverage || {}, mets = ex.metrics || {};
+    const base = `#/stats?month=1&dir=${q(did)}`;
+    const dirs = (st && st.directions) || [];
+    const dirPick = dirs.length > 1 ? `<div class="sp-dirs">${dirs.map(x => `<a class="chip${x.id === did ? ' on' : ''}" href="#/stats?month=1&dir=${q(x.id)}&m=${q(m)}">${esc(x.name)}</a>`).join('')}</div>` : '';
+    const dl = f => `/api/monthpack?direction=${q(did)}&month=${q(m)}&fmt=${f}`;
+    const bar = `<div class="mp-bar"><a class="btn small icon" href="${base}&m=${mpShift(m, -1)}" title="Прошлый месяц" aria-label="Прошлый месяц">‹</a><b class="mp-mon">${esc(mpName(m))}</b>
+      <a class="btn small icon" href="${base}&m=${mpShift(m, 1)}" title="Следующий месяц" aria-label="Следующий месяц">›</a><span class="mp-sp"></span>
+      <a class="btn small" href="${dl('json')}" download title="Весь пакет: выпуски, итоги, группы, эксперименты — для Claude или архива">${I.download}Пакет JSON</a>
+      <a class="btn small" href="${dl('csv')}" download title="Таблица выпусков для Excel или Google Таблиц">${I.download}Таблица CSV</a></div>`;
+    const kv = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
+    const part = k => { const c = cov[k] || {}; return c.of ? `${c.have} из ${c.of}` : '—'; };
+    const bgd = cp.news_bg_days || {};
+    const kpis = `<div class="st-kpis">${kv('Выпусков', cp.episodes ?? 0, `в ${cp.days_with_episode ?? 0} из ${cp.days ?? 0} дней`)}
+      ${kv('С 7-м днём', part('yt_d7_views'), 'YouTube, одинаковый возраст')}${kv('С CTR обложки', part('ctr_w1'), 'первая неделя')}
+      ${kv('Разбор речи', part('speech_fillers_per_min'))}${kv('Фон дня', (bgd.snapshot || 0) + (bgd.by_items || 0), `дней из ${cp.days ?? 0}`)}</div>`;
+    const notes = (cp.notes || []).concat(Object.entries(d.errors || {}).map(([k, v]) => `блок «${k}» не собрался: ${v}`));
+    const noteBox = notes.length ? `<div class="note mp-notes">${notes.map(n => `<div>• ${esc(n)}</div>`).join('')}</div>` : '';
+    // площадки: подписчики начало → конец, медианы на выпуск (7-й и 1-й день), всплески — отдельно
+    const fol = d.followers || {}, pl = d.platforms || {};
+    const plats = Object.keys(MP_PL).filter(p => fol[p] || pl[p]);
+    const spk = plats.flatMap(p => ((pl[p] || {}).spikes || []).map(x => `<li><span class="faint">${MP_PL[p]}, ${ydDay(x.published)}:</span> <b class="num">${fmtN(x.views_d7)}</b> — в ${String(x.x).replace('.', ',')} раза выше медианы · ${esc(x.title)}</li>`));
+    const spikes = spk.length ? `<div class="mp-spikes"><b>Всплески</b> <span class="faint">(в медиану не вмешиваются, разбираем отдельно)</span><ul>${spk.join('')}</ul></div>` : '';
+    const platCard = `<div class="card"><div class="card-h"><h2>Площадки</h2><span class="faint">медианы — на выпуск; всплески нормой не считаем</span></div><div class="card-b">${plats.length
+      ? `<div class="scroll-x"><table class="table mp-pl"><thead><tr><th>Площадка</th><th class="r">Подписчики</th><th class="r">Медиана, 7-й день</th><th class="r">Медиана, 1-й день</th><th class="r">Сумма, 7-й день</th></tr></thead><tbody>${plats.map(p => {
+          const f = fol[p], x = pl[p] || {};
+          const fs = f ? `${fmtN(f.start)} → <b>${fmtN(f.end)}</b> <small class="${f.delta > 0 ? 'mp-up' : f.delta < 0 ? 'mp-dn' : 'faint'}">${f.delta > 0 ? '+' : ''}${f.delta}</small>${f.partial ? `<small class="faint"> с ${ydDay(f.start_day)}</small>` : ''}` : '<span class="faint">—</span>';
+          return `<tr><td>${MP_PL[p]}</td><td class="r num">${fs}</td><td class="r num">${x.views_d7_median != null ? `<b>${fmtN(x.views_d7_median)}</b> <small class="faint">(${x.episodes_d7})</small>` : '—'}</td>
+            <td class="r num">${x.views_d1_median != null ? fmtN(x.views_d1_median) : '—'}</td><td class="r num">${x.views_d7_sum != null ? fmtN(x.views_d7_sum) : '—'}</td></tr>`; }).join('')}</tbody></table></div>${spikes}`
+      : '<div class="faint">Пока нет чисел за этот месяц.</div>'}</div></div>`;
+    // лучшие и худшие: YouTube на 7-й день; пока 7-го дня нет ни у кого — по первым суткам
+    const tp = d.top || {}, useD1 = !(tp.top3 || []).length, tk = useD1 ? 'yt_d1_views' : 'yt_d7_views';
+    const tlist = xs => xs.length ? `<ol class="mp-top">${xs.map(x => `<li><span class="faint">${ydDay(x.published)}</span> <b class="num">${fmtN(x[tk])}</b> ${esc(x.title)}${x.ctr_w1 != null ? ` <small class="faint">· CTR ${ydPct(x.ctr_w1)}</small>` : ''}</li>`).join('')}</ol>`
+      : '<div class="faint">нужно хотя бы 6 выпусков с числами</div>';
+    const topCard = `<div class="card"><div class="card-h"><h2>Лучшие и худшие</h2><span class="faint">YouTube, просмотры ${useD1 ? 'за первые сутки (7-го дня ещё нет)' : 'на 7-й день'}</span></div>
+      <div class="card-b mp-two"><div><h3>Топ-3</h3>${tlist(useD1 ? tp.top3_d1 || [] : tp.top3)}</div><div><h3>Анти-топ-3</h3>${tlist((useD1 ? tp.bottom3_d1 : tp.bottom3) || [])}</div></div></div>`;
+    // журнал экспериментов: цифры «вариант против базы» — из пакета, записи — из журнала
+    const arms = {};
+    (d.experiments || []).forEach(x => { arms[x.id] = x.arms || {}; });
+    const expRow = x => {
+      const [sl, tone] = MP_ST[x.status] || [x.status, ''], a = arms[x.id] || {}, mn = a.main;
+      const meta = [x.started ? 'с ' + ydDay(x.started) : '', x.ends ? 'план до ' + ydDay(x.ends) : '', x.stopped ? 'закончен ' + ydDay(x.stopped) : '',
+        x.metric || mets[x.metric_key] || '', x.threshold ? 'порог: ' + x.threshold : '', x.flag ? 'переключатель ' + x.flag : '', x.mode === 'marks' ? 'по меткам у выпусков' : ''].filter(Boolean);
+      const res = a.test ? `<div class="mp-arms">вариант: <b>${a.test.n}</b> · база: <b>${a.base.n}</b>${mn ? ` · ${esc(mn.label)}: <b>${mpV(mn.metric, mn.test)}</b> против ${mpV(mn.metric, mn.base)} (${mn.change_pct > 0 ? '+' : ''}${String(mn.change_pct).replace('.', ',')}%)` : ''}${a.note ? ` · <span class="faint">${esc(a.note)}</span>` : ''}</div>` : '';
+      const acts = x.status === 'planned' ? `<button class="btn small primary" data-x="${x.id}" data-act="start">Начать сегодня</button><button class="btn small" data-x="${x.id}" data-act="drop">Отменить</button>`
+        : x.status === 'running' ? `<button class="btn small primary" data-x="${x.id}" data-act="done">Закончить…</button><button class="btn small" data-x="${x.id}" data-act="drop">Отменить</button>` : '';
+      return `<div class="mp-exp"><div class="mp-exp-h"><span class="badge ${tone}">${sl}</span><b>${x.code ? esc(x.code) + '. ' : ''}${esc(x.title)}</b>${x.verdict ? `<span class="yd-lb sm">${MP_VD[x.verdict] || esc(x.verdict)}</span>` : ''}</div>
+        ${meta.length ? `<div class="faint mp-exp-s">${meta.map(esc).join(' · ')}</div>` : ''}${x.hypothesis ? `<div class="mp-exp-t">${esc(x.hypothesis)}</div>` : ''}${x.change ? `<div class="mp-exp-t faint">Меняем: ${esc(x.change)}</div>` : ''}
+        ${res}${x.result ? `<div class="mp-exp-t"><b>Итог:</b> ${esc(x.result)}</div>` : ''}${acts ? `<div class="form-row mp-acts">${acts}</div>` : ''}</div>`;
+    };
+    const form = `<details class="mp-new"><summary class="btn small">＋ Новый эксперимент</summary><div class="mp-form">
+      <input class="input" id="mx-title" placeholder="Что пробуем (например: обложка «лицо» против «цифры»)" maxlength="160">
+      <div class="form-row"><input class="input" id="mx-code" placeholder="Буква (A, B…)" maxlength="8" style="width:130px">
+        <select class="input" id="mx-key" title="Главная метрика">${Object.entries(mets).map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join('')}</select></div>
+      <textarea class="input" id="mx-hyp" rows="2" placeholder="Гипотеза: почему должно сработать"></textarea>
+      <textarea class="input" id="mx-chg" rows="2" placeholder="Что меняем (и какой переключатель)"></textarea>
+      <div class="form-row"><input class="input" id="mx-thr" placeholder="Порог успеха (например: +15% за сутки)" style="flex:1;min-width:180px">
+        <select class="input" id="mx-mode"><option value="period">по датам: вариант против дней до старта</option><option value="marks">по меткам у выпусков (чередование)</option></select></div>
+      <div class="form-row"><label class="faint">Старт <input class="input" type="date" id="mx-s"></label><label class="faint">План до <input class="input" type="date" id="mx-e"></label>
+        <button class="btn primary" id="mx-save">Записать в журнал</button></div>
+      <div class="faint">Переключатель эксперимента включается отдельно — в «Направлениях». Правило: одна большая перемена в месяц; вывод — когда в варианте и в базе по 5 выпусков.</div></div></details>`;
+    const xs = ex.experiments || [];
+    const expCard = `<div class="card"><div class="card-h"><h2>Журнал экспериментов</h2><span class="faint">${ex.flag_on ? 'что меняли, с какого числа и чем кончилось' : 'у направления выключена «Месячная статистика»: журнал работает, фон дня не снимается'}</span></div>
+      <div class="card-b">${xs.length ? xs.map(expRow).join('') : '<div class="faint mp-empty">Пока пусто. Эксперименты появятся после первого месячного разбора — или запиши свой.</div>'}${form}</div></div>`;
+    const sw = d.speech_weeks || [];
+    const spCard = sw.length ? `<div class="card"><div class="card-h"><h2>Речь по неделям</h2><span class="faint">медианы; паразиты — цель не больше 3 в минуту</span></div><div class="card-b scroll-x"><table class="table"><thead><tr><th>Неделя</th><th class="r">Записей</th><th class="r">Паразиты в мин</th><th class="r">Темп, слов в мин</th><th class="r">Запинки в мин</th><th class="r">Точность фактов</th><th class="r">Свои слова в мнении</th></tr></thead><tbody>${sw.map(w =>
+        `<tr><td>${esc(String(w.week).replace(/^(\d+)-W0?(\d+)$/, '$2-я неделя'))}</td><td class="r num">${w.n}</td><td class="r num">${w.fillers_per_min != null ? String(w.fillers_per_min).replace('.', ',') : '—'}</td><td class="r num">${w.wpm ?? '—'}</td><td class="r num">${w.stumbles_per_min != null ? String(w.stumbles_per_min).replace('.', ',') : '—'}</td>
+        <td class="r num">${w.facts_pct != null ? Math.round(w.facts_pct) + '%' : '—'}</td><td class="r num">${w.opinion_own_pct != null ? Math.round(w.opinion_own_pct) + '%' : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+    const pr = d.production || {};
+    const prCard = `<div class="card"><div class="card-h"><h2>Производство</h2><span class="faint">медианы на выпуск</span></div><div class="card-b mp-prod">
+      <span>от записи до публикации: <b>${pr.rec_to_pub_min_median != null ? pr.rec_to_pub_min_median + ' мин' : '—'}</b></span>
+      <span>ИИ за месяц: <b>$${String(pr.cost_usd_month ?? 0).replace('.', ',')}</b></span><span>ИИ на выпуск: <b>${pr.cost_usd_per_episode_median != null ? '$' + String(pr.cost_usd_per_episode_median).replace('.', ',') : '—'}</b></span>
+      <span>вставок встало: <b>${pr.inserts_placed_share_median != null ? ydPct(pr.inserts_placed_share_median) : '—'}</b></span></div></div>`;
+    const how = `<div class="note">Месячный разбор: 1-го числа — новый чат Claude (Opus): «Проведи месячный разбор за ${esc(mpName(mpShift(m, 0)).toLowerCase())}: Без сказок и Автоматизация». Claude возьмёт этот же пакет через коннектор Студии, прочитает прошлый отчёт и журнал, напишет отчёт и стратегию в <code>docs/отчёты/</code> и предложит 1–2 эксперимента. Без твоего «да» эксперименты не начинаются.</div>`;
+    view.lastElementChild.outerHTML = dirPick + bar + kpis + noteBox + platCard + topCard + expCard + spCard + prCard + how;
+    view.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
+      const id = Number(b.dataset.x), act = b.dataset.act;
+      if (act === 'done') {   // итог — тут же, строкой: сработало / не сработало / пока непонятно + одна фраза
+        const box = b.closest('.mp-acts');
+        box.innerHTML = `<select class="input mx-vd"><option value="worked">сработало</option><option value="failed">не сработало</option><option value="unclear" selected>пока непонятно</option></select>
+          <input class="input mx-rs" placeholder="Итог одной строкой" style="flex:1;min-width:160px"><button class="btn small primary mx-ok">Записать итог</button>`;
+        box.querySelector('.mx-ok').addEventListener('click', async ev => {
+          ev.target.disabled = true;
+          try { await api('/api/experiments', { body: { id, status: 'done', verdict: box.querySelector('.mx-vd').value, result: box.querySelector('.mx-rs').value } }); toast('Итог записан'); pageMonth(view, params); }
+          catch (e) { toast(e.message, true); ev.target.disabled = false; }
+        });
+        return;
+      }
+      if (!confirm(act === 'start' ? 'Начать эксперимент сегодня? Если для него нужен переключатель — включи его в «Направлениях».' : 'Отменить эксперимент? Запись останется в журнале.')) return;
+      b.disabled = true;
+      try { await api('/api/experiments', { body: { id, status: act === 'start' ? 'running' : 'dropped' } }); toast('Записал в журнал'); pageMonth(view, params); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+    const sv = $('#mx-save', view);
+    if (sv) sv.addEventListener('click', async () => {
+      const g = id => ($('#' + id, view) || {}).value || '';
+      if (!g('mx-title').trim()) { toast('Напиши, что пробуем', true); return; }
+      sv.disabled = true;
+      try {
+        await api('/api/experiments', { body: { direction_id: did, title: g('mx-title'), code: g('mx-code'), hypothesis: g('mx-hyp'), change: g('mx-chg'), metric_key: g('mx-key'),
+          metric: mets[g('mx-key')] || '', threshold: g('mx-thr'), mode: g('mx-mode'), started: g('mx-s'), ends: g('mx-e'), status: 'planned' } });
+        toast('Эксперимент записан'); pageMonth(view, params);
+      } catch (e) { toast(e.message, true); sv.disabled = false; }
+    });
+  }
+
 
   // ---------- разбор речи (03.12, план 10г, п. 4): сценарий против записи, считает n8n К9 кодом ----------
   // Три показателя отдельно, без общей оценки: точность фактов, своих слов в мнении, дубли на минуту.
@@ -2832,7 +2958,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -2922,6 +3048,7 @@
         ${row('Обложка в Facebook', sw('fx_fb_thumb', v.fx_fb_thumb !== false), 'Facebook показывает у видео первый кадр (у нас — красная или тёмная заставка). Студия загружает видео сразу с обложкой выпуска. Уже вышедшим видео Facebook обложку через программу не меняет. Выключи — первый кадр')}
         ${row('Facebook: обложка первым кадром', sw('fx_fb_intro', v.fx_fb_intro !== false), 'в Facebook уходит версия ролика, где первая секунда — обложка: превью у Reels Facebook берёт с первого кадра. Ролик не пережимается, +2–4 минуты к загрузке. Выключи — ролик как на YouTube')}
         ${row('Статистика YouTube: CTR, удержание, трафик', sw('fx_yt_deep', v.fx_yt_deep === true), 'раз в сутки n8n «К8-Р» берёт у YouTube показы и CTR обложки по дням, кривую удержания (где уходят зрители) и источники трафика; Студия ещё считает снимки чисел через сутки, 7 и 30 дней после публикации и метки выпуска (шаблон обложки, рубрики, сюжеты). Только сбор — выпуски не меняет. Для CTR нужен отдельный вход YouTube с правом на отчёты')}
+        ${row('Месячная статистика: фон дня и эксперименты', sw('fx_month_stats', v.fx_month_stats === true), 'каждый час Студия запоминает новостной фон дня (сколько материалов и сильных новостей собрали источники — материалы хранятся 30 дней), а в «Статистике» → «🗓 Месяц» ведётся журнал экспериментов. Месячный пакет для разбора собирается всегда; выключено — фон дня не снимается. Выпуски не меняет')}
         ${row('Обложка: разные шаблоны', sw('fx_cover_rotation', v.fx_cover_rotation === true), '8 шаблонов: два фото со швом, главное, три сюжета, крупная цифра, цитата, скрин поста, карта, лицо ведущего. Каждый выпуск — не как вчера: шаблон не как у двух прошлых обложек, тема первой строки тоже, цвет не как у прошлой. Claude предлагает 3 варианта, код проверяет (цифра и цитата — только из выпуска) и выбирает. На странице выпуска — «Другой шаблон» и «Варианты для теста». Выключи — прежняя обложка «два фото со швом»')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}

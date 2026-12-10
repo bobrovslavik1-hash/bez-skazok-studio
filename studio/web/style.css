@@ -2079,3 +2079,36 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
   .yd-two { grid-template-columns: minmax(0, 1fr); }
   .yd-k b { font-size: 21px; }
 }
+
+/* ---------- «Месяц» (10.12, этап 4): месячный пакет и журнал экспериментов ---------- */
+.mp-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.mp-mon { font-size: 18px; min-width: 150px; text-align: center; }
+.mp-sp { flex: 1; }
+.mp-notes { display: grid; gap: 4px; }
+.mp-bar ~ .card, .mp-bar ~ .note { margin-top: 14px; }
+.mp-pl td { vertical-align: top; }
+.mp-spikes { margin-top: 12px; font-size: 14px; }
+.mp-spikes ul { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.mp-up { color: var(--ok); }
+.mp-dn { color: var(--err); }
+.mp-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.mp-two h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+.mp-top { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.mp-exp { padding: 12px 0; border-bottom: 1px solid var(--line-2); display: grid; gap: 5px; }
+.mp-exp-h { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mp-exp-s { font-size: 13px; }
+.mp-arms { font-size: 14px; }
+.mp-acts { gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.mp-empty { padding: 6px 0 12px; }
+.mp-new { margin-top: 12px; }
+.mp-new > summary { list-style: none; cursor: pointer; display: inline-flex; }
+.mp-new > summary::-webkit-details-marker { display: none; }
+.mp-form { display: grid; gap: 8px; margin-top: 10px; max-width: 760px; }
+.mp-form .form-row { gap: 8px; flex-wrap: wrap; align-items: center; }
+.mp-form label { display: inline-flex; align-items: center; gap: 6px; }
+.mp-prod { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+@media (max-width: 700px) {
+  .mp-two { grid-template-columns: minmax(0, 1fr); }
+  .mp-mon { min-width: 0; }
+  .mp-sp { flex-basis: 100%; height: 0; }
+}

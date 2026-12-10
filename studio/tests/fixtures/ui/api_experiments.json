@@ -1,0 +1,127 @@
+{
+ "experiments": [
+  {
+   "id": 8,
+   "direction_id": "news",
+   "code": "",
+   "title": "ТЕСТ через MCP",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "th_d7_comments",
+   "threshold": "",
+   "flag": "",
+   "mode": "period",
+   "started": null,
+   "ends": null,
+   "stopped": null,
+   "status": "planned",
+   "verdict": "",
+   "result": "",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:20.191836+02:00",
+   "created_by": "claude",
+   "marks": [
+    {
+     "episode_id": "news-202611003",
+     "arm": "base"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "direction_id": "news",
+   "code": "C",
+   "title": "ТЕСТ обложка-цитата",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "ctr_w1",
+   "threshold": "+1 п.п.",
+   "flag": "fx_cover_rotation",
+   "mode": "period",
+   "started": "2026-11-07",
+   "ends": "2026-11-09",
+   "stopped": "2026-12-20",
+   "status": "done",
+   "verdict": "unclear",
+   "result": "мало выпусков",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:18.813217+02:00",
+   "created_by": "test",
+   "marks": []
+  },
+  {
+   "id": 7,
+   "direction_id": "news",
+   "code": "O",
+   "title": "ТЕСТ с октябрём",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "",
+   "threshold": "",
+   "flag": "",
+   "mode": "period",
+   "started": "2026-11-03",
+   "ends": "2026-11-09",
+   "stopped": null,
+   "status": "running",
+   "verdict": "",
+   "result": "",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:18.858696+02:00",
+   "created_by": "test",
+   "marks": []
+  },
+  {
+   "id": 6,
+   "direction_id": "news",
+   "code": "B",
+   "title": "ТЕСТ чередование",
+   "hypothesis": "",
+   "change": "",
+   "metric": "",
+   "metric_key": "",
+   "threshold": "",
+   "flag": "",
+   "mode": "marks",
+   "started": "2026-11-01",
+   "ends": null,
+   "stopped": null,
+   "status": "running",
+   "verdict": "",
+   "result": "",
+   "rollback": "",
+   "updated_at": "2026-12-10T06:56:18.806038+02:00",
+   "created_by": "test",
+   "marks": [
+    {
+     "episode_id": "news-202611003",
+     "arm": "test"
+    },
+    {
+     "episode_id": "news-202611005",
+     "arm": "base"
+    },
+    {
+     "episode_id": "news-202611007",
+     "arm": "test"
+    }
+   ]
+  }
+ ],
+ "metrics": {
+  "yt_d7_views": "YouTube: просмотры на 7-й день",
+  "ctr_w1": "CTR обложки за 1-ю неделю",
+  "ret_avg": "средний досмотр (кривая)",
+  "ret_at30s": "смотрят через 30 с",
+  "yt_d7_avg_pct": "% просмотра (YouTube, 7-й день)",
+  "yt_d7_subs": "подписки с ролика (7-й день)",
+  "fb_d7_views": "Facebook: просмотры на 7-й день",
+  "th_d7_views": "Threads: просмотры на 7-й день",
+  "th_d7_comments": "Threads: ответы на 7-й день",
+  "yt_d1_views": "YouTube: просмотры за сутки"
+ },
+ "flag_on": true
+}
