@@ -81,7 +81,7 @@
   const NAV = [
     ['#/', 'Пульт', I.home], ['#/episodes', 'Выпуски', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/logs', 'Журнал', I.log],
     ['#/costs', 'Расходы', I.coin], ['#/directions', 'Направления', I.dirs], ['#/connections', 'Подключения', I.plug], ['#/sources', 'Источники', I.rss],
-    ['#/stats', 'Статистика', I.stats], ['#/versions', 'Версии', I.layers], ['#/settings', 'Общие настройки', I.gear],
+    ['#/stats', 'Статистика', I.stats], ['#/month', 'Месяц · отчёт', I.cal], ['#/versions', 'Версии', I.layers], ['#/settings', 'Общие настройки', I.gear],
   ];
   const EP_TONE = {
     preview_ready: 'ok', published: 'ok', used: 'ok', partial: 'warn', recording: 'warn live', rendering: 'warn live',
@@ -518,7 +518,7 @@
   // ---------- каркас ----------
   // меню (03.12, дизайн v2): пять разделов. Всё, что настраивают раз в неделю, — в «Настройках» вкладками сверху (HUB):
   // адреса страниц прежние, меняется только то, где их искать
-  const MAIN = ['#/', '#/episodes', '#/prompter', '#/stats', '#/hub'];
+  const MAIN = ['#/', '#/episodes', '#/prompter', '#/stats', '#/month', '#/hub'];   // (10.12) «Месяц · отчёт» — месячная статистика (этап 4) отдельным пунктом
   const HUB = [['#/directions', 'Направления'], ['#/sources', 'Источники'], ['#/connections', 'Подключения'], ['#/costs', 'Расходы'],
     ['#/logs', 'Журнал'], ['#/versions', 'Версии'], ['#/settings', 'Общие']];
   const HUB_PATHS = HUB.map(x => x[0]);
@@ -2376,9 +2376,10 @@
         api('/api/stats').catch(() => null)]);
     } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const m = d.month || '', cp = d.completeness || {}, cov = cp.coverage || {}, mets = ex.metrics || {};
-    const base = `#/stats?month=1&dir=${q(did)}`;
+    const root = location.hash.startsWith('#/month') ? '#/month?' : '#/stats?month=1&';   // отдельный пункт меню или вкладка «Статистики»
+    const base = `${root}dir=${q(did)}`;
     const dirs = (st && st.directions) || [];
-    const dirPick = dirs.length > 1 ? `<div class="sp-dirs">${dirs.map(x => `<a class="chip${x.id === did ? ' on' : ''}" href="#/stats?month=1&dir=${q(x.id)}&m=${q(m)}">${esc(x.name)}</a>`).join('')}</div>` : '';
+    const dirPick = dirs.length > 1 ? `<div class="sp-dirs">${dirs.map(x => `<a class="chip${x.id === did ? ' on' : ''}" href="${root}dir=${q(x.id)}&m=${q(m)}">${esc(x.name)}</a>`).join('')}</div>` : '';
     const dl = f => `/api/monthpack?direction=${q(did)}&month=${q(m)}&fmt=${f}`;
     const bar = `<div class="mp-bar"><a class="btn small icon" href="${base}&m=${mpShift(m, -1)}" title="Прошлый месяц" aria-label="Прошлый месяц">‹</a><b class="mp-mon">${esc(mpName(m))}</b>
       <a class="btn small icon" href="${base}&m=${mpShift(m, 1)}" title="Следующий месяц" aria-label="Следующий месяц">›</a><span class="mp-sp"></span>
@@ -5247,7 +5248,7 @@
   }
   document.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); toggleDemo(); } });
 
-  const PAGES = { '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
+  const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
     if (!state.user) return;
