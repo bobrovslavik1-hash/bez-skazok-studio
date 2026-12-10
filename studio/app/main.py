@@ -304,6 +304,24 @@ def analyst_file(direction: str = 'news', month: str = '', kind: str = 'pdf', id
     return Response(data, media_type='text/html; charset=utf-8', headers={'Content-Disposition': f'{disp}; filename="{name}"'})
 
 
+@app.post('/internal/analyst')
+async def analyst_internal(request: Request):
+    """n8n (ключ сервера монтажа): action run — собрать отчёт в фоне (если за 2 ч такого не собирали), status — последний отчёт."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    b = await _body(request)
+    did, month = str(b.get('direction') or 'news'), str(b.get('month') or '')
+    if b.get('action') == 'run':
+        r = analyst.latest(did, monthpack.month_range(month)[0])
+        if r and (dt.datetime.now(dt.timezone.utc) - r['created_at']).total_seconds() < 7200 and r['status'] != 'error':
+            return {'ok': True, 'skipped': 'уже собирали за последние 2 часа', 'id': r['id'], 'status': r['status']}
+        return _src_errors(analyst.run_bg, did, month, bool(b.get('send')), 'n8n', config.WORKSPACE)
+    v = _src_errors(analyst.view, did, month, config.WORKSPACE)
+    rp = v.get('report') or {}
+    return {k: rp.get(k) for k in ('id', 'status', 'stage', 'error', 'send_error', 'retried', 'keys_n', 'has_pdf', 'sent_at')} | {'recs': len(v.get('recs') or [])}
+
+
 @app.post('/api/analyst/recs')
 async def analyst_recs(request: Request, user=Depends(auth.current_user)):
     """Совет из отчёта: action accept (→ эксперимент «в плане» в журнале), reject, edit (title, text, change, threshold, rollback), done, not_done."""
