@@ -93,6 +93,20 @@ def save_status(it: dict, ws: str = config.WORKSPACE) -> bool:
     return True
 
 
+def _points(curve, width: int = 5) -> list:
+    """Точки кривой от n8n: [доля ролика, смотрят, относительно похожих, начали, бросили] (10.12, шаг 4: 5 значений; раньше 2–3).
+    Пустое значение в середине — None, хвост из пустых обрезается: старые записи [x, r] и [x, r, rel] читаются как были."""
+    pts = []
+    for p in (curve or [])[:200]:
+        if not (isinstance(p, (list, tuple)) and len(p) >= 2 and _num(p[0]) is not None and _num(p[1]) is not None):
+            continue
+        v = [round(_num(p[0]), 3), round(_num(p[1]), 4)] + [None if _num(x) is None else round(_num(x), 4) for x in list(p[2:width])]
+        while len(v) > 2 and v[-1] is None:
+            v.pop()
+        pts.append(v)
+    return sorted(pts, key=lambda q: q[0])
+
+
 def ingest(it: dict, ws: str = config.WORKSPACE) -> bool:
     """Одна запись от n8n: {kind: reach|retention|traffic, video_id, day, …}. Повтор того же дня — перезапись (YouTube
     присылает исправленные отчёты). kind: status — как прошёл сбор."""
@@ -111,13 +125,13 @@ def ingest(it: dict, ws: str = config.WORKSPACE) -> bool:
             ctr = ctr / 100.0
         data = {'impressions': max(0, imp), 'ctr': round(ctr, 5) if ctr is not None else None, 'ctr_raw': it.get('ctr')}
     elif kind == 'retention':
-        pts = []
-        for p in (it.get('curve') or [])[:200]:
-            if isinstance(p, (list, tuple)) and len(p) >= 2 and _num(p[0]) is not None and _num(p[1]) is not None:
-                pts.append([round(_num(p[0]), 3), round(_num(p[1]), 4)] + ([round(_num(p[2]), 4)] if len(p) > 2 and _num(p[2]) is not None else []))
+        pts = _points(it.get('curve'))
         if not pts:
             raise ValueError('retention: пустая кривая')
-        data = {'curve': sorted(pts), 'duration': _num(it.get('duration'), int)}
+        data = {'curve': pts, 'duration': _num(it.get('duration'), int)}
+        org = _points(it.get('organic'), 3)   # (10.12, шаг 4) та же кривая без рекламных показов
+        if org:
+            data['organic'] = org
     else:
         src = {}
         for k, v in list((it.get('sources') or {}).items())[:30]:
@@ -173,7 +187,7 @@ def _retention(rows: list, full: bool = False) -> dict | None:
         out['at30s'] = at(30 / dur)
     if full:   # (09.12) страница «YouTube подробно»: кривая целиком и сравнение с похожими по длине роликами YouTube
         out.update(curve=[p[:2] for p in c], duration=dur or None)
-        rel = sorted(p[2] for p in c if len(p) > 2)
+        rel = sorted(p[2] for p in c if len(p) > 2 and p[2] is not None)
         if rel:
             out['rel_median'] = rel[len(rel) // 2]
     return out
@@ -279,7 +293,40 @@ def _pub_day(eid: str, ws: str) -> dt.date | None:
     return None
 
 
-def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video: str = '') -> dict:
+def _detail(eid: str, rows: list) -> dict | None:
+    from . import retplus
+    rs = sorted((r for r in rows if r['kind'] == 'retention'), key=lambda r: r['day'])
+    if not rs or not (rs[-1]['data'].get('curve')):
+        return None
+    d = rs[-1]['data']
+    out = retplus.for_episode(eid, d['curve'], d.get('duration'), d.get('organic'))
+    out['day'] = rs[-1]['day'].isoformat()
+    return out
+
+
+def detail(eid: str, ws: str = config.WORKSPACE, main_video: str = '') -> dict | None:
+    """(10.12, «Аналитик», шаг 4) Удержание подробно по главному ролику выпуска: retplus.analyze — точки с секундами, горячие места,
+    сюжеты, «голые» куски, речь на кривой, признаки. Нет кривой — None."""
+    rows = db.q("SELECT video_id, kind, day, data FROM studio_stats_yt WHERE workspace_id = %s AND episode_id = %s AND kind = 'retention' "
+                'ORDER BY day', (ws, eid)) if db.table_exists('studio_stats_yt') else []
+    vids = {}
+    for r in rows:
+        vids[r['video_id']] = vids.get(r['video_id'], 0) + 1
+    if not vids:
+        return None
+    vid = main_video if main_video in vids else max(vids, key=vids.get)
+    return _detail(eid, [r for r in rows if r['video_id'] == vid])
+
+
+def hotspots(eid: str, ws: str = config.WORKSPACE, main_video: str = '') -> list:
+    """Горячие места выпуска (для шага 5 «разбор видео»): резкие падения, рост (пересмотры), где бросают, куда перематывают —
+    по порядку секунд, у каждого глава, вставка и фраза."""
+    d = detail(eid, ws, main_video) or {}
+    hs = d.get('hotspots') or {}
+    return sorted((h for k in ('drops', 'rises', 'stopped', 'started') for h in hs.get(k) or []), key=lambda h: h.get('sec') or 0)
+
+
+def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video: str = '', plus: bool = False) -> dict:
     """Всё «глубокое» по выпуску: CTR (всего и за первую неделю), удержание (точки, где уходят), трафик, снимки на 1/7/30 день, метки.
     full — для страницы «YouTube подробно»: кривая удержания целиком и все источники трафика. main_video — id самого выпуска на
     YouTube (иначе главный — ролик с большим числом показов: шортсы бывают «громче»)."""
@@ -297,6 +344,12 @@ def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video
     if vids:
         top = [r for r in rows if r['video_id'] == vids[0]]
         out.update(video_id=vids[0], reach=_reach(top, pub), retention=_retention(top, full), traffic=_traffic(top, full))
+        if full and plus:   # (10.12, шаг 4) все 100 точек с секундами, горячие места, сюжеты, «голые» куски, речь на кривой
+            try:
+                out['detail'] = _detail(eid, top)
+            except Exception as e:   # дополнение: сводка без него цела
+                log.warning('удержание подробно %s: %s', eid, e)
+                out['detail'] = {'error': str(e)[:200]}
         if len(vids) > 1:
             out['other_videos'] = {v: _reach([r for r in rows if r['video_id'] == v], pub) for v in vids[1:6]}
     return out
@@ -355,6 +408,8 @@ def page(did: str, ws: str = config.WORKSPACE, limit: int = 20) -> dict:
     dirs = db.q('SELECT id, name, accent_color, fx_yt_deep FROM studio_directions WHERE workspace_id = %s ORDER BY id', (ws,)) \
         if db.table_exists('studio_directions') else []
     d = next((x for x in dirs if x['id'] == did), None) or {'id': did, 'name': did}
+    from . import retplus
+    plus = retplus.on(did, ws)   # (10.12, шаг 4) «Удержание подробно»
     eps = []
     for item in stats._published(ws):
         r = item['row']
@@ -365,7 +420,7 @@ def page(did: str, ws: str = config.WORKSPACE, limit: int = 20) -> dict:
         if not vid:
             continue
         try:
-            s = summary(r['id'], ws, full=True, main_video=vid)
+            s = summary(r['id'], ws, full=True, main_video=vid, plus=plus)
         except Exception as e:   # одна сводка с ошибкой не роняет страницу
             log.warning('страница YouTube подробно, %s: %s', r['id'], e)
             s = {'error': str(e)[:200]}
@@ -393,7 +448,7 @@ def page(did: str, ws: str = config.WORKSPACE, limit: int = 20) -> dict:
     tpl = [{**{k: v for k, v in b.items() if k != 'clicks'}, 'ctr': round(b['clicks'] / b['impressions'], 4) if b['impressions'] else None}
            for b in sorted(by_tpl.values(), key=lambda b: -b['impressions'])]
     return {'direction': {'id': d['id'], 'name': d.get('name') or did, 'color': d.get('accent_color') or '',
-                          'on': str(d.get('fx_yt_deep') or 'FALSE').upper() == 'TRUE'},
+                          'on': str(d.get('fx_yt_deep') or 'FALSE').upper() == 'TRUE', 'plus': plus},
             'directions': [{'id': x['id'], 'name': x.get('name') or x['id'], 'on': str(x.get('fx_yt_deep') or 'FALSE').upper() == 'TRUE'}
                            for x in dirs],
             'state': collect_state(did, ws), 'by_template': tpl, 'episodes': eps}

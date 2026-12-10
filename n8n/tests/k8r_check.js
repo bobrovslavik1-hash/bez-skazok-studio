@@ -20,24 +20,43 @@ const rows = [
   { episode_id: 'e3', video_id: 'V3', yt_cred: 'RrI6NYu65WD1L8nw', duration: 600, created_at: new Date(now - 5 * 86400000).toISOString() },
   { episode_id: 'e4', video_id: 'V4', yt_cred: '', duration: 600, created_at: new Date(now - 40 * 86400000).toISOString() },   // старше 31 дня
 ];
-// 1. план: только свои ролики 2–31 дня, по 2 запроса (удержание, трафик); второй раз за день — ничего
+// 1. план: только свои ролики 2–31 дня, по 4 запроса (удержание, начали/бросили, удержание без рекламы — шаг 4, трафик); второй раз за день — ничего
 let p = run('План: удержание и трафик', rows);
-ok(p.length === 2 && p.every(x => x.video_id === 'V1') && p.map(x => x.kind).join() === 'retention,traffic', 'план «Без сказок»: V1, удержание и трафик');
+ok(p.length === 4 && p.every(x => x.video_id === 'V1') && p.map(x => x.kind).join() === 'retention,retention_sw,retention_org,traffic',
+  'план «Без сказок»: V1 — удержание, начали/бросили, удержание без рекламы, трафик');
+ok(p[1].metrics === 'startedWatching,stoppedWatching' && p[2].filter_more === ';audienceType==ORGANIC' && !p[0].filter_more, '(шаг 4) доп. запросы удержания');
+const flt = g.nodes.filter(x => x.name.startsWith('Analytics: удержание')).map(x => x.parameters.queryParameters.parameters.find(q => q.name === 'filters').value);
+ok(flt.length === 2 && flt.every(v => v === "=video=={{ $json.video_id }}{{ $json.filter_more || '' }}"), 'фильтр запроса: ролик + доп. условие');
 ok(p[0].since === day(new Date(rows[0].created_at).getTime() - 86400000) && p[0].until === day(now - 86400000), 'окно: с дня до записи по вчера');
 let pa = run('План: удержание и трафик (Автоматизация)', rows);
-ok(pa.length === 2 && pa[0].video_id === 'V3', 'план «Автоматизации»: только её ролик');
+ok(pa.length === 4 && pa[0].video_id === 'V3', 'план «Автоматизации»: только её ролик');
 // 2. ответы аналитики → Студия
 const ret = { columnHeaders: [{ name: 'elapsedVideoTimeRatio' }, { name: 'audienceWatchRatio' }, { name: 'relativeRetentionPerformance' }],
   rows: [[0.01, 1.1, 0.5], [0.5, 0.3, 0.4], [1, 0.05, 0.3]] };
 const trf = { columnHeaders: [{ name: 'insightTrafficSourceType' }, { name: 'views' }, { name: 'estimatedMinutesWatched' }],
   rows: [['SUBSCRIBER', 30, 100.5], ['RELATED_VIDEO', 50, 150]] };
-let f = run('Удержание и трафик → Студия', [ret, trf], { 'План: удержание и трафик': p })[0].items;
-ok(f.length === 3 && f[0].kind === 'retention' && f[0].curve.length === 3 && f[0].curve[1][1] === 0.3 && f[0].duration === 1059,
-  'удержание: кривая и длина ролика');
-ok(f[1].kind === 'traffic' && f[1].sources.RELATED_VIDEO[0] === 50, 'трафик: источники');
+const sw = { columnHeaders: [{ name: 'elapsedVideoTimeRatio' }, { name: 'startedWatching' }, { name: 'stoppedWatching' }],
+  rows: [[0.01, 0.9, 0.05], [0.5, 0.01, 0.02], [1, 0, 0.3]] };
+const org = { columnHeaders: ret.columnHeaders, rows: [[0.01, 1.0, 0.55], [0.5, 0.32, 0.45], [1, 0.06, 0.3]] };
+let f = run('Удержание и трафик → Студия', [ret, sw, org, trf], { 'План: удержание и трафик': p })[0].items;
+const fr = f.find(x => x.kind === 'retention');
+ok(f.length === 3 && fr.curve.length === 3 && fr.curve[1][1] === 0.3 && fr.duration === 1059, 'удержание: кривая и длина ролика');
+ok(fr.curve[1].length === 5 && fr.curve[1][3] === 0.01 && fr.curve[2][4] === 0.3 && fr.curve[0][2] === 0.5, '(шаг 4) точка: доля, смотрят, относительно, начали, бросили');
+ok(fr.organic && fr.organic.length === 3 && fr.organic[1][1] === 0.32, '(шаг 4) кривая без рекламы');
+ok(f.find(x => x.kind === 'traffic').sources.RELATED_VIDEO[0] === 50, 'трафик: источники');
+ok(f[2].kind === 'status' && f[2].ok && f[2].what === 'deep_news', 'статус: всё ответило');
+SD.deep_news = '';
+f = run('Удержание и трафик → Студия', [ret, { error: { message: 'Unknown identifier (startedWatching)' } }, { error: { message: 'bad filter' } }, trf], { 'План: удержание и трафик': p })[0].items;
+const st0 = f[f.length - 1];
+const fr0 = f.find(x => x.kind === 'retention');
+ok(f.length === 3 && fr0.curve[0].length === 3 && !fr0.organic && st0.ok && /доп\.: retention_sw/.test(st0.error),
+  '(шаг 4) доп. запросы не ответили → основная кривая есть, статус ok с пометкой');
+f = run('Удержание и трафик → Студия', [{ error: { message: 'Forbidden' } }, sw, org, trf], { 'План: удержание и трафик': p })[0].items;
+ok(f.length === 2 && !f.some(x => x.kind === 'retention') && !f[1].ok, 'основная кривая не пришла → без удержания, статус с ошибкой');
+f = run('Удержание и трафик → Студия', [ret, sw, org, trf], { 'План: удержание и трафик': p })[0].items;
 ok(f[2].kind === 'status' && f[2].ok && f[2].what === 'deep_news', 'статус: всё ответило');
 ok(run('План: удержание и трафик', rows).length === 0, 'второй раз за день — не берём');
-f = run('Удержание и трафик → Студия (Автоматизация)', [{ error: { message: 'Forbidden' } }, { rows: [] }], { 'План: удержание и трафик (Автоматизация)': pa })[0].items;
+f = run('Удержание и трафик → Студия (Автоматизация)', [{ error: { message: 'Forbidden' } }, { rows: [] }, { rows: [] }, { rows: [] }], { 'План: удержание и трафик (Автоматизация)': pa })[0].items;
 ok(f.length === 1 && f[0].kind === 'status' && !f[0].ok && /Forbidden/.test(f[0].error), 'ошибка аналитики → только статус с причиной');
 // 3. CTR: задания
 let w = run('CTR: что делать', [{ error: { message: 'Request had insufficient authentication scopes.' } }]);

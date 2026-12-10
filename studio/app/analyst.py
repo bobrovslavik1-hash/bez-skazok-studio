@@ -128,7 +128,8 @@ def slug(s) -> str:
     return s[:28] or 'x'
 
 
-RATIO = {'ctr_w1', 'ret_avg', 'ret_at30s', 'ret_at10', 'ret_at50', 'ret_at90', 'ctr_all', 'traffic_top_share'}
+RATIO = {'ctr_w1', 'ret_avg', 'ret_at30s', 'ret_at10', 'ret_at50', 'ret_at90', 'ctr_all', 'traffic_top_share', 'ret_hook1', 'ret_hook2', 'ret_hook3',
+         'f_host_share'}
 EP_KEYS = [('yt_d1_views', 'YouTube: просмотры за 1-е сутки', 'просм.'), ('yt_d7_views', 'YouTube: просмотры на 7-й день', 'просм.'),
            ('yt_d30_views', 'YouTube: просмотры на 30-й день', 'просм.'), ('yt_d7_avg_pct', 'YouTube: % просмотра на 7-й день', '%'),
            ('yt_d7_subs', 'YouTube: подписки с ролика на 7-й день', 'подп.'), ('yt_d7_likes', 'YouTube: лайки на 7-й день', 'шт.'),
@@ -147,14 +148,22 @@ EP_KEYS = [('yt_d1_views', 'YouTube: просмотры за 1-е сутки', '
            ('rec_to_pub_min', 'от записи до публикации', 'мин'), ('cost_usd', 'ИИ на выпуск', '$'),
            ('inserts_total', 'вставок в плане', 'шт.'), ('inserts_placed', 'вставок встало', 'шт.'), ('doubts', 'сомнительных вставок', 'шт.'),
            ('news_items', 'материалов в новостном фоне дня', 'шт.'), ('news_strong', 'сильных материалов в фоне дня', 'шт.'),
-           ('pub_hour', 'час публикации', 'ч'), ('recorded_hour', 'час записи', 'ч')]
+           ('pub_hour', 'час публикации', 'ч'), ('recorded_hour', 'час записи', 'ч'),
+           # (10.12, шаг 4) удержание подробно и признаки выпуска (код)
+           ('ret_hook1', 'смотрят на 1-й точке кривой (1 % ролика)', '%'), ('ret_hook3', 'смотрят в конце «крючка» (3-я точка, 3 % ролика)', '%'),
+           ('ret_rel', 'удержание против похожих роликов YouTube (0,5 — медиана)', ''), ('ret_loss_rel_min', 'теряем зрителей в минуту (от тех, кто был)', '%/мин'),
+           ('f_intro_s', 'вступление до первого сюжета', 'с'), ('f_first_insert_s', 'первая вставка на секунде', 'с'),
+           ('f_inserts_per_min', 'вставок в минуту', 'в мин'), ('f_avg_shot_s', 'средняя длина плана', 'с'),
+           ('f_host_share', 'доля ведущего во весь кадр', '%'), ('f_bare_n', '«голых» кусков (ведущий без вставок дольше 20 с)', 'шт.'),
+           ('f_story_med_s', 'длина сюжета, медиана', 'с'), ('f_story_max_s', 'самый длинный сюжет', 'с'), ('f_wpm', 'слов в минуту (по расшифровке)', 'слов/мин'),
+           ('drops_fillers', 'паразитов в местах резкого ухода', 'шт.'), ('drops_pause_s', 'пауз в местах резкого ухода', 'с')]
 EP_LABEL = {k: (lab, u) for k, lab, u in EP_KEYS}
 SPEECH_F = (('fillers_per_min', 'слова-паразиты в минуту', 'в мин'), ('wpm', 'темп речи', 'слов/мин'), ('stumbles_per_min', 'запинки в минуту', 'в мин'),
             ('stops_long', 'длинные паузы', 'шт.'), ('facts_pct', 'точность фактов', '%'), ('opinion_own_pct', 'свои слова в мнении', '%'),
             ('retakes_per_min', 'дубли в минуту', 'в мин'))
 GROUP_RU = {'cover_template': 'шаблон обложки', 'cover_color': 'цвет обложки', 'threads_format': 'формат Threads', 'rubric': 'рубрика',
             'weekday': 'день недели', 'recorded_hour': 'время записи', 'published_hour': 'время публикации', 'length': 'длина',
-            'stories': 'число сюжетов', 'news_day': 'новостной день'}
+            'stories': 'число сюжетов', 'news_day': 'новостной день', 'hook': 'что в «крючке»', 'story_len': 'длина сюжета'}
 PL_RU = monthpack.PLATS
 PL_NAME = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram', 'telegram': 'Telegram'}
 

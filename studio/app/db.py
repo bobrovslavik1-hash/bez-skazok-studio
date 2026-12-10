@@ -461,6 +461,14 @@ UPDATE studio_directions SET fx_auto_report = 'FALSE' WHERE fx_auto_report IS NU
 UPDATE studio_directions SET fx_auto_report = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:auto_report_1012');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:auto_report_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 10.12, «Аналитик», шаг 4: удержание подробно — все 100 точек кривой с секундами, где начинают и бросают смотреть, горячие места,
+-- сюжеты и «голые» куски ведущего на кривой, паразиты и паузы на кривой, признаки выпуска в месячном пакете (ytdeep.detail, код, без ИИ).
+-- Переключатель «Удержание подробно» (fx_retention_plus) — только показ и счёт, выпуски не меняет: вкл. у новостей и «Автоматизации» один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_retention_plus TEXT;
+UPDATE studio_directions SET fx_retention_plus = 'FALSE' WHERE fx_retention_plus IS NULL;
+UPDATE studio_directions SET fx_retention_plus = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:retention_plus_1012');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:retention_plus_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

@@ -131,6 +131,111 @@ check(ytdeep.collect_state('news')['ctr']['state'] == 'ok', 'сбор: у нов
 check(ytdeep.collect_state('news')['deep']['state'] == 'off', 'сбор удержания: статуса нет — «ещё не собирали»')
 db.x("DELETE FROM studio_settings WHERE key IN ('ytdeep:reach_news', 'ytdeep:deep_news')")
 
+# 6. (10.12, «Аналитик», шаг 4) удержание подробно: 5 значений в точке, секунды, горячие места, сюжеты, «голые» куски, речь, признаки
+from app import monthpack, retplus  # noqa: E402
+D2, eid2, sid2 = 'ytest-dir', P + 'r2', P + 's2'
+db.x('DELETE FROM studio_directions WHERE id = %s', (D2,))
+db.x("INSERT INTO studio_directions (workspace_id, id, name, fx_yt_deep, fx_retention_plus) VALUES ('main', %s, 'Тест удержания', 'TRUE', 'TRUE')", (D2,))
+DUR = 1800   # 30 минут → точка каждые 18 с
+crv = []
+for i in range(1, 101):
+    r = 1.0 - 0.004 * i - (0.12 if i >= 1 else 0) - (0.04 if i >= 2 else 0) - (0.06 if i >= 35 else 0) + (0.03 if i >= 70 else 0)
+    st = 0.3 if i == 80 else 0.002
+    sp = 0.05 if i == 55 else 0.004
+    crv.append([round(i / 100, 2), round(r, 4), 0.62, st, sp])
+crv[10][2] = None   # пустое «относительно» в середине — не ломает точку
+org = [[x[0], round(x[1] + 0.01, 4), 0.6] for x in crv]
+ytdeep.ingest({'kind': 'retention', 'video_id': 'VIDP', 'day': '2026-12-11', 'curve': crv, 'organic': org, 'duration': DUR, 'episode_id': eid2})
+row = db.q1("SELECT data FROM studio_stats_yt WHERE video_id = 'VIDP' AND kind = 'retention'")
+c0 = row['data']['curve']
+check(len(c0) == 100 and len(c0[54]) == 5 and c0[54][4] == 0.05 and c0[10][2] is None and c0[10][3] == 0.002 and len(row['data']['organic']) == 100,
+      'приём: 5 значений в точке, пустое в середине — None, кривая без рекламы')
+ytdeep.ingest({'kind': 'retention', 'video_id': 'VIDOLD', 'day': '2026-12-11', 'curve': [[0.5, 0.4], [1, 0.1, None]], 'episode_id': 'x'})
+check(db.q1("SELECT data FROM studio_stats_yt WHERE video_id = 'VIDOLD'")['data']['curve'] == [[0.5, 0.4], [1.0, 0.1]], 'старые точки [x, r] — как были')
+db.x("DELETE FROM studio_stats_yt WHERE video_id = 'VIDOLD'")
+# выпуск: вклейка «Радар» 4 с на 5:00 (время без вклеек), вставки, слова, главы, паспорт, разбор речи
+words, t = [], 0.0
+hook = 'Шатдаун в США остановит помощь Украине через 4 дня почему так ?'.split()
+k = 0
+while t < 1790:
+    w = hook[k] if k < len(hook) else ('слово' if k % 7 else 'ну')
+    words.append([int(t * 1000), int((t + 0.35) * 1000), w])
+    t += 0.4
+    k += 1
+ins = [{'at_ms': 5000, 'dur_ms': 6000, 'kind': 'photo', 'label': 'Капитолий'}]
+x = 20.0
+while x < 1780:
+    if not (380 <= x <= 470):   # «голый» кусок: 380–470 с без вклеек → на YouTube 384–474 с
+        ins.append({'at_ms': int(x * 1000), 'dur_ms': 7000, 'kind': 'screenshot' if int(x) % 2 else 'photo', 'label': 'вставка %d' % int(x)})
+    x += 15
+ins.append({'at_ms': 40000, 'dur_ms': 3000, 'kind': 'chapter', 'heading': 'Шатдаун'})
+edl = {'gaps': [{'at_ms': 300000, 'dur_ms': 4000}], 'inserts': ins, 'words': words, 'keep': [{'in_ms': 0, 'out_ms': 1790000}]}
+chapters_text = '0:00 Вступление\n0:40 Шатдаун в США и помощь Украине\n5:00 Новая атака на Винницу\n12:00 Коротко о вчерашнем\n20:00 Итог'
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, edl, meta, created_at) VALUES (%s, %s, 'rec', 'published', 'VIDP', %s, %s, "
+     "'2026-12-09 13:00+00')", (eid2, D2, Jsonb(edl), Jsonb({'script_id': sid2, 'chapters_text': chapters_text, 'stats': {'total_ms': 1790000},
+                                                           'timeline': [{'s': 'published', 'at': '2026-12-09T14:00:00+00:00'}]})))
+db.x("INSERT INTO studio_passports (script_id, workspace_id, direction_id, episode_id, status, data) VALUES (%s, 'main', %s, %s, 'aired', %s) "
+     "ON CONFLICT (script_id) DO UPDATE SET data = EXCLUDED.data", (sid2, D2, eid2, Jsonb({'stories': [
+         {'n': 1, 'title': 'Шатдаун в США и помощь Украине', 'rank': 1, 'memo': 'new'},
+         {'n': 2, 'title': 'Новая атака на Винницу', 'rank': 2, 'memo': 'dev'},
+         {'n': 3, 'title': 'Коротко о вчерашнем', 'rank': 3, 'memo': 'rep'}]})))
+db.x("DELETE FROM studio_speech WHERE episode_id = %s", (eid2,))
+db.x("INSERT INTO studio_speech (episode_id, direction_id, data) VALUES (%s, %s, %s)", (eid2, D2, Jsonb({
+    'fillers': {'n': 2, 'at': [{'ms': 620000, 'w': 'ну'}, {'ms': 1500000, 'w': 'вот'}]},
+    'stumbles': {'n': 1, 'at': [{'ms': 615000, 'text': 'пре президент'}]},
+    'stops': {'n': 1, 'total_s': 6, 'long': 1, 'top': [{'ms': 618000, 's': 4.5, 'kind': 'cut', 'before': 'и вот', 'after': 'дальше'}]}})))
+d = ytdeep.detail(eid2)
+pts = d.get('points') or []
+check(d.get('duration') == DUR and d.get('step_s') == 18 and len(pts) == 100 and pts[0]['sec'] == 18 and pts[1]['sec'] == 36 and pts[-1]['sec'] == 1800,
+      'точки с секундами: 0:18, 0:36 … 30:00 (шаг %s с)' % d.get('step_s'))
+check(pts[54].get('sp') == 0.05 and pts[79].get('st') == 0.3 and pts[0].get('org') and d['has'] == {'started': True, 'organic': True, 'rel': True},
+      'в точке: начали, бросили, без рекламы')
+check([h['t'] for h in d['hook']] == ['0:36', '0:54', '1:12'] or [h['t'] for h in d['hook']] == ['0:18', '0:36', '0:54'], 'крючок — точки 1–3: %s' % d['hook'])
+hs = d.get('hotspots') or {}
+dr = hs.get('drops') or []
+check(dr and dr[0]['n'] == 34 and dr[0]['t'] == '10:30' and dr[0]['from_t'] == '10:12', 'резкое падение на 35-й точке (10:12–10:30): %s' % [(h['n'], h['t']) for h in dr])
+check(dr[0].get('chapter') == 'Новая атака на Винницу' and dr[0]['speech'] == {'fillers': 1, 'stumbles': 1, 'pause_s': 4.5},
+      'у падения: глава и речь (паразит, запинка, пауза 4,5 с — время с вклейкой): %s' % dr[0].get('speech'))
+check(len(dr) <= 5 and 'phrase' in dr[0] and 'insert' in dr[0], 'падений не больше 5, есть фраза и что на экране')
+check([h['n'] for h in hs.get('rises') or []][:1] == [69] and [h['n'] for h in hs.get('stopped') or []][:1] == [54]
+      and [h['n'] for h in hs.get('started') or []][:1] == [79], 'рост (пересмотр) на 70-й, бросают на 55-й, перематывают на 80-ю')
+check(d.get('drops_speech', {}).get('fillers', 0) >= 1, 'речь в местах резкого ухода посчитана')
+ch = d.get('chapters') or []
+check([c['title'] for c in ch] == ['Вступление', 'Шатдаун в США и помощь Украине', 'Новая атака на Винницу', 'Коротко о вчерашнем', 'Итог'],
+      'сюжеты на кривой — по главам')
+vin = ch[2]
+check(vin['loss_pp_min'] > ch[3]['loss_pp_min'] and vin.get('memo') == 'dev' and vin.get('rank') == 2 and vin.get('wpm'),
+      'у Винницы потеря в минуту больше (там падение), паспорт (развитие) и темп: %s/%s' % (vin['loss_pp_min'], ch[3]['loss_pp_min']))
+check(vin.get('accel_t'), 'с какой минуты сюжета уход ускоряется: %s' % vin.get('accel_t'))
+check(d.get('strongest') and d['strongest']['title'] != 'Новая атака на Винницу', 'сильнейший сюжет и что после него: %s' % d.get('strongest'))
+br = d.get('bare') or []
+check(any(370 <= b['sec'] <= 395 and b['len_s'] >= 90 for b in br), '«голый» кусок 6:16–8:09 найден: %s' % [(b['t'], b['len_s']) for b in br])
+f = d.get('features') or {}
+check(f.get('intro_s') == 40 and f.get('first_insert_s') == 5 and 3 < f.get('inserts_per_min', 0) < 5 and 0 < f.get('host_share', 0) < 0.6,
+      'признаки: вступление 40 с, первая вставка 5 с, вставок в минуту, доля ведущего: %s' % {k: f.get(k) for k in ('intro_s', 'first_insert_s', 'inserts_per_min', 'host_share', 'avg_shot_s')})
+check(f.get('story_med_s') and f.get('story_max_s') == 600 and f.get('wpm') and f.get('pauses_s') == 6 and f.get('hook3'),
+      'признаки: сюжеты, слов в минуту, паузы, крючок')
+check(set(f.get('hook_kind') or []) == {'главная новость', 'цифра', 'вопрос'}, 'что в крючке: %s' % f.get('hook_kind'))
+check([h['sec'] for h in ytdeep.hotspots(eid2)] == sorted(h['sec'] for k in hs for h in hs[k]), 'hotspots() — все горячие места по порядку (для шага 5)')
+pg = ytdeep.page(D2)
+e2 = next((e for e in pg.get('episodes') or [] if e['id'] == eid2), {})
+check(pg['direction'].get('plus') is True and len((e2.get('detail') or {}).get('points') or []) == 100, 'страница: «Удержание подробно» — все точки')
+# пакет: признаки и группы
+it = {'row': db.q1('SELECT * FROM k_episodes WHERE id = %s', (eid2,)), 'dests': {'youtube': {'id': 'VIDP'}}}
+o = monthpack._one(it, {}, 'main', True)
+check(o.get('f_intro_s') == 40 and o.get('ret_hook3') and o.get('f_mem_rep') == round(1 / 3, 2) and o.get('hook_kind') and o.get('drops_fillers') is not None
+      and o.get('hotspots') and o.get('ret_chapters'), 'пакет: признаки выпуска, доли памяти, горячие места')
+g = monthpack._group([o], lambda e: e.get('hook_kind'), 'крючок')
+check({x['key'] for x in g} == {'главная новость', 'цифра', 'вопрос'} and 'ret_hook3' in g[0]['median'], 'группа «что в крючке» с медианой точки 3')
+db.x("UPDATE studio_directions SET fx_retention_plus = 'FALSE' WHERE id = %s", (D2,))
+o = monthpack._one(it, {}, 'main', False)
+check('f_intro_s' not in o and 'detail' not in next((e for e in ytdeep.page(D2)['episodes'] if e['id'] == eid2), {}), 'выключено — без признаков и подробностей')
+db.x('DELETE FROM studio_directions WHERE id = %s', (D2,))
+db.x("DELETE FROM studio_speech WHERE episode_id = %s", (eid2,))
+db.x("DELETE FROM studio_passports WHERE script_id = %s", (sid2,))
+db.x("DELETE FROM studio_stats_yt WHERE video_id = 'VIDP'")
+check(retplus.mmss(3725) == '1:02:05' and retplus.Timeline({'gaps': [{'at_ms': 10000, 'dur_ms': 2000}]}).raw(11) is None, 'время: часы, внутри вклейки')
+
 for t, c in (('k_episodes', 'id'), ('studio_stats_yt', 'episode_id'), ('studio_stats_daily', 'episode_id'), ('studio_stats_eps', 'episode_id')):
     db.x(f'DELETE FROM {t} WHERE {c} LIKE %s', (P + '%',))
 db.x("DELETE FROM studio_passports WHERE script_id = %s", (sid,))

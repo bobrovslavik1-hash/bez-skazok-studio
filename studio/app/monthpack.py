@@ -45,8 +45,9 @@ EXP_MODES = ('period', 'marks')
 METRICS = {'yt_d7_views': 'YouTube: просмотры на 7-й день', 'ctr_w1': 'CTR обложки за 1-ю неделю', 'ret_avg': 'средний досмотр (кривая)',
            'ret_at30s': 'смотрят через 30 с', 'yt_d7_avg_pct': '% просмотра (YouTube, 7-й день)', 'yt_d7_subs': 'подписки с ролика (7-й день)',
            'fb_d7_views': 'Facebook: просмотры на 7-й день', 'th_d7_views': 'Threads: просмотры на 7-й день',
-           'th_d7_comments': 'Threads: ответы на 7-й день', 'yt_d1_views': 'YouTube: просмотры за сутки'}
-GROUP_METRICS = ('yt_d7_views', 'ctr_w1', 'ret_avg', 'yt_d7_avg_pct', 'fb_d7_views', 'yt_d1_views')
+           'th_d7_comments': 'Threads: ответы на 7-й день', 'yt_d1_views': 'YouTube: просмотры за сутки',
+           'ret_hook3': 'смотрят в конце «крючка» (точка 3 кривой)'}
+GROUP_METRICS = ('yt_d7_views', 'ctr_w1', 'ret_avg', 'yt_d7_avg_pct', 'fb_d7_views', 'yt_d1_views', 'ret_hook3')
 RULES = ['Медианы вместо средних: один залетевший выпуск не делает формат хорошим.',
          'Сравнивать со своей базой прошлого месяца, а не с чужими каналами.',
          f'Минимум {MIN_N} выпусков в каждом варианте; меньше — вывод «пока непонятно» (поле enough).',
@@ -416,6 +417,34 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
     if chs and rt.get('steepest_min') is not None:   # где сильнее всего уходят — в какой главе
         sec = rt['steepest_min'] * 60
         o['ret_steepest_chapter'] = next((h for t, h in reversed(chs) if t <= sec), chs[0][1])
+    try:   # (10.12, Аналитик шаг 4) признаки выпуска кодом: монтаж, сюжеты, «крючок», речь на кривой
+        from . import retplus
+        if retplus.on(r.get('direction_id') or 'news', ws):
+            dt_ = ytdeep.detail(eid, ws, main_video=yt_id) or {}
+            f = dt_.get('features') or {}
+            o.update(f_intro_s=f.get('intro_s'), f_first_insert_s=f.get('first_insert_s'), f_inserts_per_min=f.get('inserts_per_min'),
+                     f_avg_shot_s=f.get('avg_shot_s'), f_host_share=f.get('host_share'), f_bare_n=f.get('bare_n'), f_bare_s=f.get('bare_s'),
+                     f_story_med_s=f.get('story_med_s'), f_story_max_s=f.get('story_max_s'), f_wpm=f.get('wpm'),
+                     f_pauses_s=f.get('pauses_s'), f_long_pauses=f.get('long_pauses'), ret_rel=f.get('rel_median'),
+                     ret_hook1=f.get('hook1'), ret_hook2=f.get('hook2'), ret_hook3=f.get('hook3'), hook_kind=f.get('hook_kind'),
+                     ret_loss_rel_min=dt_.get('loss_rel_min'), ret_bare_vs_all=dt_.get('bare_vs_all'))
+            mem = lab.get('memory') or {}
+            tot = sum(mem.values()) or 0
+            if tot:   # доля «новое / развитие / повтор» (классы памяти К3: new, dev, devp — большое развитие, rep, hold)
+                o.update(f_mem_new=round(mem.get('new', 0) / tot, 2), f_mem_dev=round((mem.get('dev', 0) + mem.get('devp', 0)) / tot, 2),
+                         f_mem_rep=round(mem.get('rep', 0) / tot, 2))
+            ds = dt_.get('drops_speech') or {}
+            if ds:
+                o.update(drops_fillers=ds.get('fillers'), drops_stumbles=ds.get('stumbles'), drops_pause_s=ds.get('pause_s'))
+            if dt_.get('strongest'):
+                o['ret_strongest'] = dt_['strongest'].get('title')
+            if detail:
+                o['hotspots'] = dt_.get('hotspots') or {}
+                o['ret_chapters'] = [{k: c.get(k) for k in ('n', 'title', 't', 'len_s', 'loss_rel_min', 'accel_t', 'wpm', 'memo', 'rank')}
+                                     for c in dt_.get('chapters') or []]
+                o['bare'] = dt_.get('bare') or []
+    except Exception as e:   # noqa — дополнение, пакет без него цел
+        log.warning('признаки выпуска %s: %s', eid, e)
     tr = (s.get('traffic') or {}).get('share') or {}
     if tr:
         k = max(tr, key=tr.get)
@@ -678,6 +707,10 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
         'length': _group(eps, lambda e: _band(e.get('minutes'), (15, 20, 25), ('до 15 мин', '15–20 мин', '20–25 мин', '25+ мин')), 'длина'),
         'stories': _group(eps, lambda e: _band(e.get('stories'), (8, 11, 14), ('до 7 сюжетов', '8–10', '11–13', '14+')), 'сюжетов'),
         'news_day': _group(eps, lambda e: e.get('news_day'), 'новостной день'),
+        # (10.12, шаг 4) что сказано в «крючке» (точки 1–3: главная новость, цифра, вопрос) и длина сюжета (медиана по выпуску)
+        'hook': _group(eps, lambda e: e.get('hook_kind'), 'крючок'),
+        'story_len': _group(eps, lambda e: _band(e.get('f_story_med_s'), (60, 90, 120), ('сюжет до 60 с', '60–90 с', '90–120 с', '120+ с')),
+                            'длина сюжета'),
     }
     weeks, fillers = _speech_weeks(sp) if sp else ([], [])
     def _prod():
@@ -744,7 +777,12 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'fb_d1_views', 'fb_d7_views', 'fb_d7_likes', 'fb_d7_comments', 'fb_d7_shares', 'th_d1_views', 'th_d7_views', 'th_d7_likes', 'th_d7_comments',
             'tg_d7_views', 'speech_fillers_per_min', 'speech_wpm', 'speech_stumbles_per_min', 'speech_stops_long', 'speech_facts_pct',
             'speech_opinion_own_pct', 'montage_cut_min', 'inserts_total', 'inserts_placed', 'inserts_missed', 'doubts', 'rec_to_pub_min', 'cost_usd',
-            'yt_h1_views', 'yt_h3_views', 'yt_h6_views', 'yt_h24_views', 'yt_h24_x']
+            'yt_h1_views', 'yt_h3_views', 'yt_h6_views', 'yt_h24_views', 'yt_h24_x',
+            # (10.12, шаг 4) признаки выпуска и удержание подробно
+            'ret_hook1', 'ret_hook2', 'ret_hook3', 'hook_kind', 'ret_rel', 'ret_loss_rel_min', 'ret_strongest', 'ret_bare_vs_all',
+            'f_intro_s', 'f_first_insert_s', 'f_inserts_per_min', 'f_avg_shot_s', 'f_host_share', 'f_bare_n', 'f_bare_s',
+            'f_story_med_s', 'f_story_max_s', 'f_wpm', 'f_pauses_s', 'f_long_pauses', 'f_mem_new', 'f_mem_dev', 'f_mem_rep',
+            'drops_fillers', 'drops_stumbles', 'drops_pause_s']
 
 
 def to_csv(pack: dict) -> str:

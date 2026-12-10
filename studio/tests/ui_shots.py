@@ -59,7 +59,7 @@ with sync_playwright() as p:
             pg.goto('http://studio.test/#' + path)
             pg.wait_for_timeout(900)
             name = (path.strip('/') or 'overview').replace('/', '_')
-            pg.screenshot(path=f'{OUT}/{vw}_{name}.png', full_page=False)
+            pg.screenshot(path=f'{OUT}/{vw}_{name}.png', full_page=bool(os.environ.get('FULL')))  # FULL=1 — страница целиком
         pg.close()
     b.close()
 print('скрины:', OUT)

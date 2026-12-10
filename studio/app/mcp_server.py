@@ -371,10 +371,20 @@ async def yt_deep(episode_id: str = '') -> dict:
     по дням, retention — кривая удержания, traffic — источники трафика; последний день). С episode_id — сводка выпуска:
     CTR (всего и за первую неделю), удержание (доля зрителей на 10/25/50/75/90 %, где сильнее всего уходят), трафик (доли
     источников), снимки чисел через сутки, 7 и 30 дней после публикации, метки (шаблон и цвет обложки, время записи, длина,
-    сюжеты, рубрики, «новое/развитие/повтор», откуда сюжеты)."""
+    сюжеты, рубрики, «новое/развитие/повтор», откуда сюжеты). (10.12, шаг 4) Ещё detail — удержание подробно: горячие места
+    (падения, рост, где бросают, куда перематывают — секунды, глава, вставка, фраза, речь), сюжеты на кривой (потеря в минуту,
+    ускорение ухода, темп), «голые» куски ведущего, признаки выпуска; все 100 точек — на странице «YouTube подробно»."""
     if not episode_id.strip():
         return await _run(ytdeep.status)
-    return await _run(ytdeep.summary, episode_id.strip())
+
+    def _one(eid):
+        s = ytdeep.summary(eid)
+        d = ytdeep.detail(eid)
+        if d:
+            s['detail'] = {k: v for k, v in d.items() if k not in ('points', 'speech_marks')}
+            s['detail']['speech_marks_n'] = len(d.get('speech_marks') or [])
+        return s
+    return await _run(_one, episode_id.strip())
 
 
 @mcp.tool()

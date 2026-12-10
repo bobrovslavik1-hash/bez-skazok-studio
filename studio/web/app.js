@@ -2281,6 +2281,70 @@
       `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.5" class="sp-dot yd-dot"/><title>${esc(tl(p[0]))} — смотрят ${ydPct(p[1])}</title></g>`).join('');
     return `<svg class="sp-chart yd-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Кривая удержания">${grid}${xt}${s30}<path d="${area}" class="yd-area"/><path d="${line}" class="sp-line"/>${hits}</svg>`;
   }
+  // (10.12, «Аналитик», шаг 4) «Удержание подробно»: все 100 точек с секундами (у 30-минутного — каждые 18 с), главы, «голые» куски,
+  // речь и горячие места на кривой; наведи на точку — глава, что на экране, фраза. Считает код Студии (retplus.py), без Claude.
+  const YDH = { drop: ['резкий уход', 'err'], rise: ['пересматривают', 'ok'], stopped: ['здесь бросают', 'warn'], started: ['сюда перематывают', ''] };
+  function ydCurvePlus(d) {
+    const pts = (d && d.points) || [];
+    if (pts.length < 2 || !d.duration) return '';
+    const narrow = window.matchMedia && matchMedia('(max-width: 700px)').matches;
+    const W = narrow ? 360 : 760, H = narrow ? 230 : 250, L = 38, R = 12, T = 18, B = 34, dur = d.duration, top = Math.max(1, ...pts.map(p => p.r));
+    const X = s => L + Math.max(0, Math.min(1, s / dur)) * (W - L - R), Y = v => T + (1 - Math.min(v, top) / top) * (H - T - B);
+    const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p.sec).toFixed(1) + ' ' + Y(p.r).toFixed(1)).join(' ');
+    const org = pts.filter(p => p.org != null);
+    const orgLine = org.length > 1 ? `<path d="${org.map((p, i) => (i ? 'L' : 'M') + X(p.sec).toFixed(1) + ' ' + Y(p.org).toFixed(1)).join(' ')}" class="yd-org"/>` : '';
+    const area = `${line} L${X(pts[pts.length - 1].sec).toFixed(1)} ${Y(0).toFixed(1)} L${X(pts[0].sec).toFixed(1)} ${Y(0).toFixed(1)} Z`;
+    const grid = [0, .25, .5, .75, 1].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="yd-gl"/>` +
+      `<text x="${L - 6}" y="${(Y(v) + 3).toFixed(1)}" class="sp-ax" text-anchor="end">${Math.round(v * 100)}%</text>`).join('');
+    const xt = [0, .25, .5, .75, 1].map(x => `<text x="${X(x * dur).toFixed(1)}" y="${H - 18}" class="sp-ax" text-anchor="${x === 0 ? 'start' : x === 1 ? 'end' : 'middle'}">${mmss(x * dur)}</text>`).join('');
+    const bare = (d.bare || []).map(b => `<rect x="${X(b.sec).toFixed(1)}" y="${T}" width="${Math.max(1, X(b.end) - X(b.sec)).toFixed(1)}" height="${(Y(0) - T).toFixed(1)}" class="yd-bare"><title>Ведущий без вставок ${b.t}, ${b.len_s} с${b.loss_rel_min != null ? ' — теряем ' + String(b.loss_rel_min).replace('.', ',') + '% зрителей в минуту' : ''}</title></rect>`).join('');
+    const chs = (d.chapter_marks || []).map((c, i) => `<line x1="${X(c.sec).toFixed(1)}" x2="${X(c.sec).toFixed(1)}" y1="${T}" y2="${Y(0).toFixed(1)}" class="yd-ch"/>` +
+      (narrow ? '' : `<text x="${(X(c.sec) + 3).toFixed(1)}" y="${T - 5}" class="sp-ax yd-cht">${i + 1}</text>`) + `<title>${esc(c.t + ' ' + c.title)}</title>`).join('');
+    const SM = { filler: 'yd-sf', stumble: 'yd-ss', pause: 'yd-sp' };
+    const marks = (d.speech_marks || []).map(m => `<line x1="${X(m.sec).toFixed(1)}" x2="${X(m.sec).toFixed(1)}" y1="${(H - 12).toFixed(1)}" y2="${(H - 4).toFixed(1)}" class="${SM[m.kind] || ''}"><title>${esc(mmss(m.sec) + ' · ' + ({ filler: 'паразит', stumble: 'запинка', pause: 'пауза' + (m.s ? ' ' + m.s + ' с' : '') }[m.kind] || '') + (m.text ? ': ' + m.text : ''))}</title></line>`).join('');
+    const hs = d.hotspots || {};
+    const hm = [].concat((hs.drops || []).map(h => [h, '▼', 'yd-hd']), (hs.rises || []).map(h => [h, '▲', 'yd-hr'])).map(([h, ch, cl]) =>
+      `<text x="${X(h.sec).toFixed(1)}" y="${(Y(h.r) - 7).toFixed(1)}" class="${cl}" text-anchor="middle">${ch}</text>`).join('');
+    const cm = d.chapter_marks || [];
+    const tip = p => [mmss(p.sec) + ' — смотрят ' + ydPct(p.r) + (p.org != null ? ' (без рекламы ' + ydPct(p.org) + ')' : ''),
+      p.st != null || p.sp != null ? `начали тут ${ydPct(p.st)}, бросили ${ydPct(p.sp)}` : '',
+      p.rel != null ? `против похожих роликов: ${String(Math.round(p.rel * 100) / 100).replace('.', ',')} (0,5 — середина)` : '',
+      p.ch != null && cm[p.ch] ? 'глава: ' + cm[p.ch].title : '', p.ins != null ? 'на экране: ' + (p.ins || 'ведущий') : '', p.ph ? '«…' + p.ph + '…»' : ''].filter(Boolean).join('\n');
+    const hits = pts.map(p => `<g class="sp-pt"><rect x="${(X(p.sec) - (W - L - R) / pts.length / 2).toFixed(1)}" y="${T}" width="${((W - L - R) / pts.length).toFixed(1)}" height="${(Y(0) - T).toFixed(1)}" class="yd-hitc"/>` +
+      `<circle cx="${X(p.sec).toFixed(1)}" cy="${Y(p.r).toFixed(1)}" r="3.5" class="sp-dot yd-dot"/><title>${esc(tip(p))}</title></g>`).join('');
+    return `<svg class="sp-chart yd-chart yd-plus" viewBox="0 0 ${W} ${H}" role="img" aria-label="Кривая удержания по точкам">${grid}${bare}${chs}${xt}<path d="${area}" class="yd-area"/>${orgLine}<path d="${line}" class="sp-line"/>${hm}${marks}${hits}</svg>
+      <div class="yd-legend faint"><span><i class="yd-lg-bare"></i>ведущий без вставок дольше 20 с</span><span>▼ резкий уход</span><span>▲ пересматривают</span>${org.length > 1 ? '<span><i class="yd-lg-org"></i>без рекламы</span>' : ''}<span><i class="yd-lg-sf"></i>паразит</span><span><i class="yd-lg-ss"></i>запинка</span><span><i class="yd-lg-sp"></i>пауза</span>${cm.length && !narrow ? '<span>цифры сверху — главы</span>' : ''}</div>
+      <div class="faint yd-sub">YouTube отдаёт кривую ровно 100 точками: здесь точка — каждые ${String(d.step_s).replace('.', ',')} с. Наведи на точку — глава, что на экране и что сказано.</div>`;
+  }
+  function ydPlus(d) {   // горячие места, сюжеты на кривой, «голые» куски, признаки выпуска
+    if (!d || d.error) return d && d.error ? `<div class="note">Удержание подробно не посчиталось: ${esc(d.error)}</div>` : '';
+    const f = d.features || {}, hs = d.hotspots || {}, pp = v => v == null ? '—' : String(v).replace('.', ',');
+    const hook = (d.hook || []).map(h => `${h.t} — <b>${ydPct(h.r)}</b>`).join(' · ');
+    const chip = (t, v) => v == null || v === '' ? '' : `<span class="yd-lb">${t}: <b>${v}</b></span>`;
+    const feats = [chip('крючок (точки 1–3)', hook), chip('в крючке', (f.hook_kind || []).join(', ')), chip('вступление до 1-го сюжета', f.intro_s != null ? mmss(f.intro_s) : null),
+      chip('первая вставка', f.first_insert_s != null ? mmss(f.first_insert_s) : null), chip('вставок в минуту', f.inserts_per_min != null ? pp(f.inserts_per_min) : null),
+      chip('средний план', f.avg_shot_s != null ? pp(f.avg_shot_s) + ' с' : null), chip('ведущий во весь кадр', f.host_share != null ? ydPct(f.host_share) : null),
+      chip('сюжет, медиана', f.story_med_s != null ? mmss(f.story_med_s) : null), chip('слов в минуту', f.wpm != null ? Math.round(f.wpm) : null),
+      chip('против похожих по длине', d.rel_median != null ? pp(Math.round(d.rel_median * 100) / 100) + ' (0,5 — середина)' : null),
+      chip('теряем в минуту', d.loss_rel_min != null ? pp(d.loss_rel_min) + '% зрителей' : null)].filter(Boolean).join('');
+    const hsList = ['drops', 'rises', 'stopped', 'started'].flatMap(k => (hs[k] || []).map(h => h)).sort((a, b) => a.sec - b.sec);
+    const hsRows = hsList.map(h => { const [t, cl] = YDH[h.kind] || [h.kind, ''], sp = h.speech || {};
+      const said = [sp.fillers ? `паразитов ${sp.fillers}` : '', sp.stumbles ? `запинок ${sp.stumbles}` : '', sp.pause_s ? `пауза ${pp(sp.pause_s)} с` : ''].filter(Boolean).join(', ');
+      const val = h.kind === 'drop' ? `−${ydPct(h.value)}` : h.kind === 'rise' ? `+${ydPct(h.value)}` : ydPct(h.value);
+      return `<div class="yd-hs"><div class="yd-hs-h"><b class="num">${h.from_t}–${h.t}</b><span class="badge ${cl}">${t}</span><span class="num">${val}</span>${h.chapter ? `<span class="faint">${esc(h.chapter)}</span>` : ''}</div>
+        <div class="yd-hs-b">${h.insert != null ? `<span>на экране: ${esc(h.insert || 'ведущий без вставки')}</span>` : ''}${said ? `<span>речь: ${said}</span>` : ''}${h.phrase ? `<span class="faint">«…${esc(h.phrase)}…»</span>` : ''}</div></div>`; }).join('');
+    const ch = d.chapters || [], st = d.strongest, wk = d.weakest;
+    const chRows = ch.map(c => `<tr class="${st && st.n === c.n ? 'yd-best' : wk && wk.n === c.n ? 'yd-worst' : ''}"><td>${c.n}. ${esc(c.title)}${c.memo ? ` <span class="faint">· ${esc((MEM_CLS[c.memo] || [0, c.memo])[1])}</span>` : ''}</td>
+      <td class="r num">${c.t}</td><td class="r num">${mmss(c.len_s)}</td><td class="r num">${ydPct(c.r_start)}</td><td class="r num"><b>${pp(c.loss_rel_min)}%</b></td>
+      <td class="r num">${c.accel_t || '—'}</td><td class="r num">${c.wpm != null ? Math.round(c.wpm) : '—'}</td><td class="r num">${(c.speech || {}).fillers || 0}</td></tr>`).join('');
+    const bare = d.bare || [];
+    return `${feats ? `<div class="yd-lbs">${feats}</div>` : ''}
+      ${hsRows ? `<div class="label yd-gap">Горячие места</div><div class="yd-hss">${hsRows}</div>` : ''}
+      ${chRows ? `<div class="label yd-gap">Сюжеты на кривой</div><div class="scroll-x"><table class="table yd-chs"><thead><tr><th>Сюжет</th><th class="r">Начало</th><th class="r">Длина</th><th class="r">Смотрят в начале</th><th class="r">Уходят в минуту</th><th class="r">Ускоряется с</th><th class="r">Слов/мин</th><th class="r">Паразитов</th></tr></thead><tbody>${chRows}</tbody></table></div>
+        <div class="faint yd-sub">«Уходят в минуту» — доля тех, кто смотрел в начале сюжета.${st ? ` Сильнее всего держит «${esc(st.title)}» (${pp(st.loss_rel_min)}% в минуту)${st.next ? `, после него «${esc(st.next.title)}» — ${pp(st.next.loss_rel_min)}%` : ''}.` : ''}${wk ? ` Хуже всего — «${esc(wk.title)}» (${pp(wk.loss_rel_min)}%).` : ''}</div>` : ''}
+      ${bare.length ? `<div class="label yd-gap">Ведущий без вставок дольше 20 с</div><div class="yd-lbs">${bare.map(b => `<span class="yd-lb">${b.t}, ${b.len_s} с${b.loss_rel_min != null ? ` — уходят ${pp(b.loss_rel_min)}%/мин` : ''}</span>`).join('')}</div>
+        ${d.bare_vs_all != null ? `<div class="faint yd-sub">В таких кусках уходят в ${pp(d.bare_vs_all)} раза ${d.bare_vs_all >= 1 ? 'быстрее' : 'медленнее'}, чем в среднем по выпуску.</div>` : ''}` : ''}`;
+  }
   function ydTraffic(t) {   // откуда пришли: доли источников, как в YouTube Studio → «Источники трафика»
     const l = (t && t.list) || [];
     if (!l.length) return '<div class="sp-nochart faint">пока нет данных</div>';
@@ -2358,8 +2422,10 @@
           <div class="yd-ks">${k('CTR обложки', c ? ydPct(c.v) : '—', c ? `${fmtN(c.imp)} ${plural(c.imp || 0, 'показ', 'показа', 'показов')}${c.wk ? ' за 1-ю неделю' : ''}` : 'ждём отчёты YouTube')}
             ${k('Через 30 с', r ? ydPct(r.at30s) : '—', 'ещё смотрят')}${k('До середины', r ? ydPct(r.at50) : '—', 'досмотрели до половины')}
             ${k('Средний досмотр', r ? ydPct(r.avg) : '—', r && r.rel_median != null ? `лучше, чем у ${Math.round(r.rel_median * 100)}% роликов той же длины` : '')}</div>
-          <div class="yd-two"><div><div class="label">Удержание${r ? ` <span class="faint">· на ${ydDay(r.day)}</span>` : ''}</div>${ydCurve(r)}${r && r.steepest_min != null ? `<div class="faint yd-sub">Сильнее всего уходят около ${mmss(r.steepest_min * 60)}</div>` : ''}</div>
-            <div><div class="label">Откуда пришли</div>${ydTraffic(e.traffic)}</div></div>`}
+          ${e.detail && e.detail.points ? `<div class="label">Удержание по точкам <span class="faint">· на ${ydDay(e.detail.day || (r || {}).day)}</span></div>${ydCurvePlus(e.detail)}${ydPlus(e.detail)}
+            <div class="label yd-gap">Откуда пришли</div>${ydTraffic(e.traffic)}`
+          : `<div class="yd-two"><div><div class="label">Удержание${r ? ` <span class="faint">· на ${ydDay(r.day)}</span>` : ''}</div>${ydCurve(r)}${r && r.steepest_min != null ? `<div class="faint yd-sub">Сильнее всего уходят около ${mmss(r.steepest_min * 60)}</div>` : ''}</div>
+            <div><div class="label">Откуда пришли</div>${ydTraffic(e.traffic)}</div></div>${e.detail && e.detail.error ? ydPlus(e.detail) : ''}`}`}
           <div class="label yd-gap">Цифры на одинаковый возраст выпуска</div>${ydSnaps(e.snapshots)}
           ${ydLabels(e.labels)}</div></div>`;
     };
@@ -3065,7 +3131,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_auto_report: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_auto_report: false, fx_retention_plus: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -3160,6 +3226,7 @@
         ${row('Месячная статистика: фон дня и эксперименты', sw('fx_month_stats', v.fx_month_stats === true), 'каждый час Студия запоминает новостной фон дня (сколько материалов и сильных новостей собрали источники — материалы хранятся 30 дней), а в «Статистике» → «🗓 Месяц» ведётся журнал экспериментов. Месячный пакет для разбора собирается всегда; выключено — фон дня не снимается. Выпуски не меняет')}
         ${row('Алерты в Telegram', sw('fx_alerts', v.fx_alerts === true), 'только редкое и важное, без ежедневных отчётов: не опубликовалось, сломался сбор статистики, кончается квота YouTube, не встало больше 20 % вставок; выпуск взлетает или проседает, всплеск в Facebook / Threads, шортс выстрелил. Одно и то же — не чаще раза в сутки, ночью (00–07) копится до утра. Выключи — ничего не придёт')}
         ${row('Просмотры первых суток', sw('fx_early_stats', v.fx_early_stats === true), 'первые 24 часа после публикации Студия и n8n «К8-Б» снимают просмотры каждые 15 минут и сравнивают выпуск с «ровесниками» — прошлыми выпусками того же возраста (1, 3, 6, 24 ч). Строка «Против ровесников» — на странице выпуска. Квота YouTube — около 100 единиц в сутки из 10 000')}
+        ${row('Удержание подробно', sw('fx_retention_plus', v.fx_retention_plus === true), 'на «YouTube подробно» — все 100 точек кривой с секундами (у 30-минутного выпуска каждые 18 с), где начинают и бросают смотреть, горячие места с главой, вставкой и фразой, потери по сюжетам, куски без вставок, паразиты и паузы на кривой; признаки выпуска (вступление, первая вставка, вставок в минуту, доля ведущего, «крючок») — в месячный пакет. Только счёт кодом, выпуски не меняет, $0')}
         ${row('Месячный отчёт сам', sw('fx_auto_report', v.fx_auto_report === true), '3-го числа в 06:00 Claude Opus пишет отчёт и стратегию за прошлый месяц по готовым числам (цифры подставляет код), код и Claude Sonnet проверяют, PDF приходит в Telegram и лежит в «Месяц · отчёт» с кнопками «Принять / Отклонить» у советов. Около $0,5–1 в месяц на направление (баланс Anthropic API). Выключи — отчёт не пишется, разбор вручную в чате')}
         ${row('Обложка: разные шаблоны', sw('fx_cover_rotation', v.fx_cover_rotation === true), '8 шаблонов: два фото со швом, главное, три сюжета, крупная цифра, цитата, скрин поста, карта, лицо ведущего. Каждый выпуск — не как вчера: шаблон не как у двух прошлых обложек, тема первой строки тоже, цвет не как у прошлой. Claude предлагает 3 варианта, код проверяет (цифра и цитата — только из выпуска) и выбирает. На странице выпуска — «Другой шаблон» и «Варианты для теста». Выключи — прежняя обложка «два фото со швом»')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}

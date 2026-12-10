@@ -62,7 +62,7 @@ DIR_LABELS = {
     'fx_yt_captions': 'Субтитры на YouTube', 'fx_ai_label': 'Отметка «ИИ-контент»',
     'fx_anchor_order': 'Вставки по месту в тексте', 'fx_fast_redo': 'Пересборка по кускам', 'fx_precheck': 'Проверка вставок до записи', 'fx_cold_open': 'Холодное открытие', 'fx_align': 'Сквозное выравнивание', 'fx_max_host': 'Не дольше 30 с в кадре', 'fx_keyterms': 'Словарь названий', 'fx_stinger': 'Заставка «Радар»', 'fx_doubts': 'Экран сомнительных вставок', 'fx_voice_opinion': 'Мнение голосом', 'fx_stinger_gap': '«Радар» без паузы', 'fx_live': 'Ход выпуска в Студии', 'fx_tidy': 'Уборка после публикации', 'fx_multicam': 'Ноутбук + телефон', 'fx_keyguard': 'Замазывать ключи', 'fx_memory': 'Память выпусков', 'fx_echelon': 'Второй эшелон', 'fx_cover_rotation': 'Обложка: разные шаблоны', 'fx_yt_deep': 'Статистика YouTube: CTR, удержание, трафик',
     'fx_month_stats': 'Месячная статистика: фон дня и эксперименты',
-    'fx_alerts': 'Алерты в Telegram', 'fx_early_stats': 'Просмотры первых суток', 'fx_retake_window': 'Дубли: перечитка до 5 предложений', 'fx_chunk_by_cuts': 'Куски по склейкам записи', 'fx_auto_report': 'Месячный отчёт сам'}
+    'fx_alerts': 'Алерты в Telegram', 'fx_early_stats': 'Просмотры первых суток', 'fx_retake_window': 'Дубли: перечитка до 5 предложений', 'fx_chunk_by_cuts': 'Куски по склейкам записи', 'fx_auto_report': 'Месячный отчёт сам', 'fx_retention_plus': 'Удержание подробно'}
 TYPE_LABELS = {'telegram': 'Telegram', 'rss': 'сайты (RSS)', 'youtube': 'YouTube'}
 
 

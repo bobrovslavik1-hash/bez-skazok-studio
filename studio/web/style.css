@@ -2047,6 +2047,29 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .yd-chart .yd-mkt { fill: var(--muted); }
 .yd-chart .yd-dot { opacity: 0; transition: opacity .12s; }
 .yd-chart .sp-pt:hover .yd-dot { opacity: 1; }
+/* (10.12, «Аналитик», шаг 4) удержание подробно */
+.yd-plus .yd-hitc { fill: transparent; }
+.yd-plus .sp-pt:hover .yd-hitc { fill: color-mix(in srgb, var(--accent-fill) 10%, transparent); }
+.yd-plus .yd-bare { fill: color-mix(in srgb, var(--warn, #f5a623) 14%, transparent); }
+.yd-plus .yd-ch { stroke: var(--line-2); stroke-width: 1; stroke-dasharray: 2 3; }
+.yd-plus .yd-cht { fill: var(--muted); font-size: 10px; }
+.yd-plus .yd-org { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: .8; }
+.yd-plus .yd-hd { fill: var(--err, #e53935); font-size: 11px; }
+.yd-plus .yd-hr { fill: var(--ok, #43a047); font-size: 11px; }
+.yd-plus .yd-sf { stroke: #8e7cc3; stroke-width: 2; }
+.yd-plus .yd-ss { stroke: var(--err, #e53935); stroke-width: 2; }
+.yd-plus .yd-sp { stroke: var(--muted); stroke-width: 3; }
+.yd-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; margin-top: 4px; }
+.yd-legend i { display: inline-block; width: 12px; height: 8px; margin-right: 5px; vertical-align: middle; border-radius: 2px; }
+.yd-lg-bare { background: color-mix(in srgb, var(--warn, #f5a623) 30%, transparent); }
+.yd-lg-org { border-top: 2px dashed var(--muted); height: 0 !important; }
+.yd-lg-sf { background: #8e7cc3; } .yd-lg-ss { background: var(--err, #e53935); } .yd-lg-sp { background: var(--muted); }
+.yd-hss { display: flex; flex-direction: column; gap: 8px; }
+.yd-hs { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--panel-2); border: 1px solid var(--line-2); }
+.yd-hs-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.yd-hs-b { display: flex; flex-direction: column; gap: 2px; font-size: 13px; margin-top: 4px; }
+.yd-chs tr.yd-best td:first-child { box-shadow: inset 3px 0 0 var(--ok, #43a047); }
+.yd-chs tr.yd-worst td:first-child { box-shadow: inset 3px 0 0 var(--err, #e53935); }
 .yd-tr { display: grid; gap: 7px; margin-top: 8px; }
 .yd-tr-r { display: grid; grid-template-columns: minmax(0, 12em) minmax(48px, 1fr) 4.2em; align-items: center; gap: 10px; font-size: 13.5px; }
 .yd-tr-n { line-height: 1.25; }
