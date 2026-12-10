@@ -254,7 +254,7 @@ def _clean_extra(x) -> dict:
     return out
 
 
-def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPACE) -> dict:
+def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPACE, early: bool = True) -> dict:
     """Сохранить числа по одной площадке выпуска. Для POST /internal/stats (YouTube из n8n) и своего сбора."""
     episode_id = str(episode_id or '').strip()
     platform = str(platform or '').strip()
@@ -282,6 +282,12 @@ def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPAC
              "comments = EXCLUDED.comments, extra = EXCLUDED.extra, at = now()", (today(), ws, episode_id, platform))
     except Exception as e:  # история — дополнение, основное число уже записано
         log.warning('история статистики: %s', e)
+    if early and platform in ('youtube', 'facebook', 'threads', 'telegram'):
+        try:  # (10.12, Аналитик шаг 2) ранний замер с возрастом выпуска — для «ровесников» (fx_early_stats)
+            from . import peers
+            peers.note(episode_id, platform, num(data.get('views')), num(data.get('likes')), num(data.get('comments')), ws=ws)
+        except Exception as e:  # ранние замеры — дополнение
+            log.warning('ранний замер %s %s: %s', episode_id, platform, e)
     return {'ok': True, 'episode_id': episode_id, 'platform': platform}
 
 
@@ -478,17 +484,20 @@ def _collect_tg(pub: list, ws: str) -> tuple:
     return ok, err
 
 
-def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
+def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None, only: set | None = None, followers: bool = True) -> dict:
     """Собрать числа Facebook и Threads по опубликованным выпускам (fresh_hours — только записанные за последние N часов).
     Защищено: сбой одной площадки не мешает другим."""
     import datetime as _dt
     from . import meta, vault
     remember(_live(ws), ws)  # архив статистики: всё опубликованное запомнено, даже если выпуск потом удалят
-    try:
-        collect_followers(ws)
-    except Exception as e:  # подписчики — отдельно: их сбой не мешает числам выпусков
-        log.warning('подписчики: %s', e)
+    if followers:
+        try:
+            collect_followers(ws)
+        except Exception as e:  # подписчики — отдельно: их сбой не мешает числам выпусков
+            log.warning('подписчики: %s', e)
     pub = _published(ws)
+    if only is not None:  # (10.12) ранние замеры: только выпуски моложе суток (peers.young)
+        pub = [p for p in pub if p['row']['id'] in only]
     if fresh_hours:
         cut = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=fresh_hours)
         pub = [p for p in pub if p['row'].get('created_at') and p['row']['created_at'] >= cut]
@@ -553,7 +562,8 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None) -> dict:
         done['errors'] += e
     except Exception as e:  # Telegram — подсказка; не вышло — остальное собрано
         log.warning('Telegram просмотры: %s', e)
-    db.set_setting('stats_collected_at', _dt.datetime.now(_dt.timezone.utc).isoformat(), ws)
+    if only is None:
+        db.set_setting('stats_collected_at', _dt.datetime.now(_dt.timezone.utc).isoformat(), ws)
     log.info('статистика собрана: FB %s, Threads %s, Telegram %s, выпусков %s%s', done['facebook'], done['threads'], done.get('telegram', 0), done['episodes'],
              f' (свежие за {fresh_hours} ч)' if fresh_hours else '')
     return done
@@ -699,13 +709,25 @@ def history(did: str = '', days: int = 60, ws: str = config.WORKSPACE) -> dict:
 FRESH_HOURS = 96  # «свежие» выпуски (записаны за 4 суток) — числа каждый час, остальные — раз в 6 часов
 
 
+EARLY_SEC = 900  # (10.12, Аналитик шаг 2) выпуски моложе суток — каждые 15 мин (Facebook, Threads, Telegram; YouTube — n8n К8-Б)
+
+
 def loop() -> None:
     time.sleep(90)
     n = 0
     while True:
-        try:
-            collect(fresh_hours=None if n % 6 == 0 else FRESH_HOURS)
-        except Exception as e:  # одна поломка не останавливает сбор
-            log.warning('сбор статистики: %s', e)
+        if n % 4 == 0:   # каждый час: свежие; каждый 6-й час — все (как до 10.12)
+            try:
+                collect(fresh_hours=None if (n // 4) % 6 == 0 else FRESH_HOURS)
+            except Exception as e:  # одна поломка не останавливает сбор
+                log.warning('сбор статистики: %s', e)
+        else:
+            try:
+                from . import peers
+                ids = peers.young()
+                if ids:
+                    collect(only=ids, followers=False)
+            except Exception as e:  # ранние замеры — дополнение
+                log.warning('ранние замеры: %s', e)
         n += 1
-        time.sleep(3600)  # каждый час: свежие; каждый 6-й раз — все
+        time.sleep(EARLY_SEC)

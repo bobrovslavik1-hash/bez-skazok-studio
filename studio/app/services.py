@@ -305,6 +305,13 @@ def episode(eid: str) -> dict | None:
     except Exception as e:  # учёт не должен ломать карточку выпуска
         log.warning('учёт выпуска %s: %s', eid, e)
         out['report'] = None
+    if r.get('status') in ('published', 'partial'):
+        try:   # (10.12, Аналитик шаг 2) «против ровесников»: просмотры в 1/3/6/24 ч против медианы прошлых выпусков того же возраста
+            from . import peers
+            out['peers'] = peers.vs_peers(eid)
+        except Exception as e:  # не должно ломать карточку выпуска
+            log.warning('ровесники %s: %s', eid, e)
+            out['peers'] = None
     from . import pubtexts  # тексты публикации: страница выпуска
     try:
         out['pub'] = pubtexts.view(eid)

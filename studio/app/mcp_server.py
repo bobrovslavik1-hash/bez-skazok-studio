@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, services, sources, storage, versions, ytdeep
+from . import alerts, claudelog, content, costs, cover, stats, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, storage, versions, ytdeep
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -375,6 +375,19 @@ async def yt_deep(episode_id: str = '') -> dict:
     if not episode_id.strip():
         return await _run(ytdeep.status)
     return await _run(ytdeep.summary, episode_id.strip())
+
+
+@mcp.tool()
+async def alerts_log(days: int = 7, episode: str = '') -> dict:
+    """Алерты (10.12, «Аналитик» шаги 1–2): что срабатывало за days дней — правило, ключ, текст, срочное ли, ушло ли в Telegram
+    (sent_at), копилось ли ночью (held). В Telegram идёт только срочное: 1 не опубликовалось, 2 сбор сломан, 3 квота YouTube,
+    14 брак монтажа, 4 взлёт, 5 провал, 9 всплеск FB/Threads, 10 шортс; остальное (6 итог суток, 7 CTR, 8 крючок, 11 отписки,
+    13 стоимость) — только запись. episode — ещё «против ровесников» этого выпуска (1/3/6/24 ч, 7 дн: x, медиана, ×, z, n).
+    Пороги — studio_settings 'alerts:cfg' и 'alerts:peers'."""
+    out = {'alerts': await _run(alerts.recent, days)}
+    if episode:
+        out['peers'] = await _run(peers.vs_peers, episode)
+    return out
 
 
 @mcp.tool()

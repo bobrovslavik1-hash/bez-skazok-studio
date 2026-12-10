@@ -427,6 +427,11 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
              doubts=il.get('low_conf'))
     if pub and rec and pub >= rec:
         o['rec_to_pub_min'] = round((pub - rec).total_seconds() / 60)
+    try:   # (10.12, Аналитик шаг 2) ранние замеры: просмотры YouTube в 1/3/6/24 ч и × ровесников на 24 ч
+        from . import peers
+        o.update(peers.pack_fields(eid, ws))
+    except Exception as e:   # noqa — дополнение, пакет без него цел
+        log.warning('ровесники в пакете %s: %s', eid, e)
     o['script_id'] = meta.get('script_id') or ''
     if detail:   # сюжеты с секундами (темы × удержание) и точки кривой — только в полном пакете
         o['chapters'] = [{'t': t, 'h': h} for t, h in chs]
@@ -738,7 +743,8 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'ctr_w1', 'impressions_w1', 'ret_at30s', 'ret_at50', 'ret_avg', 'ret_steepest_min', 'ret_steepest_chapter', 'traffic_top',
             'fb_d1_views', 'fb_d7_views', 'fb_d7_likes', 'fb_d7_comments', 'fb_d7_shares', 'th_d1_views', 'th_d7_views', 'th_d7_likes', 'th_d7_comments',
             'tg_d7_views', 'speech_fillers_per_min', 'speech_wpm', 'speech_stumbles_per_min', 'speech_stops_long', 'speech_facts_pct',
-            'speech_opinion_own_pct', 'montage_cut_min', 'inserts_total', 'inserts_placed', 'inserts_missed', 'doubts', 'rec_to_pub_min', 'cost_usd']
+            'speech_opinion_own_pct', 'montage_cut_min', 'inserts_total', 'inserts_placed', 'inserts_missed', 'doubts', 'rec_to_pub_min', 'cost_usd',
+            'yt_h1_views', 'yt_h3_views', 'yt_h6_views', 'yt_h24_views', 'yt_h24_x']
 
 
 def to_csv(pack: dict) -> str:

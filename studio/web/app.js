@@ -1855,6 +1855,20 @@
     return out.length ? `<div class="ins-redo">${out.join('')}</div>` : '';
   }
 
+  // (10.12, Аналитик шаг 2) «Против ровесников»: просмотры в 1 / 3 / 6 / 24 ч и 7 дн против медианы прошлых выпусков того же возраста
+  function peersHTML(pr) {
+    if (!pr || !pr.platforms || !Object.keys(pr.platforms).length) return '';
+    const AG = [['h1', '1 ч'], ['h3', '3 ч'], ['h6', '6 ч'], ['h24', '24 ч'], ['d7', '7 дн']];
+    const cell = c => {
+      if (!c) return '<span class="faint">—</span>';
+      const x = c.ratio == null ? '' : ` <b class="${c.ratio >= 1.8 ? 'oktxt' : c.ratio <= 0.55 ? 'warntxt' : ''}">×${String(c.ratio).replace('.', ',')}</b>`;
+      return `<span class="num">${fmtN(Math.round(c.x))}</span>${x}${c.n ? ` <span class="faint">из ${c.n}</span>` : ''}`;
+    };
+    const rows = Object.values(pr.platforms).map(p => `<dt>${esc(p.label)}</dt><dd>${AG.filter(([k]) => p.ages[k]).map(([k, t]) => `${t}: ${cell(p.ages[k])}`).join(' · ')}</dd>`).join('');
+    return `<div class="section-t">Против ровесников</div><dl class="kv">${rows}</dl>
+      <div class="faint" style="margin:-4px 0 10px">× — во сколько раз больше медианы прошлых выпусков в том же возрасте («из N» — сколько выпусков в базе; честно — от ${pr.peers_min})</div>`;
+  }
+
   async function openEpisode(id) {
     const d0 = drawer('Выпуск', esc(id), loading());
     let e;
@@ -1923,6 +1937,7 @@
       </div>
       ${insRedoHTML(e.inserts_redo)}
       ${e.status === 'publish_requested' ? `<div class="note">Публикация начнётся в течение минуты — итог придёт в Telegram и появится здесь.</div>` : ''}
+      ${peersHTML(e.peers)}
       ${soc.pending ? `<div class="note">Соцсети публикуются в фоне — длинное видео в Facebook грузится несколько минут, итог придёт в Telegram.</div>` : ''}
       ${!newPub && socErr.length && !soc.pending ? `<div class="note warnnote">Не опубликовано — ${socErr.join(' · ')}.
         <div style="margin-top:8px"><button class="btn small" data-social>Повторить Facebook и Threads</button> <span class="faint">уже выложенное второй раз не пойдёт</span></div></div>` : ''}
@@ -2959,7 +2974,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -3050,6 +3065,8 @@
         ${row('Facebook: обложка первым кадром', sw('fx_fb_intro', v.fx_fb_intro !== false), 'в Facebook уходит версия ролика, где первая секунда — обложка: превью у Reels Facebook берёт с первого кадра. Ролик не пережимается, +2–4 минуты к загрузке. Выключи — ролик как на YouTube')}
         ${row('Статистика YouTube: CTR, удержание, трафик', sw('fx_yt_deep', v.fx_yt_deep === true), 'раз в сутки n8n «К8-Р» берёт у YouTube показы и CTR обложки по дням, кривую удержания (где уходят зрители) и источники трафика; Студия ещё считает снимки чисел через сутки, 7 и 30 дней после публикации и метки выпуска (шаблон обложки, рубрики, сюжеты). Только сбор — выпуски не меняет. Для CTR нужен отдельный вход YouTube с правом на отчёты')}
         ${row('Месячная статистика: фон дня и эксперименты', sw('fx_month_stats', v.fx_month_stats === true), 'каждый час Студия запоминает новостной фон дня (сколько материалов и сильных новостей собрали источники — материалы хранятся 30 дней), а в «Статистике» → «🗓 Месяц» ведётся журнал экспериментов. Месячный пакет для разбора собирается всегда; выключено — фон дня не снимается. Выпуски не меняет')}
+        ${row('Алерты в Telegram', sw('fx_alerts', v.fx_alerts === true), 'только редкое и важное, без ежедневных отчётов: не опубликовалось, сломался сбор статистики, кончается квота YouTube, не встало больше 20 % вставок; выпуск взлетает или проседает, всплеск в Facebook / Threads, шортс выстрелил. Одно и то же — не чаще раза в сутки, ночью (00–07) копится до утра. Выключи — ничего не придёт')}
+        ${row('Просмотры первых суток', sw('fx_early_stats', v.fx_early_stats === true), 'первые 24 часа после публикации Студия и n8n «К8-Б» снимают просмотры каждые 15 минут и сравнивают выпуск с «ровесниками» — прошлыми выпусками того же возраста (1, 3, 6, 24 ч). Строка «Против ровесников» — на странице выпуска. Квота YouTube — около 100 единиц в сутки из 10 000')}
         ${row('Обложка: разные шаблоны', sw('fx_cover_rotation', v.fx_cover_rotation === true), '8 шаблонов: два фото со швом, главное, три сюжета, крупная цифра, цитата, скрин поста, карта, лицо ведущего. Каждый выпуск — не как вчера: шаблон не как у двух прошлых обложек, тема первой строки тоже, цвет не как у прошлой. Claude предлагает 3 варианта, код проверяет (цифра и цитата — только из выпуска) и выбирает. На странице выпуска — «Другой шаблон» и «Варианты для теста». Выключи — прежняя обложка «два фото со швом»')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}

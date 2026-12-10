@@ -404,6 +404,28 @@ UPDATE studio_directions SET fx_month_stats = 'FALSE' WHERE fx_month_stats IS NU
 UPDATE studio_directions SET fx_month_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:month_stats_1012');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:month_stats_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 10.12, «Аналитик» шаги 1–2 (docs/АНАЛИТИК): алерты в Telegram (alerts.py) — только срочное и важное, вечерней сводки нет
+-- (решение Алекса 10.12); несрочное только пишется в studio_alerts. Ранние замеры (peers.py): каждый замер выпуска моложе 8 суток
+-- с возрастом в минутах — для сравнения с «ровесниками». Переключатели «Алерты в Telegram» (fx_alerts) и «Просмотры первых суток»
+-- (fx_early_stats): включаем у новостей и «Автоматизации» один раз
+CREATE TABLE IF NOT EXISTS studio_alerts (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', rule TEXT NOT NULL, key TEXT NOT NULL, day DATE NOT NULL,
+  direction_id TEXT, text TEXT NOT NULL, urgent BOOLEAN NOT NULL DEFAULT TRUE, held BOOLEAN NOT NULL DEFAULT FALSE,
+  sent_at TIMESTAMPTZ, data JSONB NOT NULL DEFAULT '{}'::jsonb, at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (workspace_id, rule, key, day));
+CREATE INDEX IF NOT EXISTS studio_alerts_at ON studio_alerts (workspace_id, at DESC);
+CREATE TABLE IF NOT EXISTS studio_stats_early (
+  workspace_id TEXT NOT NULL DEFAULT 'main', episode_id TEXT NOT NULL, platform TEXT NOT NULL, item TEXT NOT NULL DEFAULT '',
+  age_min INT NOT NULL, views BIGINT, likes BIGINT, comments BIGINT, at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, episode_id, platform, item, age_min));
+CREATE INDEX IF NOT EXISTS studio_stats_early_ep ON studio_stats_early (episode_id, platform);
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_alerts TEXT;
+UPDATE studio_directions SET fx_alerts = 'FALSE' WHERE fx_alerts IS NULL;
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_early_stats TEXT;
+UPDATE studio_directions SET fx_early_stats = 'FALSE' WHERE fx_early_stats IS NULL;
+UPDATE studio_directions SET fx_alerts = 'TRUE', fx_early_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:alerts_early_1012');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:alerts_early_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

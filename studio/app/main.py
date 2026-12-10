@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
+from . import alerts, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -55,6 +55,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=tidy.loop, name='tidy-published', daemon=True).start()   # уборка после публикации (05.12, fx_tidy)
     threading.Thread(target=memory.loop, name='memory-passports', daemon=True).start()   # паспорта выпусков для памяти (08.12, fx_memory)
     threading.Thread(target=monthpack.loop, name='month-daybook', daemon=True).start()   # фон дня для месячной статистики (10.12, fx_month_stats)
+    threading.Thread(target=alerts.loop, name='alerts', daemon=True).start()   # алерты в Telegram: только срочное (10.12, Аналитик шаги 1–2, fx_alerts)
     async with mcp.session_manager.run():
         yield
     db.close()
@@ -345,6 +346,10 @@ async def stats_ingest(request: Request):
     ok = 0
     for it in items:
         try:
+            if it.get('kind') == 'early':   # (10.12, Аналитик шаг 2) n8n «К8-Б»: ранние просмотры YouTube каждые 15 мин
+                peers.ingest_early(it, config.WORKSPACE)
+                ok += 1
+                continue
             if it.get('kind') in ytdeep.KINDS:   # (08.12, этап 3) CTR обложки, удержание, трафик YouTube: {kind, video_id, day, …}
                 ytdeep.ingest(it, config.WORKSPACE)
                 ok += 1
