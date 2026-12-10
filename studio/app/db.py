@@ -429,6 +429,9 @@ INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:aler
 -- 10.12 дубли: перечитал 2–5 предложений назад — остаётся последний дубль (К5 «Монтажный план», fx_retake_window). Включено у всех
 -- (К5 без значения тоже считает включённым); выключил — дубли ищутся по-старому (начало фразы буква в букву, 80 слов)
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_retake_window TEXT NOT NULL DEFAULT 'TRUE';
+-- 10.12 пересборка: куски по склейкам записи (сервер монтажа edl.chunk_by_cuts, только вместе с fx_fast_redo). Правка в одном месте
+-- пересобирает один кусок, «Пересобрать» берёт готовые куски прошлого номера. Включено у всех; выключил — куски как раньше
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_chunk_by_cuts TEXT NOT NULL DEFAULT 'TRUE';
 """
 
 

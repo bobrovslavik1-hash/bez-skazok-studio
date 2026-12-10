@@ -1,7 +1,8 @@
 """Монтаж «ноутбук + телефон» целиком (06.12): синтетика из multicam_test (MC_TMP), без сети и браузера.
 Выпуск 100 с, монтаж по кускам 40 с: телефон сбоку, на «смотрим на телефон» (42 с) — крупно, на «возвращаемся к ноутбуку»
 (52 с) — назад; телефон в кадре совпадает по времени (счётчик testsrc); без телефона (edl.multicam = False) — как раньше.
-Запуск: MC_TMP=/tmp/mc_cache python3 worker/tests/multicam_render_test.py (сначала multicam_test.py с тем же MC_TMP)."""
+Запуск: MC_TMP=/tmp/mc_cache python3 worker/tests/multicam_render_test.py (сначала multicam_test.py с тем же MC_TMP);
+MC_CUTS=1 — в режиме «куски по склейкам записи»."""
 import json, os, shutil, subprocess, sys, tempfile, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +50,8 @@ def main():
              [52000, 52500, 'Возвращаемся'], [52500, 52700, 'к'], [52700, 53200, 'ноутбуку.']]
     edl = {'keep': [{'in_ms': 0, 'out_ms': 100000}], 'words': words, 'bumpers': False, 'cta': False, 'sfx': False,
            'chunk_s': 40, 'srt': '', 'inserts': [], 'denoise': False, 'keyguard': True}
+    if os.environ.get('MC_CUTS'):   # 10.12: то же в режиме «куски по склейкам записи» (время куска от его начала)
+        edl.update(chunk_cache=True, chunk_by_cuts=True)
     r = app.do_render_safe(ep, dict(edl))
     print('монтаж:', json.dumps({k: r.get(k) for k in ('multicam', 'keyguard', 'zooms', 'chunks', 'safe_mode', 'multicam_dropped')}, ensure_ascii=False)[:600])
     assert r.get('multicam') and r['multicam']['focus'] >= 1 and not r.get('safe_mode') and not r.get('multicam_dropped'), r

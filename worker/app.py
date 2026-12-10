@@ -2310,19 +2310,29 @@ def make_ass(words, path, accent='&H3539E5&'):
         f.write(head + '\n'.join(ev) + '\n')
 
 
-def words_to_ass_wide(words, path, accent):
-    """Субтитры длинного видео по словам ([[начало, конец, слово]] в мс): реплики как в SRT, активное слово подсвечено."""
+def wide_cues(words):
+    """Слова ([[начало, конец, слово]] в мс) → реплики длинного видео (те же правила, что у SRT в монтажном плане)."""
     ws = [(int(w[0]), int(w[1]), str(w[2])) for w in (words or []) if isinstance(w, (list, tuple)) and len(w) >= 3 and str(w[2]).strip()]
-    if not ws:
-        return False
     cues, buf = [], []
-    for w in ws:  # те же правила, что у SRT в монтажном плане
+    for w in ws:
         buf.append(w)
         if len(' '.join(b[2] for b in buf)) > 38 or len(buf) >= 7 or re.search(r'[.!?…]$', w[2]) or (w[1] - buf[0][0]) > 3500:
             cues.append(buf)
             buf = []
     if buf:
         cues.append(buf)
+    return cues
+
+
+def words_to_ass_wide(words, path, accent, shift_ms=None, span_ms=None):
+    """Субтитры длинного видео по словам ([[начало, конец, слово]] в мс): реплики как в SRT, активное слово подсвечено.
+    shift_ms/span_ms (10.12, куски по склейкам записи): только реплики куска — время от его начала (shift_ms), длина span_ms."""
+    cues = wide_cues(words)
+    if shift_ms is not None:
+        cues = [[(a - shift_ms, b - shift_ms, w) for a, b, w in c] for c in cues]
+        cues = [c for c in cues if max(c[-1][1], c[-1][0] + 250) > 0 and c[0][0] < span_ms]   # видна в куске хоть часть реплики
+    if not cues:
+        return False
     with open(path, 'w', encoding='utf-8') as f:
         f.write(WIDE_HEAD + '\n'.join(karaoke_events(cues, 'Sub', accent, split_at=44)) + '\n')
     return True
@@ -2335,9 +2345,18 @@ WIDE_HEAD = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\
              '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % SUB_FONT
 
 
-def srt_to_ass_wide(srt, path):
-    """Субтитры длинного видео (16:9): SRT из нашей расшифровки → ASS, крупно и читаемо снизу по центру. True — если есть что показать."""
+def srt_to_ass_wide(srt, path, shift_ms=None, span_ms=None):
+    """Субтитры длинного видео (16:9): SRT из нашей расшифровки → ASS, крупно и читаемо снизу по центру. True — если есть что показать.
+    shift_ms/span_ms — только реплики куска, время от его начала (как у words_to_ass_wide)."""
     blocks = re.findall(r'(\d\d:\d\d:\d\d,\d\d\d)\s*-->\s*(\d\d:\d\d:\d\d,\d\d\d)\s*\n(.+?)(?:\n\n|\Z)', srt or '', re.S)
+    if shift_ms is not None:
+        def ms(x):
+            hh, mm, rest = x.split(':'); ss, mss = rest.split(',')
+            return ((int(hh) * 60 + int(mm)) * 60 + int(ss)) * 1000 + int(mss)
+        def ft(v):
+            v = max(0, v)
+            return '%d:%02d:%02d,%03d' % (v // 3600000, v // 60000 % 60, v // 1000 % 60, v % 1000)
+        blocks = [(ft(ms(a) - shift_ms), ft(ms(b) - shift_ms), txt) for a, b, txt in blocks if ms(b) - shift_ms > 0 and ms(a) - shift_ms < span_ms]
     if not blocks:
         return False
     def t(x):
@@ -2533,6 +2552,60 @@ def render_frames(jobs):
     return pats
 
 
+def cache_dir(sub, days=3):
+    """10.12: общий кэш оформления (MEDIA/_cache/<sub>): файлы, которых не трогали дольше days дней, убираются."""
+    cd = os.path.join(MEDIA, '_cache', sub)
+    os.makedirs(cd, exist_ok=True)
+    now = time.time()
+    for f in os.listdir(cd):
+        try:
+            if now - os.path.getmtime(os.path.join(cd, f)) > days * 86400:
+                os.remove(os.path.join(cd, f))
+        except OSError:
+            pass
+    return cd
+
+
+def take_file(src, dst):
+    """Жёсткая ссылка src → dst (не вышла — копия); время src обновляем, чтобы кэш его не убрал."""
+    if os.path.exists(dst):
+        os.remove(dst)
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+    try:
+        os.utime(src)
+    except OSError:
+        pass
+
+
+def render_frames_cached(jobs):
+    """10.12 (куски по склейкам записи): как render_frames, но оформление с тем же HTML и длиной берётся готовым из кэша —
+    быстрее (браузер не нужен) и байт в байт то же, поэтому куски с заставкой, плашкой и энд-картой тоже берутся готовыми."""
+    cd = cache_dir('ov')
+    res, todo = [None] * len(jobs), []
+    for i, (page_html, seconds, folder) in enumerate(jobs):
+        cp = os.path.join(cd, hashlib.sha1(('ov1|%.3f|%s' % (seconds, page_html)).encode('utf-8')).hexdigest()[:24] + '.mov')
+        if os.path.isfile(cp):
+            try:
+                take_file(cp, folder + '.mov')
+                res[i] = folder + '.mov'
+                continue
+            except OSError as e:
+                print('оформление из кэша не взялось, рисую:', e, flush=True)
+        todo.append((i, page_html, seconds, folder, cp))
+    if todo:
+        for (i, _, _, _, cp), mov in zip(todo, render_frames([(h, sec, f) for _, h, sec, f, _ in todo])):
+            res[i] = mov
+            try:
+                take_file(mov, cp + '.part')
+                os.replace(cp + '.part', cp)
+            except OSError as e:
+                print('оформление в кэш не легло:', e, flush=True)
+    return res
+
+
 # ---------- вклейки (05.12, «Радар» без паузы): edl.gaps = [{at_ms: где в ролике БЕЗ вклеек, dur_ms}] ----------
 # В ленту на границе тем вклеивается чёрный кусок с тишиной, поверх него К5 ставит вставку «Радар» (kind stinger).
 # Все времена плана (вставки, слова, субтитры) К5 уже считает с вклейками; здесь вклейки вставляются в картинку и звук.
@@ -2546,6 +2619,18 @@ def gap_list(edl):
         if n > 0 and h >= 0:
             out.append((h, n / float(FPS)))
     return sorted(out)
+
+
+def gap_ms_map(edl):
+    """10.12: вклейка (время на сетке кадров, как в gap_list) → её время в плане, мс. Для кусков по склейкам записи:
+    место вклейки в куске считается от мс плана — тогда сдвиг из-за правок раньше не меняет граф куска."""
+    res = {}
+    for g in (edl.get('gaps') or []):
+        try:
+            res[grid(float(g['at_ms']) / 1000.0)] = int(round(float(g['at_ms'])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return res
 
 
 def gapped(t, gaps):
@@ -2960,6 +3045,10 @@ def do_render(ep, edl):
     raw = os.path.join(d, 'raw.mp4')
     if not os.path.exists(raw):
         raise RuntimeError('нет исходника raw.mp4 — запись нужно скачать заново (кнопка «Пересобрать»)')
+    t_all = time.time()
+    # 10.12: куски по склейкам записи (edl.chunk_by_cuts, только вместе с chunk_cache) и готовое у прошлых номеров с той же записью
+    cuts = bool(edl.get('chunk_cache') and edl.get('chunk_by_cuts') and not edl.get('_safe'))
+    look = same_rec_dirs(ep) if cuts else []
     make_light(ep)  # запись скачана до исправления (4K / HDR) — лёгкая копия здесь; уже сделана — сразу дальше
     prog(label='Готовлю монтаж: план, вставки, оформление', pct=1, expect=None, rule=None, bars=[])
     brand = edl.get('brand') or {}
@@ -3006,7 +3095,13 @@ def do_render(ep, edl):
         cta_at = (float(cta['at_ms']) / 1000.0) if isinstance(cta, dict) and cta.get('at_ms') is not None \
             else cta_time(edl.get('srt') or '', ins, total, intro_s)
     # оформление (заставка, энд-карта, плашка подписки) — прозрачные ролики из HTML, одним заходом браузера
-    th = GFX_THEMES[sum(str(ep).encode()) % len(GFX_THEMES)]  # та же тема, что у карточек этого выпуска
+    th_seed = ep
+    if cuts:   # 10.12: тема — по записи (номер файла на диске), а не по номеру выпуска: у «Пересобрать» заставка та же
+        try:
+            th_seed = 'r%d' % os.stat(raw).st_ino
+        except OSError:
+            pass
+    th = GFX_THEMES[sum(str(th_seed).encode()) % len(GFX_THEMES)]  # та же тема, что у карточек этого выпуска
     jobs = []
     if bumpers:
         jobs += [('intro', bumper_html('intro', brand, th, str(brand.get('title') or '').strip()), INTRO_S),
@@ -3017,7 +3112,7 @@ def do_render(ep, edl):
     if jobs:
         prog(label='Рисую заставку, энд-карту и плашку подписки', pct=2)
         try:
-            ov = dict(zip([j[0] for j in jobs], render_frames([(h, sec, os.path.join(out, 'ov_' + n)) for n, h, sec in jobs])))
+            ov = dict(zip([j[0] for j in jobs], (render_frames_cached if cuts else render_frames)([(h, sec, os.path.join(out, 'ov_' + n)) for n, h, sec in jobs])))
         except Exception as e:  # оформление не собралось — монтируем без него, выпуск важнее
             print('оформление не собралось, монтирую без него:', e, flush=True)
             warn('Оформление (заставка, энд-карта, плашка подписки) не собралось — монтирую без него')
@@ -3026,7 +3121,12 @@ def do_render(ep, edl):
     radar_intro = False
     if 'intro' in ov and edl.get('stinger_intro') and stinger is not None:
         try:
-            ov['intro'] = stinger.radar(os.path.join(out, 'radar_intro.mp4'), INTRO_S, str(brand.get('title') or '').strip())
+            if cuts:   # 10.12: готовая заставка с тем же названием — из общего кэша (байт в байт та же — первый кусок берётся готовым)
+                rp = stinger.radar(os.path.join(cache_dir('radar'), 'radar_intro.mp4'), INTRO_S, str(brand.get('title') or '').strip())
+                ov['intro'] = os.path.join(out, 'radar_intro.mp4')
+                take_file(rp, ov['intro'])
+            else:
+                ov['intro'] = stinger.radar(os.path.join(out, 'radar_intro.mp4'), INTRO_S, str(brand.get('title') or '').strip())
             radar_intro = True
         except Exception as e:  # не собралась — остаётся обычная заставка
             print('«Радар» в начале не собрался, оставляю обычную заставку:', e, flush=True)
@@ -3146,15 +3246,61 @@ def do_render(ep, edl):
             raise v
         return v
 
+    gms = gap_ms_map(edl)
+    sub_acc = ass_color(brand.get('accent_color'))
+
+    def local_view(Z, L1):
+        """10.12, куски по склейкам записи: всё, что в графе куска зависит от времени, — от начала куска (Z — где он
+        начинается в ролике по плану монтажа). Вставки считаются в целых мс плана: вырез раньше сдвигает и кусок,
+        и его вставки на одно и то же число мс — граф куска совпадает с прошлой сборкой, кусок берётся готовым.
+        Фон карточки и заставки главы — по месту в записи (_raw), а не в ролике."""
+        Zms = int(round(Z * 1000))
+        lo, hi = -3.0, L1 + 3.0
+        ins_l = []
+        for it in ins:
+            a_ms = int(round(float(it.get('at_ms', 0))))
+            ins_l.append(dict(it, at_ms=a_ms - Zms, _raw=grid(out_to_raw(ungapped(a_ms / 1000.0, gaps), keep))))
+        zs_l = [(S - Z, E - Z, z_, cx, cy, T_) for S, E, z_, cx, cy, T_ in zs if S - Z < hi and E + T_ - Z > lo]
+        kg_l = [dict(s_, a=round(s_['a'] - Z, 3), b=round(s_['b'] - Z, 3)) for s_ in kg_spans if s_['b'] - Z > lo and s_['a'] - Z < hi]
+        lay_l = None
+        if mc_lay:
+            def lw(xs):
+                return [(round(x[0] - Z, 3), round(x[1] - Z, 3)) + tuple(x[2:]) for x in (xs or []) if x[1] - Z > lo - 1 and x[0] - Z < hi]
+            lay_l = dict(mc_lay, side=lw(mc_lay.get('side')), focus=lw(mc_lay.get('focus')))
+        sw_l = [[a_ - Z, b_ - Z, sp_] for a_, b_, sp_ in speed_win if b_ - Z > lo and a_ - Z < hi]
+        subs_l = ''
+        if has_subs:   # свои субтитры куска: только его реплики, время от начала куска
+            pth = os.path.join(out, 'subs_k%d.ass' % Zms)
+            span = int((L1 + 1.0) * 1000)
+            ok_ = (words_to_ass_wide(edl.get('words'), pth, sub_acc, Zms, span) if wide_cues(edl.get('words'))
+                   else srt_to_ass_wide(edl.get('srt') or '', pth, Zms, span))
+            if ok_:
+                subs_l = pth
+                if pth not in tmp_files:
+                    tmp_files.append(pth)
+        return (ins_l, zs_l, kg_l, lay_l, sw_l, (cta_at - Z) if cta_at is not None else None, total - Z, vtotal - Z, subs_l)
+
     def vgraph(T0=0.0, T1=None, part=None, last=True):
         """Граф видео. Без part — весь ролик (как раньше). С part = (seek, куски записи) — окно ролика [T0, T1):
-        в графе только вставки этого окна, время кадров — как в целом ролике, поэтому все тайминги остаются прежними."""
-        use_ph = bool(mc_lay) and multicam.needed(mc_lay, T0, T1 if T1 is not None else vtotal)
+        в графе только вставки этого окна, время кадров — как в целом ролике, поэтому все тайминги остаются прежними.
+        part[3] = Z (10.12, куски по склейкам записи): время в графе — от начала куска, Z — где кусок начинается в ролике
+        (по плану монтажа). Тогда граф куска не зависит от того, что вырезали раньше, — и кусок берётся готовым."""
+        Z = part[3] if (part and len(part) > 3) else None
+        if Z is None:
+            ins_v, zs_v, kg_v, lay_v, sw_v, cta_v, total_v, vtotal_v, subs_v, z0 = \
+                ins, zs, kg_spans, mc_lay, speed_win, cta_at, total, vtotal, (subs_ass if has_subs else ''), T0
+        else:
+            ins_v, zs_v, kg_v, lay_v, sw_v, cta_v, total_v, vtotal_v, subs_v = local_view(Z, T1)
+            z0 = Z
+        use_ph = bool(lay_v) and multicam.needed(lay_v, T0, T1 if T1 is not None else vtotal_v)
         if part:
             ss, pk = part[0], part[1]
             h0 = part[2] if len(part) > 2 else 0.0
             hl = sum(seg_len(p) for p in pk)
             local = [(h - h0, d) for h, d in gaps if h0 - 1e-6 <= h < h0 + hl - 1e-6]
+            if Z is not None:   # 10.12: место вклейки в куске — от мс плана (не от сетки кадров всего ролика)
+                h0ms = int(round(h0 * 1000))
+                local = [(max(0.0, (gms[h] - h0ms) / 1000.0) if h in gms else h - h0, d) for h, d in gaps if h0 - 1e-6 <= h < h0 + hl - 1e-6]
             args = ['ffmpeg', '-y', '-v', 'error', '-ss', '%.4f' % ss, '-t', '%.3f' % (max(p[1] for p in pk) - ss + 1.0), '-i', raw]
             if use_ph:   # телефон — вход 1, режется теми же кусками: его время уже как у ноутбука
                 args += IN1 + ['-ss', '%.4f' % ss, '-t', '%.3f' % (max(p[1] for p in pk) - ss + 1.0), '-i', mc_path]
@@ -3167,14 +3313,14 @@ def do_render(ep, edl):
         fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[bh]"
               % (FPS, e, FPS, W, H, W, H)]
         gap_video('bh', 'bg', local, fl)   # вклейки под «Радар» (пусто — как раньше)
-        if kg_spans:   # 06.12: ключи на экране — мозаика до наезда (наезд не раскрывает ключ)
-            kl = keyguard.graph(fl, kg_spans, 'bg', T0, T1 if T1 is not None else vtotal, W, H)
+        if kg_v:   # 06.12: ключи на экране — мозаика до наезда (наезд не раскрывает ключ)
+            kl = keyguard.graph(fl, kg_v, 'bg', T0, T1 if T1 is not None else vtotal_v, W, H)
             fl.append('[%s]null[bgk]' % kl)
-        fl += ['[%s]split=2[b0][pipsrc]' % ('bgk' if kg_spans else 'bg'),
+        fl += ['[%s]split=2[b0][pipsrc]' % ('bgk' if kg_v else 'bg'),
               '[pipsrc]scale=520:-2,setsar=1%s[pip]' % ((',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else '')]
         bl = 'b0'
-        if zs:
-            fl.append('[b0]%s,setsar=1,format=yuv420p[bz]' % zoom_filter(zs, off))
+        if zs_v:
+            fl.append('[b0]%s,setsar=1,format=yuv420p[bz]' % zoom_filter(zs_v, off))
             bl = 'bz'
         if off:  # кусок: время кадров — как в целом ролике
             fl.append('[%s]setpts=(N+%d)/%d/TB[bt]' % (bl, off, FPS))
@@ -3186,14 +3332,14 @@ def do_render(ep, edl):
                 fl.append('[ph1]setpts=(N+%d)/%d/TB[ph2]' % (off, FPS))
             else:
                 fl.append('[ph1]null[ph2]')
-            bl = multicam.graph(fl, mc_lay, bl, 'ph2', T0, T1 if T1 is not None else vtotal, W, H, ar=mc_ar)
-        if speed_win:  # пометка «×3» в правом верхнем углу, пока идёт ускоренный кусок
+            bl = multicam.graph(fl, lay_v, bl, 'ph2', T0, T1 if T1 is not None else vtotal_v, W, H, ar=mc_ar)
+        if sw_v:  # пометка «×3» в правом верхнем углу, пока идёт ускоренный кусок
             fl.append("[%s]drawtext=fontfile=%s:text='×%d':fontsize=60:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=w-tw-70:y=70:enable='%s'[bs]"
-                      % (bl, FONT, speed_win[0][2], '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b, _ in speed_win)))
+                      % (bl, FONT, sw_v[0][2], '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b, _ in sw_v)))
             bl = 'bs'
         fl.append('[%s]null[base]' % bl)
         cur, pip_on, nin = 'base', [], (2 if use_ph else 1)  # nin — номер следующего входа ffmpeg (0 — исходник, 1 — телефон)
-        for k, it in enumerate(ins, start=1):
+        for k, it in enumerate(ins_v, start=1):
             at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
             if T1 is not None and (at + du < T0 - 0.5 or at > T1 + 0.5):
                 continue  # вставка не в этом куске
@@ -3206,7 +3352,8 @@ def do_render(ep, edl):
                 fd = min(0.3, du / 3)
                 base_k = cur
                 try:
-                    bgp = once(('chap', k), lambda: chapter_bg(raw, out_to_raw(ungapped(at, gaps), keep), du + 0.5, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
+                    bgp = once(('chap', k), lambda: chapter_bg(raw, it['_raw'] if '_raw' in it else out_to_raw(ungapped(at, gaps), keep),
+                                                               du + 0.5, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
                     if bgp not in tmp_files:
                         tmp_files.append(bgp)
                     args += IN1 + ['-i', bgp]
@@ -3258,7 +3405,7 @@ def do_render(ep, edl):
                 nf = max(1, int(round(du * FPS)))
                 try:
                     mask_p, shadow_p, bg_p = once(('card', k), lambda: card_assets(out, k, cw, ch) + (
-                        card_bg(raw, out_to_raw(ungapped(at, gaps), keep), os.path.join(out, 'card_bg_%d.jpg' % k), bgc),))
+                        card_bg(raw, it['_raw'] if '_raw' in it else out_to_raw(ungapped(at, gaps), keep), os.path.join(out, 'card_bg_%d.jpg' % k), bgc),))
                 except Exception as e:  # без Pillow или без кадра — обычная вставка на весь кадр
                     print('карточка не собралась, ставлю на весь кадр:', e, flush=True)
                     as_card = False
@@ -3346,18 +3493,18 @@ def do_render(ep, edl):
         else:
             fl += ['[%s]null[vbody]' % cur, '[pip]nullsink']
         vlast = 'vbody'
-        if 'cta' in ov and (T1 is None or (cta_at < T1 + 0.5 and cta_at + CTA_S > T0 - 0.5)):  # плашка «лайк и подписка» — под субтитрами
+        if 'cta' in ov and (T1 is None or (cta_v < T1 + 0.5 and cta_v + CTA_S > T0 - 0.5)):  # плашка «лайк и подписка» — под субтитрами
             args += IN1 + ['-i', ov['cta']]
-            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[cta]' % (nin, cta_at))
+            fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[cta]' % (nin, cta_v))
             nin += 1
-            fl.append("[vbody][cta]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vcta]" % (cta_at, cta_at + CTA_S))
+            fl.append("[vbody][cta]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vcta]" % (cta_v, cta_v + CTA_S))
             vlast = 'vcta'
-        if has_subs:
-            fl.append('[%s]subtitles=%s[vout]' % (vlast, subs_ass))
+        if subs_v:
+            fl.append('[%s]subtitles=%s[vout]' % (vlast, subs_v))
             vlast = 'vout'
         # заставка и энд-карта в теме выпуска. Тайминги не сдвигаются: заставка — поверх первых секунд, энд-карта — после конца
         if has_bump:
-            if T0 < INTRO_S:
+            if z0 < INTRO_S:
                 args += IN1 + ['-i', ov['intro']]
                 fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % nin)
                 nin += 1
@@ -3367,11 +3514,11 @@ def do_render(ep, edl):
                 # ролик продлеваем «холстом» нужной длины: сверху выпуск с удержанием последнего кадра (tpad+overlay в ffmpeg обрывает видео)
                 args += IN1 + ['-i', ov['outro']]
                 fl.append('color=c=black:s=%dx%d:r=%d:d=%.3f,format=yuv420p%s[cv]'
-                          % (W, H, FPS, vtotal - off / float(FPS), (',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else ''))
+                          % (W, H, FPS, vtotal_v - off / float(FPS), (',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else ''))
                 fl.append('[cv][%s]overlay=eof_action=repeat[vx]' % vlast)
-                fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[bo]' % (nin, total))
+                fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[bo]' % (nin, total_v))
                 nin += 1
-                fl.append("[vx][bo]overlay=eof_action=repeat:enable='gte(t,%.3f)'[vfin]" % total)
+                fl.append("[vx][bo]overlay=eof_action=repeat:enable='gte(t,%.3f)'[vfin]" % total_v)
                 vlast = 'vfin'
         return args, fl, vlast, nin
 
@@ -3413,8 +3560,11 @@ def do_render(ep, edl):
                 # монтаж по кускам (~4 минуты): в каждом куске только его вставки — память не растёт с длиной и числом вставок.
                 # Не вышло — собираем одним заходом, как раньше.
                 try:
+                    t_prep = int(time.time() - t_all)
                     chunk_info = render_chunked(raw, out, final + '.tmp.mp4', keep, chunk_s, vgraph, agraph, sfx_p, vtotal,
-                                                cache=bool(edl.get('chunk_cache')), gaps=gaps, pr=(5.0, 86.0))
+                                                cache=bool(edl.get('chunk_cache')), gaps=gaps, pr=(5.0, 86.0), cuts=cuts, look=look)
+                    if cuts:
+                        chunk_info['secs']['prep'] = t_prep
                     done = True
                 except Exception as e:
                     print('монтаж по кускам не вышел, собираю одним заходом:', e, flush=True)
@@ -3456,6 +3606,7 @@ def do_render(ep, edl):
         except Exception as e:
             print('оригинал для шортсов не читается, режу из лёгкой копии:', e, flush=True)
     sh_all = edl.get('shorts') or []
+    t_sh = time.time()
     for s_i, s in enumerate(sh_all):  # шортсы 9:16 с крупными субтитрами
         rng = [(r['in_ms'] / 1000, r['out_ms'] / 1000) for r in (s.get('ranges') or [])]
         if not rng:
@@ -3476,6 +3627,17 @@ def do_render(ep, edl):
                     same_short = f.read().strip() == ssig and os.path.isfile(path)
             except OSError:
                 same_short = False
+            for d_ in (look if (cuts and not same_short) else []):   # 10.12: такой же шортс у прошлого номера с той же записью
+                try:
+                    with open(os.path.join(d_, 'out', name + '.mp4.sig'), encoding='utf-8') as f:
+                        ok_ = f.read().strip() == ssig
+                except OSError:
+                    ok_ = False
+                if ok_ and take_ready(name + '.mp4', 'out', path, [d_]):
+                    with open(path + '.sig', 'w', encoding='utf-8') as f:
+                        f.write(ssig)
+                    same_short = True
+                    break
             if same_short:
                 print('шортс %s без изменений — взят готовый' % name, flush=True)
                 shorts.append({'name': name, 'url': pub(path)})
@@ -3524,6 +3686,7 @@ def do_render(ep, edl):
             with open(path + '.sig', 'w', encoding='utf-8') as f:
                 f.write(ssig)
         shorts.append({'name': name, 'url': pub(path)})
+    t_sh = int(time.time() - t_sh)
     dur = probe(final)['duration']
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
@@ -3543,7 +3706,8 @@ def do_render(ep, edl):
     return {'final_url': pub(final), 'file_check': fc, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
-            'multicam': mc_info, 'keyguard': kg_info}
+            'multicam': mc_info, 'keyguard': kg_info,
+            'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None}}
 
 
 # ---------- проверка готового файла до публикации (03.12, edl.file_check, переключатель «Проверка файла» у направления) ----------
@@ -3667,21 +3831,100 @@ def plan_chunks(keep, chunk_s):
     return chunks
 
 
+def plan_chunks_cuts(keep, chunk_s, min_s=20.0):
+    """10.12 (edl.chunk_by_cuts, переключатель «Куски по склейкам записи»): куски — по месту в ЗАПИСИ, а не в готовом ролике.
+    Кусок j — все куски плана, которые начинаются в записи на отрезке [j·chunk_s, (j+1)·chunk_s); граница куска — всегда склейка.
+    Длинный кусок без склеек режем на отметках записи k·chunk_s. Вырез или правка в одном месте записи не двигает границы
+    остальных кусков (раньше куски копились по 4 минуты готового ролика — вырез 8 с в начале сдвигал все границы).
+    Кусок короче min_s секунд ролика — к соседнему (решение только по нему самому и соседу)."""
+    R = float(chunk_s)
+    pieces = []
+    for k in keep:
+        a, b, sp = seg(k)
+        if sp == 1:
+            cuts = [a] + [m * R for m in range(int(a // R) + 1, int(b // R) + 1) if a + 5.0 < m * R < b - 5.0] + [b]
+            pieces += [(cuts[i], cuts[i + 1], 1) for i in range(len(cuts) - 1)]
+        else:
+            pieces.append((a, b, sp))
+    chunks, cur, cur_j = [], [], None
+    for p in pieces:
+        j = int(p[0] // R)
+        if cur and j != cur_j:
+            chunks.append(cur)
+            cur = []
+        cur.append(p)
+        cur_j = j
+    if cur:
+        chunks.append(cur)
+    out = []
+    for c in chunks:   # короткий кусок — к прошлому (первый — к следующему)
+        if out and sum(seg_len(p) for p in c) < min_s:
+            out[-1] = out[-1] + c
+        else:
+            out.append(c)
+    if len(out) > 1 and sum(seg_len(p) for p in out[0]) < min_s:
+        out[1] = out[0] + out[1]
+        out = out[1:]
+    return out
+
+
+def same_rec_dirs(ep):
+    """10.12: папки других выпусков с той же записью (кнопка «Пересобрать» даёт новый номер, запись там — жёсткая ссылка
+    на ту же, reuse_fetched). Новые сверху. Оттуда берём готовые куски и шортсы."""
+    try:
+        st = os.stat(os.path.join(epdir(ep), 'raw.mp4'))
+    except OSError:
+        return []
+    me, res = clean(ep), []
+    for name in os.listdir(MEDIA):
+        if name == me or name.startswith('_'):
+            continue
+        try:
+            s2 = os.stat(os.path.join(MEDIA, name, 'raw.mp4'))
+        except OSError:
+            continue
+        if (s2.st_ino, s2.st_dev) == (st.st_ino, st.st_dev):
+            od = os.path.join(MEDIA, name, 'out')
+            res.append((os.path.getmtime(od) if os.path.isdir(od) else 0, os.path.join(MEDIA, name)))
+    return [p for _, p in sorted(res, reverse=True)]
+
+
+def take_ready(name, sub, dst, look):
+    """Готовый файл name из папки sub другого выпуска с той же записью → dst (жёсткая ссылка, место не тратится). True — взяли."""
+    for d_ in look or []:
+        src = os.path.join(d_, sub, name)
+        if os.path.isfile(src):
+            try:
+                if os.path.exists(dst):
+                    os.remove(dst)
+                try:
+                    os.link(src, dst)
+                except OSError:
+                    shutil.copyfile(src, dst)
+                return True
+            except OSError as e:
+                print('готовый файл из %s взять не вышло:' % os.path.basename(d_), e, flush=True)
+    return False
+
+
 def nb_frames(path):
     return int(sh(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries', 'stream=nb_read_packets',
                    '-of', 'csv=p=0', path]).strip().split()[0])
 
 
 CHUNK_CACHE_V = 'c1'  # меняется, если меняется способ сборки куска, — старые готовые куски тогда не подходят
+CHUNK_CUTS_V = 'k1'   # то же для кусков по склейкам записи (своё время куска, отпечаток файлов без пути)
 
 
 _PATH_RE = re.compile(r"/[^\s:,;'\"\[\]=]+")
 _LABEL_RE = re.compile(r'\[([A-Za-z_]\w*)\]')
 
 
-def _fp(path, out, memo):
+def _fp(path, out, memo, portable=False):
     """Отпечаток входного файла: файлы этой сборки (фоны заставок, подписи, маски — пересоздаются каждый раз) — по содержимому,
-    остальные (запись, вставки, шрифты) — по размеру и времени изменения."""
+    остальные (запись, вставки, шрифты) — по размеру и времени изменения.
+    portable (10.12, куски по склейкам записи): без пути к файлу — имя, размер, время и номер файла на диске. Запись нового номера
+    выпуска («Пересобрать») — жёсткая ссылка на ту же: отпечаток тот же, и готовые куски прошлого номера подходят."""
     if path in memo:
         return memo[path]
     st = os.stat(path)
@@ -3691,40 +3934,48 @@ def _fp(path, out, memo):
             for blk in iter(lambda: f.read(1 << 20), b''):
                 h.update(blk)
         v = 'c:' + h.hexdigest()
+    elif portable:
+        v = 'p:%s:%d:%d:%d' % (os.path.basename(path), st.st_size, int(st.st_mtime), st.st_ino)
     else:
         v = 'f:%s:%d:%d' % (path, st.st_size, int(st.st_mtime))
     memo[path] = v
     return v
 
 
-def chunk_sig(args, graph, out):
+def chunk_sig(args, graph, out, portable=False):
     """Отпечаток куска: команда FFmpeg и граф, где пути к файлам заменены их отпечатками, а имена меток — порядковыми
     (номер вставки в метке сдвигается, если убрали вставку раньше, а сам кусок от этого не меняется).
-    Совпал — кусок такой же, как в прошлой сборке."""
+    Совпал — кусок такой же, как в прошлой сборке. portable — куски по склейкам записи (см. _fp)."""
     memo = {}
     def sub_paths(t):
-        return _PATH_RE.sub(lambda m: _fp(m.group(0), out, memo) if os.path.isfile(m.group(0)) else m.group(0), t)
+        return _PATH_RE.sub(lambda m: _fp(m.group(0), out, memo, portable) if os.path.isfile(m.group(0)) else m.group(0), t)
     names = {}
     g = _LABEL_RE.sub(lambda m: '[L%d]' % names.setdefault(m.group(1), len(names)), graph)
     h = hashlib.sha1()
-    h.update((CHUNK_CACHE_V + '|' + ' '.join(VENC) + '|' + '\x00'.join(sub_paths(str(x)) for x in args) + '|' + sub_paths(g)).encode('utf-8', 'replace'))
+    h.update(((CHUNK_CUTS_V if portable else CHUNK_CACHE_V) + '|' + ' '.join(VENC) + '|' + '\x00'.join(sub_paths(str(x)) for x in args) + '|' + sub_paths(g)).encode('utf-8', 'replace'))
     return h.hexdigest()[:16]
 
 
-def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None, pr=None):
+def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None, pr=None, cuts=False, look=None):
     """Монтаж по кускам: видео — кусками по ~4 минуты (в графе только вставки куска, время кадров — как в целом ролике),
     звук — одним заходом на весь ролик, потом склейка без пережатия. Память не растёт с длиной ролика и числом вставок:
     одним заходом 26 минут с 43 вставками набирали больше 4 ГБ, кусок — около 1 ГБ.
     cache (03.12, edl.chunk_cache, переключатель «Пересборка по кускам» у направления): готовые куски лежат в out/chunks
     с отпечатком (chunk_sig); при пересборке (убрали вставку после проверки кадров, правка с монтажного стола) кусок
     с тем же отпечатком берётся готовым — заново собираются только изменённые. Выключен — как раньше, всё заново.
+    cuts (10.12, edl.chunk_by_cuts, переключатель «Куски по склейкам записи»; только вместе с cache): границы кусков — по месту
+    в записи (plan_chunks_cuts), время в графе куска — от его начала (vgraph получает Z — где кусок начинается в ролике),
+    поэтому вырез 8 с в начале меняет только первый кусок. Готовые куски ищутся и в папках прошлых номеров выпуска
+    с той же записью (look) — «Пересобрать» тоже собирает только изменённое.
     pr = (от, до) — какие проценты задачи занимает монтаж по кускам («Ход выпуска»): видео — до 92% отрезка, звук и склейка — остальное."""
-    chunks = plan_chunks(keep, chunk_s)
+    cuts = bool(cuts and cache)
+    chunks = plan_chunks_cuts(keep, chunk_s) if cuts else plan_chunks(keep, chunk_s)
     jid = cur_job()
     p0, p1 = pr or (0.0, 100.0)
     pv = p0 + (p1 - p0) * 0.92
     cdir = os.path.join(out, 'chunks')
-    used, reused = set(), 0
+    used, reused, from_prev = set(), 0, 0
+    tv = time.time()
     if cache:
         os.makedirs(cdir, exist_ok=True)
     if len(chunks) < 2:
@@ -3738,7 +3989,11 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
             gl = sum(d for h, d in (gaps or []) if h0 - 1e-6 <= h < h0 + hl - 1e-6)   # вклейки в этом куске
             T1 = vtotal if last else T0 + hl + gl
             ss = max(0.0, grid(pk[0][0] - 1.0))
-            args, fl, vlast, _ = vgraph(T0, T1, (ss, pk, h0), last)
+            if cuts:   # время куска — от его начала; Z — где он начинается в ролике (план монтажа, мс)
+                Z = h0 + sum(d for h, d in (gaps or []) if h < h0 - 1e-6)
+                args, fl, vlast, _ = vgraph(0.0, (vtotal - Z) if last else (hl + gl), (ss, pk, h0, Z), last)
+            else:
+                args, fl, vlast, _ = vgraph(T0, T1, (ss, pk, h0), last)
             h0 += hl
             fl.append('[%s]setpts=PTS-STARTPTS[vc]' % vlast)
             script = os.path.join(out, 'graph_%02d.txt' % i)
@@ -3748,12 +4003,18 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
             t0 = time.time()
             part, hit = None, False
             if cache:
-                part = os.path.join(cdir, 'part_%02d_%s.mp4' % (i, chunk_sig(args, ';\n'.join(fl), out)))
+                if cuts:
+                    part = os.path.join(cdir, 'k_%s.mp4' % chunk_sig(args, ';\n'.join(fl), out, portable=True))
+                else:
+                    part = os.path.join(cdir, 'part_%02d_%s.mp4' % (i, chunk_sig(args, ';\n'.join(fl), out)))
                 used.add(os.path.basename(part))
-                hit = os.path.isfile(part)
+                hit, prev = os.path.isfile(part), False
+                if not hit and cuts and take_ready(os.path.basename(part), os.path.join('out', 'chunks'), part, look):
+                    hit = prev = True   # такой кусок уже собран прошлым номером этого выпуска
                 if hit:
                     try:
                         n = nb_frames(part)
+                        from_prev += 1 if prev else 0
                     except Exception:
                         hit = False
             done_s = off / float(FPS)
@@ -3777,6 +4038,7 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                                                                ' (без изменений — взят готовый)' if hit else ''), flush=True)
             parts.append(part)
             off += n
+        tv, ta = time.time() - tv, time.time()
         audio = os.path.join(out, 'audio.m4a')
         temp.append(audio)
         args, fl = ['ffmpeg', '-y', '-v', 'error', '-i', raw], []
@@ -3785,6 +4047,7 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
         prog(jid, label='Свожу звук: голос, звуки монтажа, писк', pct=round(pv, 1), chunk=None)
         sh(args + ['-filter_complex', ';'.join(fl), '-map', '[%s]' % alast, '-vn', '-c:a', 'aac', '-b:a', '160k', audio], timeout=3600,
            track=(vtotal, lambda f_, sp_, t_: prog(jid, pct=round(pv + (pa - pv) * (f_ or 0), 1))))
+        ta, tc = time.time() - ta, time.time()
         prog(jid, label='Склеиваю куски в один ролик', pct=round(pa, 1))
         lst = os.path.join(out, 'parts.txt')
         temp.append(lst)
@@ -3802,8 +4065,11 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                         os.remove(os.path.join(cdir, f))
                     except OSError:
                         pass
-            print('пересборка по кускам: готовыми взято %d из %d' % (reused, len(chunks)), flush=True)
-        return {'chunks': len(chunks), 'reused': reused}
+            print('пересборка по кускам: готовыми взято %d из %d%s' % (reused, len(chunks), (' (у прошлого номера — %d)' % from_prev) if from_prev else ''), flush=True)
+        res = {'chunks': len(chunks), 'reused': reused}
+        if cuts:   # 10.12: сколько взято у прошлого номера выпуска и сколько шло видео / звук / склейка
+            res.update(mode='cuts', from_prev=from_prev, secs={'video': int(tv), 'audio': int(ta), 'concat': int(time.time() - tc)})
+        return res
     finally:
         for f in temp:
             try:
@@ -4107,7 +4373,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))
