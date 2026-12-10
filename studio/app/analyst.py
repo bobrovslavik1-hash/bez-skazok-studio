@@ -745,7 +745,7 @@ def run(did: str, month: str = '', send: bool = False, actor: str = 'auto', ws: 
         _stage(rid, 'Sonnet проверяет')
         remarks, rnote = [], ''
         try:
-            remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, int(c['checker_max_tokens']))   # Sonnet 5.5 сначала думает: 4000 не хватало.get('remarks') or []
+            remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, int(c['checker_max_tokens'])).get('remarks') or []   # Sonnet 5.5 сначала думает: 4000 не хватало
         except AnalystError as e:
             rnote = f'проверка Sonnet не прошла: {e}'
         retried = False
@@ -762,7 +762,7 @@ def run(did: str, month: str = '', send: bool = False, actor: str = 'auto', ws: 
                     draft, chk, retried = draft2, chk2, True
                     _stage(rid, 'Sonnet проверяет ещё раз')
                     try:
-                        remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, int(c['checker_max_tokens']))   # Sonnet 5.5 сначала думает: 4000 не хватало.get('remarks') or []
+                        remarks = _claude(c['checker'], REVIEW_SYSTEM, review_prompt(keys, chk, user), REMARKS_TOOL, 'month_review', tag, int(c['checker_max_tokens'])).get('remarks') or []   # Sonnet 5.5 сначала думает: 4000 не хватало
                     except AnalystError as e:
                         rnote = f'повторная проверка Sonnet не прошла: {e}'
             except AnalystError as e:
