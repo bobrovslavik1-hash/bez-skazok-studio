@@ -219,7 +219,10 @@ db.x("DELETE FROM studio_words_emo WHERE text LIKE 'Мерц%%'")
 W._haiku = bad_haiku
 e = W.emotions()
 check('balance' in e['err'] and e['left'] >= 1, 'нет денег на балансе — ошибка записана, разметка по словарю остаётся')
+t0 = dt.datetime.now(dt.timezone.utc)
+check('emotions' not in W.tick(t0 + dt.timedelta(hours=1)), 'после ошибки Haiku через час не повторяет')
 W._haiku = fake_haiku
+check('emotions' in W.tick(t0 + dt.timedelta(hours=3, minutes=5)), 'после ошибки Haiku — повтор через 3 часа')
 
 x = monthpack.exp_save({'direction_id': D, 'title': 'ТЕСТ вопрос в заголовке', 'mode': 'marks', 'flag': 'words:t_q', 'metric_key': 'ctr_w1',
                         'status': 'running', 'started': pm0.isoformat()})

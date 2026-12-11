@@ -858,7 +858,9 @@ def tick(now: dt.datetime | None = None, ws: str = config.WORKSPACE) -> dict:
     try:
         run = db.get_setting('words:emo_run', {}, ws) or {}
         loc = now.astimezone(TZ)
-        if loc.hour >= int(c['emo_hour']) and (not run.get('at') or _ts(run['at']).astimezone(TZ).date() < loc.date()):
+        new_day = not run.get('at') or _ts(run['at']).astimezone(TZ).date() < loc.date()
+        retry = bool(run.get('err')) and run.get('at') and (now - _ts(run['at'])).total_seconds() >= 3 * 3600   # не ответил — ещё раз через 3 ч
+        if loc.hour >= int(c['emo_hour']) and (new_day or retry):
             out['emotions'] = emotions(ws)
         out['label'] = label_all(ws)
     finally:
