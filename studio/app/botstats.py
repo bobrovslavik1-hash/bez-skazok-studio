@@ -408,7 +408,7 @@ def a_week(did, ws, **_) -> str:
             if v is not None:
                 vs.append(v)
         if vs:
-            lines.append(f'{lab}: всего <b>{num(sum(vs))}</b>, медиана на выпуск {num(statistics.median(vs))}')
+            lines.append(f'{lab}: всего <b>{num(sum(vs))}</b>, медиана на выпуск {num(round(statistics.median(vs)))}')
     best = max(eps, key=lambda e: (_now_views(e[1]['id'], ws).get('youtube') or {}).get('views') or -1)
     bv = (_now_views(best[1]['id'], ws).get('youtube') or {}).get('views')
     if bv is not None:
@@ -640,7 +640,7 @@ def a_health(did, ws, **_) -> str:
     ov = services.overview()
     srv = ov.get('server') or {}
     lines = ['🩺 <b>Здоровье</b>']
-    errs = ov.get('errors_24h') or []
+    errs = [e for e in ov.get('errors_24h') or [] if not e.get('ack')]   # отмеченные «разобрано» в Журнале — не считаем
     lines.append(f'Ошибки n8n за сутки: <b>{len(errs)}</b>' + ('' if not errs else ' — ' + ', '.join(esc(e.get('workflow') or e.get('name') or '?') for e in errs[:4])))
     if srv.get('disk_free_gb') is not None:
         lines.append(f'Диск сервера: свободно {num(srv["disk_free_gb"])} из {num(srv.get("disk_total_gb"))} ГБ')
