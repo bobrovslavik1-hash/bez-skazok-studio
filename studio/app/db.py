@@ -469,6 +469,12 @@ UPDATE studio_directions SET fx_retention_plus = 'FALSE' WHERE fx_retention_plus
 UPDATE studio_directions SET fx_retention_plus = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:retention_plus_1012');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:retention_plus_1012', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- Переключатель «Разбор видео по смыслу» (fx_video_review, 11.12, «Аналитик» шаг 5): кадры горячих мест → Gemini. Без ключа Gemini ничего не шлёт. Вкл. у новостей один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_video_review TEXT;
+UPDATE studio_directions SET fx_video_review = 'FALSE' WHERE fx_video_review IS NULL;
+UPDATE studio_directions SET fx_video_review = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:video_review_1112');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:video_review_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

@@ -783,6 +783,14 @@ def run(did: str, month: str = '', send: bool = False, actor: str = 'auto', ws: 
         past = [{k: r.get(k) for k in ('id', 'month', 'area', 'title', 'status', 'metric_key', 'expect', 'threshold', 'verdict', 'episodes', 'exp_status')}
                 | {'main': (r.get('result') or {}).get('main'), 'note': (r.get('result') or {}).get('note')} for r in hist]
         mini = _mini(pack)
+        try:   # (11.12, шаг 5) лучшие против худших целиком в Gemini — свой раздел отчёта (числа в нём не наши: только слова)
+            from . import video_review
+            if video_review.flag_on(did, ws):
+                _stage(rid, 'Gemini сравнивает лучшие и худшие')
+                mini['video_compare'] = video_review.month_compare(did, month, ws)
+        except Exception as e:   # noqa — отчёт пишется и без этого раздела
+            log.warning('сравнение выпусков %s %s: %s', did, month, e)
+            mini['video_compare'] = {'status': 'error', 'error': str(e)[:300]}
         db.x('UPDATE studio_reports SET draft = %s::jsonb, report = %s::jsonb, issues = %s::jsonb, remarks = %s::jsonb, past = %s::jsonb, mini = %s::jsonb, '
              'keys_n = %s, retried = %s, updated_at = now() WHERE id = %s',
              (json.dumps(draft, ensure_ascii=False), json.dumps(chk['report'], ensure_ascii=False), json.dumps(chk['issues'], ensure_ascii=False),
@@ -935,6 +943,26 @@ def render_html(row: dict, recs: list | None = None) -> str:
         if sid == 'speech' and rep.get('speech_tips'):
             parts.append('<p><b>3 совета по речи:</b></p><ol>' + ''.join(_li(c).replace('<li', '<li', 1) for c in rep['speech_tips']) + '</ol>')
         n += 1
+    vc = mini.get('video_compare') or {}
+    if vc.get('status') == 'ready':
+        parts.append(f'<h2>{n}. Лучшие и худшие выпуски глазами (Gemini)</h2>')
+        names = lambda xs: ', '.join(f'{_date_ru(x.get("day"))} «{H.escape(x.get("title") or "")}»' for x in xs)   # noqa: E731
+        parts.append(f'<div class="sub">Лучшие по удержанию: {names(vc.get("best") or [])}. Худшие: {names(vc.get("worst") or [])}. '
+                     + ('Смотрел ролики по ссылкам YouTube.' if vc.get('mode') == 'video' else 'Сравнение по расшифровкам, признакам и разбору горячих мест.')
+                     + (f' {H.escape(vc["note"])}' if vc.get('note') else '') + '</div>')
+        if vc.get('summary'):
+            parts.append(f'<p>{H.escape(vc["summary"])}</p>')
+        dfs = vc.get('differences') or []
+        if dfs:
+            parts.append('<table><tr><th>Что</th><th>В лучших</th><th>В худших</th><th>Вывод</th></tr>' + ''.join(
+                f'<tr><td>{H.escape(d.get("aspect") or "")}</td><td>{H.escape(d.get("best") or "")}</td><td>{H.escape(d.get("worst") or "")}</td>'
+                f'<td>{H.escape(d.get("takeaway") or "")}</td></tr>' for d in dfs) + '</table>')
+        if vc.get('advice'):
+            parts.append('<p><b>Что попробовать:</b></p><ol>' + ''.join(f'<li>{H.escape(a)}</li>' for a in vc['advice']) + '</ol>')
+        parts.append('<div class="note">Этот раздел пишет Gemini по картинке и словам; проверку чисел кодом он не проходит — это наблюдения, не цифры.</div>')
+        n += 1
+    elif vc.get('status') in ('error', 'limit'):
+        parts.append(f'<div class="note warn">Сравнение лучших и худших выпусков (Gemini) не вышло: {H.escape(vc.get("error") or "")}</div>')
     parts.append(f'<h2>{n}. Что делаем дальше</h2>')
     rl = recs if recs is not None else [r for r in rep.get('recs') or [] if not r.get('struck')]
     if not rl:

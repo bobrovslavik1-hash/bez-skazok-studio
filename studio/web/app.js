@@ -2316,6 +2316,22 @@
       <div class="yd-legend faint"><span><i class="yd-lg-bare"></i>ведущий без вставок дольше 20 с</span><span>▼ резкий уход</span><span>▲ пересматривают</span>${org.length > 1 ? '<span><i class="yd-lg-org"></i>без рекламы</span>' : ''}<span><i class="yd-lg-sf"></i>паразит</span><span><i class="yd-lg-ss"></i>запинка</span><span><i class="yd-lg-sp"></i>пауза</span>${cm.length && !narrow ? '<span>цифры сверху — главы</span>' : ''}</div>
       <div class="faint yd-sub">YouTube отдаёт кривую ровно 100 точками: здесь точка — каждые ${String(d.step_s).replace('.', ',')} с. Наведи на точку — глава, что на экране и что сказано.</div>`;
   }
+  function ydReview(e) {   // (11.12, шаг 5) «Где уходили и что было на экране»: кадры горячих мест + что сказал Gemini
+    const v = (e.detail || {}).review;
+    if (!v || v.status === 'none') return '';
+    const head = '<div class="label yd-gap">Где уходили и что было на экране</div>';
+    const msg = { nokey: 'Разбор кадров ждёт ключ Gemini: Настройки → Ключи сервисов.', limit: 'Разбор не сделан — лимит денег: ' + (v.error || ''),
+      error: 'Разбор не вышел: ' + (v.error || '') + '. Студия попробует ещё раз через несколько часов.', skipped: v.error || 'Разбирать нечего.', running: 'Разбор идёт…' }[v.status];
+    if (v.status !== 'ready') return head + `<div class="faint yd-sub">${esc(msg || v.error || '')}</div>`;
+    const pp = x => String(x).replace('.', ',');
+    const rows = (v.spots || []).map(s => { const [t, cl] = YDH[s.kind] || [s.kind, ''];
+      const val = s.value == null ? '' : s.kind === 'drop' ? `−${ydPct(s.value)}` : s.kind === 'rise' ? `+${ydPct(s.value)}` : ydPct(s.value);
+      const conf = s.confidence != null ? ` <span class="faint">· уверенность ${pp(Math.round(s.confidence * 100))}%</span>` : '';
+      const th = (s.frames || []).map(f => `<figure><img loading="lazy" src="/api/video_review/${encodeURIComponent(e.id)}/frame/${f.t_ms}" alt=""><figcaption>${esc(f.marker)} ${mmss(f.t_ms / 1000)}</figcaption></figure>`).join('');
+      return `<div class="yd-hs"><div class="yd-hs-h"><b class="num">${esc(s.from_t || '')}–${esc(s.t || '')}</b><span class="badge ${cl}">${t}</span><span class="num">${val}</span>${s.cause_ru ? `<b>${esc(s.cause_ru)}</b>${conf}` : ''}${s.chapter ? `<span class="faint">${esc(s.chapter)}</span>` : ''}</div>
+        ${th ? `<div class="yd-vr-th">${th}</div>` : ''}<div class="yd-hs-b">${s.seen ? `<span>на кадрах: ${esc(s.seen)}</span>` : ''}${s.why ? `<span>${esc(s.why)}</span>` : ''}</div></div>`; }).join('');
+    return head + `<div class="yd-hss">${rows}</div><div class="faint yd-sub">Кадры — 3 до и 3 после места, плюс начало вставок рядом. Смотрел ${esc(v.model || 'Gemini')}${v.usd ? ', $' + Number(v.usd).toFixed(4) : ''}. Это догадка по картинке и словам: проверяй глазами.</div>`;
+  }
   function ydPlus(d, views) {   // горячие места, сюжеты на кривой, «голые» куски, признаки выпуска
     if (!d || d.error) return d && d.error ? `<div class="note">Удержание подробно не посчиталось: ${esc(d.error)}</div>` : '';
     const few = views != null && views < 300 ? `<div class="faint yd-sub">Зрителей пока мало (${fmtN(views)}): один ушедший человек — заметный скачок кривой, поэтому выводы по сюжетам и местам грубые. Смотри на повторяющееся из выпуска в выпуск.</div>` : '';
@@ -2423,7 +2439,7 @@
           <div class="yd-ks">${k('CTR обложки', c ? ydPct(c.v) : '—', c ? `${fmtN(c.imp)} ${plural(c.imp || 0, 'показ', 'показа', 'показов')}${c.wk ? ' за 1-ю неделю' : ''}` : 'ждём отчёты YouTube')}
             ${k('Через 30 с', r ? ydPct(r.at30s) : '—', 'ещё смотрят')}${k('До середины', r ? ydPct(r.at50) : '—', 'досмотрели до половины')}
             ${k('Средний досмотр', r ? ydPct(r.avg) : '—', r && r.rel_median != null ? `лучше, чем у ${Math.round(r.rel_median * 100)}% роликов той же длины` : '')}</div>
-          ${e.detail && e.detail.points ? `<div class="label">Удержание по точкам <span class="faint">· на ${ydDay(e.detail.day || (r || {}).day)}</span></div>${ydCurvePlus(e.detail)}${ydPlus(e.detail, (e.traffic || {}).views)}
+          ${e.detail && e.detail.points ? `<div class="label">Удержание по точкам <span class="faint">· на ${ydDay(e.detail.day || (r || {}).day)}</span></div>${ydCurvePlus(e.detail)}${ydPlus(e.detail, (e.traffic || {}).views)}${ydReview(e)}
             <div class="label yd-gap">Откуда пришли</div>${ydTraffic(e.traffic)}`
           : `<div class="yd-two"><div><div class="label">Удержание${r ? ` <span class="faint">· на ${ydDay(r.day)}</span>` : ''}</div>${ydCurve(r)}${r && r.steepest_min != null ? `<div class="faint yd-sub">Сильнее всего уходят около ${mmss(r.steepest_min * 60)}</div>` : ''}</div>
             <div><div class="label">Откуда пришли</div>${ydTraffic(e.traffic)}</div></div>${e.detail && e.detail.error ? ydPlus(e.detail) : ''}`}`}
@@ -3132,7 +3148,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_auto_report: false, fx_retention_plus: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_auto_report: false, fx_retention_plus: false, fx_video_review: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -3228,6 +3244,7 @@
         ${row('Алерты в Telegram', sw('fx_alerts', v.fx_alerts === true), 'только редкое и важное, без ежедневных отчётов: не опубликовалось, сломался сбор статистики, кончается квота YouTube, не встало больше 20 % вставок; выпуск взлетает или проседает, всплеск в Facebook / Threads, шортс выстрелил. Одно и то же — не чаще раза в сутки, ночью (00–07) копится до утра. Выключи — ничего не придёт')}
         ${row('Просмотры первых суток', sw('fx_early_stats', v.fx_early_stats === true), 'первые 24 часа после публикации Студия и n8n «К8-Б» снимают просмотры каждые 15 минут и сравнивают выпуск с «ровесниками» — прошлыми выпусками того же возраста (1, 3, 6, 24 ч). Строка «Против ровесников» — на странице выпуска. Квота YouTube — около 100 единиц в сутки из 10 000')}
         ${row('Удержание подробно', sw('fx_retention_plus', v.fx_retention_plus === true), 'на «YouTube подробно» — все 100 точек кривой с секундами (у 30-минутного выпуска каждые 18 с), где начинают и бросают смотреть, горячие места с главой, вставкой и фразой, потери по сюжетам, куски без вставок, паразиты и паузы на кривой; признаки выпуска (вступление, первая вставка, вставок в минуту, доля ведущего, «крючок») — в месячный пакет. Только счёт кодом, выпуски не меняет, $0')}
+        ${row('Разбор видео по смыслу', sw('fx_video_review', v.fx_video_review === true), 'на 2-й день после публикации (когда YouTube отдал кривую) Студия берёт кадры из готового ролика в горячих местах — 3 до и 3 после — с расшифровкой ±30 с и списком вставок и спрашивает Gemini Flash-Lite, что там случилось: смена темы, длинный монолог, повтор, сбой, скучная вставка. Ответ — на «YouTube подробно» («Где уходили и что было на экране») и в месячный пакет. Раз в месяц — сравнение лучших и худших выпусков целиком (Gemini Flash) в месячном отчёте. Нужен ключ Gemini: Настройки → Ключи сервисов. Меньше цента за выпуск, ≈$1–2 в месяц, лимит — там же')}
         ${row('Месячный отчёт сам', sw('fx_auto_report', v.fx_auto_report === true), '3-го числа в 06:00 Claude Opus пишет отчёт и стратегию за прошлый месяц по готовым числам (цифры подставляет код), код и Claude Sonnet проверяют, PDF приходит в Telegram и лежит в «Месяц · отчёт» с кнопками «Принять / Отклонить» у советов. Около $0,5–1 в месяц на направление (баланс Anthropic API). Выключи — отчёт не пишется, разбор вручную в чате')}
         ${row('Обложка: разные шаблоны', sw('fx_cover_rotation', v.fx_cover_rotation === true), '8 шаблонов: два фото со швом, главное, три сюжета, крупная цифра, цитата, скрин поста, карта, лицо ведущего. Каждый выпуск — не как вчера: шаблон не как у двух прошлых обложек, тема первой строки тоже, цвет не как у прошлой. Claude предлагает 3 варианта, код проверяет (цифра и цитата — только из выпуска) и выбирает. На странице выпуска — «Другой шаблон» и «Варианты для теста». Выключи — прежняя обложка «два фото со швом»')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}
@@ -4841,6 +4858,7 @@
               <li>В Claude: Плагины → Добавить → Добавить пользовательский коннектор. Название — «Студия», URL — этот адрес, аутентификация — «Без входа».</li>
               <li>Токен никому не пересылай и в чат не вставляй.</li></ol></div></div>
           <div class="card" id="svc-apify"></div>
+          <div class="card" id="svc-gemini"></div>
           <div class="card"><div class="card-h"><h2>Сменить пароль</h2></div><div class="card-b">
             <div class="form-row" style="margin-bottom:8px"><input class="input" type="password" id="pw0" placeholder="Текущий пароль" autocomplete="current-password" style="flex:1"></div>
             <div class="form-row"><input class="input" type="password" id="pw1" placeholder="Новый, от 10 символов" autocomplete="new-password" style="flex:1"><button class="btn primary" id="pwsave">Сменить</button></div>
@@ -4860,6 +4878,7 @@
         </div>
       </div>`;
     drawApify($('#svc-apify'), (d.services || {}).apify || {}, d.role === 'owner');
+    drawGemini($('#svc-gemini'), (d.services || {}).gemini || {}, d.role === 'owner');
     view.querySelector('[data-look-s]').addEventListener('click', openLook);
     $('#pwsave').addEventListener('click', async () => {
       try { await api('/api/password', { body: { current: $('#pw0').value, new: $('#pw1').value } }); toast('Пароль изменён'); $('#pw0').value = $('#pw1').value = ''; }
@@ -4926,6 +4945,58 @@
       if (!confirm('Отключить Apify? Расшифровки YouTube перестанут приходить. Ключ удалится с нашего сервера.')) return;
       off.disabled = true;
       try { const r = await api('/api/services/apify', { method: 'DELETE' }); drawApify(box, r, owner); toast('Apify отключён'); }
+      catch (e) { toast(e.message, true); off.disabled = false; }
+    });
+  }
+
+  // Gemini — разбор видео по смыслу (11.12, «Аналитик» шаг 5): кадры в горячих местах + раз в месяц сравнение лучших и худших выпусков.
+  function drawGemini(box, g, owner) {
+    if (!box) return;
+    const st = g.state || {}, usd = v => v == null ? '—' : '$' + Number(v).toFixed(2);
+    box.innerHTML = `<div class="card-h"><h2>Ключи сервисов: Gemini</h2>${g.set ? badge('подключён', 'ok') : badge('не подключён', 'warn')}</div><div class="card-b">
+      <p style="margin-top:0">Gemini смотрит кадры в местах, где зрители уходят, и говорит, что там было: смена темы, длинный монолог, повтор, сбой, скучная вставка.
+        Раз в месяц сравнивает лучшие и худшие выпуски для месячного отчёта. Меньше цента за выпуск, около $1–2 в месяц. Включается у направления переключателем «Разбор видео по смыслу».</p>
+      ${g.set ? `<dl class="kv">
+          <dt>Ключ</dt><dd class="mono">…${esc(g.last4 || '')}</dd>
+          <dt>Модели</dt><dd>${esc(st.model || '—')} · раз в месяц ${esc(st.deep_model || '—')}</dd>
+          <dt>Потрачено в этом месяце</dt><dd>${usd(st.spent_month)} <span class="muted">из ${usd(st.max_usd_month)}</span></dd>
+          <dt>Разобрано выпусков</dt><dd>${st.ready || 0}${st.last_at ? ' · последний ' + when(st.last_at) : ''}</dd>
+          ${st.last_error ? `<dt>Последняя ошибка</dt><dd class="errtxt">${esc(st.last_error)}</dd>` : ''}</dl>
+        <div class="form-row" style="margin-top:12px"><label for="gmlim">Тратить не больше, $ в месяц</label>
+          <input class="input" id="gmlim" type="number" min="0" max="50" step="0.5" value="${esc(st.max_usd_month ?? 3)}" style="width:90px"${owner ? '' : ' disabled'}>
+          ${owner ? '<button class="btn small" id="gmsave">Сохранить</button><button class="btn small" id="gmoff">Отключить</button>' : ''}</div>`
+      : owner ? `<ol class="steps">
+          <li>Открой <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> и войди аккаунтом Google.</li>
+          <li>Нажми «Create API key» и выбери проект. Лучше проект с подключённой оплатой (Billing): на бесплатном уровне Google может учиться на присланных кадрах.</li>
+          <li>Скопируй ключ (начинается с AIza…), вставь сюда и нажми «Подключить». Студия сначала проверит его у Google, хранит зашифрованным. Никому не пересылай и в чат не вставляй.</li></ol>
+        <form class="form-row" id="gmform" autocomplete="off"><input class="input" type="password" id="gmtoken" placeholder="Ключ Gemini (AIza…)" autocomplete="off" spellcheck="false" style="flex:1;min-width:220px">
+          <button class="btn primary" type="submit">Подключить</button></form>`
+      : '<p class="muted" style="margin-bottom:0">Подключить ключ может только владелец кабинета.</p>'}</div>`;
+    const form = $('#gmform', box);
+    if (form) form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const inp = $('#gmtoken', box), btn = form.querySelector('button'), token = inp.value.trim();
+      if (!token) { toast('Вставь ключ', true); return; }
+      btn.disabled = true; btn.textContent = 'Проверяю…';
+      try {
+        const r = await api('/api/services/gemini', { body: { token } });
+        inp.value = '';
+        const ch = r.check || {};
+        toast('Gemini подключён' + (ch.has_model === false ? ' — но модели ' + ((r.state || {}).model || '') + ' в списке нет, напиши Claude' : ''));
+        drawGemini(box, r, owner);
+      } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Подключить'; }
+    });
+    const save = $('#gmsave', box);
+    if (save) save.addEventListener('click', async () => {
+      save.disabled = true;
+      try { const r = await api('/api/services/gemini/settings', { method: 'PATCH', body: { max_usd_month: Number($('#gmlim', box).value) } }); drawGemini(box, r, owner); toast('Сохранено'); }
+      catch (e) { toast(e.message, true); save.disabled = false; }
+    });
+    const off = $('#gmoff', box);
+    if (off) off.addEventListener('click', async () => {
+      if (!confirm('Отключить Gemini? Разбор видео перестанет делаться. Ключ удалится с нашего сервера.')) return;
+      off.disabled = true;
+      try { const r = await api('/api/services/gemini', { method: 'DELETE' }); drawGemini(box, r, owner); toast('Gemini отключён'); }
       catch (e) { toast(e.message, true); off.disabled = false; }
     });
   }

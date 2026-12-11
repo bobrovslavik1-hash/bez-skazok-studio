@@ -141,7 +141,8 @@ def balance(ws: str = config.WORKSPACE) -> dict:
     b = db.q1('SELECT id, balance_usd, note, at FROM studio_balance WHERE workspace_id = %s ORDER BY at DESC, id DESC LIMIT 1', (ws,))
     if not b:
         return {'known': False, 'threshold': threshold}
-    spent = db.q1('SELECT coalesce(sum(usd), 0) AS s FROM studio_costs WHERE workspace_id = %s AND at > %s', (ws, b['at']))['s']
+    spent = db.q1("SELECT coalesce(sum(usd), 0) AS s FROM studio_costs WHERE workspace_id = %s AND at > %s AND coalesce(model, '') NOT ILIKE 'gemini%%'",   # Gemini (разбор видео) — свой счёт в Google, не баланс Claude
+                   (ws, b['at']))['s']
     est = round(float(b['balance_usd']) - float(spent), 2)
     return {'known': True, 'baseline_usd': float(b['balance_usd']), 'baseline_at': b['at'].isoformat(), 'baseline_id': b['id'],
             'spent_since': round(float(spent), 2), 'estimate': est, 'threshold': threshold, 'low': est <= threshold}

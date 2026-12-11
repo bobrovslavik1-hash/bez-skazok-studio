@@ -4211,6 +4211,85 @@ async def frames(req: Request):
     return res
 
 
+# ---------- ключевые кадры для разбора видео по смыслу (11.12, «Аналитик» шаг 5; Студия video_review.py) ----------
+KF_MAX = 80
+
+
+def scene_times(path, limit=40, thr=0.3):
+    """Запасной путь, когда нет плана: где меняется картинка (фильтр смены сцен ffmpeg), секунды готового ролика."""
+    p = subprocess.run(['ffmpeg', '-v', 'info', '-i', path, '-an', '-sn', '-vf', "select='gt(scene,%g)',showinfo" % thr, '-f', 'null', '-'],
+                       capture_output=True, text=True, timeout=1800)
+    out = []
+    for m in re.finditer(r'pts_time:([0-9.]+)', p.stderr or ''):
+        t = float(m.group(1))
+        if not out or t - out[-1] >= 2.0:
+            out.append(t)
+    if len(out) > limit:   # равномерно по ролику
+        step = len(out) / float(limit)
+        out = [out[int(i * step)] for i in range(limit)]
+    return out
+
+
+def do_keyframes(ep, items, width, save, scenes):
+    """Маленькие JPEG из готового ролика (out/final.mp4 = время YouTube). items — [{t_ms, marker}] (Студия берёт их из
+    монтажного плана: начало вставок, раз в 60 с в кусках с ведущим, окна вокруг горячих мест). Нет items и scenes — кадры по смене
+    сцен. save — сложить в out/keyframes/ (k_<мс>.jpg). Нет готового ролика (уборка К7) — пустой ответ с причиной."""
+    final = os.path.join(MEDIA, clean(ep), 'out', 'final.mp4')
+    if not os.path.isfile(final):
+        return {'frames': [], 'missing': 'final', 'error': 'готового ролика на сервере уже нет (уборка через 7 дней)'}
+    try:
+        dur = float(probe(final).get('duration') or 0)
+    except Exception:  # noqa
+        dur = 0
+    its = [i for i in (items or []) if isinstance(i, dict) and i.get('t_ms') is not None][:KF_MAX]
+    if not its and scenes:
+        its = [{'t_ms': int(t * 1000), 'marker': 'scene'} for t in scene_times(final)]
+    kd = os.path.join(MEDIA, clean(ep), 'out', 'keyframes') if save else ''
+    if kd:
+        os.makedirs(kd, exist_ok=True)
+    res, seen = [], set()
+    for it in its:
+        t = max(0.0, float(it.get('t_ms') or 0) / 1000)
+        if dur:
+            t = min(t, max(0.0, dur - 0.08))
+        ms = int(round(t * 1000))
+        if ms in seen:
+            continue
+        seen.add(ms)
+        fp = os.path.join(kd, 'k_%08d.jpg' % ms) if kd else ''
+        data = None
+        if fp and os.path.isfile(fp) and os.path.getsize(fp) > 0:
+            with open(fp, 'rb') as f:
+                data = f.read()
+        else:
+            p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.3f' % t, '-i', final, '-frames:v', '1',
+                                '-vf', 'scale=%d:%d:force_original_aspect_ratio=decrease' % (width, width),
+                                '-q:v', '6', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'], capture_output=True, timeout=60)
+            if p.returncode == 0 and p.stdout:
+                data = p.stdout
+                if fp:
+                    with open(fp, 'wb') as f:
+                        f.write(data)
+                    try:   # время файла — как у готового ролика: ночная уборка К7 смотрит на свежесть, кадры не должны продлевать жизнь папке
+                        st = os.stat(final)
+                        os.utime(fp, (st.st_atime, st.st_mtime))
+                    except OSError:
+                        pass
+        if data:
+            res.append({'marker': str(it.get('marker') or ''), 't_ms': ms, 'b64': base64.b64encode(data).decode()})
+    return {'frames': res, 'duration': round(dur, 2)}
+
+
+@app.post('/keyframes')
+async def keyframes(req: Request):
+    b = await req.json()
+    ep = str(b.get('episode_id') or '')
+    if not ep or clean(ep) != ep:
+        return JSONResponse({'error': 'bad episode_id'}, status_code=400)
+    return await bg(do_keyframes, ep, b.get('items'), max(160, min(640, int(b.get('width') or 512))), bool(b.get('save', True)),
+                    bool(b.get('scenes')))
+
+
 # ---------- как запись выглядит после перевода HDR → SDR (для подбора тонмаппинга глазами) ----------
 def do_look(ep, t):
     d = epdir(ep)
@@ -4398,7 +4477,7 @@ async def cleanup(req: Request):
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
+           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'keyframes') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))
 
 

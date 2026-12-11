@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, ytdeep
+from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -398,6 +398,20 @@ async def alerts_log(days: int = 7, episode: str = '') -> dict:
     if episode:
         out['peers'] = await _run(peers.vs_peers, episode)
     return out
+
+
+@mcp.tool()
+async def video_review_tool(episode_id: str = '', action: str = 'get', direction: str = 'news', month: str = '') -> dict:
+    """Разбор видео по смыслу (11.12, «Аналитик» шаг 5; video_review.py). action: get — разбор выпуска episode_id (места: причина,
+    уверенность, что видно на кадрах, почему); run — разобрать сейчас (кадры с сервера монтажа → Gemini Flash-Lite, <1 цента; нужен ключ
+    Gemini в «Ключах сервисов»); month — сравнение лучших и худших выпуска за month (direction); state — ключ, лимит, потрачено."""
+    if action == 'run':
+        return await _run(video_review.review, episode_id, force=True, actor='claude')
+    if action == 'month':
+        return await _run(video_review.month_compare, direction or 'news', month)
+    if action == 'state':
+        return await _run(video_review.state)
+    return await _run(video_review.public, episode_id)
 
 
 @mcp.tool()

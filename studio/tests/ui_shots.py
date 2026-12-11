@@ -47,7 +47,7 @@ def route(r):
 os.makedirs(OUT, exist_ok=True)
 errs = []
 with sync_playwright() as p:
-    b = p.chromium.launch()
+    b = p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch()   # CHROME=/usr/bin/google-chrome — без скачивания браузера
     for vw, (w, h) in (('pc', (1440, 900)), ('phone', (390, 844))):
         pg = b.new_page(viewport={'width': w, 'height': h}, device_scale_factor=1)
         pg.on('pageerror', lambda e, vw=vw: errs.append(f'{vw}: {e}'))

@@ -443,6 +443,16 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
                 o['ret_chapters'] = [{k: c.get(k) for k in ('n', 'title', 't', 'len_s', 'loss_rel_min', 'accel_t', 'wpm', 'memo', 'rank')}
                                      for c in dt_.get('chapters') or []]
                 o['bare'] = dt_.get('bare') or []
+            try:   # (11.12, шаг 5) разбор видео по смыслу: причины в горячих местах
+                from . import video_review
+                if video_review.flag_on(r.get('direction_id') or 'news', ws):
+                    vb = video_review.brief(eid, ws)
+                    if vb.get('status') == 'ready':
+                        o['vr_top_cause'] = vb.get('top_cause')
+                        if detail:
+                            o['video_review'] = vb
+            except Exception as e:   # noqa — дополнение
+                log.warning('разбор видео в пакете %s: %s', eid, e)
     except Exception as e:   # noqa — дополнение, пакет без него цел
         log.warning('признаки выпуска %s: %s', eid, e)
     tr = (s.get('traffic') or {}).get('share') or {}
@@ -782,7 +792,7 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'ret_hook1', 'ret_hook2', 'ret_hook3', 'hook_kind', 'ret_rel', 'ret_loss_rel_min', 'ret_strongest', 'ret_bare_vs_all',
             'f_intro_s', 'f_first_insert_s', 'f_inserts_per_min', 'f_avg_shot_s', 'f_host_share', 'f_bare_n', 'f_bare_s',
             'f_story_med_s', 'f_story_max_s', 'f_wpm', 'f_pauses_s', 'f_long_pauses', 'f_mem_new', 'f_mem_dev', 'f_mem_rep',
-            'drops_fillers', 'drops_stumbles', 'drops_pause_s']
+            'drops_fillers', 'drops_stumbles', 'drops_pause_s', 'vr_top_cause']
 
 
 def to_csv(pack: dict) -> str:

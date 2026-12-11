@@ -347,6 +347,12 @@ def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video
         if full and plus:   # (10.12, шаг 4) все 100 точек с секундами, горячие места, сюжеты, «голые» куски, речь на кривой
             try:
                 out['detail'] = _detail(eid, top)
+                try:   # (11.12, шаг 5) «Где уходили и что было на экране» — разбор кадров Gemini
+                    from . import video_review
+                    if out['detail'] is not None:
+                        out['detail']['review'] = video_review.public(eid, ws)
+                except Exception as e:   # noqa — без разбора страница цела
+                    log.warning('разбор видео %s: %s', eid, e)
             except Exception as e:   # дополнение: сводка без него цела
                 log.warning('удержание подробно %s: %s', eid, e)
                 out['detail'] = {'error': str(e)[:200]}

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, ytdeep
+from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -56,7 +56,8 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=memory.loop, name='memory-passports', daemon=True).start()   # паспорта выпусков для памяти (08.12, fx_memory)
     threading.Thread(target=monthpack.loop, name='month-daybook', daemon=True).start()   # фон дня для месячной статистики (10.12, fx_month_stats)
     threading.Thread(target=alerts.loop, name='alerts', daemon=True).start()   # алерты в Telegram: только срочное (10.12, Аналитик шаги 1–2, fx_alerts)
-    threading.Thread(target=analyst.loop, name='month-report', daemon=True).start()   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
+    threading.Thread(target=analyst.loop, name='month-report', daemon=True).start()
+    threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
     async with mcp.session_manager.run():
         yield
     db.close()
@@ -320,6 +321,70 @@ async def analyst_internal(request: Request):
     v = _src_errors(analyst.view, did, month, config.WORKSPACE)
     rp = v.get('report') or {}
     return {k: rp.get(k) for k in ('id', 'status', 'stage', 'error', 'send_error', 'retried', 'keys_n', 'has_pdf', 'sent_at')} | {'recs': len(v.get('recs') or [])}
+
+
+# ---------- разбор видео по смыслу (11.12, «Аналитик» шаг 5) ----------
+def _vr(fn, *a, **kw):
+    try:
+        return _src_errors(fn, *a, **kw)
+    except video_review.ReviewError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get('/api/video_review/{eid}')
+def video_review_get(eid: str, user=Depends(auth.current_user)):
+    return _vr(video_review.public, eid, user['workspace_id'])
+
+
+@app.get('/api/video_review/{eid}/frame/{t_ms}')
+def video_review_frame(eid: str, t_ms: int, user=Depends(auth.current_user)):
+    b = video_review.frame(eid, t_ms, user['workspace_id'])
+    if not b:
+        raise HTTPException(404, 'Нет кадра')
+    return Response(b, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=86400'})
+
+
+@app.post('/api/video_review/{eid}/run')
+async def video_review_run(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Разобрать выпуск сейчас (в фоне): кадры горячих мест → Gemini."""
+    auth.require_write(request)
+    ws, login = user['workspace_id'], user.get('login') or 'studio'
+
+    def go():
+        try:
+            video_review.review(eid, ws, True, login)
+        except Exception as e:   # noqa — причина уже в строке разбора
+            log.warning('разбор видео %s: %s', eid, e)
+    threading.Thread(target=go, name=f'vr-{eid}', daemon=True).start()
+    return {'ok': True, 'started': True}
+
+
+@app.post('/api/video_review/month')
+async def video_review_month(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_vr, video_review.month_compare, str(b.get('direction') or 'news'), str(b.get('month') or ''), user['workspace_id'], bool(b.get('force')))
+
+
+@app.post('/internal/video_review')
+async def video_review_internal(request: Request):
+    """n8n / проверка (ключ сервера монтажа): action run — разобрать выпуск в фоне, иначе — разбор выпуска и состояние."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    b = await _body(request)
+    eid = str(b.get('episode_id') or '')
+    if b.get('action') == 'run' and eid:
+        threading.Thread(target=lambda: _safe_vr(eid), name=f'vr-{eid}', daemon=True).start()
+        return {'ok': True, 'started': True}
+    return {'review': _vr(video_review.public, eid) if eid else None, 'state': _vr(video_review.state)}
+
+
+def _safe_vr(eid):
+    try:
+        video_review.review(eid, config.WORKSPACE, True, 'n8n')
+    except Exception as e:   # noqa
+        log.warning('разбор видео %s: %s', eid, e)
 
 
 @app.post('/api/analyst/recs')
@@ -1213,7 +1278,42 @@ def _owner(user: dict) -> None:
 
 
 def _services(ws: str) -> dict:
-    return {'apify': {**vault.info('apify', ws), 'state': apify.state(ws), 'actor': apify.ACTOR.replace('~', '/')}}
+    out = {'apify': {**vault.info('apify', ws), 'state': apify.state(ws), 'actor': apify.ACTOR.replace('~', '/')}}
+    try:   # (11.12, шаг 5) Gemini — разбор видео по смыслу
+        out['gemini'] = {**vault.info('gemini', ws), 'state': video_review.state(ws)}
+    except Exception as e:   # noqa — карточка Apify не должна падать из-за Gemini
+        log.warning('gemini state: %s', e)
+        out['gemini'] = {**vault.info('gemini', ws), 'state': {}}
+    return out
+
+
+@app.post('/api/services/gemini')
+async def services_gemini_set(request: Request, user=Depends(auth.current_user)):
+    """Ключ Gemini: сначала проверяем у Google (список моделей), потом храним зашифрованным. В ответе — только последние 4 знака."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    token = str(b.get('token') or '').strip()
+    if len(token) < 10 or any(ch.isspace() for ch in token):
+        raise HTTPException(400, 'Ключ выглядит неполным: скопируй его целиком, без пробелов')
+    try:
+        chk = await run_in_threadpool(video_review.check_key, token, user['workspace_id'])
+        await run_in_threadpool(vault.put, 'gemini', token, user['login'], user['workspace_id'])
+    except (video_review.ReviewError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return {**_services(user['workspace_id'])['gemini'], 'check': chk}
+
+
+@app.patch('/api/services/gemini/settings')
+async def services_gemini_settings(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    try:
+        await run_in_threadpool(video_review.set_limit, float(b.get('max_usd_month')), user['login'], user['workspace_id'])
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, 'Лимит — число долларов в месяц: ' + str(e)[:80])
+    return _services(user['workspace_id'])['gemini']
 
 
 @app.get('/api/services')
@@ -1274,7 +1374,7 @@ def services_remove(service: str, request: Request, user=Depends(auth.current_us
         vault.remove(service, user['login'], user['workspace_id'])
     except ValueError as e:
         raise HTTPException(404, str(e))
-    return _services(user['workspace_id'])['apify'] if service == 'apify' else {'ok': True}
+    return _services(user['workspace_id'])[service] if service in ('apify', 'gemini') else {'ok': True}
 
 
 @app.post('/api/password')
