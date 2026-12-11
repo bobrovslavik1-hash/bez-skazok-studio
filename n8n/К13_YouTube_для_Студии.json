@@ -1,0 +1,135 @@
+{
+ "nodes": [
+  {
+   "parameters": {
+    "width": 640,
+    "height": 260,
+    "color": 4,
+    "content": "## 📺 К13 · YouTube для Студии (11.12, «Аналитик» шаг 8)\nСтудия (competitors.py) раз в сутки после 05:00 и при добавлении канала спрашивает здесь YouTube Data API про ЧУЖИЕ каналы («Статистика» → «🥊 Конкуренты»): channels, playlistItems, videos — только чтение, по 1 единице квоты (≈ 30–60 в сутки из 10 000; потолок Студии — 300). Поиск и запись узел «Запрос» не пропускает.\nВход — тот же, что у К8 («YouTube — канал «Без сказок»»): публичные данные чужих роликов читаются им. Вызывает Студия с ключом сервера монтажа.\nВыключить — Студия перейдёт на запасной ход RSS (15 последних роликов, только просмотры). Переключатель «Чужие каналы» — в «Направлениях». Код — n8n/К13_*.js."
+   },
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -420,
+    -300
+   ]
+  },
+  {
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "path": "studio-youtube",
+    "responseMode": "lastNode",
+    "options": {}
+   },
+   "name": "Студия просит YouTube",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    -340,
+    0
+   ],
+   "webhookId": "25ed52fa-fa4d-4a14-8a6c-545ca96b0be5",
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "jsCode": "// К13 · YouTube для Студии (11.12, «Аналитик» шаг 8): Студия (competitors.py) присылает {calls: [{id, ep, q}]} — n8n выполняет только\n// запросы ЧТЕНИЯ YouTube Data API: channels, playlistItems, videos (по 1 единице квоты). Остальное не пропускаем: ни поиска (100 единиц),\n// ни записи. Параметры — из белого списка, part — только snippet/statistics/contentDetails/liveStreamingDetails, maxResults ≤ 50, не больше 60 запросов.\nconst b = $input.first().json.body || {};\nconst calls = Array.isArray(b.calls) ? b.calls.slice(0, 60) : [];\nconst EP = { channels: ['part', 'id', 'forHandle', 'maxResults'], playlistItems: ['part', 'playlistId', 'maxResults', 'pageToken'], videos: ['part', 'id', 'maxResults'] };\nconst PARTS = ['snippet', 'statistics', 'contentDetails', 'liveStreamingDetails'];\nconst out = [];\nfor (const c of calls) {\n  if (!c || !EP[c.ep]) continue;\n  const q = c.q || {}, qs = [];\n  for (const k of EP[c.ep]) {\n    if (q[k] == null || q[k] === '') continue;\n    let v = String(q[k]).slice(0, 2000);\n    if (k === 'part') v = v.split(',').filter(p => PARTS.includes(p)).join(',') || 'snippet';\n    if (k === 'maxResults') v = String(Math.min(50, Math.max(1, Number(v) || 50)));\n    qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));\n  }\n  out.push({ json: { id: String(c.id || '').slice(0, 40), url: `https://www.googleapis.com/youtube/v3/${c.ep}?` + qs.join('&') } });\n}\nif (!out.length) throw new Error('Пустой запрос: нужны calls с ep channels, playlistItems или videos');\nreturn out;\n"
+   },
+   "name": "Запрос",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    -120,
+    0
+   ]
+  },
+  {
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "url": "={{ $json.url }}",
+    "options": {
+     "timeout": 30000,
+     "response": {
+      "response": {
+       "fullResponse": true,
+       "neverError": true
+      }
+     }
+    }
+   },
+   "name": "YouTube",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    100,
+    0
+   ],
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "jsCode": "// К13: ответы YouTube одним пакетом для Студии — {results: [{id, status, body}]} в том же порядке, что и запросы.\nconst reqs = $('Запрос').all();\nreturn [{ json: { results: $input.all().map((it, i) => ({ id: (reqs[i] && reqs[i].json.id) || String(i), status: Number(it.json.statusCode) || 0, body: it.json.body })) } }];\n"
+   },
+   "name": "Ответ",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    320,
+    0
+   ]
+  }
+ ],
+ "connections": {
+  "Студия просит YouTube": {
+   "main": [
+    [
+     {
+      "node": "Запрос",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Запрос": {
+   "main": [
+    [
+     {
+      "node": "YouTube",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube": {
+   "main": [
+    [
+     {
+      "node": "Ответ",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Europe/Sofia",
+  "saveDataSuccessExecution": "none"
+ }
+}

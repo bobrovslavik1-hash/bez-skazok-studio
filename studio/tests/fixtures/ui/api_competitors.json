@@ -1,0 +1,184 @@
+{
+ "direction": "news",
+ "flag_on": true,
+ "channels": [
+  {
+   "id": 1,
+   "direction_id": "news",
+   "channel_id": "UC1111111111111111111111",
+   "handle": "@nakimaxim",
+   "title": "Майкл Наки",
+   "niche": "война и Украина",
+   "weight": 3,
+   "enabled": true,
+   "subs": 1500000,
+   "videos_total": 900,
+   "thumb": "",
+   "note": "",
+   "last_error": "",
+   "added_by": "alex",
+   "url": "https://www.youtube.com/@nakimaxim",
+   "last_ok": "2026-12-11T05:03:00+00:00",
+   "created_at": "2026-12-11T16:00:00+00:00",
+   "videos_30d": 74,
+   "outliers_30d": 3,
+   "median_long": 182000,
+   "median_short": 4200,
+   "last_video": "2026-12-11T09:00:00+00:00"
+  },
+  {
+   "id": 2,
+   "direction_id": "news",
+   "channel_id": "UC2222222222222222222222",
+   "handle": "@portnikov",
+   "title": "Виталий Портников",
+   "niche": "война и Украина",
+   "weight": 3,
+   "enabled": true,
+   "subs": 540000,
+   "videos_total": 900,
+   "thumb": "",
+   "note": "",
+   "last_error": "",
+   "added_by": "alex",
+   "url": "https://www.youtube.com/@portnikov",
+   "last_ok": "2026-12-11T05:03:00+00:00",
+   "created_at": "2026-12-11T16:00:00+00:00",
+   "videos_30d": 61,
+   "outliers_30d": 1,
+   "median_long": 61000,
+   "median_short": null,
+   "last_video": "2026-12-11T09:00:00+00:00"
+  },
+  {
+   "id": 3,
+   "direction_id": "news",
+   "channel_id": "UC3333333333333333333333",
+   "handle": "@gleb",
+   "title": "Глеб Пьяных",
+   "niche": "война и Украина",
+   "weight": 2,
+   "enabled": false,
+   "subs": 800000,
+   "videos_total": 900,
+   "thumb": "",
+   "note": "",
+   "last_error": "",
+   "added_by": "alex",
+   "url": "https://www.youtube.com/@gleb",
+   "last_ok": "2026-12-11T05:03:00+00:00",
+   "created_at": "2026-12-11T16:00:00+00:00",
+   "videos_30d": 40,
+   "outliers_30d": 0,
+   "median_long": 95000,
+   "median_short": null,
+   "last_video": "2026-12-11T09:00:00+00:00"
+  }
+ ],
+ "outliers": [
+  {
+   "video_id": "dQw4w9WgXcQ",
+   "channel_id": "x",
+   "title": "Что Путин скрывает о потерях: цифры, которые не показали",
+   "kind": "long",
+   "duration_s": 1500,
+   "views": 820000,
+   "likes": 900,
+   "comments": 300,
+   "ratio": 4.5,
+   "ratio_mode": "age",
+   "peers_n": 14,
+   "peers_median": 182222.22222222222,
+   "ratio_max": 4.5,
+   "outlier": true,
+   "cover": {
+    "face": true,
+    "face_who": "Путин",
+    "emotion": "тревога",
+    "text": "ЭТО КОНЕЦ?",
+    "number": false,
+    "colors": [
+     "красный",
+     "чёрный"
+    ],
+    "hook": "лицо + вопрос"
+   },
+   "deep": {
+    "hook_60s": "Сразу главная цифра и обещание объяснить, откуда она",
+    "hook_kind": "цифра",
+    "stories": [
+     "потери",
+     "реакция Кремля",
+     "что дальше"
+    ],
+    "pace": "монолог, короткие фразы",
+    "techniques": [
+     "вопрос в начале",
+     "цифра на экране"
+    ],
+    "try_here": [
+     "начинать с цифры дня"
+    ]
+   },
+   "cover_error": "",
+   "deep_error": "",
+   "channel": "Майкл Наки",
+   "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+   "published_at": "2026-12-09T12:00:00+00:00",
+   "age_h": 52
+  },
+  {
+   "video_id": "9bZkp7q19f0",
+   "channel_id": "x",
+   "title": "Портников: переговоры зашли в тупик",
+   "kind": "long",
+   "duration_s": 1500,
+   "views": 240000,
+   "likes": 900,
+   "comments": 300,
+   "ratio": 3.9,
+   "ratio_mode": "age",
+   "peers_n": 14,
+   "peers_median": 61538.46153846154,
+   "ratio_max": 3.9,
+   "outlier": true,
+   "cover": null,
+   "deep": null,
+   "cover_error": "",
+   "deep_error": "",
+   "channel": "Виталий Портников",
+   "url": "https://www.youtube.com/watch?v=9bZkp7q19f0",
+   "published_at": "2026-12-09T12:00:00+00:00",
+   "age_h": 52
+  }
+ ],
+ "niches": [
+  "война и Украина",
+  "новости Украины",
+  "геополитика",
+  "США",
+  "автоматизация",
+  "другое"
+ ],
+ "run": {
+  "at": "2026-12-11T05:03:00+00:00",
+  "mode": "api",
+  "videos": 175,
+  "new_outliers": 2
+ },
+ "analyze": {},
+ "gateway": {
+  "ok": true
+ },
+ "quota_today": 41,
+ "gemini": {
+  "ready": false,
+  "why": "ждёт ключ Gemini (Настройки → «Ключи сервисов: Gemini»)"
+ },
+ "cfg": {
+  "x": 3.0,
+  "min_views": 1000,
+  "snap_hour": 5,
+  "deep_per_month": 20
+ }
+}

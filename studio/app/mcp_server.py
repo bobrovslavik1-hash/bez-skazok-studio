@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel
+from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -431,6 +431,29 @@ async def tg_funnel_tool(action: str = 'state', direction: str = 'news') -> dict
     st = await _run(tgdeep.status)
     st.pop('api_id', None)
     return st
+
+
+@mcp.tool()
+async def competitors_tool(action: str = 'state', direction: str = 'news', link: str = '', channel_id: int = 0, video_id: str = '') -> dict:
+    """Чужие каналы — «Конкуренты» (11.12, «Аналитик» шаг 8; competitors.py, n8n К13). action: state — сколько каналов, роликов,
+    выбросов, как прошёл последний снимок, квота сегодня, Gemini; page — каналы направления и выбросы за 30 дней; videos — ролики
+    канала channel_id (номер в списке); collect — снять сейчас (+ обложки и разборы, если есть ключ Gemini); add — добавить канал
+    link (ссылка youtube.com/@имя) в направление — только по просьбе Алекса; cover / deep — разобрать ролик video_id в Gemini."""
+    if action == 'page':
+        return await _run(competitors.page, direction or 'news')
+    if action == 'videos':
+        return await _run(competitors.channel_videos, channel_id)
+    if action == 'collect':
+        r = await _run(competitors.collect)
+        r['analyze'] = await _run(competitors.analyze)
+        return r
+    if action == 'add':
+        return await _run(competitors.add, link, direction or 'news', '', 2, '', 'claude')
+    if action == 'cover':
+        return await _run(competitors.cover_one, video_id)
+    if action == 'deep':
+        return await _run(competitors.deep_one, video_id)
+    return await _run(competitors.state)
 
 
 @mcp.tool()

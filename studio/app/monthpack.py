@@ -760,6 +760,11 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
         from . import funnel
         return funnel.report(did, d0, last, ws) if funnel.flag_on(did, ws) else {}
     fnl = _block(errors, 'funnel', _fn, {})
+
+    def _cp():   # (11.12, шаг 8) чужие каналы: выбросы месяца, признаки обложек, разборы роликов
+        from . import competitors
+        return competitors.month(did, d0, last, ws) if competitors.flag_on(did, ws) else {}
+    comp = _block(errors, 'competitors', _cp, {})
     # полнота: каких дней и цифр нет
     days_total = (last - d0).days + 1 if last >= d0 else 0
     pub_days = sorted({e['published'] for e in eps if e.get('published')})
@@ -796,7 +801,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
     return {'v': VERSION, 'direction': {'id': did, 'name': d.get('name') or did, 'flag_on': flag_on(did, ws)}, 'month': m,
             'period': {'from': d0.isoformat(), 'to': d1.isoformat(), 'counted_to': last.isoformat()}, 'built_at': dt.datetime.now(TZ).isoformat(timespec='seconds'),
             'age_days': AGE, 'rules': RULES, 'metrics': METRICS, 'completeness': completeness, 'followers': fol, 'platforms': plats, 'top': top,
-            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out, 'comments': cm, 'telegram': tgm, 'funnel': fnl,
+            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out, 'comments': cm, 'telegram': tgm, 'funnel': fnl, 'competitors': comp,
             'news_bg': [{'day': k.isoformat(), **v} for k, v in sorted(bg.items())], 'episodes': eps, 'errors': errors}
 
 
@@ -843,5 +848,5 @@ def to_csv(pack: dict) -> str:
 def brief(pack: dict) -> dict:
     """Короткая сводка пакета для экрана «Месяц» (без строк выпусков)."""
     return {k: pack.get(k) for k in ('v', 'direction', 'month', 'period', 'built_at', 'completeness', 'followers', 'platforms', 'top', 'production',
-                                      'experiments', 'comments', 'telegram', 'funnel', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
+                                      'experiments', 'comments', 'telegram', 'funnel', 'competitors', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
                                                                     'news_bg': pack.get('news_bg') or [], 'episodes_n': len(pack.get('episodes') or [])}

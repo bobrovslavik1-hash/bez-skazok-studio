@@ -2192,7 +2192,7 @@
 
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
   // (09.12) третья половина — «YouTube подробно»: CTR обложки, удержание, откуда пришли зрители (этап 3 плана)
-  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['tg', '#/stats?tg=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📣 Telegram и воронка'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц']].map(([k, h, t]) =>
+  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['tg', '#/stats?tg=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📣 Telegram и воронка'], ['comp', '#/stats?comp=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🥊 Конкуренты'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц']].map(([k, h, t]) =>
     `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
@@ -2200,6 +2200,7 @@
     if (params.get('yt') != null) return pageYtDeep(view, params);
     if (params.get('month') != null) return pageMonth(view, params);   // (10.12, этап 4) месячный пакет и журнал экспериментов
     if (params.get('tg') != null) return pageTgFunnel(view, params);   // (11.12, Аналитик шаг 7) Telegram-канал подробно и воронка
+    if (params.get('comp') != null) return pageComp(view, params);   // (11.12, Аналитик шаг 8) чужие каналы
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
     let d;
     let spP = null;  // разбор речи — строкой у каждого выпуска (если есть), по направлению вкладки
@@ -2862,6 +2863,160 @@
     }));
   }
 
+  // ---------- (11.12, «Аналитик» шаг 8) чужие каналы: список с кнопкой «Добавить», снимки раз в сутки, выбросы, обложки и разборы ----------
+  async function pageComp(view, params) {
+    const acts = `<button class="btn" id="cp-collect">${I.refresh}Снять сейчас</button><button class="btn" id="cp-bulk">${I.plus}Добавить списком</button>` +
+      `<button class="btn primary" id="cp-add">${I.plus}Добавить канал</button>`;
+    view.innerHTML = head('Конкуренты', 'Чужие каналы: раз в сутки — их ролики и просмотры, «выстрелившие» (в 3+ раза выше своих), обложки и приёмы. Только официальный YouTube API', statModes('comp', params.get('dir')) + acts) + loading();
+    let dirs;
+    try { dirs = (await api('/api/stats')).directions || []; } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const did = params.get('dir') && dirs.some(g => g.id === params.get('dir')) ? params.get('dir') : (dirs.find(g => g.id === 'news') || dirs[0] || { id: 'news' }).id;
+    let D;
+    try { D = await api('/api/competitors?direction=' + encodeURIComponent(did)); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const n = v => v == null ? '—' : fmtN(v);
+    const x = v => v == null ? '—' : '×' + String(Math.round(v * 10) / 10).replace('.', ',');
+    const age = h => h == null ? '' : h < 48 ? Math.round(h) + ' ч' : Math.round(h / 24) + ' дн';
+    const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(g => `<a href="#/stats?comp=1&dir=${encodeURIComponent(g.id)}" class="${g.id === did ? 'on' : ''}">${esc(g.name)}</a>`).join('')}</nav></div>`;
+    const run = D.run || {}, gw = D.gateway || {}, gm = D.gemini || {};
+    const notes = [];
+    if (!D.flag_on) notes.push(`<div class="note warnnote">У направления выключен переключатель «Чужие каналы» — список можно вести, но снимков нет. Включить: <a href="#/directions">Направления</a>.</div>`);
+    if (gw.ok === false) notes.push(`<div class="note warnnote">YouTube API через n8n К13 не ответил: ${esc(gw.err || '')}. Пока снимаем по RSS — 15 последних роликов, только просмотры.</div>`);
+    if (!gm.ready) notes.push(`<div class="note">Обложки и разбор роликов «по смыслу» ${esc(gm.why || '')}. Снимки и выбросы работают без него.</div>`);
+    const state = `<div class="card src-sum" style="margin-bottom:12px"><div class="card-b"><div class="sum-row">
+        <div class="sum-num"><span class="big-num">${(D.channels || []).filter(c => c.enabled).length}</span><span class="muted"> из ${(D.channels || []).length}</span><div class="muted small">каналов снимаем</div></div>
+        <div class="sum-text">Раз в сутки после ${D.cfg.snap_hour}:00 Студия берёт у YouTube ролики каналов за 30 дней с просмотрами, лайками и комментариями (≈ 30–60 единиц квоты из 10 000, $0). «Выстрелил» — набрал в ${String(D.cfg.x).replace('.', ',')}+ раза больше медианы своего канала в том же возрасте и не меньше ${fmtN(D.cfg.min_views)} просмотров.
+          <div class="muted small" style="margin-top:6px">последний снимок: ${run.at ? when(run.at) + (run.mode === 'rss' ? ' (по RSS)' : '') + ` · роликов ${run.videos || 0} · новых выбросов ${run.new_outliers || 0}` : 'ещё не было'} · квота сегодня: ${D.quota_today}</div></div>
+      </div></div></div>`;
+    const chRow = c => `<li data-id="${c.id}" class="comp${c.enabled ? '' : ' off'}">${c.thumb ? `<img src="${esc(c.thumb)}" alt="" width="36" height="36" style="border-radius:50%;flex:none" loading="lazy" referrerpolicy="no-referrer">` : `<span class="conn-ic youtube">${I.yt}</span>`}
+      <div class="grow"><div class="title"><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || c.channel_id)}</a> ${'★'.repeat(c.weight || 1)}</div>
+        <div class="meta"><span>${c.subs != null ? n(c.subs) + ' подп.' : 'подписчики скрыты'}</span>${c.niche ? `<span>${esc(c.niche)}</span>` : ''}<span>роликов за 30 дн: ${c.videos_30d}</span>
+          <span>медиана ролика: ${n(c.median_long)}</span>${c.median_short != null ? `<span>шортса: ${n(c.median_short)}</span>` : ''}<span>выбросов: <b>${c.outliers_30d}</b></span>${c.last_ok ? `<span>снят ${when(c.last_ok)}</span>` : '<span>ещё не снят</span>'}</div>
+        ${c.last_error ? `<div class="errtxt" title="${esc(c.last_error)}">${esc(c.last_error)}</div>` : ''}</div>
+      <button class="btn small" data-cv="${c.id}">Ролики</button><button class="btn small" data-ce="${c.id}">Изменить</button>
+      <label class="switch" title="${c.enabled ? 'Не снимать' : 'Снимать'}"><input type="checkbox" data-ct="${c.id}"${c.enabled ? ' checked' : ''} aria-label="Снимать канал"><i></i></label></li>`;
+    const coverTxt = cv => !cv ? '' : [cv.face ? 'лицо' + (cv.face_who ? ` (${cv.face_who})` : '') : 'без лица', cv.emotion, cv.text ? `надпись «${cv.text}»` : 'без надписи', cv.number ? 'цифра' + (cv.number_text ? ' ' + cv.number_text : '') : '', (cv.colors || []).join(', '), cv.hook].filter(Boolean).map(esc).join(' · ');
+    const deepTxt = d => !d ? '' : `<details class="conn-more"><summary>Разбор ролика по смыслу</summary><div class="small">
+        <p><b>Первые 60 с:</b> ${esc(d.hook_60s || '—')}${d.hook_kind ? ` <span class="faint">(${esc(d.hook_kind)})</span>` : ''}</p>
+        ${(d.stories || []).length ? `<p><b>Сюжеты:</b> ${d.stories.map(esc).join(' → ')}</p>` : ''}<p><b>Темп:</b> ${esc(d.pace || '—')}</p>${d.visuals ? `<p><b>На экране:</b> ${esc(d.visuals)}</p>` : ''}
+        ${(d.techniques || []).length ? `<p><b>Приёмы:</b> ${d.techniques.map(esc).join('; ')}</p>` : ''}${d.promise_kept ? `<p><b>Обещание заголовка:</b> ${esc(d.promise_kept)}</p>` : ''}
+        ${(d.try_here || []).length ? `<p><b>Попробовать у себя:</b> ${d.try_here.map(esc).join('; ')}</p>` : ''}</div></details>`;
+    const vRow = (v, withCh) => `<li class="comp-v"><a href="${esc(v.url)}" target="_blank" rel="noopener" style="flex:none"><img src="https://i.ytimg.com/vi/${encodeURIComponent(v.video_id)}/mqdefault.jpg" alt="" width="128" height="72" style="border-radius:6px;object-fit:cover" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="grow"><div class="title" style="white-space:normal">${v.outlier || (v.ratio_max || 0) >= D.cfg.x ? '🔥 ' : ''}<a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a></div>
+        <div class="meta">${withCh ? `<span>${esc(v.channel)}</span>` : ''}<span>${v.kind === 'short' ? 'шортс' : v.kind === 'live' ? 'эфир' : 'ролик'}</span><span>${age(v.age_h)}</span><span>${n(v.views)} просм.</span>
+          <span title="во сколько раз выше медианы своего канала (${v.ratio_mode === 'mature' ? 'среди роликов старше недели' : 'среди ровесников того же возраста'}, ${v.peers_n || 0} шт.)"><b>${x(v.ratio_max || v.ratio)}</b> к своим</span></div>
+        ${v.cover ? `<div class="faint small" style="margin-top:3px">Обложка: ${coverTxt(v.cover)}</div>` : v.cover_error ? `<div class="errtxt">${esc(v.cover_error)}</div>` : ''}
+        ${deepTxt(v.deep)}${v.deep_error ? `<div class="errtxt">${esc(v.deep_error)}</div>` : ''}</div></li>`;
+    const list = (D.channels || []).length ? `<ul class="rows">${D.channels.map(chRow).join('')}</ul>`
+      : `<div class="empty"><b>Каналов пока нет</b>Нажми «Добавить канал» и вставь ссылку вида youtube.com/@имя — или «Добавить списком», чтобы вставить несколько сразу.</div>`;
+    const outl = (D.outliers || []).length ? `<ul class="rows">${D.outliers.map(v => vRow(v, true)).join('')}</ul>`
+      : `<div class="empty">${(D.channels || []).length ? 'Пока ни один ролик не «выстрелил». Выбросы видны, когда у канала наберётся 5+ роликов-ровесников: ролики старше недели — сразу, свежие — через несколько дней снимков.' : 'Появятся после первого снимка.'}</div>`;
+    view.lastElementChild.outerHTML = tabs + notes.join('') + `<div id="cp-box"></div>` + state +
+      `<div class="card"><div class="card-h"><h2><span class="conn-ic youtube">${I.yt}</span>Каналы</h2>${badge(D.flag_on ? 'снимаем' : 'выключено', D.flag_on ? 'ok' : '')}</div>${list}</div>
+       <div style="height:14px"></div><div class="card"><div class="card-h"><h2>🔥 Выстрелили за 30 дней</h2><span class="muted small">по силе выброса</span></div>${outl}</div>`;
+    const q = s => view.querySelector(s);
+    const box = q('#cp-box');
+    const reload = () => pageComp(view, params);
+    const niches = (D.niches || []).map(s => `<option>${esc(s)}</option>`).join('');
+    const choose = (r, done) => {
+      box.querySelector('#cp-res').innerHTML = `<div class="faint small" style="margin:8px 0">Нашлось несколько — выбери свой:</div><ul class="rows">${r.choose.map(c =>
+        `<li><div class="grow"><div class="title">${esc(c.title)}</div><div class="meta">${c.handle ? `<span>${esc(c.handle)}</span>` : ''}${c.subs ? `<span>${esc(c.subs)}</span>` : ''}</div></div>
+         <button class="btn small primary" data-pick="${esc(c.id)}">Этот</button></li>`).join('')}</ul>`;
+      box.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => done(b.dataset.pick)));
+    };
+    q('#cp-add').addEventListener('click', () => {
+      box.innerHTML = `<div class="card add-src" style="margin-bottom:16px"><div class="card-h"><h2>Добавить канал</h2><button class="close" data-x aria-label="Закрыть">×</button></div>
+        <div class="card-b"><div class="conn-form" style="max-width:720px">
+          <label>Ссылка на канал<input class="input" id="cp-link" maxlength="300" placeholder="https://www.youtube.com/@имя_канала — или просто название"></label>
+          <label>Ниша<select class="input" id="cp-niche"><option value="">—</option>${niches}</select></label>
+          <label>Важность<select class="input" id="cp-w"><option value="3">★★★ главный ориентир</option><option value="2" selected>★★ обычный</option><option value="1">★ для фона</option></select></label>
+          <div class="actions"><button class="btn primary" id="cp-go">Проверить и добавить</button></div>
+          <div class="faint small">Открой канал на YouTube и скопируй адрес из строки браузера (или в приложении: канал → ⋮ → «Поделиться» → «Копировать ссылку»). Добавленный канал снимется сразу, дальше — раз в сутки.</div>
+          <div id="cp-res"></div></div></div></div>`;
+      box.querySelector('[data-x]').addEventListener('click', () => { box.innerHTML = ''; });
+      const link = box.querySelector('#cp-link');
+      link.focus();
+      const send = async (val) => {
+        const b = box.querySelector('#cp-go');
+        b.disabled = true;
+        try {
+          const r = await api('/api/competitors', { body: { link: val, direction: did, niche: box.querySelector('#cp-niche').value, weight: Number(box.querySelector('#cp-w').value) } });
+          if (r.choose) { choose(r, id => send(id)); b.disabled = false; return; }
+          toast(`Добавлен: ${r.title}. Первый снимок — через минуту`);
+          setTimeout(reload, 1500);
+        } catch (e) { toast(e.message, true); b.disabled = false; }
+      };
+      box.querySelector('#cp-go').addEventListener('click', () => send(link.value));
+      link.addEventListener('keydown', e => { if (e.key === 'Enter') send(link.value); });
+    });
+    q('#cp-bulk').addEventListener('click', () => {
+      box.innerHTML = `<div class="card add-src" style="margin-bottom:16px"><div class="card-h"><h2>Добавить списком</h2><button class="close" data-x aria-label="Закрыть">×</button></div>
+        <div class="card-b"><div class="muted small" style="margin-bottom:8px">По одной ссылке на канал в строке (youtube.com/@имя или /channel/UC…). Ниша и важность — для всех из списка, потом можно поменять у каждого.</div>
+          <textarea class="input area" id="cp-text" rows="8" spellcheck="false" placeholder="https://www.youtube.com/@имя1&#10;https://www.youtube.com/@имя2"></textarea>
+          <div class="form-row" style="margin-top:10px"><select class="input" id="cp-bn"><option value="">ниша —</option>${niches}</select>
+            <select class="input" id="cp-bw"><option value="2">★★ обычный</option><option value="3">★★★ главный ориентир</option><option value="1">★ для фона</option></select>
+            <button class="btn primary" id="cp-bgo">Проверить и добавить</button></div><ul class="bulk-list" id="cp-bres"></ul></div></div>`;
+      box.querySelector('[data-x]').addEventListener('click', () => { box.innerHTML = ''; });
+      box.querySelector('#cp-bgo').addEventListener('click', async ev => {
+        const lines = box.querySelector('#cp-text').value.split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'));
+        if (!lines.length) { toast('Вставь хотя бы одну ссылку', true); return; }
+        ev.currentTarget.disabled = true;
+        const res = box.querySelector('#cp-bres');
+        res.innerHTML = lines.map((l, i) => `<li id="cpb${i}"><span class="bk-st">…</span><span class="bk-name">${esc(l)}</span><span class="bk-msg muted small">ждёт</span></li>`).join('');
+        let ok = 0;
+        for (let i = 0; i < lines.length; i++) {
+          const li = res.querySelector('#cpb' + i);
+          try {
+            const r = await api('/api/competitors', { body: { link: lines[i], direction: did, niche: box.querySelector('#cp-bn').value, weight: Number(box.querySelector('#cp-bw').value) } });
+            if (r.choose) throw new Error('это название, а не ссылка — добавь по одному через «Добавить канал»');
+            li.className = 'ok'; li.querySelector('.bk-st').textContent = '✓'; li.querySelector('.bk-msg').textContent = 'добавлен: ' + r.title; ok++;
+          } catch (e) {
+            const dup = /уже есть/.test(e.message);
+            li.className = dup ? 'dup' : 'err'; li.querySelector('.bk-st').textContent = dup ? '=' : '✗'; li.querySelector('.bk-msg').textContent = e.message;
+          }
+        }
+        toast(`Готово: добавлено ${ok} из ${lines.length}`);
+        res.insertAdjacentHTML('afterend', `<div class="form-row" style="margin-top:12px"><button class="btn primary" id="cp-bdone">Показать список</button></div>`);
+        box.querySelector('#cp-bdone').addEventListener('click', reload);
+      });
+    });
+    q('#cp-collect').addEventListener('click', async ev => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      toast('Снимаю каналы — это до минуты');
+      try { const r = await api('/api/competitors/collect', { body: {} }); toast(r.busy ? 'Снимок уже идёт' : `Готово: роликов ${r.videos || 0}, новых выбросов ${r.new_outliers || 0}${r.mode === 'rss' ? ' (по RSS)' : ''}`); reload(); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    });
+    view.querySelectorAll('[data-ct]').forEach(cb => cb.addEventListener('change', async () => {
+      try { await api('/api/competitors/' + cb.dataset.ct, { method: 'PATCH', body: { enabled: cb.checked } }); toast(cb.checked ? 'Канал снова снимаем' : 'Канал больше не снимаем'); }
+      catch (e) { toast(e.message, true); cb.checked = !cb.checked; }
+    }));
+    view.querySelectorAll('[data-ce]').forEach(b => b.addEventListener('click', () => {
+      const c = D.channels.find(z => String(z.id) === b.dataset.ce);
+      const dlg = drawer(esc(c.title), 'канал конкурента', `<div class="conn-form">
+        <label>Ниша<select class="input" id="ce-n"><option value="">—</option>${(D.niches || []).map(s => `<option${s === c.niche ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
+        <label>Важность<select class="input" id="ce-w">${[[3, '★★★ главный ориентир'], [2, '★★ обычный'], [1, '★ для фона']].map(([v, t]) => `<option value="${v}"${v === c.weight ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Заметка<input class="input" id="ce-note" maxlength="300" value="${esc(c.note || '')}"></label>
+        <div class="actions"><button class="btn primary" id="ce-save">Сохранить</button><button class="btn danger" id="ce-del">Убрать из списка</button></div>
+        <div class="faint small">«Убрать из списка» удаляет канал и его снимки из Студии. На YouTube ничего не меняется.</div></div>`);
+      dlg.querySelector('#ce-save').addEventListener('click', async () => {
+        try { await api('/api/competitors/' + c.id, { method: 'PATCH', body: { niche: dlg.querySelector('#ce-n').value, weight: Number(dlg.querySelector('#ce-w').value), note: dlg.querySelector('#ce-note').value } }); closeDrawer(); toast('Сохранено'); reload(); }
+        catch (e) { toast(e.message, true); }
+      });
+      dlg.querySelector('#ce-del').addEventListener('click', async () => {
+        if (!confirm(`Убрать «${c.title}» из списка? Его снимки в Студии тоже удалятся.`)) return;
+        try { await api('/api/competitors/' + c.id, { method: 'DELETE' }); closeDrawer(); toast('Убран'); reload(); } catch (e) { toast(e.message, true); }
+      });
+    }));
+    view.querySelectorAll('[data-cv]').forEach(b => b.addEventListener('click', async () => {
+      const dlg = drawer('Ролики канала', 'последние 60, свежие сверху', loading());
+      try {
+        const r = await api('/api/competitors/' + b.dataset.cv + '/videos');
+        const body = dlg.querySelector('.d-b');
+        body.innerHTML = r.videos.length ? `<ul class="rows">${r.videos.map(v => vRow(v, false)).join('')}</ul>` : '<div class="empty">Роликов ещё нет — ждём снимок.</div>';
+      } catch (e) { toast(e.message, true); }
+    }));
+  }
+
   async function pageSpeech(view, params) {
     view.innerHTML = head('Моя речь', 'Как ты говоришь на записи: паразиты, остановки, запинки и насколько близко к сценарию. Считает код после монтажа — бесплатно, без Claude', statModes('speech', params.get('dir'))) + loading();
     let d;
@@ -3417,6 +3572,7 @@
         ${row('Алерты в Telegram', sw('fx_alerts', v.fx_alerts === true), 'только редкое и важное, без ежедневных отчётов: не опубликовалось, сломался сбор статистики, кончается квота YouTube, не встало больше 20 % вставок; выпуск взлетает или проседает, всплеск в Facebook / Threads, шортс выстрелил. Одно и то же — не чаще раза в сутки, ночью (00–07) копится до утра. Выключи — ничего не придёт')}
         ${row('Просмотры первых суток', sw('fx_early_stats', v.fx_early_stats === true), 'первые 24 часа после публикации Студия и n8n «К8-Б» снимают просмотры каждые 15 минут и сравнивают выпуск с «ровесниками» — прошлыми выпусками того же возраста (1, 3, 6, 24 ч). Строка «Против ровесников» — на странице выпуска. Квота YouTube — около 100 единиц в сутки из 10 000')}
         ${row('Удержание подробно', sw('fx_retention_plus', v.fx_retention_plus === true), 'на «YouTube подробно» — все 100 точек кривой с секундами (у 30-минутного выпуска каждые 18 с), где начинают и бросают смотреть, горячие места с главой, вставкой и фразой, потери по сюжетам, куски без вставок, паразиты и паузы на кривой; признаки выпуска (вступление, первая вставка, вставок в минуту, доля ведущего, «крючок») — в месячный пакет. Только счёт кодом, выпуски не меняет, $0')}
+        ${row('Чужие каналы', sw('fx_competitors', v.fx_competitors === true), 'раз в сутки Студия снимает каналы конкурентов из «Статистика» → «🥊 Конкуренты» (там же кнопка «Добавить канал»): их ролики за 30 дней с просмотрами, лайками и комментариями через n8n «К13» (официальный YouTube API, ≈ 30–60 единиц квоты из 10 000, $0). «Выстрелил» — в 3+ раза выше медианы своего канала в том же возрасте. Обложки таких роликов и до 20 роликов в месяц «по смыслу» разбирает Gemini (нужен ключ Gemini, копейки). Всё — в месячный отчёт. Выключено — снимков нет, список каналов остаётся')}
         ${row('Telegram подробно и воронка', sw('fx_tg_stats', v.fx_tg_stats === true), 'Telegram-канал подробно: просмотры, пересылки и реакции постов выпусков, рост подписчиков, кто пришёл и ушёл, откуда (раз в сутки; нужен вход Telegram для статистики в «Подключениях», без него — просмотры как раньше). Воронка: короткие ссылки Студии /go/ со счётчиком переходов, метки бота «Старт», ссылки-приглашения в канал по площадкам, заявки (из бота — сами, с сообщением тебе) и продажи кнопкой. Всё — на «Статистика» → «📣 Telegram и воронка» и в месячный отчёт. $0. Выключено — ссылки /go/ всё равно ведут, но не считают')}
         ${row('Комментарии, Facebook и Threads подробно', sw('fx_comments', v.fx_comments === true), 'комментарии зрителей YouTube, Facebook и Threads раз в 6 часов; раз в сутки Claude Haiku размечает тон (позитив, нейтрально, негатив, спам) и тему — доли цента; у Facebook — среднее время просмотра, досмотры и удержание, у Threads — репосты, цитаты, пересылки. Всё идёт в месячный пакет и отчёт; в Telegram ничего не шлёт')}
         ${row('Разбор видео по смыслу', sw('fx_video_review', v.fx_video_review === true), 'на 2-й день после публикации (когда YouTube отдал кривую) Студия берёт кадры из готового ролика в горячих местах — 3 до и 3 после — с расшифровкой ±30 с и списком вставок и спрашивает Gemini Flash-Lite, что там случилось: смена темы, длинный монолог, повтор, сбой, скучная вставка. Ответ — на «YouTube подробно» («Где уходили и что было на экране») и в месячный пакет. Раз в месяц — сравнение лучших и худших выпусков целиком (Gemini Flash) в месячном отчёте. Нужен ключ Gemini: Настройки → Ключи сервисов. Меньше цента за выпуск, ≈$1–2 в месяц, лимит — там же')}

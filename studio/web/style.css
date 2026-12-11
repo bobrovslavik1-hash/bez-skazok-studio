@@ -2142,3 +2142,14 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
   .mp-mon { min-width: 0; }
   .mp-sp { flex-basis: 100%; height: 0; }
 }
+
+/* (11.12, Аналитик шаг 8) конкуренты: выключенный канал бледнее */
+.rows > li.comp.off .title, .rows > li.comp.off img { opacity: .5; }
+@media (max-width: 640px) {
+  .rows > li.comp { flex-wrap: wrap; }
+  .rows > li.comp .grow { flex-basis: calc(100% - 52px); }
+  .rows > li.comp > .btn:first-of-type { margin-left: 48px; }
+  .rows > li.comp .title { white-space: normal; }
+  .rows > li.comp-v { flex-wrap: wrap; align-items: flex-start; }
+  .rows > li.comp-v .grow { flex-basis: 100%; }
+}

@@ -190,6 +190,9 @@ def _date_ru(s):
     return d.strftime('%d.%m') if d else '—'
 
 
+KIND_RU_C = {'long': 'ролик', 'short': 'шортс', 'live': 'эфир'}
+
+
 def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: list | None = None) -> dict:
     """Пакет → плоский словарь «ключ → {v, label, unit, n, spread, metric}». Пустые числа не попадают (их нет — «нет данных»)."""
     K = {}
@@ -274,6 +277,23 @@ def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: li
                               ('click_rate_pct', 'переходов на 100 просмотров', '%')):
                 if x.get(f) or f in ('leads', 'views'):
                     put(f'{pre}funnel.{pl}.{f}', x.get(f), f'{tag}воронка, {nm}: {lab}', u)
+
+        cpb = p.get('competitors') or {}   # (11.12, шаг 8) чужие каналы
+        for i, ch in enumerate(cpb.get('channels') or [], 1):
+            nm = f'{tag}чужой канал «{(ch.get("title") or "")[:50]}»'
+            put(f'{pre}comp.ch{i}.subs', ch.get('subs'), f'{nm}: подписчиков', 'подп.')
+            put(f'{pre}comp.ch{i}.videos', ch.get('videos'), f'{nm}: роликов за месяц', 'шт.')
+            put(f'{pre}comp.ch{i}.outliers', ch.get('outliers'), f'{nm}: выбросов за месяц', 'шт.')
+            put(f'{pre}comp.ch{i}.median', ch.get('median_long'), f'{nm}: медиана просмотров ролика', 'просм.')
+        for i, o in enumerate(cpb.get('outliers') or [], 1):
+            nm = f'{tag}выброс {i} «{(o.get("title") or "")[:60]}» ({(o.get("channel") or "")[:40]})'
+            put(f'{pre}comp.out{i}.x', o.get('ratio_max') or o.get('ratio'), f'{nm}: во сколько раз выше медианы своего канала', 'раз')
+            put(f'{pre}comp.out{i}.views', o.get('views'), f'{nm}: просмотров', 'просм.')
+        cf = cpb.get('cover_features') or {}
+        if cf.get('n'):
+            put(f'{pre}comp.covers.n', cf.get('n'), f'{tag}обложек выбросов разобрано', 'шт.')
+            for f, lab in (('face', 'с лицом крупно'), ('text', 'с надписью'), ('number', 'с цифрой')):
+                put(f'{pre}comp.covers.{f}', cf.get(f), f'{tag}обложки выбросов: доля {lab}', '%', ratio=True)
 
     block(pack, '', '')
     eps = pack.get('episodes') or []
@@ -462,6 +482,21 @@ def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_s
         for t in cmb['topics']:
             tn = 'чаще негатив' if t.get('neg', 0) > t.get('pos', 0) else 'чаще позитив' if t.get('pos', 0) > t.get('neg', 0) else 'нейтрально'
             lines.append(f'- {t["topic"]} ({tn})')
+    cpb = pack.get('competitors') or {}
+    if cpb.get('outliers'):   # (11.12, шаг 8) чужие выбросы — признаки словами, числа — только ключами comp.*
+        lines.append('\nЧУЖИЕ КАНАЛЫ: ВЫБРОСЫ МЕСЯЦА (ролики в 3+ раза выше медианы своего канала; числа — ключами comp.outN.*). '
+                     'Из них — гипотезы «что попробовать у себя» для журнала экспериментов, своими словами, без копирования:')
+        for i, o in enumerate(cpb['outliers'], 1):
+            cv, dp = o.get('cover') or {}, o.get('deep') or {}
+            bits = [f'comp.out{i}: «{o.get("title")}» — {o.get("channel")}, {KIND_RU_C.get(o.get("kind"), "ролик")}']
+            if cv:
+                bits.append('обложка: ' + '; '.join(x for x in (('лицо' + (f' ({cv.get("face_who")})' if cv.get('face_who') else '')) if cv.get('face') else 'без лица',
+                                                              f'эмоция {cv.get("emotion")}' if cv.get('emotion') else '', f'надпись «{cv.get("text")}»' if cv.get('text') else 'без надписи',
+                                                              'есть цифра' if cv.get('number') else '', f'приём: {cv.get("hook")}' if cv.get('hook') else '') if x))
+            if dp:
+                bits.append(f'крючок: {dp.get("hook_60s") or "—"}; темп: {dp.get("pace") or "—"}; приёмы: {", ".join(dp.get("techniques") or []) or "—"}; '
+                            f'попробовать: {", ".join(dp.get("try_here") or []) or "—"}')
+            lines.append('- ' + ' | '.join(bits))
     lines.append('\nЖУРНАЛ ЭКСПЕРИМЕНТОВ (ключи expID.*):')
     for x in exps or []:
         a = x.get('arms') or {}

@@ -488,6 +488,12 @@ UPDATE studio_directions SET fx_tg_stats = 'FALSE' WHERE fx_tg_stats IS NULL;
 UPDATE studio_directions SET fx_tg_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:tg_stats_1112');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:tg_stats_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 11.12, «Аналитик» шаг 8: «Чужие каналы» (fx_competitors) — снимки конкурентов раз в сутки, выбросы, обложки и ролики в Gemini. Вкл. у новостей один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_competitors TEXT;
+UPDATE studio_directions SET fx_competitors = 'FALSE' WHERE fx_competitors IS NULL;
+UPDATE studio_directions SET fx_competitors = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:competitors_1112');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:competitors_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

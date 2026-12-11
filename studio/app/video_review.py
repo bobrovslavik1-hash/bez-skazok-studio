@@ -117,7 +117,7 @@ def month_start(now: dt.datetime | None = None) -> dt.datetime:
 
 
 def spent_month(ws: str = config.WORKSPACE, now: dt.datetime | None = None) -> float:
-    r = db.q1("SELECT coalesce(sum(usd), 0) AS s FROM studio_costs WHERE workspace_id = %s AND node IN ('video_review', 'video_compare') AND at >= %s",
+    r = db.q1("SELECT coalesce(sum(usd), 0) AS s FROM studio_costs WHERE workspace_id = %s AND node IN ('video_review', 'video_compare', 'comp_cover', 'comp_video') AND at >= %s",   # comp_* — конкуренты (шаг 8), лимит Gemini общий
               (ws, month_start(now)))
     return round(float(r['s'] if r else 0), 5)
 

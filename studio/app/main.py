@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel
+from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -58,7 +58,8 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=alerts.loop, name='alerts', daemon=True).start()   # алерты в Telegram: только срочное (10.12, Аналитик шаги 1–2, fx_alerts)
     threading.Thread(target=analyst.loop, name='month-report', daemon=True).start()
     threading.Thread(target=comments.loop, name='comments', daemon=True).start()   # комментарии FB/Threads и тон (11.12, Аналитик шаг 6, fx_comments)
-    threading.Thread(target=tgdeep.loop, name='tg-stats', daemon=True).start()   # Telegram-канал подробно раз в сутки (11.12, Аналитик шаг 7, fx_tg_stats)
+    threading.Thread(target=tgdeep.loop, name='tg-stats', daemon=True).start()
+    threading.Thread(target=competitors.loop, name='competitors', daemon=True).start()   # чужие каналы раз в сутки после 05:00 (11.12, Аналитик шаг 8, fx_competitors)   # Telegram-канал подробно раз в сутки (11.12, Аналитик шаг 7, fx_tg_stats)
     threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
     async with mcp.session_manager.run():
@@ -1059,6 +1060,59 @@ def go_link(code: str, request: Request):
     if not url:
         return HTMLResponse('<!doctype html><meta charset="utf-8"><title>Нет ссылки</title><p>Такой ссылки нет.</p>', status_code=404)
     return RedirectResponse(url, status_code=302, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer-when-downgrade'})
+
+
+# ---------- чужие каналы (11.12, «Аналитик» шаг 8) ----------
+def _comp_errors(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except competitors.CompError as e:
+        raise HTTPException(400, str(e))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get('/api/competitors')
+def comp_page(direction: str = '', user=Depends(auth.current_user)):
+    return _comp_errors(competitors.page, _dir(direction), user['workspace_id'])
+
+
+@app.post('/api/competitors')
+async def comp_add(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_comp_errors, competitors.add, str(b.get('link') or ''), _dir(b.get('direction')), str(b.get('niche') or ''),
+                                   int(b.get('weight') or 2), str(b.get('note') or ''), user['login'], user['workspace_id'])
+
+
+@app.patch('/api/competitors/{cid}')
+async def comp_update(cid: int, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return _comp_errors(competitors.update, cid, b if isinstance(b, dict) else {}, user['login'], user['workspace_id'])
+
+
+@app.delete('/api/competitors/{cid}')
+def comp_remove(cid: int, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    return _comp_errors(competitors.remove, cid, user['login'], user['workspace_id'])
+
+
+@app.get('/api/competitors/{cid}/videos')
+def comp_videos(cid: int, user=Depends(auth.current_user)):
+    return _comp_errors(competitors.channel_videos, cid, user['workspace_id'])
+
+
+@app.post('/api/competitors/collect')
+async def comp_collect(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    def _go():
+        r = competitors.collect(user['workspace_id'])
+        r['analyze'] = competitors.analyze(user['workspace_id'])
+        return r
+    return await run_in_threadpool(_comp_errors, _go)
 
 
 @app.get('/api/funnel')
