@@ -438,7 +438,12 @@ async def competitors_tool(action: str = 'state', direction: str = 'news', link:
     """Чужие каналы — «Конкуренты» (11.12, «Аналитик» шаг 8; competitors.py, n8n К13). action: state — сколько каналов, роликов,
     выбросов, как прошёл последний снимок, квота сегодня, Gemini; page — каналы направления и выбросы за 30 дней; videos — ролики
     канала channel_id (номер в списке); collect — снять сейчас (+ обложки и разборы, если есть ключ Gemini); add — добавить канал
-    link (ссылка youtube.com/@имя) в направление — только по просьбе Алекса; cover / deep — разобрать ролик video_id в Gemini."""
+    link (ссылка youtube.com/@имя) в направление — только по просьбе Алекса; probe — проверить ссылку link через К13, ничего не сохраняя
+    (1 единица квоты; запасной ход — страница канала); cover / deep — разобрать ролик video_id в Gemini."""
+    if action == 'probe':
+        r = await _run(competitors.resolve, link)
+        r['gateway'] = await _run(competitors.db.get_setting, 'competitors:gateway', {})
+        return r
     if action == 'page':
         return await _run(competitors.page, direction or 'news')
     if action == 'videos':
