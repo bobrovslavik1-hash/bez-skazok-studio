@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words
+from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -60,6 +60,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=comments.loop, name='comments', daemon=True).start()   # комментарии FB/Threads и тон (11.12, Аналитик шаг 6, fx_comments)
     threading.Thread(target=tgdeep.loop, name='tg-stats', daemon=True).start()
     threading.Thread(target=competitors.loop, name='competitors', daemon=True).start()   # чужие каналы раз в сутки после 05:00 (11.12, Аналитик шаг 8, fx_competitors)   # Telegram-канал подробно раз в сутки (11.12, Аналитик шаг 7, fx_tg_stats)
+    threading.Thread(target=voice.loop, name='voice', daemon=True).start()   # тембр и подача голоса: /voice по готовому ролику, раз в 30 мин (11.12, Аналитик шаг 10, fx_retention_plus)
     threading.Thread(target=words.loop, name='words', daemon=True).start()   # слова и упаковка: метки раз в час, эмоция Haiku раз в сутки (11.12, Аналитик шаг 9, fx_words)
     threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
@@ -326,6 +327,17 @@ async def analyst_internal(request: Request):
     v = _src_errors(analyst.view, did, month, config.WORKSPACE)
     rp = v.get('report') or {}
     return {k: rp.get(k) for k in ('id', 'status', 'stage', 'error', 'send_error', 'retried', 'keys_n', 'has_pdf', 'sent_at')} | {'recs': len(v.get('recs') or [])}
+
+
+# ---------- статистика в боте (11.12, «Аналитик» шаг 10) ----------
+@app.post('/internal/bot')
+async def bot_internal(request: Request):
+    """n8n К2 «Пульт» (ключ сервера монтажа): сообщение Алекса → ответ HTML. help — прежний текст помощи (если выключено или не про статистику)."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    b = await _body(request)
+    return await run_in_threadpool(botstats.answer, str(b.get('text') or ''), str(b.get('help') or ''), str(b.get('direction') or 'news'))
 
 
 # ---------- комментарии и тон (11.12, «Аналитик» шаг 6) ----------

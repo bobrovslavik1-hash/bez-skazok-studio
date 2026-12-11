@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words
+from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -483,6 +483,27 @@ async def words_tool(action: str = 'state', direction: str = 'news', month: str 
     if action == 'experiment':
         return await _run(words.hypothesis_to_experiment, direction or 'news', flag, '', '', 'claude')
     return await _run(words.state)
+
+
+@mcp.tool()
+async def bot_tool(text: str = '/стат', send_pdf: bool = False, use_ai: bool = True) -> dict:
+    """Статистика в боте (11.12, «Аналитик» шаг 10; botstats.py): что бот ответит Алексу на text (/вчера, /сравни 12.12 15.12, свободный
+    текст — Haiku выбирает команду). Ничего не отправляет в Telegram (send_pdf=True у /месяц — отправит PDF автоотчёта)."""
+    return await _run(botstats.answer, text, '', 'news', botstats.config.WORKSPACE, use_ai, send_pdf)
+
+
+@mcp.tool()
+async def voice_tool(episode_id: str = '', action: str = 'get') -> dict:
+    """Тембр и подача голоса (11.12, «Аналитик» шаг 10; voice.py, сервер монтажа /voice). action: get — сводка выпуска episode_id
+    (высота Гц, живость — разброс в полутонах, громкость и перепады, по минутам, к концу); run — замерить выпуск сейчас (готовый
+    ролик есть на сервере 7 дней); due — какие выпуски ждут замера; tick — один проход цикла."""
+    if action == 'run':
+        return await _run(voice.measure, episode_id)
+    if action == 'due':
+        return {'episodes': [r['id'] for r in await _run(voice.due)]}
+    if action == 'tick':
+        return {'done': await _run(voice.tick)}
+    return await _run(voice.for_episode, episode_id)
 
 
 @mcp.tool()

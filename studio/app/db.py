@@ -504,6 +504,13 @@ UPDATE studio_directions SET fx_words = 'FALSE' WHERE fx_words IS NULL;
 UPDATE studio_directions SET fx_words = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:words_1112');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:words_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 11.12, «Аналитик» шаг 10: «Статистика в боте» (fx_bot_stats) — /вчера, /сравни, /уходы… в боте-продюсере (n8n К2 → /internal/bot),
+-- свободный текст понимает Claude Haiku (только выбор команды), числа — из Студии. Вкл. у новостей один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_bot_stats TEXT;
+UPDATE studio_directions SET fx_bot_stats = 'FALSE' WHERE fx_bot_stats IS NULL;
+UPDATE studio_directions SET fx_bot_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:bot_stats_1112');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:bot_stats_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

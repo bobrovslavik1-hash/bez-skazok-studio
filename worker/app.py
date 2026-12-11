@@ -4290,6 +4290,125 @@ async def keyframes(req: Request):
                     bool(b.get('scenes')))
 
 
+# ---------- тембр и подача голоса (11.12, «Аналитик» шаг 10, часть 0): кодом, без ИИ ----------
+VOICE_SR, VOICE_WIN, VOICE_HOP = 16000, 640, 320          # окно 40 мс, шаг 20 мс
+VOICE_FMIN, VOICE_FMAX = 70.0, 400.0                       # мужской и женский голос
+VOICE_MAX_S = 3 * 3600
+
+
+def voice_frames(x):
+    """Моно float32 16 кГц → по окнам 40 мс (шаг 20 мс): громкость дБ (от полной шкалы) и высота голоса Гц (0 — не голос).
+    Высота — автокорреляция окна (через FFT) в пределах 70–400 Гц, сила пика ≥ 0,45, окно не тише громкой речи на 30 дБ."""
+    n = (len(x) - VOICE_WIN) // VOICE_HOP + 1
+    if n <= 0:
+        return np.zeros(0, np.float32), np.zeros(0, np.float32)
+    lo, hi = int(VOICE_SR / VOICE_FMAX), int(VOICE_SR / VOICE_FMIN)
+    win = np.hanning(VOICE_WIN).astype(np.float32)
+    db_all, f0_all = np.empty(n, np.float32), np.zeros(n, np.float32)
+    for s0 in range(0, n, 4000):
+        k = min(n, s0 + 4000) - s0
+        idx = (np.arange(k) + s0)[:, None] * VOICE_HOP + np.arange(VOICE_WIN)[None, :]
+        fr = x[idx]
+        fr = fr - fr.mean(axis=1, keepdims=True)
+        rms = np.sqrt((fr ** 2).mean(axis=1)) + 1e-9
+        db_all[s0:s0 + k] = 20 * np.log10(rms)
+        sp = np.fft.rfft(fr * win, 2048, axis=1)
+        ac = np.fft.irfft(np.abs(sp) ** 2, axis=1)[:, :hi + 2]
+        ac = ac / (ac[:, :1] + 1e-12)
+        seg = ac[:, lo:hi + 1]
+        j = seg.argmax(axis=1)
+        pk = seg[np.arange(k), j]
+        lag = (j + lo).astype(np.float32)
+        jj = np.clip(j + lo, 1, hi)   # уточнение пика параболой
+        a, b, c = ac[np.arange(k), jj - 1], ac[np.arange(k), jj], ac[np.arange(k), jj + 1]
+        den = a - 2 * b + c
+        off = np.where(np.abs(den) > 1e-9, 0.5 * (a - c) / np.where(np.abs(den) > 1e-9, den, 1), 0)
+        f0 = VOICE_SR / (lag + np.clip(off, -1, 1))
+        f0_all[s0:s0 + k] = np.where(pk >= 0.45, f0, 0)
+    floor = max(-60.0, float(np.percentile(db_all, 95)) - 30)   # тише громкой речи на 30 дБ (или тише −60 дБ) — не голос
+    f0_all[db_all < floor] = 0
+    return db_all, f0_all
+
+
+def voice_analyze(x):
+    """Ряд по секундам [высота Гц (медиана голосовых окон, 0 — нет голоса), громкость дБ (голосовых окон), доля голоса]
+    + сводка: медиана высоты, разброс в полутонах (насколько живо), громкость и её перепады, по минутам."""
+    db, f0 = voice_frames(x)
+    n = len(db)
+    v = f0 > 0
+    if v.sum() > 50:   # грубые ошибки (октава вверх/вниз) — дальше ±10 полутонов от медианы — не голос
+        med = float(np.median(f0[v]))
+        st = 12 * np.log2(np.where(v, f0, med) / med)
+        v = v & (np.abs(st) <= 10)
+        f0 = np.where(v, f0, 0)
+        if v.sum() > 50:   # сглаживание медианой по 5 окнам (дрожь автокорреляции)
+            pad = np.pad(f0, 2)
+            sm = np.median(np.stack([pad[i:i + n] for i in range(5)]), axis=0)
+            f0 = np.where(v & (sm > 0), sm, f0)
+    per = int(round(1.0 / (VOICE_HOP / VOICE_SR)))   # окон в секунде
+    secs = []
+    for s0 in range(0, n, per):
+        fv, dv, vv = f0[s0:s0 + per], db[s0:s0 + per], v[s0:s0 + per]
+        share = float(vv.mean()) if len(vv) else 0.0
+        secs.append([round(float(np.median(fv[vv])), 1) if vv.sum() >= 3 else 0,
+                     round(float(np.mean(dv[vv])), 1) if vv.sum() >= 3 else round(float(np.mean(dv)), 1) if len(dv) else -90.0,
+                     round(share, 2)])
+    out = {'v': 1, 'sr': VOICE_SR, 'step_s': 1, 'seconds': secs, 'duration': round(len(x) / VOICE_SR, 2)}
+    out.update(voice_summary(secs, f0[v] if v.any() else None, db[v] if v.any() else None))
+    return out
+
+
+def voice_summary(secs, f0v=None, dbv=None):
+    """Сводка по ряду секунд (или по голосовым окнам, если даны). Пустой голос — {}."""
+    vs = [s for s in secs if s[0] and s[2] >= 0.3]
+    if len(vs) < 10:
+        return {'speech_s': len(vs)}
+    f = np.asarray(f0v if f0v is not None and len(f0v) > 50 else [s[0] for s in vs], np.float64)
+    med = float(np.median(f))
+    st = 12 * np.log2(f / med)
+    ld = np.asarray([s[1] for s in vs], np.float64)
+    o = {'speech_s': len(vs), 'pitch_hz': round(med, 1), 'pitch_st': round(float(np.std(st)), 2),
+         'pitch_range_st': round(float(np.percentile(st, 95) - np.percentile(st, 5)), 1),
+         'loud_db': round(float(np.median(dbv if dbv is not None and len(dbv) > 50 else ld)), 1),
+         'loud_range_db': round(float(np.percentile(ld, 90) - np.percentile(ld, 10)), 1)}
+    mins = []
+    for m in range(0, (len(secs) + 59) // 60):
+        part = [s for s in secs[m * 60:(m + 1) * 60] if s[0] and s[2] >= 0.3]
+        if len(part) < 10:
+            mins.append({'m': m, 'speech_s': len(part)})
+            continue
+        pf = np.asarray([s[0] for s in part], np.float64)
+        pst = 12 * np.log2(pf / med)
+        mins.append({'m': m, 'speech_s': len(part), 'pitch_hz': round(float(np.median(pf)), 1), 'pitch_st': round(float(np.std(pst)), 2),
+                     'loud_db': round(float(np.median([s[1] for s in part])), 1)})
+    o['minutes'] = mins
+    return o
+
+
+def do_voice(ep):
+    """Звук готового ролика (out/final.mp4 = время YouTube) → тембр и подача по секундам. Нет готового ролика — с причиной."""
+    if np is None:
+        return {'error': 'нет numpy на сервере монтажа'}
+    final = os.path.join(MEDIA, clean(ep), 'out', 'final.mp4')
+    if not os.path.isfile(final):
+        return {'missing': 'final', 'error': 'готового ролика на сервере уже нет (уборка через 7 дней)'}
+    p = subprocess.run(['ffmpeg', '-v', 'error', '-t', str(VOICE_MAX_S), '-i', final, '-vn', '-ac', '1', '-ar', str(VOICE_SR),
+                        '-af', 'highpass=f=60', '-f', 's16le', 'pipe:1'], capture_output=True, timeout=900)
+    if p.returncode != 0 or not p.stdout:
+        return {'error': 'ffmpeg не прочитал звук: ' + p.stderr.decode('utf-8', 'replace')[-300:]}
+    x = np.frombuffer(p.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    return voice_analyze(x)
+
+
+@app.post('/voice')
+async def voice(req: Request):
+    b = await req.json()
+    ep = str(b.get('episode_id') or '')
+    if not ep or clean(ep) != ep:
+        return JSONResponse({'error': 'bad episode_id'}, status_code=400)
+    return await bg(do_voice, ep)
+
+
 # ---------- как запись выглядит после перевода HDR → SDR (для подбора тонмаппинга глазами) ----------
 def do_look(ep, t):
     d = epdir(ep)
@@ -4477,7 +4596,7 @@ async def cleanup(req: Request):
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'keyframes') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
+           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))
 
 

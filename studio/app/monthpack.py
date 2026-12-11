@@ -428,6 +428,13 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
                      f_pauses_s=f.get('pauses_s'), f_long_pauses=f.get('long_pauses'), ret_rel=f.get('rel_median'),
                      ret_hook1=f.get('hook1'), ret_hook2=f.get('hook2'), ret_hook3=f.get('hook3'), hook_kind=f.get('hook_kind'),
                      ret_loss_rel_min=dt_.get('loss_rel_min'), ret_bare_vs_all=dt_.get('bare_vs_all'))
+            if f.get('v_pitch_hz'):   # (11.12, шаг 10) тембр и подача голоса
+                o.update(v_pitch_hz=f.get('v_pitch_hz'), v_pitch_st=f.get('v_pitch_st'), v_loud_db=f.get('v_loud_db'),
+                         v_loud_range_db=f.get('v_loud_range_db'), v_label=f.get('v_label'), v_end_st=f.get('v_end_st'),
+                         v_end_db=f.get('v_end_db'), v_mono_min=f.get('v_mono_min'))
+            dv = dt_.get('drops_voice') or {}
+            if dv:
+                o['drops_v_st'] = dv.get('st')
             mem = lab.get('memory') or {}
             tot = sum(mem.values()) or 0
             if tot:   # доля «новое / развитие / повтор» (классы памяти К3: new, dev, devp — большое развитие, rep, hold)
@@ -440,7 +447,8 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
                 o['ret_strongest'] = dt_['strongest'].get('title')
             if detail:
                 o['hotspots'] = dt_.get('hotspots') or {}
-                o['ret_chapters'] = [{k: c.get(k) for k in ('n', 'title', 't', 'len_s', 'loss_rel_min', 'accel_t', 'wpm', 'memo', 'rank')}
+                o['ret_chapters'] = [{**{k: c.get(k) for k in ('n', 'title', 't', 'len_s', 'loss_rel_min', 'accel_t', 'wpm', 'memo', 'rank')},
+                                      'voice_st': (c.get('voice') or {}).get('st'), 'voice_db': (c.get('voice') or {}).get('db')}
                                      for c in dt_.get('chapters') or []]
                 o['bare'] = dt_.get('bare') or []
             try:   # (11.12, шаг 6) комментарии зрителей: сколько, тон, главная тема
@@ -737,6 +745,8 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
         'hook': _group(eps, lambda e: e.get('hook_kind'), 'крючок'),
         'story_len': _group(eps, lambda e: _band(e.get('f_story_med_s'), (60, 90, 120), ('сюжет до 60 с', '60–90 с', '90–120 с', '120+ с')),
                             'длина сюжета'),
+        # (11.12, шаг 10) подача голоса: монотонно / обычно / живо (разброс высоты голоса в полутонах)
+        'voice': _group(eps, lambda e: e.get('v_label'), 'подача голоса'),
     }
     weeks, fillers = _speech_weeks(sp) if sp else ([], [])
     def _prod():
@@ -834,6 +844,8 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'f_intro_s', 'f_first_insert_s', 'f_inserts_per_min', 'f_avg_shot_s', 'f_host_share', 'f_bare_n', 'f_bare_s',
             'f_story_med_s', 'f_story_max_s', 'f_wpm', 'f_pauses_s', 'f_long_pauses', 'f_mem_new', 'f_mem_dev', 'f_mem_rep',
             'drops_fillers', 'drops_stumbles', 'drops_pause_s', 'vr_top_cause',
+            # (11.12, шаг 10) тембр и подача голоса
+            'v_pitch_hz', 'v_pitch_st', 'v_label', 'v_loud_db', 'v_loud_range_db', 'v_end_st', 'v_end_db', 'v_mono_min', 'drops_v_st',
             # (11.12, шаг 6) комментарии и Facebook/Threads подробно
             'cm_n', 'cm_pos', 'cm_neg', 'cm_spam', 'cm_topic', 'cm_yo_n', 'cm_fa_n', 'cm_th_n', 'fb_d7_avg_s', 'fb_d7_watch_min', 'fb_d7_complete', 'fb_d7_ret50',
             'th_d7_reposts', 'th_d7_quotes', 'th_d7_shares',

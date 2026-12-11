@@ -195,6 +195,23 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
     ins = _inserts(edl, tl)
     chs = chapters(meta.get('chapters_text'))
     yt_words = words   # уже время YouTube
+    # (11.12, шаг 10, часть 0) тембр и подача голоса: ряд по секундам из meta.voice, вклейки — не голос ведущего
+    vraw = meta.get('voice') if isinstance(meta.get('voice'), dict) else {}
+    vsum, vv = {}, None
+    if vraw.get('seconds'):
+        from . import voice as _voice
+        gsp = tl.gap_spans()
+        vv = {'seconds': [([0, s[1], 0] if any(a <= i < b for a, b in gsp) else s) for i, s in enumerate(vraw['seconds'])]}
+        vsum = _voice.summarize(vv)
+        vv['pitch_hz'] = vsum.get('pitch_hz')
+        if vsum.get('pitch_hz'):
+            out['voice'] = vsum
+
+    def voice_in(a, b):
+        if not vv or not vv.get('pitch_hz'):
+            return {}
+        from . import voice as _voice
+        return _voice.window(vv, a, b)
 
     def phrase(sec, before=4.0, after=3.0):
         ws = [w for a, b, w in yt_words if sec - before <= a <= sec + after]
@@ -258,6 +275,9 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
         h = {'kind': kind, 'n': p['i'], 'sec': p['sec'], 't': mmss(p['sec']), 'from_sec': a, 'from_t': mmss(a), 'r': round(p['r'], 4),
              'value': round(val, 4), **ctx(p['sec'])}
         h['speech'] = speech_in(a, p['sec'])
+        vw = voice_in(min(a, p['sec'] - 20), p['sec'])
+        if vw:
+            h['voice'] = vw
         if extra:
             h.update(extra)
         return h
@@ -290,6 +310,17 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
         'started': [spot(k, 'started', v) for k, v in sw],
     }
     hs = out['hotspots']['drops']
+    vd = [h['voice']['st'] for h in hs if h.get('voice')]
+    if vd and vsum.get('pitch_st'):   # голос в местах резкого ухода против всего выпуска (живость, полутона)
+        out['drops_voice'] = {'st': round(statistics.median(vd), 2), 'all_st': vsum['pitch_st'], 'n': len(vd)}
+    if vv and vv.get('pitch_hz'):   # живость и громкость у каждой точки кривой (окно от прошлой точки, не меньше 20 с)
+        tr = []
+        for k, p in enumerate(pts):
+            a = pts[k - 1]['sec'] if k else 0
+            w = voice_in(min(a, p['sec'] - 20), p['sec'])
+            if w:
+                tr.append([p['i'], w['st'], w['db']])
+        out['voice_track'] = tr
     if hs:
         out['drops_speech'] = {'fillers': sum(h['speech']['fillers'] for h in hs), 'stumbles': sum(h['speech']['stumbles'] for h in hs),
                                'pause_s': round(sum(h['speech']['pause_s'] for h in hs), 1), 'n': len(hs)}
@@ -320,6 +351,9 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
         if wn:
             row['wpm'] = round(len(wn) / max(1e-6, (t1 - t0) / 60), 1)
         row['speech'] = speech_in(t0, t1)
+        vw = voice_in(t0, t1)
+        if vw:
+            row['voice'] = vw
         ht = tok(h)
         best = max(stories, key=lambda s: len(ht & tok(s.get('title'))), default=None) if ht else None
         if best and len(ht & tok(best.get('title'))) >= max(1, len(ht) // 2):
@@ -381,6 +415,10 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
         f['story_max_s'], f['story_max_title'] = mx['len_s'], mx['title']
         first = next((r for r in rows if r.get('rank')), None)
         f['intro_s'] = first['sec'] if first else (rows[1]['sec'] if len(rows) > 1 else None)
+    if vsum.get('pitch_hz'):   # признаки голоса (шаг 10)
+        f.update(v_pitch_hz=vsum['pitch_hz'], v_pitch_st=vsum.get('pitch_st'), v_loud_db=vsum.get('loud_db'),
+                 v_loud_range_db=vsum.get('loud_range_db'), v_label=vsum.get('label'), v_end_st=vsum.get('end_vs_start_st'),
+                 v_end_db=vsum.get('end_vs_start_db'), v_mono_min=vsum.get('mono_min_share'))
     stp = speech.get('stops') or {}
     if stp:
         f['pauses_s'], f['long_pauses'] = stp.get('total_s'), stp.get('long')
