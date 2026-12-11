@@ -1,0 +1,370 @@
+{
+ "nodes": [
+  {
+   "id": "note",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -420,
+    -260
+   ],
+   "parameters": {
+    "width": 600,
+    "height": 210,
+    "color": 4,
+    "content": "## К8-К · комментарии YouTube (11.12, «Аналитик» шаг 6)\nРаз в 6 часов — комментарии (и ответы) к выпускам YouTube за 14 дней у направлений с переключателем «Комментарии, Facebook и Threads подробно». Студия хранит их (studio_comments), раз в сутки Claude Haiku размечает тон и тему, всё идёт в месячный пакет и отчёт. В Telegram ничего не шлёт.\nКвота: 1 единица на ролик (до 100 веток) — около 60–100 в сутки из 10 000.\nОткат: выключить этот процесс. Код — n8n/К8К_*.js в репозитории."
+   }
+  },
+  {
+   "id": "trig",
+   "name": "Раз в 6 часов",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "37 1,7,13,19 * * *"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "pg",
+   "name": "Выпуски за 14 дней",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- К8-К: ролики YouTube за 14 дней у направлений с «Комментарии, Facebook и Threads подробно» (fx_comments)\nSELECT e.id AS episode_id, e.youtube_id, coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred\nFROM k_episodes e JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = coalesce(e.direction_id, 'news')\nWHERE coalesce(e.youtube_id, '') <> '' AND coalesce(to_jsonb(d)->>'fx_comments', 'FALSE') = 'TRUE' AND e.status <> 'deleted'\n  AND e.created_at > now() - interval '14 days'\nORDER BY e.created_at DESC LIMIT 40",
+    "options": {}
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "ids0",
+   "name": "Собрать id",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// К8-К · комментарии YouTube (11.12, «Аналитик» шаг 6): выпуски одного YouTube-канала за 14 дней у направлений с «Комментарии, Facebook\n// и Threads подробно» (fx_comments). CRED — вход YouTube канала («Без сказок» — пусто или Ayp26tMcBVjCtBBM; «Автоматизация» — RrI6NYu65WD1L8nw).\n// Один item на ролик: commentThreads.list — 1 единица квоты за 100 веток. Нет роликов — тихо стоп.\nconst CRED = ['', 'Ayp26tMcBVjCtBBM'];\nconst rows = $input.all().map(i => i.json).filter(r => r && r.youtube_id && CRED.includes(String(r.yt_cred || '')));\nreturn rows.slice(0, 30).map(r => ({ json: { episode_id: r.episode_id, video_id: String(r.youtube_id) } }));\n"
+   }
+  },
+  {
+   "id": "yt0",
+   "name": "YouTube: комментарии",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    320,
+    0
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "url": "https://www.googleapis.com/youtube/v3/commentThreads",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "snippet,replies"
+      },
+      {
+       "name": "videoId",
+       "value": "={{ $json.video_id }}"
+      },
+      {
+       "name": "maxResults",
+       "value": "100"
+      },
+      {
+       "name": "order",
+       "value": "time"
+      },
+      {
+       "name": "textFormat",
+       "value": "plainText"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "fmt0",
+   "name": "В формат Студии",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// К8-К: ответ commentThreads.list -> формат Студии (kind: comments). Ответ ролика и запрос идут по порядку: i-й ответ — i-й ролик.\n// Свои комментарии (автор — канал ролика) помечаем own: тон им не ставим. Ошибка ролика (комментарии выключены, квота) — {error} в статус.\nconst src = $('Собрать id').all().map(i => i.json);\nconst out = [];\n$input.all().forEach((it, i) => {\n  const s = src[i] || {};\n  const j = it.json || {};\n  if (!s.episode_id) return;\n  if (j.error || !Array.isArray(j.items)) {\n    const msg = (j.error && (j.error.message || j.error.description || JSON.stringify(j.error))) || 'нет items';\n    if (/disabled comments|commentsDisabled/i.test(String(msg))) return;   // комментарии выключены у ролика — не ошибка\n    out.push({ kind: 'comments', platform: 'youtube', episode_id: s.episode_id, video_id: s.video_id, error: String(msg).slice(0, 300) });\n    return;\n  }\n  const items = [];\n  const one = (c, parent, ch) => {\n    const sn = (c && c.snippet) || {};\n    const own = !!(ch && sn.authorChannelId && sn.authorChannelId.value === ch);\n    items.push({ id: c.id, parent: parent || '', author: sn.authorDisplayName || '', own, text: sn.textOriginal || sn.textDisplay || '',\n                 at: sn.publishedAt || null, likes: sn.likeCount ?? null });\n  };\n  for (const t of j.items) {\n    const ts = t.snippet || {};\n    const top = ts.topLevelComment;\n    if (!top) continue;\n    one(top, '', ts.channelId);\n    items[items.length - 1].replies = ts.totalReplyCount ?? null;\n    for (const r of ((t.replies || {}).comments || [])) one(r, top.id, ts.channelId);\n  }\n  out.push({ kind: 'comments', platform: 'youtube', episode_id: s.episode_id, video_id: s.video_id, items });\n});\nif (!out.length) return [];\nreturn [{ json: { items: out } }];\n"
+   }
+  },
+  {
+   "id": "post0",
+   "name": "В Студию",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    760,
+    0
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "ids1",
+   "name": "Собрать id (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    240
+   ],
+   "parameters": {
+    "jsCode": "// К8-К · комментарии YouTube (11.12, «Аналитик» шаг 6): выпуски одного YouTube-канала за 14 дней у направлений с «Комментарии, Facebook\n// и Threads подробно» (fx_comments). CRED — вход YouTube канала («Без сказок» — пусто или Ayp26tMcBVjCtBBM; «Автоматизация» — RrI6NYu65WD1L8nw).\n// Один item на ролик: commentThreads.list — 1 единица квоты за 100 веток. Нет роликов — тихо стоп.\nconst CRED = ['RrI6NYu65WD1L8nw'];\nconst rows = $input.all().map(i => i.json).filter(r => r && r.youtube_id && CRED.includes(String(r.yt_cred || '')));\nreturn rows.slice(0, 30).map(r => ({ json: { episode_id: r.episode_id, video_id: String(r.youtube_id) } }));\n"
+   }
+  },
+  {
+   "id": "yt1",
+   "name": "YouTube: комментарии (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    320,
+    240
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "url": "https://www.googleapis.com/youtube/v3/commentThreads",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "snippet,replies"
+      },
+      {
+       "name": "videoId",
+       "value": "={{ $json.video_id }}"
+      },
+      {
+       "name": "maxResults",
+       "value": "100"
+      },
+      {
+       "name": "order",
+       "value": "time"
+      },
+      {
+       "name": "textFormat",
+       "value": "plainText"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "fmt1",
+   "name": "В формат Студии (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    240
+   ],
+   "parameters": {
+    "jsCode": "// К8-К: ответ commentThreads.list -> формат Студии (kind: comments). Ответ ролика и запрос идут по порядку: i-й ответ — i-й ролик.\n// Свои комментарии (автор — канал ролика) помечаем own: тон им не ставим. Ошибка ролика (комментарии выключены, квота) — {error} в статус.\nconst src = $('Собрать id (Автоматизация)').all().map(i => i.json);\nconst out = [];\n$input.all().forEach((it, i) => {\n  const s = src[i] || {};\n  const j = it.json || {};\n  if (!s.episode_id) return;\n  if (j.error || !Array.isArray(j.items)) {\n    const msg = (j.error && (j.error.message || j.error.description || JSON.stringify(j.error))) || 'нет items';\n    if (/disabled comments|commentsDisabled/i.test(String(msg))) return;   // комментарии выключены у ролика — не ошибка\n    out.push({ kind: 'comments', platform: 'youtube', episode_id: s.episode_id, video_id: s.video_id, error: String(msg).slice(0, 300) });\n    return;\n  }\n  const items = [];\n  const one = (c, parent, ch) => {\n    const sn = (c && c.snippet) || {};\n    const own = !!(ch && sn.authorChannelId && sn.authorChannelId.value === ch);\n    items.push({ id: c.id, parent: parent || '', author: sn.authorDisplayName || '', own, text: sn.textOriginal || sn.textDisplay || '',\n                 at: sn.publishedAt || null, likes: sn.likeCount ?? null });\n  };\n  for (const t of j.items) {\n    const ts = t.snippet || {};\n    const top = ts.topLevelComment;\n    if (!top) continue;\n    one(top, '', ts.channelId);\n    items[items.length - 1].replies = ts.totalReplyCount ?? null;\n    for (const r of ((t.replies || {}).comments || [])) one(r, top.id, ts.channelId);\n  }\n  out.push({ kind: 'comments', platform: 'youtube', episode_id: s.episode_id, video_id: s.video_id, items });\n});\nif (!out.length) return [];\nreturn [{ json: { items: out } }];\n"
+   }
+  },
+  {
+   "id": "post1",
+   "name": "В Студию (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    760,
+    240
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/stats",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Раз в 6 часов": {
+   "main": [
+    [
+     {
+      "node": "Выпуски за 14 дней",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Выпуски за 14 дней": {
+   "main": [
+    [
+     {
+      "node": "Собрать id",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Собрать id (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Собрать id": {
+   "main": [
+    [
+     {
+      "node": "YouTube: комментарии",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: комментарии": {
+   "main": [
+    [
+     {
+      "node": "В формат Студии",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В формат Студии": {
+   "main": [
+    [
+     {
+      "node": "В Студию",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Собрать id (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "YouTube: комментарии (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: комментарии (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В формат Студии (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В формат Студии (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В Студию (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Europe/Sofia"
+ }
+}

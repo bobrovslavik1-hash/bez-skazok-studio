@@ -46,8 +46,8 @@ IG_SCOPES = 'instagram_business_basic,instagram_business_content_publish,instagr
 # (Facebook Login for Business + конфигурация с аккаунтом Instagram). Приложение и секрет — те же, что у Facebook;
 # ключ — бессрочный ключ системного пользователя, запросы идут на graph.facebook.com. Номер конфигурации — не секрет.
 IG_CONFIG_DEFAULT = '1931658324662604'
-FB_SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,business_management'  # без business_management Facebook прячет страницы бизнес-портфолио
-TH_SCOPES = 'threads_basic,threads_content_publish,threads_manage_replies,threads_manage_insights'  # ответы — для цепочки постов; insights — лайки и просмотры в «Статистике» (с 04.12)
+FB_SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,business_management,pages_read_user_content,read_insights'  # (11.12) комментарии зрителей и video_insights  # без business_management Facebook прячет страницы бизнес-портфолио
+TH_SCOPES = 'threads_basic,threads_content_publish,threads_manage_replies,threads_manage_insights,threads_read_replies'  # (11.12) ответы зрителей  # ответы — для цепочки постов; insights — лайки и просмотры в «Статистике» (с 04.12)
 KINDS = ('facebook', 'threads', 'instagram')
 SOCIAL = KINDS + ('telegram',)   # очередь публикаций: Meta и Telegram-канал (telegram.py)
 APP_KEY = {'facebook': 'meta_app', 'threads': 'threads_app', 'instagram': 'instagram_app'}

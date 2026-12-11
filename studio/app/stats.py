@@ -302,7 +302,7 @@ def _fb_max(a, b):
     return b if a is None else (a if b is None else max(a, b))
 
 
-def _fb_stats(video_id: str, token: str) -> dict | None:
+def _fb_stats(video_id: str, token: str, deep: bool = False) -> dict | None:
     """(05.12) Facebook — каждое число отдельным запросом. Причина: выпуск 04.12 получил комментарии зрителей, и общий запрос
     «просмотры + лайки + комментарии» стал падать целиком (#10: комментарии людей — это право pages_read_user_content, у нас его нет) —
     числа выпуска застыли (255 просмотров, 0 лайков). Теперь: не вышло одно число — остальные собираются.
@@ -341,13 +341,52 @@ def _fb_stats(video_id: str, token: str) -> dict | None:
         cerr = '' if out['comments'] is not None else (c2 or cerr)
     out['extra']['comments_err'] = cerr if out['comments'] is None else ''
     out['extra']['post_err'] = perr
+    if deep:   # (11.12, Аналитик шаг 6, fx_comments) время просмотра и удержание Facebook; total_video_impressions не берём — Meta его убирает
+        out['extra'].update(fb_insights(video_id, token))
     return out
 
 
-def _threads_stats(post_id: str, token: str, chain: list | None = None, own: str = '') -> dict | None:
+FB_INS = 'total_video_avg_time_watched,total_video_view_total_time,total_video_complete_views,total_video_retention_graph'
+
+
+def fb_insights(video_id: str, token: str) -> dict:
+    """/{видео}/video_insights → avg_s (средний просмотр, с), watch_min (всего минут), complete (досмотров), ret50 и ret_graph
+    (доля смотрящих по 40 отрезкам ролика, строкой). Пустое не возвращаем — старое не затирается."""
+    from . import meta
+    try:
+        rows = meta._call('GET', meta.GRAPH + f'/{video_id}/video_insights', {'metric': FB_INS, 'period': 'lifetime', 'access_token': token}).get('data') or []
+    except Exception as e:  # noqa — нет права read_insights у страницы и т. п.: числа выпуска собираются как раньше
+        log.info('FB video_insights %s: %s', video_id, e)
+        return {'ins_err': str(e)[:200]}
+    val = {}
+    for m in rows:
+        v = m.get('values') or []
+        val[m.get('name')] = v[0].get('value') if v and isinstance(v[0], dict) else None
+    out = {'ins_err': ''}
+    if isinstance(val.get('total_video_avg_time_watched'), (int, float)):
+        out['avg_s'] = round(val['total_video_avg_time_watched'] / 1000.0, 1)
+    if isinstance(val.get('total_video_view_total_time'), (int, float)):
+        out['watch_min'] = round(val['total_video_view_total_time'] / 60000.0, 1)
+    if isinstance(val.get('total_video_complete_views'), (int, float)):
+        out['complete'] = int(val['total_video_complete_views'])
+    g = val.get('total_video_retention_graph')
+    if isinstance(g, dict) and g:
+        pts = [float(g[k]) for k in sorted(g, key=lambda k: int(k)) if isinstance(g[k], (int, float))]
+        if pts:
+            out['ret_graph'] = ','.join(f'{p:.2f}'.rstrip('0').rstrip('.') for p in pts)[:290]
+            out['ret50'] = round(pts[len(pts) // 2], 3)
+    return out
+
+
+def _threads_stats(post_id: str, token: str, chain: list | None = None, own: str = '', deep: bool = False) -> dict | None:
     from . import meta
     try:
         rows = meta._call('GET', meta.THREADS + f'/v1.0/{post_id}/insights', {'metric': 'views,likes,replies,reposts,quotes', 'access_token': token}).get('data') or []
+        if deep:   # (11.12, шаг 6) shares у Meta «в разработке»: не отдали — остальное цело
+            try:
+                rows += meta._call('GET', meta.THREADS + f'/v1.0/{post_id}/insights', {'metric': 'shares', 'access_token': token}).get('data') or []
+            except Exception as e:  # noqa
+                log.info('Threads shares %s: %s', post_id, e)
     except Exception as e:  # чаще всего — у входа в Threads нет права threads_manage_insights: причина видна в «Статистике»
         log.info('Threads статистика %s: %s', post_id, e)
         return {'views': None, 'likes': None, 'comments': None, 'extra': {'err': str(e)[:280]}}
@@ -376,7 +415,7 @@ def _threads_stats(post_id: str, token: str, chain: list | None = None, own: str
         if raw is not None:
             real = max(0, int(raw) - max(0, len(mine) - 1))
     return {'views': val.get('views'), 'likes': val.get('likes'), 'comments': real,
-            'extra': dict({k: val.get(k) for k in ('reposts', 'quotes') if val.get(k) is not None}, err='', replies_raw=raw)}
+            'extra': dict({k: val.get(k) for k in ('reposts', 'quotes', 'shares') if val.get(k) is not None}, err='', replies_raw=raw)}
 
 
 def _ig_stats(media_ids: list, token: str, host: str = '') -> dict | None:
@@ -523,11 +562,19 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None, only: se
             return (vault.unseal(ig.get('enc')), meta.ig_host(ig)) if ig.get('enc') else (None, '')
         except Exception:  # noqa
             return None, ''
+    deep_dirs: dict = {}
     for item in pub:
         eid, d = item['row']['id'], item['dests']
         fb_token, th_token = tokens(item['row'].get('direction_id'))
+        dd = item['row'].get('direction_id') or meta.MAIN_DIR
+        if dd not in deep_dirs:   # (11.12, шаг 6) «Комментарии, Facebook и Threads подробно» (fx_comments)
+            try:
+                from . import comments
+                deep_dirs[dd] = comments.flag_on(dd, ws)
+            except Exception:  # noqa
+                deep_dirs[dd] = False
         if 'facebook' in d and fb_token:
-            s = _fb_stats(d['facebook']['id'], fb_token)
+            s = _fb_stats(d['facebook']['id'], fb_token, deep_dirs[dd] and only is None)
             if s:
                 try:
                     ingest(eid, 'facebook', s, ws)
@@ -550,7 +597,7 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None, only: se
                     th_user[did_] = str(meta.conn('threads', did_, ws).get('username') or '')
                 except Exception:  # noqa
                     th_user[did_] = ''
-            s = _threads_stats(d['threads']['id'], th_token, (item['row'].get('meta') or {}).get('threads_chain') or [], th_user[did_])
+            s = _threads_stats(d['threads']['id'], th_token, (item['row'].get('meta') or {}).get('threads_chain') or [], th_user[did_], deep_dirs[dd])
             if s:
                 try:
                     ingest(eid, 'threads', s, ws)

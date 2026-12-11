@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep
+from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -398,6 +398,20 @@ async def alerts_log(days: int = 7, episode: str = '') -> dict:
     if episode:
         out['peers'] = await _run(peers.vs_peers, episode)
     return out
+
+
+@mcp.tool()
+async def comments_tool(episode_id: str = '', action: str = 'get') -> dict:
+    """Комментарии и тон (11.12, «Аналитик» шаг 6; comments.py). action: get — по выпуску episode_id: сколько по площадкам, доли тона,
+    топ тем, последние негативные и самые залайканные; state — как идёт сбор по площадкам (ошибки прав Meta), разметка тона;
+    collect — собрать Facebook и Threads сейчас; tone — разметить неразмеченные сейчас (Claude Haiku, доли цента)."""
+    if action == 'state':
+        return await _run(comments.state)
+    if action == 'collect':
+        return await _run(comments.collect)
+    if action == 'tone':
+        return await _run(comments.tone)
+    return await _run(comments.summary, episode_id, with_list=True)
 
 
 @mcp.tool()

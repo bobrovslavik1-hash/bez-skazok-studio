@@ -223,7 +223,7 @@ def snapshots(eid: str, pub: dt.date | None, ws: str = config.WORKSPACE) -> dict
             if target <= r['day'] <= target + dt.timedelta(days=2) and r['platform'] not in per:
                 ex = r.get('extra') or {}
                 per[r['platform']] = {'views': r['views'], 'likes': r['likes'], 'comments': r['comments'], 'day': r['day'].isoformat(),
-                                      **({k: ex[k] for k in ('avg_pct', 'avg_s', 'watch_min', 'subs', 'shares') if ex.get(k) is not None} if isinstance(ex, dict) else {})}
+                                      **({k: ex[k] for k in ('avg_pct', 'avg_s', 'watch_min', 'subs', 'shares', 'complete', 'ret50', 'reposts', 'quotes') if ex.get(k) is not None} if isinstance(ex, dict) else {})}
         if per:
             out[name] = per
     return out
@@ -356,6 +356,12 @@ def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video
             except Exception as e:   # дополнение: сводка без него цела
                 log.warning('удержание подробно %s: %s', eid, e)
                 out['detail'] = {'error': str(e)[:200]}
+        if full and plus:
+            try:   # (11.12, шаг 6) комментарии зрителей всех площадок: сколько, тон, темы
+                from . import comments
+                out['comments'] = comments.summary(eid, ws)
+            except Exception as e:   # noqa — без комментариев страница цела
+                log.warning('комментарии %s: %s', eid, e)
         if len(vids) > 1:
             out['other_videos'] = {v: _reach([r for r in rows if r['video_id'] == v], pub) for v in vids[1:6]}
     return out

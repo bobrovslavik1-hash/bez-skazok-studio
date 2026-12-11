@@ -371,6 +371,12 @@
 - Ключ — Настройки → «Ключи сервисов: Gemini»; лимит $ в месяц — там же (по умолчанию $3). Расходы — в «Расходах» (модели gemini-*), баланс Claude не трогают.
 - Код: `studio/app/video_review.py`; сервер монтажа `/keyframes`. Настройки — `studio_settings` `video_review:cfg`. MCP `video_review_tool`. Тесты: `studio/tests/video_review_check.py`, `worker/tests/keyframes_test.py`.
 
+## Комментарии и тон, Facebook и Threads подробно (11.12, «Аналитик» шаг 6; `fx_comments` — вкл. у новостей и «Автоматизации»)
+- Комментарии YouTube (n8n «К8-К», раз в 6 ч), Facebook и Threads (Студия) за 14 дней после выпуска — в `studio_comments`; свои ответы не считаются. Раз в сутки Claude Haiku размечает тон и тему (доли цента).
+- Facebook: среднее время просмотра, минуты, досмотры, удержание; Threads: репосты, цитаты, пересылки. Всё — в месячный пакет и автоотчёт. В Telegram ничего не шлём; «много негатива» — только запись.
+- Для Facebook и Threads нужны права `pages_read_user_content`, `read_insights`, `threads_read_replies` — переподключить в «Подключениях».
+- Код: `studio/app/comments.py`, `stats.fb_insights`; n8n «К8-К · 💬 Комментарии YouTube», К10 (шлюз Haiku). MCP `comments_tool`. Тесты: `studio/tests/comments_check.py`, `social_deep_check.py`.
+
 ## Версии
 
 Служебное → «Версии» (`#/versions`, 03.12, `studio/app/versions.py`): «сейчас 48 источников и такие настройки — версия 1; поменяли — версия 2; откатиться в любой момент».

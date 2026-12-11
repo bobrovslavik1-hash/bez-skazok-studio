@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep
+from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -57,6 +57,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=monthpack.loop, name='month-daybook', daemon=True).start()   # фон дня для месячной статистики (10.12, fx_month_stats)
     threading.Thread(target=alerts.loop, name='alerts', daemon=True).start()   # алерты в Telegram: только срочное (10.12, Аналитик шаги 1–2, fx_alerts)
     threading.Thread(target=analyst.loop, name='month-report', daemon=True).start()
+    threading.Thread(target=comments.loop, name='comments', daemon=True).start()   # комментарии FB/Threads и тон (11.12, Аналитик шаг 6, fx_comments)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
     async with mcp.session_manager.run():
         yield
@@ -323,6 +324,17 @@ async def analyst_internal(request: Request):
     return {k: rp.get(k) for k in ('id', 'status', 'stage', 'error', 'send_error', 'retried', 'keys_n', 'has_pdf', 'sent_at')} | {'recs': len(v.get('recs') or [])}
 
 
+# ---------- комментарии и тон (11.12, «Аналитик» шаг 6) ----------
+@app.get('/api/comments/{eid}')
+def comments_get(eid: str, user=Depends(auth.current_user)):
+    return comments.summary(eid, user['workspace_id'], with_list=True)
+
+
+@app.get('/api/comments')
+def comments_state(user=Depends(auth.current_user)):
+    return comments.state(user['workspace_id'])
+
+
 # ---------- разбор видео по смыслу (11.12, «Аналитик» шаг 5) ----------
 def _vr(fn, *a, **kw):
     try:
@@ -483,6 +495,10 @@ async def stats_ingest(request: Request):
         try:
             if it.get('kind') == 'early':   # (10.12, Аналитик шаг 2) n8n «К8-Б»: ранние просмотры YouTube каждые 15 мин
                 peers.ingest_early(it, config.WORKSPACE)
+                ok += 1
+                continue
+            if it.get('kind') == 'comments':   # (11.12, Аналитик шаг 6) n8n «К8-К»: комментарии YouTube раз в 6 ч
+                comments.ingest(it, config.WORKSPACE)
                 ok += 1
                 continue
             if it.get('kind') in ytdeep.KINDS:   # (08.12, этап 3) CTR обложки, удержание, трафик YouTube: {kind, video_id, day, …}

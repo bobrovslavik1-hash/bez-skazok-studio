@@ -129,7 +129,7 @@ def slug(s) -> str:
 
 
 RATIO = {'ctr_w1', 'ret_avg', 'ret_at30s', 'ret_at10', 'ret_at50', 'ret_at90', 'ctr_all', 'traffic_top_share', 'ret_hook1', 'ret_hook2', 'ret_hook3',
-         'f_host_share'}
+         'f_host_share', 'cm_pos', 'cm_neg', 'cm_spam', 'fb_d7_ret50'}
 EP_KEYS = [('yt_d1_views', 'YouTube: просмотры за 1-е сутки', 'просм.'), ('yt_d7_views', 'YouTube: просмотры на 7-й день', 'просм.'),
            ('yt_d30_views', 'YouTube: просмотры на 30-й день', 'просм.'), ('yt_d7_avg_pct', 'YouTube: % просмотра на 7-й день', '%'),
            ('yt_d7_subs', 'YouTube: подписки с ролика на 7-й день', 'подп.'), ('yt_d7_likes', 'YouTube: лайки на 7-й день', 'шт.'),
@@ -156,7 +156,14 @@ EP_KEYS = [('yt_d1_views', 'YouTube: просмотры за 1-е сутки', '
            ('f_inserts_per_min', 'вставок в минуту', 'в мин'), ('f_avg_shot_s', 'средняя длина плана', 'с'),
            ('f_host_share', 'доля ведущего во весь кадр', '%'), ('f_bare_n', '«голых» кусков (ведущий без вставок дольше 20 с)', 'шт.'),
            ('f_story_med_s', 'длина сюжета, медиана', 'с'), ('f_story_max_s', 'самый длинный сюжет', 'с'), ('f_wpm', 'слов в минуту (по расшифровке)', 'слов/мин'),
-           ('drops_fillers', 'паразитов в местах резкого ухода', 'шт.'), ('drops_pause_s', 'пауз в местах резкого ухода', 'с')]
+           ('drops_fillers', 'паразитов в местах резкого ухода', 'шт.'), ('drops_pause_s', 'пауз в местах резкого ухода', 'с'),
+           # (11.12, шаг 6) комментарии зрителей (тон — Claude Haiku), Facebook и Threads подробно
+           ('cm_n', 'комментариев зрителей (YouTube + Facebook + Threads)', 'шт.'), ('cm_pos', 'доля позитивных комментариев', '%'),
+           ('cm_neg', 'доля негативных комментариев', '%'), ('cm_spam', 'доля спама в комментариях', '%'),
+           ('fb_d7_avg_s', 'Facebook: средний просмотр на 7-й день', 'с'), ('fb_d7_watch_min', 'Facebook: минут просмотра на 7-й день', 'мин'),
+           ('fb_d7_complete', 'Facebook: досмотров до конца на 7-й день', 'шт.'), ('fb_d7_ret50', 'Facebook: смотрят на середине ролика', '%'),
+           ('th_d7_reposts', 'Threads: репосты на 7-й день', 'шт.'), ('th_d7_quotes', 'Threads: цитаты на 7-й день', 'шт.'),
+           ('th_d7_shares', 'Threads: пересылки на 7-й день', 'шт.')]
 EP_LABEL = {k: (lab, u) for k, lab, u in EP_KEYS}
 SPEECH_F = (('fillers_per_min', 'слова-паразиты в минуту', 'в мин'), ('wpm', 'темп речи', 'слов/мин'), ('stumbles_per_min', 'запинки в минуту', 'в мин'),
             ('stops_long', 'длинные паузы', 'шт.'), ('facts_pct', 'точность фактов', '%'), ('opinion_own_pct', 'свои слова в мнении', '%'),
@@ -416,13 +423,21 @@ def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_s
                             ('рубрики: ' + ', '.join(e.get('rubrics'))) if e.get('rubrics') else '', f'новостной день {e.get("news_day")}' if e.get('news_day') else '',
                             f'начало: {e.get("opening")}' if e.get('opening') else '', f'где сильнее уходят: глава «{e.get("ret_steepest_chapter")}»' if e.get('ret_steepest_chapter') else '',
                             f'главный трафик: {e.get("traffic_top")}' if e.get('traffic_top') else '', 'моложе 7 дней' if e['id'] in young else '',
-                            'удалён из Студии' if e.get('deleted') else '', ('эксперименты: ' + ', '.join(e.get('experiments'))) if e.get('experiments') else '') if x]
+                            'удалён из Студии' if e.get('deleted') else '', ('эксперименты: ' + ', '.join(e.get('experiments'))) if e.get('experiments') else '',
+                            f'главная тема комментариев: {e.get("cm_topic")}' if e.get('cm_topic') else '',
+                            f'чаще всего уходили (Gemini по кадрам): {e.get("vr_top_cause")}' if e.get('vr_top_cause') else '') if x]
         lines.append(f'ep{i}: {_date_ru(e.get("published"))} «{e.get("title")}» — {"; ".join(tags)}')
     top = pack.get('top') or {}
     nmap = {e['id']: f'ep{i}' for i, e in enumerate(eps, 1)}
     for k, lab in (('top3', 'топ-3 на 7-й день'), ('bottom3', 'анти-топ-3 на 7-й день'), ('top3_d1', 'топ-3 за 1-е сутки'), ('bottom3_d1', 'анти-топ-3 за 1-е сутки')):
         xs = [nmap.get(x['id'], '?') for x in top.get(k) or []]
         lines.append(f'{lab}: {", ".join(xs) if xs else "нет (мало выпусков с числами)"}')
+    cmb = pack.get('comments') or {}
+    if cmb.get('topics'):   # (11.12, шаг 6) темы без чисел: числа комментариев — только ключами пакета
+        lines.append('\nТЕМЫ КОММЕНТАРИЕВ МЕСЯЦА (по убыванию; тон — чего больше):')
+        for t in cmb['topics']:
+            tn = 'чаще негатив' if t.get('neg', 0) > t.get('pos', 0) else 'чаще позитив' if t.get('pos', 0) > t.get('neg', 0) else 'нейтрально'
+            lines.append(f'- {t["topic"]} ({tn})')
     lines.append('\nЖУРНАЛ ЭКСПЕРИМЕНТОВ (ключи expID.*):')
     for x in exps or []:
         a = x.get('arms') or {}

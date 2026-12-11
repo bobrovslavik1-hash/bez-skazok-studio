@@ -404,7 +404,7 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
             k = SHORT.get(p, p)
             o[f'{k}_{age}_views'] = v.get('views')
             if age == 'd7':
-                for f in ('likes', 'comments', 'shares', 'avg_pct', 'subs', 'watch_min', 'avg_s'):
+                for f in ('likes', 'comments', 'shares', 'avg_pct', 'subs', 'watch_min', 'avg_s', 'complete', 'ret50', 'reposts', 'quotes'):
                     if v.get(f) is not None:
                         o[f'{k}_d7_{f}'] = v[f]
     rc = s.get('reach') or {}
@@ -443,6 +443,12 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
                 o['ret_chapters'] = [{k: c.get(k) for k in ('n', 'title', 't', 'len_s', 'loss_rel_min', 'accel_t', 'wpm', 'memo', 'rank')}
                                      for c in dt_.get('chapters') or []]
                 o['bare'] = dt_.get('bare') or []
+            try:   # (11.12, шаг 6) комментарии зрителей: сколько, тон, главная тема
+                from . import comments
+                if comments.flag_on(r.get('direction_id') or 'news', ws):
+                    o.update(comments.pack_fields(eid, ws))
+            except Exception as e:   # noqa — дополнение
+                log.warning('комментарии в пакете %s: %s', eid, e)
             try:   # (11.12, шаг 5) разбор видео по смыслу: причины в горячих местах
                 from . import video_review
                 if video_review.flag_on(r.get('direction_id') or 'news', ws):
@@ -739,6 +745,11 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
                 'montage_cut_min_median': _med(e.get('montage_cut_min') for e in eps), 'doubts_median': _med(e.get('doubts') for e in eps)}
     prod = _block(errors, 'production', _prod, {})
     fol = _block(errors, 'followers', lambda: _followers(did, d0, d1, ws), {})
+
+    def _cm():   # (11.12, шаг 6) комментарии месяца: тон по площадкам, топ тем
+        from . import comments
+        return comments.month_topics([e['id'] for e in eps], ws) if comments.flag_on(did, ws) else {}
+    cm = _block(errors, 'comments', _cm, {})
     # полнота: каких дней и цифр нет
     days_total = (last - d0).days + 1 if last >= d0 else 0
     pub_days = sorted({e['published'] for e in eps if e.get('published')})
@@ -775,7 +786,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
     return {'v': VERSION, 'direction': {'id': did, 'name': d.get('name') or did, 'flag_on': flag_on(did, ws)}, 'month': m,
             'period': {'from': d0.isoformat(), 'to': d1.isoformat(), 'counted_to': last.isoformat()}, 'built_at': dt.datetime.now(TZ).isoformat(timespec='seconds'),
             'age_days': AGE, 'rules': RULES, 'metrics': METRICS, 'completeness': completeness, 'followers': fol, 'platforms': plats, 'top': top,
-            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out,
+            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out, 'comments': cm,
             'news_bg': [{'day': k.isoformat(), **v} for k, v in sorted(bg.items())], 'episodes': eps, 'errors': errors}
 
 
@@ -792,7 +803,10 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'ret_hook1', 'ret_hook2', 'ret_hook3', 'hook_kind', 'ret_rel', 'ret_loss_rel_min', 'ret_strongest', 'ret_bare_vs_all',
             'f_intro_s', 'f_first_insert_s', 'f_inserts_per_min', 'f_avg_shot_s', 'f_host_share', 'f_bare_n', 'f_bare_s',
             'f_story_med_s', 'f_story_max_s', 'f_wpm', 'f_pauses_s', 'f_long_pauses', 'f_mem_new', 'f_mem_dev', 'f_mem_rep',
-            'drops_fillers', 'drops_stumbles', 'drops_pause_s', 'vr_top_cause']
+            'drops_fillers', 'drops_stumbles', 'drops_pause_s', 'vr_top_cause',
+            # (11.12, шаг 6) комментарии и Facebook/Threads подробно
+            'cm_n', 'cm_pos', 'cm_neg', 'cm_spam', 'cm_topic', 'cm_yo_n', 'cm_fa_n', 'cm_th_n', 'fb_d7_avg_s', 'fb_d7_watch_min', 'fb_d7_complete', 'fb_d7_ret50',
+            'th_d7_reposts', 'th_d7_quotes', 'th_d7_shares']
 
 
 def to_csv(pack: dict) -> str:
@@ -817,5 +831,5 @@ def to_csv(pack: dict) -> str:
 def brief(pack: dict) -> dict:
     """Короткая сводка пакета для экрана «Месяц» (без строк выпусков)."""
     return {k: pack.get(k) for k in ('v', 'direction', 'month', 'period', 'built_at', 'completeness', 'followers', 'platforms', 'top', 'production',
-                                      'experiments', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
+                                      'experiments', 'comments', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
                                                                     'news_bg': pack.get('news_bg') or [], 'episodes_n': len(pack.get('episodes') or [])}

@@ -475,6 +475,12 @@ UPDATE studio_directions SET fx_video_review = 'FALSE' WHERE fx_video_review IS 
 UPDATE studio_directions SET fx_video_review = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:video_review_1112');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:video_review_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 11.12, «Аналитик» шаг 6: один переключатель «Комментарии, Facebook и Threads подробно» (fx_comments) — вкл. у новостей и «Автоматизации» один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_comments TEXT;
+UPDATE studio_directions SET fx_comments = 'FALSE' WHERE fx_comments IS NULL;
+UPDATE studio_directions SET fx_comments = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:comments_1112');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:comments_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 
