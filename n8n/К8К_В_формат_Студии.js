@@ -8,7 +8,7 @@ $input.all().forEach((it, i) => {
   if (!s.episode_id) return;
   if (j.error || !Array.isArray(j.items)) {
     const msg = (j.error && (j.error.message || j.error.description || JSON.stringify(j.error))) || 'нет items';
-    if (/disabled comments|commentsDisabled/i.test(String(msg))) return;   // комментарии выключены у ролика — не ошибка
+    if (/disabled comments|commentsDisabled|could not be found/i.test(String(msg))) return;   // комментарии выключены / ролик удалён или скрыт — не ошибка
     out.push({ kind: 'comments', platform: 'youtube', episode_id: s.episode_id, video_id: s.video_id, error: String(msg).slice(0, 300) });
     return;
   }
