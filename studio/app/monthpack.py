@@ -404,7 +404,7 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
             k = SHORT.get(p, p)
             o[f'{k}_{age}_views'] = v.get('views')
             if age == 'd7':
-                for f in ('likes', 'comments', 'shares', 'avg_pct', 'subs', 'watch_min', 'avg_s', 'complete', 'ret50', 'reposts', 'quotes'):
+                for f in ('likes', 'comments', 'shares', 'avg_pct', 'subs', 'watch_min', 'avg_s', 'complete', 'ret50', 'reposts', 'quotes', 'reactions', 'views_24h'):
                     if v.get(f) is not None:
                         o[f'{k}_d7_{f}'] = v[f]
     rc = s.get('reach') or {}
@@ -750,6 +750,16 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
         from . import comments
         return comments.month_topics([e['id'] for e in eps], ws) if comments.flag_on(did, ws) else {}
     cm = _block(errors, 'comments', _cm, {})
+
+    def _tg():   # (11.12, шаг 7) Telegram-канал подробно: рост, пришли/ушли, откуда, просмотры постов
+        from . import tgdeep
+        return tgdeep.month(did, d0, last, ws) if tgdeep.flag_on(did, ws) else {}
+    tgm = _block(errors, 'telegram', _tg, {})
+
+    def _fn():   # (11.12, шаг 7) воронка: просмотры → переходы → «Старт» → вступили → заявки → продажи
+        from . import funnel
+        return funnel.report(did, d0, last, ws) if funnel.flag_on(did, ws) else {}
+    fnl = _block(errors, 'funnel', _fn, {})
     # полнота: каких дней и цифр нет
     days_total = (last - d0).days + 1 if last >= d0 else 0
     pub_days = sorted({e['published'] for e in eps if e.get('published')})
@@ -786,7 +796,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
     return {'v': VERSION, 'direction': {'id': did, 'name': d.get('name') or did, 'flag_on': flag_on(did, ws)}, 'month': m,
             'period': {'from': d0.isoformat(), 'to': d1.isoformat(), 'counted_to': last.isoformat()}, 'built_at': dt.datetime.now(TZ).isoformat(timespec='seconds'),
             'age_days': AGE, 'rules': RULES, 'metrics': METRICS, 'completeness': completeness, 'followers': fol, 'platforms': plats, 'top': top,
-            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out, 'comments': cm,
+            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out, 'comments': cm, 'telegram': tgm, 'funnel': fnl,
             'news_bg': [{'day': k.isoformat(), **v} for k, v in sorted(bg.items())], 'episodes': eps, 'errors': errors}
 
 
@@ -806,7 +816,9 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'drops_fillers', 'drops_stumbles', 'drops_pause_s', 'vr_top_cause',
             # (11.12, шаг 6) комментарии и Facebook/Threads подробно
             'cm_n', 'cm_pos', 'cm_neg', 'cm_spam', 'cm_topic', 'cm_yo_n', 'cm_fa_n', 'cm_th_n', 'fb_d7_avg_s', 'fb_d7_watch_min', 'fb_d7_complete', 'fb_d7_ret50',
-            'th_d7_reposts', 'th_d7_quotes', 'th_d7_shares']
+            'th_d7_reposts', 'th_d7_quotes', 'th_d7_shares',
+            # (11.12, шаг 7) Telegram подробно
+            'tg_d7_shares', 'tg_d7_reactions', 'tg_d7_views_24h']
 
 
 def to_csv(pack: dict) -> str:
@@ -831,5 +843,5 @@ def to_csv(pack: dict) -> str:
 def brief(pack: dict) -> dict:
     """Короткая сводка пакета для экрана «Месяц» (без строк выпусков)."""
     return {k: pack.get(k) for k in ('v', 'direction', 'month', 'period', 'built_at', 'completeness', 'followers', 'platforms', 'top', 'production',
-                                      'experiments', 'comments', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
+                                      'experiments', 'comments', 'telegram', 'funnel', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
                                                                     'news_bg': pack.get('news_bg') or [], 'episodes_n': len(pack.get('episodes') or [])}

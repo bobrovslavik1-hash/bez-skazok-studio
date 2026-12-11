@@ -11,11 +11,11 @@ import urllib.parse
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments
+from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -58,6 +58,8 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=alerts.loop, name='alerts', daemon=True).start()   # алерты в Telegram: только срочное (10.12, Аналитик шаги 1–2, fx_alerts)
     threading.Thread(target=analyst.loop, name='month-report', daemon=True).start()
     threading.Thread(target=comments.loop, name='comments', daemon=True).start()   # комментарии FB/Threads и тон (11.12, Аналитик шаг 6, fx_comments)
+    threading.Thread(target=tgdeep.loop, name='tg-stats', daemon=True).start()   # Telegram-канал подробно раз в сутки (11.12, Аналитик шаг 7, fx_tg_stats)
+    threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
     async with mcp.session_manager.run():
         yield
@@ -990,6 +992,137 @@ def telegram_disconnect(request: Request, direction: str = '', user=Depends(auth
     auth.require_write(request)
     _owner(user)
     return _tg_errors(telegram.disconnect, user['login'], user['workspace_id'], _dir(direction))
+
+
+# ---------- (11.12, «Аналитик» шаг 7) Telegram-канал подробно: вход MTProto только для статистики ----------
+def _tgs_errors(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except tgdeep.TgStatsError as e:
+        raise HTTPException(400, str(e))
+    except telegram.TgError as e:
+        raise HTTPException(400, str(e))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get('/api/tgstats')
+def tgstats_page(direction: str = '', user=Depends(auth.current_user)):
+    return _tgs_errors(tgdeep.page, _dir(direction), user['workspace_id'])
+
+
+@app.post('/api/tgstats/code')
+async def tgstats_code(request: Request, user=Depends(auth.current_user)):
+    """Шаг 1 входа: api_id, api_hash, телефон → Telegram присылает код в приложение. api_hash в ответ не возвращается."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    return await run_in_threadpool(_tgs_errors, tgdeep.start_login, b.get('api_id'), str(b.get('api_hash') or ''), str(b.get('phone') or ''),
+                                   user['login'], user['workspace_id'])
+
+
+@app.post('/api/tgstats/login')
+async def tgstats_login(request: Request, user=Depends(auth.current_user)):
+    """Шаг 2: код из Telegram (+ облачный пароль, если включён). Пароль никуда не пишется — только Telegram."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    return await run_in_threadpool(_tgs_errors, tgdeep.finish_login, str(b.get('code') or ''), str(b.get('password') or ''), user['login'], user['workspace_id'])
+
+
+@app.post('/api/tgstats/collect')
+async def tgstats_collect(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    _owner(user)
+    return await run_in_threadpool(_tgs_errors, tgdeep.collect, user['workspace_id'])
+
+
+@app.delete('/api/tgstats')
+async def tgstats_disconnect(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    _owner(user)
+    return await run_in_threadpool(_tgs_errors, tgdeep.disconnect, user['login'], user['workspace_id'])
+
+
+# ---------- (11.12, шаг 7) воронка: короткие ссылки /go/, метки бота, приглашения, заявки ----------
+@app.get('/go/{code}')
+def go_link(code: str, request: Request):
+    """Открытая короткая ссылка: записать переход (без IP — только хэш на день) и сразу перенаправить."""
+    ip = request.headers.get('x-forwarded-for', request.client.host if request.client else '').split(',')[0].strip()
+    try:
+        url = funnel.go(code, request.headers.get('user-agent', ''), ip, request.headers.get('referer', ''))
+    except Exception as e:  # noqa — база упала: ссылку всё равно не ломаем, если знаем куда
+        log.warning('go %s: %s', code, e)
+        url = None
+    if not url:
+        return HTMLResponse('<!doctype html><meta charset="utf-8"><title>Нет ссылки</title><p>Такой ссылки нет.</p>', status_code=404)
+    return RedirectResponse(url, status_code=302, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer-when-downgrade'})
+
+
+@app.get('/api/funnel')
+def funnel_page(direction: str = '', user=Depends(auth.current_user)):
+    return _tgs_errors(funnel.page, _dir(direction), user['workspace_id'])
+
+
+@app.post('/api/funnel/link')
+async def funnel_link(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return _tgs_errors(funnel.create_link, str(b.get('code') or ''), str(b.get('url') or ''), _dir(b.get('direction')), str(b.get('platform') or ''),
+                       str(b.get('episode_id') or ''), str(b.get('label') or ''), bool(b.get('utm')), user['login'], user['workspace_id'])
+
+
+@app.put('/api/funnel/link/{code}')
+async def funnel_link_archive(code: str, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return _tgs_errors(funnel.archive_link, code, bool(b.get('archived', True)), user['login'], user['workspace_id'])
+
+
+@app.post('/api/funnel/invite')
+async def funnel_invite(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_tgs_errors, funnel.create_invite, _dir(b.get('direction')), str(b.get('platform') or ''), user['login'], user['workspace_id'])
+
+
+@app.post('/api/funnel/mark')
+async def funnel_mark(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return _tgs_errors(funnel.mark, _dir(b.get('direction')), str(b.get('kind') or ''), str(b.get('platform') or ''), str(b.get('campaign') or ''),
+                       b.get('amount'), str(b.get('note') or ''), str(b.get('contact') or ''), user['login'], user['workspace_id'])
+
+
+@app.delete('/api/funnel/mark/{mid}')
+def funnel_unmark(mid: int, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    return _tgs_errors(funnel.unmark, mid, user['login'], user['workspace_id'])
+
+
+@app.put('/api/funnel/welcome')
+async def funnel_welcome(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    return _tgs_errors(funnel.set_welcome, _dir(b.get('direction')), str(b.get('text') or ''), user['login'], user['workspace_id'])
+
+
+@app.post('/internal/funnel')
+async def funnel_ingest(request: Request):
+    """Для ботов, которые держит n8n: переслать сюда обновление Telegram ({"update": {...}}) — Студия запишет «Старт» с меткой или заявку."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    b = await _body(request)
+    did = _dir(b.get('direction') or funnel.cfg()['lead_dir'])
+    if not funnel.flag_on(did):
+        return {'ok': True, 'skipped': 'переключатель выключен'}
+    u = b.get('update') if isinstance(b.get('update'), dict) else {}
+    r = await run_in_threadpool(funnel.handle_update, u, [did], {}, '', config.WORKSPACE)
+    return {'ok': True, 'event': r}
 
 
 # ---------- Facebook и Threads: вход через Meta прямо из Студии ----------

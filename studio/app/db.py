@@ -481,6 +481,13 @@ UPDATE studio_directions SET fx_comments = 'FALSE' WHERE fx_comments IS NULL;
 UPDATE studio_directions SET fx_comments = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:comments_1112');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:comments_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 11.12, «Аналитик» шаг 7: один переключатель «Telegram подробно и воронка» (fx_tg_stats) — вкл. у новостей и «Автоматизации» один раз.
+-- Без входа Telegram для статистики — как раньше (просмотры со страницы t.me/s/); ссылки /go/ перенаправляют всегда
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_tg_stats TEXT;
+UPDATE studio_directions SET fx_tg_stats = 'FALSE' WHERE fx_tg_stats IS NULL;
+UPDATE studio_directions SET fx_tg_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'avtomatizaciya-i-uroki') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:tg_stats_1112');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:tg_stats_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

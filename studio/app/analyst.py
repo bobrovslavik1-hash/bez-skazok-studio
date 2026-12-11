@@ -163,7 +163,10 @@ EP_KEYS = [('yt_d1_views', 'YouTube: просмотры за 1-е сутки', '
            ('fb_d7_avg_s', 'Facebook: средний просмотр на 7-й день', 'с'), ('fb_d7_watch_min', 'Facebook: минут просмотра на 7-й день', 'мин'),
            ('fb_d7_complete', 'Facebook: досмотров до конца на 7-й день', 'шт.'), ('fb_d7_ret50', 'Facebook: смотрят на середине ролика', '%'),
            ('th_d7_reposts', 'Threads: репосты на 7-й день', 'шт.'), ('th_d7_quotes', 'Threads: цитаты на 7-й день', 'шт.'),
-           ('th_d7_shares', 'Threads: пересылки на 7-й день', 'шт.')]
+           ('th_d7_shares', 'Threads: пересылки на 7-й день', 'шт.'),
+           # (11.12, шаг 7) Telegram подробно (вход MTProto)
+           ('tg_d7_views', 'Telegram: просмотры поста на 7-й день', 'просм.'), ('tg_d7_shares', 'Telegram: пересылки поста на 7-й день', 'шт.'),
+           ('tg_d7_reactions', 'Telegram: реакции на пост на 7-й день', 'шт.'), ('tg_d7_views_24h', 'Telegram: просмотры поста за первые сутки', 'просм.')]
 EP_LABEL = {k: (lab, u) for k, lab, u in EP_KEYS}
 SPEECH_F = (('fillers_per_min', 'слова-паразиты в минуту', 'в мин'), ('wpm', 'темп речи', 'слов/мин'), ('stumbles_per_min', 'запинки в минуту', 'в мин'),
             ('stops_long', 'длинные паузы', 'шт.'), ('facts_pct', 'точность фактов', '%'), ('opinion_own_pct', 'свои слова в мнении', '%'),
@@ -250,6 +253,27 @@ def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: li
         put(f'{pre}prod.cut_min', pr.get('montage_cut_min_median'), f'{tag}вырезано монтажом на выпуск, медиана', 'мин')
         for st, n in (pr.get('recordings_by_status') or {}).items():
             put(f'{pre}prod.recordings.{slug(st)}', n, f'{tag}записей со статусом «{st}»', 'шт.')
+        tg = p.get('telegram') or {}   # (11.12, шаг 7) Telegram-канал подробно
+        if tg.get('have'):
+            for f, lab, u in (('followers_end', 'подписчиков в конце', 'подп.'), ('followers_change', 'прирост подписчиков', 'подп.'),
+                              ('joined', 'пришло подписчиков', 'подп.'), ('left', 'ушло подписчиков', 'подп.'), ('muted', 'выключили звук', 'подп.'),
+                              ('posts', 'постов за месяц', 'шт.'), ('post_views', 'просмотров постов месяца', 'просм.'),
+                              ('views_per_post', 'просмотров на пост в среднем', 'просм.'), ('post_shares', 'пересылок постов месяца', 'шт.'),
+                              ('post_reactions', 'реакций на посты месяца', 'шт.'), ('notif_on_pct', 'со включённым звуком', '%')):
+                put(f'{pre}tg.{f}', tg.get(f), f'{tag}Telegram-канал: {lab}', u)
+            for src, sh in (tg.get('sources_new_followers') or {}).items():
+                put(f'{pre}tg.src.{slug(src)}', sh, f'{tag}Telegram: доля новых подписчиков из «{src}»', '%', ratio=True)
+            for src, sh in (tg.get('view_sources') or {}).items():
+                put(f'{pre}tg.vsrc.{slug(src)}', sh, f'{tag}Telegram: доля просмотров из «{src}»', '%', ratio=True)
+        fn = p.get('funnel') or {}   # (11.12, шаг 7) воронка
+        for pl, x in list((fn.get('platforms') or {}).items()) + ([('all', fn['total'])] if fn.get('total') else []):
+            nm = 'все площадки' if pl == 'all' else PL_NAME.get(pl, pl)
+            for f, lab, u in (('views', 'просмотры выпусков', 'просм.'), ('clicks', 'переходы по ссылкам /go/', 'чел.'), ('starts', '«Старт» в боте', 'чел.'),
+                              ('joins', 'вступили в канал по ссылке', 'чел.'), ('leads', 'заявки', 'шт.'), ('sales', 'продажи', 'шт.'),
+                              ('amount', 'сумма продаж', '€'), ('leads_per_1000_views', 'заявок на 1000 просмотров', 'шт.'),
+                              ('click_rate_pct', 'переходов на 100 просмотров', '%')):
+                if x.get(f) or f in ('leads', 'views'):
+                    put(f'{pre}funnel.{pl}.{f}', x.get(f), f'{tag}воронка, {nm}: {lab}', u)
 
     block(pack, '', '')
     eps = pack.get('episodes') or []

@@ -223,7 +223,7 @@ def snapshots(eid: str, pub: dt.date | None, ws: str = config.WORKSPACE) -> dict
             if target <= r['day'] <= target + dt.timedelta(days=2) and r['platform'] not in per:
                 ex = r.get('extra') or {}
                 per[r['platform']] = {'views': r['views'], 'likes': r['likes'], 'comments': r['comments'], 'day': r['day'].isoformat(),
-                                      **({k: ex[k] for k in ('avg_pct', 'avg_s', 'watch_min', 'subs', 'shares', 'complete', 'ret50', 'reposts', 'quotes') if ex.get(k) is not None} if isinstance(ex, dict) else {})}
+                                      **({k: ex[k] for k in ('avg_pct', 'avg_s', 'watch_min', 'subs', 'shares', 'complete', 'ret50', 'reposts', 'quotes', 'reactions', 'views_24h') if ex.get(k) is not None} if isinstance(ex, dict) else {})}
         if per:
             out[name] = per
     return out

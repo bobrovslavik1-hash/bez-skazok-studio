@@ -2068,6 +2068,74 @@
     'Открой свой канал → «Управление каналом» → «Администраторы» → «Добавить администратора» → найди бота → оставь право «Публикация сообщений» → «Сохранить».',
     'Здесь нажми «Подключить», вставь токен и адрес канала — Студия проверит, что бот может публиковать.',
     'Токен — как пароль: вписывай только сюда, не в чат. Он хранится зашифрованным и назад не показывается.'];
+  // (11.12, «Аналитик» шаг 7) вход Telegram только для статистики канала (MTProto): бот её не видит
+  const HOWTO_TGS = ['Открой my.telegram.org (сайт Telegram, на английском) → впиши свой номер в международном виде → «Next».',
+    'Код придёт в приложение Telegram (сообщение от «Telegram») → впиши его в поле «Confirmation code» → «Sign In».',
+    'Нажми «API development tools». Если приложения ещё нет — заполни «App title» (например Studio), «Short name» (например studiostats, только латиница), «Platform» — «Desktop» → «Create application».',
+    'На странице будут «App api_id» (число) и «App api_hash» (32 знака). Скопируй их сюда, впиши свой номер → «Прислать код».',
+    'Код придёт в Telegram ещё раз — впиши его здесь → «Войти». Если включён облачный пароль — Студия попросит и его.',
+    'Вход только читает статистику твоих каналов. Студия от него ничего не пишет и не публикует; выйти — кнопкой «Выйти» (сеанс исчезнет и в «Устройствах» Telegram).'];
+  function tgStatsHtml(s) {
+    const L = s.login || {}, st = s.status || {};
+    if (L.connected) {
+      const u = L.user || {};
+      return `<div class="conn-acc"><div class="conn-acc-t"><span class="dot ${st.ok === false ? 'err' : 'ok'}"></span><b>Статистика канала: вход ${esc(u.name || '')}${u.username ? ' @' + esc(u.username) : ''}</b></div>
+        <div class="${st.ok === false ? 'conn-warn' : 'faint'}">${esc(st.text || 'первый сбор — в течение минуты после входа, дальше раз в сутки после 05:00')}</div>
+        <div class="faint">вход ${when(L.connected_at)}${L.collected_at ? ' · собрано ' + when(L.collected_at) : ''}${s.flag_on ? '' : ' · у этого направления переключатель «Telegram подробно и воронка» выключен'}</div>
+        <div class="actions"><button class="btn small" data-tgs-collect>Собрать сейчас</button>${s.here ? '' : `<a class="btn small" href="#/stats?tg=1&dir=${encodeURIComponent(s.dir || '')}">Открыть статистику</a>`}
+          <button class="btn small danger" data-tgs-off>Выйти</button></div></div>`;
+    }
+    const dead = L.dead ? `<div class="conn-warn">${esc(L.dead)}</div>` : '';
+    const pend = L.pending ? `<div class="faint">код отправлен на номер …${esc(L.pending_phone_last4 || '')}${L.pending === 'password' ? ' · нужен облачный пароль' : ''}</div>` : '';
+    return `<div class="note"><b>Статистика канала (по желанию)</b><div class="faint">Бот видит только просмотры. Пересылки, реакции, рост подписчиков и откуда они пришли — через вход Telegram для статистики. Один раз, на 5 минут.</div>${dead}${pend}
+      <div class="actions"><button class="btn small${L.pending ? ' primary' : ''}" data-tgs-login>${L.pending ? 'Ввести код' : 'Войти для статистики'}</button></div></div>`;
+  }
+  function bindTgStats(root, s, reload) {
+    root.querySelectorAll('[data-tgs-collect]').forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { const r = await api('/api/tgstats/collect', { body: {} }); toast(r.skipped || r.error || 'Собрано', !!(r.skipped || r.error)); reload(); } catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+    root.querySelectorAll('[data-tgs-off]').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('Выйти из входа Telegram для статистики? Сеанс закроется, статистика канала перестанет собираться (просмотры со страницы канала останутся).')) return;
+      try { await api('/api/tgstats', { method: 'DELETE' }); toast('Вышел'); reload(); } catch (e) { toast(e.message, true); }
+    }));
+    root.querySelectorAll('[data-tgs-login]').forEach(b => b.addEventListener('click', () => {
+      const L = s.login || {};
+      const dlg = drawer('Telegram: вход для статистики', 'только чтение статистики твоих каналов', `<div class="conn-form">
+          <ol class="conn-steps">${HOWTO_TGS.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+          <div id="tgs-s1"${L.pending ? ' hidden' : ''}>
+            <label>App api_id<input class="input" id="tgs-id" inputmode="numeric" autocomplete="off" maxlength="12" value="${esc(L.api_id || '')}" placeholder="число"></label>
+            <label>App api_hash<input class="input" id="tgs-hash" type="password" autocomplete="new-password" spellcheck="false" maxlength="40" placeholder="${L.api_id ? 'сохранён — впиши, только если меняешь' : '32 знака'}"></label>
+            <label>Номер телефона<input class="input" id="tgs-ph" inputmode="tel" autocomplete="off" maxlength="20" placeholder="+359…"></label>
+            <div class="actions"><button class="btn primary" id="tgs-send">Прислать код</button></div></div>
+          <div id="tgs-s2"${L.pending ? '' : ' hidden'}>
+            <label>Код из Telegram<input class="input" id="tgs-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+            <label id="tgs-pwl"${L.pending === 'password' ? '' : ' hidden'}>Облачный пароль Telegram<input class="input" id="tgs-pw" type="password" autocomplete="current-password"></label>
+            <div class="actions"><button class="btn primary" id="tgs-go">Войти</button><button class="btn small" id="tgs-again">Прислать код снова</button></div></div>
+          <div class="faint">api_hash и сеанс сразу шифруются на сервере и назад не показываются — ни здесь, ни в чате. Пароль Студия не хранит.</div></div>`);
+      const show = (two, pw) => { dlg.querySelector('#tgs-s1').hidden = two; dlg.querySelector('#tgs-s2').hidden = !two; dlg.querySelector('#tgs-pwl').hidden = !pw; };
+      dlg.querySelector('#tgs-again').addEventListener('click', () => show(false, false));
+      dlg.querySelector('#tgs-send').addEventListener('click', async (ev) => {
+        ev.target.disabled = true;
+        try {
+          await api('/api/tgstats/code', { body: { api_id: dlg.querySelector('#tgs-id').value, api_hash: dlg.querySelector('#tgs-hash').value, phone: dlg.querySelector('#tgs-ph').value } });
+          dlg.querySelector('#tgs-hash').value = '';
+          toast('Код отправлен в Telegram'); show(true, false);
+        } catch (e) { toast(e.message, true); }
+        ev.target.disabled = false;
+      });
+      dlg.querySelector('#tgs-go').addEventListener('click', async (ev) => {
+        ev.target.disabled = true;
+        try {
+          const r = await api('/api/tgstats/login', { body: { code: dlg.querySelector('#tgs-code').value, password: dlg.querySelector('#tgs-pw').value } });
+          dlg.querySelector('#tgs-pw').value = '';
+          if (r.pending === 'password') { toast('Нужен облачный пароль Telegram'); show(true, true); }
+          else { toast('Вошёл — первый сбор уже идёт'); closeDrawer(); reload(); }
+        } catch (e) { toast(e.message, true); }
+        ev.target.disabled = false;
+      });
+    }));
+  }
   const HOWTO_YT = ['В n8n открой Credentials → Add credential → «YouTube OAuth2 API».', 'Нажми «Sign in with Google» и войди той почтой, на которой канал.',
     'Назови вход «YouTube — канал …» и сохрани — он сам появится здесь.'];
   // запись входа в n8n есть, но вход в Google не выполнен (или устарел) — что сделать
@@ -2124,13 +2192,14 @@
 
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
   // (09.12) третья половина — «YouTube подробно»: CTR обложки, удержание, откуда пришли зрители (этап 3 плана)
-  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц']].map(([k, h, t]) =>
+  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['tg', '#/stats?tg=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📣 Telegram и воронка'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц']].map(([k, h, t]) =>
     `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
     if (params.get('yt') != null) return pageYtDeep(view, params);
     if (params.get('month') != null) return pageMonth(view, params);   // (10.12, этап 4) месячный пакет и журнал экспериментов
+    if (params.get('tg') != null) return pageTgFunnel(view, params);   // (11.12, Аналитик шаг 7) Telegram-канал подробно и воронка
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
     let d;
     let spP = null;  // разбор речи — строкой у каждого выпуска (если есть), по направлению вкладки
@@ -2699,6 +2768,100 @@
     </svg>`;
   }
 
+  // ---------- (11.12, «Аналитик» шаг 7) Telegram-канал подробно и воронка: ссылки /go/, метки бота, приглашения, заявки ----------
+  async function pageTgFunnel(view, params) {
+    view.innerHTML = head('Telegram и воронка', 'Канал подробно (рост, откуда пришли, пересылки, реакции) и путь «просмотр → переход → бот → заявка → продажа». Считает код, $0', statModes('tg', params.get('dir'))) + loading();
+    let dirs;
+    try { dirs = (await api('/api/stats')).directions || []; } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const did = params.get('dir') && dirs.some(g => g.id === params.get('dir')) ? params.get('dir') : (dirs.find(g => g.id === 'avtomatizaciya-i-uroki') || dirs[0] || { id: 'news' }).id;
+    let T, F;
+    try { [T, F] = await Promise.all([api('/api/tgstats?direction=' + encodeURIComponent(did)), api('/api/funnel?direction=' + encodeURIComponent(did))]); }
+    catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    T.dir = did;
+    T.here = true;
+    const reload = () => route();
+    const n = v => v == null ? '—' : fmtN(v);
+    const pc = v => v == null ? '—' : String(Math.round(v * 1000) / 10).replace('.', ',') + '%';
+    const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(x => `<a href="#/stats?tg=1&dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}">${esc(x.name)}</a>`).join('')}</nav></div>`;
+    const M = T.month || {};
+    const kpi = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
+    const srcList = (o) => Object.entries(o || {}).slice(0, 6).map(([k, v]) => `<span class="chip">${esc(k)} · ${pc(v)}</span>`).join(' ') || '<span class="faint">—</span>';
+    const days = (T.days || []).slice(-14);
+    const chan = `<div class="card"><div class="card-h"><h2><span class="conn-ic telegram">${I.tg}</span>Канал за 30 дней</h2>${badge(T.flag_on ? 'включено' : 'выключено', T.flag_on ? 'ok' : '')}</div><div class="card-b">
+      <div id="tgs-box2">${tgStatsHtml(T)}</div>
+      ${M.have ? `<div class="st-kpis">${kpi('Подписчики', n(M.followers_end), M.followers_change != null ? (M.followers_change >= 0 ? '+' : '') + M.followers_change + ' за период' : '')}
+        ${kpi('Пришли / ушли', (M.joined == null ? '—' : M.joined) + ' / ' + (M.left == null ? '—' : M.left), M.joined == null ? 'Telegram даёт с ~500 подписчиков' : '')}
+        ${kpi('Постов', n(M.posts), M.views_per_post != null ? '≈' + n(M.views_per_post) + ' просмотров на пост' : '')}
+        ${kpi('Пересылки', n(M.post_shares), 'реакций ' + n(M.post_reactions))}${M.notif_on_pct != null ? kpi('Со звуком', M.notif_on_pct + '%', 'включены уведомления') : ''}</div>
+        <div class="section-t">Откуда пришли подписчики</div><div>${srcList(M.sources_new_followers)}</div>
+        <div class="section-t">Откуда просмотры</div><div>${srcList(M.view_sources)}</div>
+        ${days.length ? `<div class="section-t">По дням</div><div class="scroll-x"><table class="table"><tr><th>День</th><th>Подп.</th><th>Пришли</th><th>Ушли</th><th>Постов</th><th>Просм. постов</th></tr>
+          ${days.slice().reverse().map(d => `<tr><td>${esc(d.day.slice(8, 10) + '.' + d.day.slice(5, 7))}</td><td>${n(d.followers)}</td><td>${n(d.joined)}</td><td>${n(d.left_n)}</td><td>${n(d.posts)}</td><td>${n(d.post_views)}</td></tr>`).join('')}</table></div>` : ''}`
+        : `<div class="faint" style="margin-top:8px">${esc(M.why || 'данных ещё нет')}</div>`}</div></div>`;
+    const R = F.report || {}, Tt = R.total || {}, PL = F.plats || {};
+    const row = (nm, x) => `<tr><td>${esc(nm)}</td><td>${n(x.views)}</td><td>${n(x.clicks)}</td><td>${n(x.starts)}</td><td>${n(x.joins)}</td><td><b>${n(x.leads)}</b></td><td>${n(x.sales)}${x.amount ? ' · ' + x.amount + ' €' : ''}</td><td>${x.leads_per_1000_views == null ? '—' : String(x.leads_per_1000_views).replace('.', ',')}</td></tr>`;
+    const funnelT = `<div class="scroll-x"><table class="table"><tr><th>Площадка</th><th>Просмотры</th><th>Переходы</th><th>«Старт» в боте</th><th>Вступили</th><th>Заявки</th><th>Продажи</th><th>Заявок на 1000</th></tr>
+      ${Object.entries(R.platforms || {}).map(([k, x]) => row(PL[k] || k, x)).join('')}${row('Всего', Tt)}</table></div>`;
+    const botNote = F.bot ? `<div class="faint">Ссылка на бота с меткой: <code>https://t.me/${esc(F.bot)}?start=yt_urok14</code> (yt — площадка, дальше — урок или пост). ${esc((F.bot_state || {}).text || 'Студия начнёт читать бота в течение минуты.')}</div>`
+      : '<div class="faint">У направления не подключён Telegram-канал с ботом — метки «Старт» и приглашения недоступны (Подключения → Telegram).</div>';
+    const links = (F.links || []).map(l => `<li><div class="grow"><div class="title"><code>${esc(l.short)}</code> <button class="btn small" data-copy="${esc(l.short)}">${I.copy}</button></div>
+        <div class="meta"><span>${esc(PL[l.platform] || l.platform)}</span><span>→ ${esc(l.url.length > 60 ? l.url.slice(0, 60) + '…' : l.url)}</span>${l.label ? `<span>${esc(l.label)}</span>` : ''}<span>переходов: <b>${l.clicks}</b></span>${l.last_at ? `<span>последний ${when(l.last_at)}</span>` : ''}</div></div>
+        <button class="btn small" data-arch="${esc(l.code)}" title="Ссылка продолжит работать">Убрать из списка</button></li>`).join('');
+    const inv = (R.invites || []).map(i => `<li><div class="grow"><div class="title"><code>${esc(i.link)}</code> <button class="btn small" data-copy="${esc(i.link)}">${I.copy}</button></div>
+        <div class="meta"><span>${esc(PL[i.platform] || i.platform)}</span><span>вступили: <b>${i.usage == null ? (i.joins_bot || 0) : Math.max(i.usage, i.joins_bot || 0)}</b></span></div></div></li>`).join('');
+    const leads = (F.recent || []).filter(x => x.kind !== 'start').map(x => `<li><div class="grow"><div class="title">${x.kind === 'sale' ? '💶 Продажа' : '📩 Заявка'} · ${esc(PL[x.platform] || x.platform)}${x.campaign ? ' · ' + esc(x.campaign) : ''}${x.amount ? ' · ' + x.amount + ' €' : ''}</div>
+        <div class="meta"><span>${when(x.at)}</span>${x.contact ? `<span>${esc(x.contact)} ${esc(x.name || '')}</span>` : ''}${x.text || x.note ? `<span>«${esc((x.text || x.note).slice(0, 140))}»</span>` : ''}</div></div>
+        ${x.by !== 'bot' ? `<button class="btn small" data-unmark="${x.id}">Убрать</button>` : ''}</li>`).join('');
+    const opt = Object.entries(PL).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+    const fun = `<div class="card"><div class="card-h"><h2>Воронка за 30 дней</h2>${badge(F.flag_on ? 'считает' : 'выключено', F.flag_on ? 'ok' : '')}</div><div class="card-b">
+      ${funnelT}
+      <div class="actions" style="margin-top:10px"><button class="btn small primary" data-mark="lead">+ Заявка</button><button class="btn small" data-mark="sale">+ Продажа</button></div>
+      <div class="section-t">Заявки и продажи</div>${leads ? `<ul class="rows">${leads}</ul>` : '<div class="faint">Пока нет. Заявка из бота появится сама (и придёт тебе в Telegram), из лички или по телефону — кнопкой «+ Заявка».</div>'}
+      <div class="section-t">Короткие ссылки</div>
+      <div class="conn-form" style="max-width:720px"><input class="input" id="go-code" maxlength="64" placeholder="код: yt-urok14-opisanie">
+        <input class="input" id="go-url" maxlength="1500" placeholder="куда вести: https://…">
+        <input class="input" id="go-label" maxlength="200" placeholder="подпись (необязательно)">
+        <label class="faint" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="go-utm" style="width:auto">UTM-метки (только для своего сайта)</label>
+        <div class="actions"><button class="btn primary" id="go-add">Создать ссылку</button></div>
+        <div class="faint">Начало кода — площадка: yt, th, fb, ig, tg, tt, site. Короткий адрес: ${esc(F.base || '')}код. Превью ссылок в соцсетях переходами не считаются, IP не хранится.</div></div>
+      ${links ? `<ul class="rows">${links}</ul>` : ''}
+      <div class="section-t">Метки бота и приглашения в канал</div>${botNote}
+      ${F.bot ? `<div class="conn-page" style="margin-top:6px"><select class="input" id="inv-pl">${opt}</select><button class="btn" id="inv-add">Ссылка-приглашение для площадки</button></div>` : ''}
+      ${inv ? `<ul class="rows">${inv}</ul>` : ''}
+      ${F.bot ? `<details class="conn-more"><summary>Приветствие бота на «Старт»${F.welcome ? ' · есть' : ' · нет (бот молчит)'}</summary>
+        <textarea class="input" id="fw-text" rows="3" maxlength="2000" placeholder="например: Привет! Напиши, что хочешь автоматизировать — отвечу лично.">${esc(F.welcome || '')}</textarea>
+        <div class="actions"><button class="btn small" id="fw-save">Сохранить</button></div></details>` : ''}
+    </div></div>`;
+    view.lastElementChild.outerHTML = tabs + chan + `<div style="height:14px"></div>` + fun;
+    bindTgStats(view.querySelector('#tgs-box2'), T, reload);
+    view.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy)));
+    const go = async (fn) => { try { await fn(); reload(); } catch (e) { toast(e.message, true); } };
+    const q = s => view.querySelector(s);
+    if (q('#go-add')) q('#go-add').addEventListener('click', () => go(async () => {
+      const r = await api('/api/funnel/link', { body: { direction: did, code: q('#go-code').value, url: q('#go-url').value, label: q('#go-label').value, utm: q('#go-utm').checked } });
+      copyText(r.short); toast('Ссылка создана и скопирована');
+    }));
+    view.querySelectorAll('[data-arch]').forEach(b => b.addEventListener('click', () => go(() => api('/api/funnel/link/' + encodeURIComponent(b.dataset.arch), { method: 'PUT', body: { archived: true } }))));
+    if (q('#inv-add')) q('#inv-add').addEventListener('click', () => go(async () => { const r = await api('/api/funnel/invite', { body: { direction: did, platform: q('#inv-pl').value } }); copyText(r.link); toast(r.again ? 'Ссылка уже была — скопирована' : 'Приглашение создано и скопировано'); }));
+    if (q('#fw-save')) q('#fw-save').addEventListener('click', () => go(async () => { await api('/api/funnel/welcome', { method: 'PUT', body: { direction: did, text: q('#fw-text').value } }); toast('Сохранено'); }));
+    view.querySelectorAll('[data-unmark]').forEach(b => b.addEventListener('click', () => { if (confirm('Убрать эту отметку?')) go(() => api('/api/funnel/mark/' + b.dataset.unmark, { method: 'DELETE' })); }));
+    view.querySelectorAll('[data-mark]').forEach(b => b.addEventListener('click', () => {
+      const sale = b.dataset.mark === 'sale';
+      const dlg = drawer(sale ? 'Продажа' : 'Заявка', 'отметить вручную', `<div class="conn-form">
+        <label>Откуда<select class="input" id="mk-pl">${opt}</select></label>
+        <label>Метка или ссылка (необязательно)<input class="input" id="mk-c" maxlength="80" placeholder="например yt-urok14"></label>
+        <label>Контакт (необязательно)<input class="input" id="mk-ct" maxlength="120" placeholder="@имя или телефон"></label>
+        ${sale ? '<label>Сумма, €<input class="input" id="mk-a" inputmode="decimal" maxlength="12"></label>' : ''}
+        <label>Заметка<input class="input" id="mk-n" maxlength="500"></label>
+        <div class="actions"><button class="btn primary" id="mk-save">Сохранить</button></div></div>`);
+      dlg.querySelector('#mk-save').addEventListener('click', () => go(async () => {
+        await api('/api/funnel/mark', { body: { direction: did, kind: sale ? 'sale' : 'lead', platform: dlg.querySelector('#mk-pl').value, campaign: dlg.querySelector('#mk-c').value,
+          contact: dlg.querySelector('#mk-ct').value, amount: sale ? dlg.querySelector('#mk-a').value : null, note: dlg.querySelector('#mk-n').value } });
+        closeDrawer(); toast('Отмечено');
+      }));
+    }));
+  }
+
   async function pageSpeech(view, params) {
     view.innerHTML = head('Моя речь', 'Как ты говоришь на записи: паразиты, остановки, запинки и насколько близко к сценарию. Считает код после монтажа — бесплатно, без Claude', statModes('speech', params.get('dir'))) + loading();
     let d;
@@ -2859,7 +3022,7 @@
         <div class="${T.can_post ? 'faint' : 'conn-warn'}">${T.can_post ? `бот @${esc((T.bot || {}).username)} — администратор, может публиковать` : esc(T.error || 'бот не может публиковать')}</div>
         <div class="faint">подключено ${when(T.connected_at)}${T.checked_at && T.checked_at !== T.connected_at ? ' · проверено ' + when(T.checked_at) : ''}</div>
         <div class="actions"><button class="btn small" data-tgcheck>Проверить</button><button class="btn small" data-tgset>Изменить</button>
-          <button class="btn small danger" data-tgoff>Отключить</button></div></div>`;
+          <button class="btn small danger" data-tgoff>Отключить</button></div></div><div id="tgs-box"></div>`;
     };
     // свой YouTube у направления: выбрать вход из n8n (каждый вход — одному направлению) + как завести новый
     const ytPick = () => {
@@ -3008,6 +3171,8 @@
         } catch (e) { toast(e.message, true); ev.target.disabled = false; }
       });
     }));
+    const tgsBox = view.querySelector('#tgs-box');
+    if (tgsBox) api('/api/tgstats?direction=' + DQ).then(s => { s.dir = did; tgsBox.innerHTML = tgStatsHtml(s); bindTgStats(tgsBox, s, route); }).catch(() => {});
     view.querySelectorAll('[data-tgcheck]').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true;
       try { const r = await api('/api/telegram/check?direction=' + DQ, { body: {} }); toast(r.can_post ? 'Проверил: бот может публиковать' : r.error, !r.can_post); route(); }
@@ -3156,7 +3321,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_auto_report: false, fx_retention_plus: false, fx_video_review: false, fx_comments: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_auto_report: false, fx_retention_plus: false, fx_video_review: false, fx_comments: false, fx_tg_stats: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -3252,6 +3417,7 @@
         ${row('Алерты в Telegram', sw('fx_alerts', v.fx_alerts === true), 'только редкое и важное, без ежедневных отчётов: не опубликовалось, сломался сбор статистики, кончается квота YouTube, не встало больше 20 % вставок; выпуск взлетает или проседает, всплеск в Facebook / Threads, шортс выстрелил. Одно и то же — не чаще раза в сутки, ночью (00–07) копится до утра. Выключи — ничего не придёт')}
         ${row('Просмотры первых суток', sw('fx_early_stats', v.fx_early_stats === true), 'первые 24 часа после публикации Студия и n8n «К8-Б» снимают просмотры каждые 15 минут и сравнивают выпуск с «ровесниками» — прошлыми выпусками того же возраста (1, 3, 6, 24 ч). Строка «Против ровесников» — на странице выпуска. Квота YouTube — около 100 единиц в сутки из 10 000')}
         ${row('Удержание подробно', sw('fx_retention_plus', v.fx_retention_plus === true), 'на «YouTube подробно» — все 100 точек кривой с секундами (у 30-минутного выпуска каждые 18 с), где начинают и бросают смотреть, горячие места с главой, вставкой и фразой, потери по сюжетам, куски без вставок, паразиты и паузы на кривой; признаки выпуска (вступление, первая вставка, вставок в минуту, доля ведущего, «крючок») — в месячный пакет. Только счёт кодом, выпуски не меняет, $0')}
+        ${row('Telegram подробно и воронка', sw('fx_tg_stats', v.fx_tg_stats === true), 'Telegram-канал подробно: просмотры, пересылки и реакции постов выпусков, рост подписчиков, кто пришёл и ушёл, откуда (раз в сутки; нужен вход Telegram для статистики в «Подключениях», без него — просмотры как раньше). Воронка: короткие ссылки Студии /go/ со счётчиком переходов, метки бота «Старт», ссылки-приглашения в канал по площадкам, заявки (из бота — сами, с сообщением тебе) и продажи кнопкой. Всё — на «Статистика» → «📣 Telegram и воронка» и в месячный отчёт. $0. Выключено — ссылки /go/ всё равно ведут, но не считают')}
         ${row('Комментарии, Facebook и Threads подробно', sw('fx_comments', v.fx_comments === true), 'комментарии зрителей YouTube, Facebook и Threads раз в 6 часов; раз в сутки Claude Haiku размечает тон (позитив, нейтрально, негатив, спам) и тему — доли цента; у Facebook — среднее время просмотра, досмотры и удержание, у Threads — репосты, цитаты, пересылки. Всё идёт в месячный пакет и отчёт; в Telegram ничего не шлёт')}
         ${row('Разбор видео по смыслу', sw('fx_video_review', v.fx_video_review === true), 'на 2-й день после публикации (когда YouTube отдал кривую) Студия берёт кадры из готового ролика в горячих местах — 3 до и 3 после — с расшифровкой ±30 с и списком вставок и спрашивает Gemini Flash-Lite, что там случилось: смена темы, длинный монолог, повтор, сбой, скучная вставка. Ответ — на «YouTube подробно» («Где уходили и что было на экране») и в месячный пакет. Раз в месяц — сравнение лучших и худших выпусков целиком (Gemini Flash) в месячном отчёте. Нужен ключ Gemini: Настройки → Ключи сервисов. Меньше цента за выпуск, ≈$1–2 в месяц, лимит — там же')}
         ${row('Месячный отчёт сам', sw('fx_auto_report', v.fx_auto_report === true), '3-го числа в 06:00 Claude Opus пишет отчёт и стратегию за прошлый месяц по готовым числам (цифры подставляет код), код и Claude Sonnet проверяют, PDF приходит в Telegram и лежит в «Месяц · отчёт» с кнопками «Принять / Отклонить» у советов. Около $0,5–1 в месяц на направление (баланс Anthropic API). Выключи — отчёт не пишется, разбор вручную в чате')}

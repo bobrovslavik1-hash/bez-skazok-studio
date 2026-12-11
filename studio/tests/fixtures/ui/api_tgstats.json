@@ -1,0 +1,172 @@
+{
+ "status": {
+  "ok": true,
+  "text": "подписчиков 516, постов за месяц 31, выпусков 4; статистика канала есть (рост, источники, просмотры по дням)",
+  "at": "2026-12-11T05:10:00+00:00",
+  "can_view_stats": true,
+  "followers": 516,
+  "title": "NODA"
+ },
+ "login": {
+  "connected": true,
+  "dead": "",
+  "user": {
+   "id": 1,
+   "name": "Александр",
+   "username": "alex"
+  },
+  "phone_last4": "1234",
+  "connected_at": "2026-12-12T09:00:00+00:00",
+  "pending": "",
+  "pending_phone_last4": "",
+  "collected_at": "2026-12-12T09:01:00+00:00"
+ },
+ "flag_on": true,
+ "month": {
+  "have": true,
+  "days": 30,
+  "followers_start": 470,
+  "followers_end": 516,
+  "followers_change": 46,
+  "joined": 61,
+  "left": 15,
+  "muted": 4,
+  "views": 21000,
+  "shares": 140,
+  "reactions": 530,
+  "posts": 31,
+  "post_views": 12700,
+  "post_shares": 120,
+  "post_reactions": 480,
+  "views_per_post": 410,
+  "sources_new_followers": {
+   "URL": 0.46,
+   "Search": 0.31,
+   "Channels": 0.15,
+   "PM": 0.08
+  },
+  "view_sources": {
+   "Followers": 0.71,
+   "Channels": 0.18,
+   "Other": 0.11
+  },
+  "notif_on_pct": 40.0,
+  "languages": {
+   "Russian": 0.75,
+   "Ukrainian": 0.25
+  },
+  "graphs": true
+ },
+ "days": [
+  {
+   "day": "2026-12-01",
+   "followers": 474,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-02",
+   "followers": 478,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-03",
+   "followers": 482,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-04",
+   "followers": 486,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-05",
+   "followers": 490,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-06",
+   "followers": 494,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-07",
+   "followers": 498,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-08",
+   "followers": 502,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-09",
+   "followers": 506,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-10",
+   "followers": 510,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  },
+  {
+   "day": "2026-12-11",
+   "followers": 514,
+   "joined": 5,
+   "left_n": 1,
+   "views": 700,
+   "shares": 5,
+   "posts": 1,
+   "post_views": 400
+  }
+ ]
+}

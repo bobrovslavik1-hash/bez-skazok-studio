@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments
+from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -412,6 +412,25 @@ async def comments_tool(episode_id: str = '', action: str = 'get') -> dict:
     if action == 'tone':
         return await _run(comments.tone)
     return await _run(comments.summary, episode_id, with_list=True)
+
+
+@mcp.tool()
+async def tg_funnel_tool(action: str = 'state', direction: str = 'news') -> dict:
+    """Telegram подробно и воронка (11.12, «Аналитик» шаг 7; tgdeep.py, funnel.py). action: state — вход Telegram для статистики
+    (без секретов), как прошёл сбор по каналам; channel — канал направления за 30 дней (рост, пришли/ушли, источники, просмотры постов);
+    collect — собрать сейчас (нужен вход); funnel — воронка направления за 30 дней (ссылки /go/, «Старт» с метками, вступления, заявки);
+    poll — прочитать ботов сейчас."""
+    if action == 'collect':
+        return await _run(tgdeep.collect)
+    if action == 'channel':
+        return await _run(tgdeep.page, direction or 'news')
+    if action == 'funnel':
+        return await _run(funnel.page, direction or 'news')
+    if action == 'poll':
+        return await _run(funnel.poll_once)
+    st = await _run(tgdeep.status)
+    st.pop('api_id', None)
+    return st
 
 
 @mcp.tool()

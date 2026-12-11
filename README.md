@@ -377,6 +377,11 @@
 - Для Facebook и Threads нужны права `pages_read_user_content`, `read_insights`, `threads_read_replies` — переподключить в «Подключениях».
 - Код: `studio/app/comments.py`, `stats.fb_insights`; n8n «К8-К · 💬 Комментарии YouTube», К10 (шлюз Haiku). MCP `comments_tool`. Тесты: `studio/tests/comments_check.py`, `social_deep_check.py`.
 
+## Telegram подробно и воронка (11.12, «Аналитик» шаг 7; `fx_tg_stats` — вкл. у новостей и «Автоматизации»)
+- **Канал подробно:** вход Telegram только для статистики («Подключения» → Telegram → «Войти для статистики»: api_id/api_hash с my.telegram.org, код). Раз в сутки — просмотры, пересылки и реакции постов выпусков, канал по дням; при ~500+ подписчиках — рост, пришли/ушли, откуда пришли и откуда просмотры. Без входа — просмотры как раньше (страница t.me/s/).
+- **Воронка:** короткие ссылки `/go/код` со счётчиком (без IP), метки бота `?start=yt_урок`, ссылки-приглашения по площадкам, заявки из бота (сами + сообщение в Telegram) и вручную, продажи. «Статистика» → «📣 Telegram и воронка», месячный пакет и отчёт. $0.
+- Код: `studio/app/tgdeep.py`, `studio/app/funnel.py`. MCP `tg_funnel_tool`. Тесты: `studio/tests/tg_stats_check.py`, `studio/tests/funnel_check.py`.
+
 ## Версии
 
 Служебное → «Версии» (`#/versions`, 03.12, `studio/app/versions.py`): «сейчас 48 источников и такие настройки — версия 1; поменяли — версия 2; откатиться в любой момент».

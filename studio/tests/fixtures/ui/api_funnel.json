@@ -1,0 +1,116 @@
+{
+ "flag_on": true,
+ "base": "https://studio.194.146.12.84.sslip.io/go/",
+ "bot": "noda_bot",
+ "bot_state": {
+  "ok": true,
+  "text": "бот @noda_bot читается Студией: «Старт» с меткой, заявки и вступления по ссылкам записываются"
+ },
+ "links": [
+  {
+   "code": "yt-urok14-opisanie",
+   "short": "https://studio.194.146.12.84.sslip.io/go/yt-urok14-opisanie",
+   "url": "https://t.me/noda_bot?start=yt_urok14",
+   "platform": "youtube",
+   "episode_id": "",
+   "label": "урок 14, описание",
+   "utm": false,
+   "clicks": 37,
+   "hits": 44,
+   "last_at": "2026-12-11T15:00:00+00:00",
+   "created_at": "2026-12-05T10:00:00+00:00"
+  }
+ ],
+ "report": {
+  "period": {
+   "from": "2026-11-11",
+   "to": "2026-12-11"
+  },
+  "total": {
+   "views": 9800,
+   "clicks": 52,
+   "starts": 19,
+   "joins": 23,
+   "leads": 4,
+   "sales": 1,
+   "amount": 150.0,
+   "leads_per_1000_views": 0.41,
+   "click_rate_pct": 0.53
+  },
+  "platforms": {
+   "youtube": {
+    "views": 7000,
+    "clicks": 37,
+    "starts": 14,
+    "joins": 12,
+    "leads": 3,
+    "sales": 1,
+    "amount": 150.0,
+    "leads_per_1000_views": 0.43,
+    "click_rate_pct": 0.53
+   },
+   "threads": {
+    "views": 2800,
+    "clicks": 15,
+    "starts": 5,
+    "joins": 11,
+    "leads": 1,
+    "sales": 0,
+    "amount": 0.0,
+    "leads_per_1000_views": 0.36,
+    "click_rate_pct": 0.54
+   }
+  },
+  "campaigns": [],
+  "invites": [
+   {
+    "link": "https://t.me/+AbCdEf",
+    "platform": "threads",
+    "name": "Threads",
+    "usage": 11,
+    "joins_bot": 9,
+    "usage_at": null
+   }
+  ]
+ },
+ "recent": [
+  {
+   "id": 3,
+   "kind": "lead",
+   "platform": "youtube",
+   "campaign": "urok14",
+   "contact": "@ivan",
+   "name": "Иван",
+   "text": "Хочу автоматизировать заявки с сайта",
+   "amount": null,
+   "note": "",
+   "at": "2026-12-10T12:00:00+00:00",
+   "by": "bot"
+  },
+  {
+   "id": 4,
+   "kind": "sale",
+   "platform": "youtube",
+   "campaign": "yt-urok14",
+   "contact": "",
+   "name": "",
+   "text": "",
+   "amount": 150.0,
+   "note": "настройка бота",
+   "at": "2026-12-11T12:00:00+00:00",
+   "by": "alex"
+  }
+ ],
+ "welcome": "",
+ "plats": {
+  "youtube": "YouTube",
+  "threads": "Threads",
+  "facebook": "Facebook",
+  "instagram": "Instagram",
+  "telegram": "Telegram",
+  "tiktok": "TikTok",
+  "site": "сайт",
+  "linkedin": "LinkedIn",
+  "other": "другое"
+ }
+}
