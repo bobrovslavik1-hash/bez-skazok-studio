@@ -2153,3 +2153,13 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
   .rows > li.comp-v { flex-wrap: wrap; align-items: flex-start; }
   .rows > li.comp-v .grow { flex-basis: 100%; }
 }
+/* (11.12, «Аналитик» шаг 9) Слова и упаковка */
+.wd-lbs { margin-top: 6px; }
+.wd-lb b { font-weight: 600; }
+.wd-t td, .wd-t th { padding: 6px 10px; }
+.wd-t .wd-pl th { text-align: left; padding-top: 14px; font-size: 13px; letter-spacing: .02em; }
+.wd-t .wd-h td { font-size: 12px; padding-top: 2px; padding-bottom: 2px; }
+.wd-hyp { margin: 6px 0 0; padding-left: 18px; }
+.wd-hyp li { margin: 4px 0; }
+.wd-hyp .btn { margin-left: 6px; vertical-align: middle; }
+.wd-note { margin-bottom: 10px; }

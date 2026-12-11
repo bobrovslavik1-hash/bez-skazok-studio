@@ -494,6 +494,16 @@ UPDATE studio_directions SET fx_competitors = 'FALSE' WHERE fx_competitors IS NU
 UPDATE studio_directions SET fx_competitors = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:competitors_1112');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:competitors_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 11.12, «Аналитик» шаг 9: «Слова и упаковка» (fx_words) — метки заголовка, обложки и первых ≈54 с (meta.words), эмоция — Claude Haiku
+-- раз в сутки (кэш studio_words_emo по тексту), раздел words в месячном пакете. Вкл. у новостей один раз
+CREATE TABLE IF NOT EXISTS studio_words_emo (
+  workspace_id TEXT NOT NULL DEFAULT 'main', h TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', emo TEXT NOT NULL, src TEXT NOT NULL DEFAULT 'haiku',
+  at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, h));
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_words TEXT;
+UPDATE studio_directions SET fx_words = 'FALSE' WHERE fx_words IS NULL;
+UPDATE studio_directions SET fx_words = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:words_1112');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:words_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

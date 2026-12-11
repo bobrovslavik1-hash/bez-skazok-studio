@@ -2469,7 +2469,8 @@
     const mix = Object.entries(l.sources_mix || {}).slice(0, 3);
     if (mix.length) bits.push(`<span class="yd-lb">откуда сюжеты: ${mix.map(([k, v]) => `${esc(k)} ${Math.round(v * 100)}%`).join(' · ')}</span>`);
     if (l.opening) bits.push(`<span class="yd-lb">начало: «${esc(l.opening)}»</span>`);
-    return `<div class="yd-lbs">${bits.filter(Boolean).join('')}</div>`;
+    const wd = (l.words || []).map(w => `<span class="yd-lb wd-lb" title="Слова и упаковка: метки считает код, эмоцию — Claude Haiku (или словарь)"><b>${esc(w.place)}:</b> ${(w.bits || []).map(esc).join(' · ')}</span>`).join('');
+    return `<div class="yd-lbs">${bits.filter(Boolean).join('')}</div>${wd ? `<div class="yd-lbs wd-lbs">${wd}</div>` : ''}`;
   }
   const ydCtr = e => { const r = (e && e.reach) || {}, w = r.week1 || {};
     return w.ctr != null ? { v: w.ctr, imp: w.impressions, wk: true } : r.ctr != null ? { v: r.ctr, imp: r.impressions } : null; };
@@ -2537,6 +2538,37 @@
   const MP_PL = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram', telegram: 'Telegram' };
   const MP_ST = { planned: ['в плане', ''], running: ['идёт', 'warn'], done: ['закончен', 'ok'], dropped: ['отменён', ''] };
   const MP_VD = { worked: 'сработало', failed: 'не сработало', unclear: 'пока непонятно' };
+  // (11.12, «Аналитик» шаг 9) «Слова и упаковка»: группы признаков заголовка, обложки и первых ≈54 с; вывод — только по порогу честности
+  function mpWordsCard(w, did) {
+    if (!w || !w.v) return '';
+    const ch = w.channel || {}, c = w.cfg || {};
+    const sgn = v => v == null ? '—' : (v > 0 ? '+' : '') + String(Math.round(v * 1000) / 10).replace('.', ',') + '%';
+    const VD = { works: ['работает', 'ok'], hurts: ['вредит', 'err'], unclear: ['пока непонятно', ''] };
+    const NEG = /^(без |не главная|утверждение|нет негативных)/;   // «обратные» группы — только если у них есть вывод
+    const gs = (w.groups || []).filter(g => g.verdict !== 'unclear' || (g.n >= 2 && !NEG.test(g.key)))
+      .sort((a, b) => (a.verdict === 'unclear') - (b.verdict === 'unclear') || b.n - a.n);
+    const rowG = g => { const [vl, tone] = VD[g.verdict] || VD.unclear, op = g.place === 'o';
+      return `<tr><td>${esc(g.key)}</td><td class="r num">${g.n}</td>
+        <td class="r num">${op ? (g.hook != null ? ydPct(g.hook) : '—') : (g.ctr_smooth != null ? ydPct(g.ctr_smooth) : '—')}</td>
+        <td class="r num">${sgn(op ? g.hook_diff : g.ctr_diff)}</td><td class="r num">${g.resid != null ? '×' + String(g.resid).replace('.', ',') : '—'}</td>
+        <td><span class="badge ${tone}" title="${esc(g.why || '')}">${vl}</span>${g.verdict === 'unclear' && g.why ? ` <small class="faint">${esc(g.why)}</small>` : ''}</td></tr>`; };
+    const place = (p, name, mlab) => { const xs = gs.filter(g => g.place === p);
+      return xs.length ? `<tr class="wd-pl"><th colspan="6">${name}</th></tr><tr class="wd-h"><td class="faint">группа</td><td class="r faint">выпуски</td><td class="r faint">${mlab}</td><td class="r faint">против ${p === 'o' ? 'всех' : 'канала'}</td><td class="r faint">остаток</td><td class="faint">вывод</td></tr>${xs.map(rowG).join('')}` : ''; };
+    const tbl = gs.length ? `<div class="scroll-x"><table class="table wd-t"><tbody>${place('t', 'Заголовок', 'CTR сглаж.')}${place('c', 'Обложка', 'CTR сглаж.')}${place('o', 'Начало: первые ≈54 с', 'точки 2–3')}</tbody></table></div>`
+      : `<div class="faint">Метки появятся у выпусков после публикации (раз в час), числа — с отчётами CTR YouTube.</div>`;
+    const hy = w.hypotheses || {}, hf = (hy.features || []).filter(h => h.hypothesis);
+    const hyp = hy.videos ? `<div class="label yd-gap">Гипотезы из чужих выбросов <span class="faint">· ${hy.videos} роликов за ${hy.days} дней, выбросов ${hy.outliers}</span></div>${hf.length
+      ? `<ul class="wd-hyp">${hf.map(h => `<li>у выбросов чаще <b>${esc(h.label)}</b>: ${ydPct(h.share_out)} против ${ydPct(h.share_all)} у всех <button class="btn small" data-wflag="${esc(h.flag)}" title="Эксперимент «по меткам», метрика — CTR 1-й недели">В журнал</button></li>`).join('')}</ul>
+        <div class="faint yd-sub">Это идеи для опыта, а не доказательство: у чужого канала своя тема и аудитория.</div>`
+      : `<div class="faint">${esc(hy.note || 'Перевеса признаков у выбросов пока нет.')}</div>`}` : '';
+    const ab = w.ab || {}, ar = ab.results || {};
+    const abl = ab.n ? `<div class="label yd-gap">A/B-тесты YouTube за месяц</div><div class="faint yd-sub">${ab.n}: победитель ${ar.winner || 0}, одинаково ${ar.same || 0}, неясно ${ar.unclear || 0}${Object.keys(ab.winners || {}).length ? ' · побеждали: ' + Object.entries(ab.winners).map(([k, n]) => `«${esc(k)}» ${n}`).join(', ') : ''}</div>` : '';
+    const er = w.emo_run || {};
+    const emo = er.err ? `<div class="note wd-note">Эмоцию пока размечает словарь: Claude Haiku не ответил (${esc(String(er.err).slice(0, 120))}).</div>` : '';
+    return `<div class="card wd"><div class="card-h"><h2>Слова и упаковка</h2><span class="faint">CTR канала за ${c.ch_days || 60} дней: <b>${ch.ctr != null ? ydPct(ch.ctr) : '—'}</b> · размечено ${w.labeled || 0} из ${w.of || 0}</span></div><div class="card-b">
+      ${emo}${tbl}<div class="faint yd-sub">«Работает / вредит» — только если в группе ≥ ${c.min_n || 5} выпусков, разница ≥ ${Math.round((c.ctr_x || .15) * 100)}% (точки 2–3 — ≥ ${Math.round((c.hook_x || .05) * 100)}%) и в прошлом месяце так же. CTR сглажен к уровню канала: маленькая группа почти не отходит от общего. Остаток — просмотры на 7-й день против ожидаемых по похожим выпускам (сила новостного дня и класс сюжетов): ×1 — как ожидали.</div>
+      ${hyp}${abl}</div></div>`;
+  }
   const MP_MON = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
   const mpShift = (m, k) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7); };
   const mpName = m => MP_MON[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4);
@@ -2701,6 +2733,7 @@
       <div class="form-row"><label class="faint">Старт <input class="input" type="date" id="mx-s"></label><label class="faint">План до <input class="input" type="date" id="mx-e"></label>
         <button class="btn primary" id="mx-save">Записать в журнал</button></div>
       <div class="faint">Переключатель эксперимента включается отдельно — в «Направлениях». Правило: одна большая перемена в месяц; вывод — когда в варианте и в базе по 5 выпусков.</div></div></details>`;
+    const wdCard = mpWordsCard(d.words, did);
     const xs = ex.experiments || [];
     const expCard = `<div class="card"><div class="card-h"><h2>Журнал экспериментов</h2><span class="faint">${ex.flag_on ? 'что меняли, с какого числа и чем кончилось' : 'у направления выключена «Месячная статистика»: журнал работает, фон дня не снимается'}</span></div>
       <div class="card-b">${xs.length ? xs.map(expRow).join('') : '<div class="faint mp-empty">Пока пусто. Эксперименты появятся после первого месячного разбора — или запиши свой.</div>'}${form}</div></div>`;
@@ -2715,7 +2748,7 @@
       <span>вставок встало: <b>${pr.inserts_placed_share_median != null ? ydPct(pr.inserts_placed_share_median) : '—'}</b></span></div></div>`;
     const how = `<div class="note">Отчёт за месяц пишется сам (карточка «Отчёт за месяц» вверху), если включён «Месячный отчёт сам». Вручную: новый чат Claude (Opus): «Проведи месячный разбор за ${esc(mpName(mpShift(m, 0)).toLowerCase())}: Без сказок и Автоматизация». Claude возьмёт этот же пакет через коннектор Студии, прочитает прошлый отчёт и журнал, напишет отчёт и стратегию в <code>docs/отчёты/</code> и предложит 1–2 эксперимента. Без твоего «да» эксперименты не начинаются.</div>`;
     const auto = an ? mpAutoCard(an, did, m) : '';
-    view.lastElementChild.outerHTML = dirPick + bar + auto + kpis + noteBox + platCard + topCard + expCard + spCard + prCard + how;
+    view.lastElementChild.outerHTML = dirPick + bar + auto + kpis + noteBox + platCard + topCard + wdCard + expCard + spCard + prCard + how;
     if (an) mpAutoBind(view, an, did, m, () => pageMonth(view, params));
     view.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
       const id = Number(b.dataset.x), act = b.dataset.act;
@@ -2733,6 +2766,12 @@
       if (!confirm(act === 'start' ? 'Начать эксперимент сегодня? Если для него нужен переключатель — включи его в «Направлениях».' : 'Отменить эксперимент? Запись останется в журнале.')) return;
       b.disabled = true;
       try { await api('/api/experiments', { body: { id, status: act === 'start' ? 'running' : 'dropped' } }); toast('Записал в журнал'); pageMonth(view, params); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+    view.querySelectorAll('[data-wflag]').forEach(b => b.addEventListener('click', async () => {   // (11.12, шаг 9) гипотеза → журнал
+      if (!confirm('Записать гипотезу в журнал экспериментов («в плане»)? Начинаешь сам кнопкой «Начать сегодня»; метки «вариант / база» Студия поставит по заголовкам.')) return;
+      b.disabled = true;
+      try { await api('/api/words/experiment', { body: { direction: did, flag: b.dataset.wflag } }); toast('Гипотеза в журнале'); pageMonth(view, params); }
       catch (e) { toast(e.message, true); b.disabled = false; }
     }));
     const sv = $('#mx-save', view);
@@ -3573,6 +3612,7 @@
         ${row('Просмотры первых суток', sw('fx_early_stats', v.fx_early_stats === true), 'первые 24 часа после публикации Студия и n8n «К8-Б» снимают просмотры каждые 15 минут и сравнивают выпуск с «ровесниками» — прошлыми выпусками того же возраста (1, 3, 6, 24 ч). Строка «Против ровесников» — на странице выпуска. Квота YouTube — около 100 единиц в сутки из 10 000')}
         ${row('Удержание подробно', sw('fx_retention_plus', v.fx_retention_plus === true), 'на «YouTube подробно» — все 100 точек кривой с секундами (у 30-минутного выпуска каждые 18 с), где начинают и бросают смотреть, горячие места с главой, вставкой и фразой, потери по сюжетам, куски без вставок, паразиты и паузы на кривой; признаки выпуска (вступление, первая вставка, вставок в минуту, доля ведущего, «крючок») — в месячный пакет. Только счёт кодом, выпуски не меняет, $0')}
         ${row('Чужие каналы', sw('fx_competitors', v.fx_competitors === true), 'раз в сутки Студия снимает каналы конкурентов из «Статистика» → «🥊 Конкуренты» (там же кнопка «Добавить канал»): их ролики за 30 дней с просмотрами, лайками и комментариями через n8n «К13» (официальный YouTube API, ≈ 30–60 единиц квоты из 10 000, $0). «Выстрелил» — в 3+ раза выше медианы своего канала в том же возрасте. Обложки таких роликов и до 20 роликов в месяц «по смыслу» разбирает Gemini (нужен ключ Gemini, копейки). Всё — в месячный отчёт. Выключено — снимков нет, список каналов остаётся')}
+        ${row('Слова и упаковка', sw('fx_words', v.fx_words === true), 'раз в час код размечает заголовок, текст обложки и первые ≈54 с выпуска: имя, цифра, вопрос, «что это значит / почему / что будет», срочность, цитата, длина; эмоцию (грусть, страх, гнев, нейтрально) раз в сутки — Claude Haiku (доли цента в месяц). На «Месяце» — карточка «Слова и упаковка»: сглаженный CTR групп, остаток против ожидаемого, вывод только по порогу честности, гипотезы из чужих выбросов. Выключи — разметки и раздела нет')}
         ${row('Telegram подробно и воронка', sw('fx_tg_stats', v.fx_tg_stats === true), 'Telegram-канал подробно: просмотры, пересылки и реакции постов выпусков, рост подписчиков, кто пришёл и ушёл, откуда (раз в сутки; нужен вход Telegram для статистики в «Подключениях», без него — просмотры как раньше). Воронка: короткие ссылки Студии /go/ со счётчиком переходов, метки бота «Старт», ссылки-приглашения в канал по площадкам, заявки (из бота — сами, с сообщением тебе) и продажи кнопкой. Всё — на «Статистика» → «📣 Telegram и воронка» и в месячный отчёт. $0. Выключено — ссылки /go/ всё равно ведут, но не считают')}
         ${row('Комментарии, Facebook и Threads подробно', sw('fx_comments', v.fx_comments === true), 'комментарии зрителей YouTube, Facebook и Threads раз в 6 часов; раз в сутки Claude Haiku размечает тон (позитив, нейтрально, негатив, спам) и тему — доли цента; у Facebook — среднее время просмотра, досмотры и удержание, у Threads — репосты, цитаты, пересылки. Всё идёт в месячный пакет и отчёт; в Telegram ничего не шлёт')}
         ${row('Разбор видео по смыслу', sw('fx_video_review', v.fx_video_review === true), 'на 2-й день после публикации (когда YouTube отдал кривую) Студия берёт кадры из готового ролика в горячих местах — 3 до и 3 после — с расшифровкой ±30 с и списком вставок и спрашивает Gemini Flash-Lite, что там случилось: смена темы, длинный монолог, повтор, сбой, скучная вставка. Ответ — на «YouTube подробно» («Где уходили и что было на экране») и в месячный пакет. Раз в месяц — сравнение лучших и худших выпусков целиком (Gemini Flash) в месячном отчёте. Нужен ключ Gemini: Настройки → Ключи сервисов. Меньше цента за выпуск, ≈$1–2 в месяц, лимит — там же')}

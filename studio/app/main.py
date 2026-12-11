@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors
+from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -60,6 +60,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=comments.loop, name='comments', daemon=True).start()   # комментарии FB/Threads и тон (11.12, Аналитик шаг 6, fx_comments)
     threading.Thread(target=tgdeep.loop, name='tg-stats', daemon=True).start()
     threading.Thread(target=competitors.loop, name='competitors', daemon=True).start()   # чужие каналы раз в сутки после 05:00 (11.12, Аналитик шаг 8, fx_competitors)   # Telegram-канал подробно раз в сутки (11.12, Аналитик шаг 7, fx_tg_stats)
+    threading.Thread(target=words.loop, name='words', daemon=True).start()   # слова и упаковка: метки раз в час, эмоция Haiku раз в сутки (11.12, Аналитик шаг 9, fx_words)
     threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
     async with mcp.session_manager.run():
@@ -1098,6 +1099,38 @@ async def comp_update(cid: int, request: Request, user=Depends(auth.current_user
 def comp_remove(cid: int, request: Request, user=Depends(auth.current_user)):
     auth.require_write(request)
     return _comp_errors(competitors.remove, cid, user['login'], user['workspace_id'])
+
+
+# ---------- слова и упаковка (11.12, «Аналитик» шаг 9) ----------
+@app.get('/api/words')
+def words_page(direction: str = '', month: str = '', user=Depends(auth.current_user)):
+    return _comp_errors(words.page, _dir(direction), month, user['workspace_id'])
+
+
+@app.get('/api/words/state')
+def words_state(user=Depends(auth.current_user)):
+    return words.state(user['workspace_id'])
+
+
+@app.post('/api/words/experiment')
+async def words_experiment(request: Request, user=Depends(auth.current_user)):
+    """Гипотеза (признак words:t_q …) → эксперимент «по меткам» в журнал, статус «в плане»."""
+    auth.require_write(request)
+    b = await _body(request)
+    return _comp_errors(words.hypothesis_to_experiment, _dir(b.get('direction')), str(b.get('flag') or ''), str(b.get('title') or ''),
+                        str(b.get('hypothesis') or ''), user['login'], user['workspace_id'])
+
+
+@app.post('/api/words/run')
+async def words_run(request: Request, user=Depends(auth.current_user)):
+    """Разметить сейчас: метки выпусков; with_emotions — ещё эмоция Claude Haiku (доли цента)."""
+    auth.require_write(request)
+    b = await _body(request)
+    out = {}
+    if b.get('with_emotions'):
+        out['emotions'] = await run_in_threadpool(words.emotions, user['workspace_id'])
+    out['label'] = await run_in_threadpool(words.label_all, user['workspace_id'])
+    return out
 
 
 @app.get('/api/competitors/{cid}/videos')

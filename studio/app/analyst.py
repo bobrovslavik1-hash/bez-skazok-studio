@@ -193,6 +193,12 @@ def _date_ru(s):
 KIND_RU_C = {'long': 'ролик', 'short': 'шортс', 'live': 'эфир'}
 
 
+def words_groups(pack: dict) -> list:
+    """(11.12, шаг 9) группы слов для отчёта: с вердиктом «работает / вредит» и все, где ≥ 2 выпусков (порядок стабилен — ключи words.gN)."""
+    gs = (pack.get('words') or {}).get('groups') or []
+    return [g for g in gs if g.get('verdict') in ('works', 'hurts') or (g.get('n') or 0) >= 2][:60]
+
+
 def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: list | None = None) -> dict:
     """Пакет → плоский словарь «ключ → {v, label, unit, n, spread, metric}». Пустые числа не попадают (их нет — «нет данных»)."""
     K = {}
@@ -317,6 +323,23 @@ def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: li
                 lab, u = EP_LABEL.get(m, (m, ''))
                 put(f'grp.{g}.{s}.{m}', _val(m, v), f'{GROUP_RU.get(g, g)} «{it.get("key")}»: {lab}, медиана', u,
                     n=(it.get('have') or {}).get(m), spread=_val(m, _mad(x.get(m) for x in xs)), metric=m)
+    for i, g in enumerate(words_groups(pack), 1):   # (11.12, шаг 9) слова и упаковка: вердикт считал код (порог честности)
+        nm = f'{g["label"]} (вердикт кода: {g.get("verdict_ru")})'
+        put(f'words.g{i}.n', g.get('n'), f'{nm}: выпусков', 'шт.')
+        put(f'words.g{i}.ctr', g.get('ctr_smooth'), f'{nm}: сглаженный CTR 1-й недели', '%', n=g.get('n_ctr'), ratio=True)
+        put(f'words.g{i}.ctr_diff', g.get('ctr_diff'), f'{nm}: сглаженный CTR против CTR канала за 60 дней', '%', n=g.get('n_ctr'), ratio=True)
+        put(f'words.g{i}.resid', g.get('resid'), f'{nm}: просмотры на 7-й день против ожидаемых по похожим выпускам (1 — как ожидали), медиана', 'раз',
+            n=g.get('n_resid'))
+        put(f'words.g{i}.hook', g.get('hook'), f'{nm}: доля зрителей на точках 2–3 кривой, медиана', '%', n=g.get('n_hook'), ratio=True)
+        put(f'words.g{i}.hook_diff', g.get('hook_diff'), f'{nm}: доля на точках 2–3 против всех выпусков месяца', '%', n=g.get('n_hook'), ratio=True)
+    wd = pack.get('words') or {}
+    put('words.ch_ctr', (wd.get('channel') or {}).get('ctr'), 'CTR канала за 60 дней (база для сглаживания)', '%', ratio=True)
+    put('words.labeled', wd.get('labeled'), 'выпусков месяца с метками слов', 'шт.')
+    for i, h in enumerate([h for h in ((wd.get('hypotheses') or {}).get('features') or []) if h.get('hypothesis')], 1):
+        put(f'words.hyp{i}.out', h.get('share_out'), f'чужие выбросы: доля с признаком «{h.get("label")}»', '%', ratio=True,
+            n=(wd.get('hypotheses') or {}).get('outliers'))
+        put(f'words.hyp{i}.all', h.get('share_all'), f'все чужие ролики: доля с признаком «{h.get("label")}»', '%', ratio=True,
+            n=(wd.get('hypotheses') or {}).get('videos'))
     for w in (pack.get('speech') or {}).get('weeks') or []:
         wk = 'w' + str(w.get('week', '')).split('-W')[-1]
         for f, lab, u in SPEECH_F:
@@ -426,7 +449,7 @@ def system_prompt(pack: dict) -> str:
 - platforms — подписчики (начало → конец), просмотры (сумма и медиана на выпуск) по площадкам; всплески — отдельно, нормой не считать.
 - episodes — топ-3 и анти-топ-3 (YouTube на 7-й день; если 7-го дня нет — по первым суткам с пометкой). У каждого ответ «тема или упаковка»:
   вырос CTR — упаковка; вырос % просмотра/досмотр — содержание; тема залетела на всех площадках — тема.
-- packaging — шаблоны и цвета обложек (CTR, % просмотра), A/B-тесты.
+- packaging — шаблоны и цвета обложек (CTR, % просмотра), A/B-тесты; слова заголовков, обложек и первых секунд — только по вердикту кода из раздела СЛОВА И УПАКОВКА (ключи words.*).
 - content — рубрики, длина, число сюжетов, новостной день, где уходят зрители, время записи и публикации.
 - speech — речь по неделям и за месяц.
 - production — от записи до публикации, сбои, вставки, стоимость ИИ на выпуск.
@@ -497,6 +520,20 @@ def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_s
                 bits.append(f'крючок: {dp.get("hook_60s") or "—"}; темп: {dp.get("pace") or "—"}; приёмы: {", ".join(dp.get("techniques") or []) or "—"}; '
                             f'попробовать: {", ".join(dp.get("try_here") or []) or "—"}')
             lines.append('- ' + ' | '.join(bits))
+    wd = pack.get('words') or {}
+    if wd.get('groups'):   # (11.12, шаг 9) слова и упаковка — вердикт считал код
+        lines.append('\nСЛОВА И УПАКОВКА (заголовок, обложка, первые ≈54 с; вердикт считал код по порогу честности: ≥ 5 выпусков, разница ≥ 15 % '
+                     '(точки 2–3 — ≥ 5 %), в прошлом месяце в ту же сторону). Пиши «работает / вредит» только там, где так сказал код; остальное — «пока непонятно», без выводов:')
+        gs = words_groups(pack)
+        firm = [(i, g) for i, g in enumerate(gs, 1) if g.get('verdict') in ('works', 'hurts')]
+        for i, g in firm:
+            lines.append(f'- words.g{i}: {g["label"]} — {g["verdict_ru"]} ({g.get("why")})')
+        if not firm:
+            lines.append('- ни одна группа пока не прошла порог честности (данных мало или держится один месяц) — так и напиши одним утверждением')
+        hy = [h for h in ((wd.get('hypotheses') or {}).get('features') or []) if h.get('hypothesis')]
+        if hy:
+            lines.append('Гипотезы из чужих выбросов (идея для опыта, не доказательство; ключи words.hypN.*): ' + '; '.join(
+                f'words.hyp{i}: {h["label"]}' for i, h in enumerate(hy, 1)))
     lines.append('\nЖУРНАЛ ЭКСПЕРИМЕНТОВ (ключи expID.*):')
     for x in exps or []:
         a = x.get('arms') or {}

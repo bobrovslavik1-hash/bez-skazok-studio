@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors
+from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -459,6 +459,30 @@ async def competitors_tool(action: str = 'state', direction: str = 'news', link:
     if action == 'deep':
         return await _run(competitors.deep_one, video_id)
     return await _run(competitors.state)
+
+
+@mcp.tool()
+async def words_tool(action: str = 'state', direction: str = 'news', month: str = '', episode_id: str = '', flag: str = '') -> dict:
+    """Слова и упаковка (11.12, «Аналитик» шаг 9; words.py). action: state — сколько выпусков размечено, кэш эмоций, последние запуски;
+    episode — метки выпуска episode_id (заголовок, обложка, первые ≈54 с); page — раздел месяца month ('2026-12') направления: CTR канала
+    за 60 дней, группы признаков (сглаженный CTR, остаток против ожидаемого, доля на точках 2–3, вердикт кода), гипотезы из чужих
+    выбросов, A/B; label — пересчитать метки сейчас; emotions — эмоция Claude Haiku сейчас (доли цента); experiment — гипотезу flag
+    (words:t_q, words:t_emo=fear…) в журнал экспериментов «в плане» — только по просьбе Алекса."""
+    if action == 'episode':
+        return await _run(words.for_episode, episode_id) or {'note': 'меток нет: переключатель выключен или выпуск ещё не размечен'}
+    if action == 'page':
+        r = await _run(words.page, direction or 'news', month)
+        r['groups'] = [g for g in r.get('groups') or [] if g.get('n', 0) >= 2]
+        for g in r['groups']:
+            g.pop('ids', None)
+        return r
+    if action == 'label':
+        return await _run(words.label_all)
+    if action == 'emotions':
+        return await _run(words.emotions)
+    if action == 'experiment':
+        return await _run(words.hypothesis_to_experiment, direction or 'news', flag, '', '', 'claude')
+    return await _run(words.state)
 
 
 @mcp.tool()

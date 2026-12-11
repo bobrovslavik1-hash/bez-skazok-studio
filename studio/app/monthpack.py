@@ -290,8 +290,8 @@ def exp_save(data: dict, actor: str = 'studio', ws: str = config.WORKSPACE) -> d
         raise ValueError('mode: period (по датам) или marks (метки у выпусков)')
     if vals.get('metric_key') and vals['metric_key'] not in METRICS:
         raise ValueError('metric_key: ' + ', '.join(METRICS))
-    if vals.get('flag') and not re.fullmatch(r'fx_[a-z0-9_]{2,36}', vals['flag']):
-        raise ValueError('flag — имя переключателя направления, например fx_cover_rotation')
+    if vals.get('flag') and not re.fullmatch(r'fx_[a-z0-9_]{2,36}|words:[tco]_[a-z]{1,12}(=[a-z]{2,10})?', vals['flag']):
+        raise ValueError('flag — имя переключателя направления, например fx_cover_rotation (или признак слов words:t_q)')
     if vals.get('status') in ('done', 'dropped') and not vals.get('stopped'):
         cur = db.q1('SELECT stopped FROM studio_experiments WHERE id = %s', (eid,)) if eid else None
         if not (cur or {}).get('stopped'):
@@ -461,6 +461,16 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
                 log.warning('разбор видео в пакете %s: %s', eid, e)
     except Exception as e:   # noqa — дополнение, пакет без него цел
         log.warning('признаки выпуска %s: %s', eid, e)
+    try:   # (11.12, шаг 9) слова и упаковка: метки заголовка, обложки и первых ≈54 с (meta.words; нет — считаем тут же, кодом)
+        from . import words
+        if words.flag_on(r.get('direction_id') or 'news', ws):
+            w = meta.get('words')
+            if not (isinstance(w, dict) and w.get('v')):
+                full = db.q1('SELECT id, meta, edl, script FROM k_episodes WHERE id = %s', (eid,)) if db.table_exists('k_episodes') else None
+                w = words.label_episode(full, ws) if full else {}
+            o.update(words.flat(w))
+    except Exception as e:   # noqa — дополнение, пакет без него цел
+        log.warning('слова в пакете %s: %s', eid, e)
     tr = (s.get('traffic') or {}).get('share') or {}
     if tr:
         k = max(tr, key=tr.get)
@@ -765,6 +775,11 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
         from . import competitors
         return competitors.month(did, d0, last, ws) if competitors.flag_on(did, ws) else {}
     comp = _block(errors, 'competitors', _cp, {})
+
+    def _wd():   # (11.12, шаг 9) слова и упаковка: сглаженный CTR групп, порог честности, остаток против ожидаемого, гипотезы, A/B
+        from . import words
+        return words.section(did, d0, d1, eps, ws) if words.flag_on(did, ws) else {}
+    wd = _block(errors, 'words', _wd, {})
     # полнота: каких дней и цифр нет
     days_total = (last - d0).days + 1 if last >= d0 else 0
     pub_days = sorted({e['published'] for e in eps if e.get('published')})
@@ -801,7 +816,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
     return {'v': VERSION, 'direction': {'id': did, 'name': d.get('name') or did, 'flag_on': flag_on(did, ws)}, 'month': m,
             'period': {'from': d0.isoformat(), 'to': d1.isoformat(), 'counted_to': last.isoformat()}, 'built_at': dt.datetime.now(TZ).isoformat(timespec='seconds'),
             'age_days': AGE, 'rules': RULES, 'metrics': METRICS, 'completeness': completeness, 'followers': fol, 'platforms': plats, 'top': top,
-            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out, 'comments': cm, 'telegram': tgm, 'funnel': fnl, 'competitors': comp,
+            'groups': groups, 'speech': {'weeks': weeks, 'fillers_top10': fillers}, 'production': prod, 'experiments': exp_out, 'comments': cm, 'telegram': tgm, 'funnel': fnl, 'competitors': comp, 'words': wd,
             'news_bg': [{'day': k.isoformat(), **v} for k, v in sorted(bg.items())], 'episodes': eps, 'errors': errors}
 
 
@@ -823,7 +838,10 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'cm_n', 'cm_pos', 'cm_neg', 'cm_spam', 'cm_topic', 'cm_yo_n', 'cm_fa_n', 'cm_th_n', 'fb_d7_avg_s', 'fb_d7_watch_min', 'fb_d7_complete', 'fb_d7_ret50',
             'th_d7_reposts', 'th_d7_quotes', 'th_d7_shares',
             # (11.12, шаг 7) Telegram подробно
-            'tg_d7_shares', 'tg_d7_reactions', 'tg_d7_views_24h']
+            'tg_d7_shares', 'tg_d7_reactions', 'tg_d7_views_24h',
+            # (11.12, шаг 9) слова и упаковка
+            'w_t_name', 'w_t_who', 'w_t_num', 'w_t_q', 'w_t_emo', 'w_t_explain', 'w_t_urgent', 'w_t_quote', 'w_t_len', 'w_t_neg',
+            'w_c_words', 'w_c_num', 'w_c_name', 'w_c_emo', 'w_o_main', 'w_o_num', 'w_o_q', 'w_o_emo', 'w_expected', 'w_resid']
 
 
 def to_csv(pack: dict) -> str:
@@ -848,5 +866,5 @@ def to_csv(pack: dict) -> str:
 def brief(pack: dict) -> dict:
     """Короткая сводка пакета для экрана «Месяц» (без строк выпусков)."""
     return {k: pack.get(k) for k in ('v', 'direction', 'month', 'period', 'built_at', 'completeness', 'followers', 'platforms', 'top', 'production',
-                                      'experiments', 'comments', 'telegram', 'funnel', 'competitors', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
+                                      'experiments', 'comments', 'telegram', 'funnel', 'competitors', 'words', 'errors')} | {'speech_weeks': (pack.get('speech') or {}).get('weeks') or [],
                                                                     'news_bg': pack.get('news_bg') or [], 'episodes_n': len(pack.get('episodes') or [])}

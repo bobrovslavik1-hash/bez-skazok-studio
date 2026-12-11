@@ -252,6 +252,14 @@ def labels(eid: str, ws: str = config.WORKSPACE) -> dict:
     out['threads'] = 'chain'   # формат Threads (план «2 поста в день» — потом); поменяется — писать сюда
     if meta.get('experiment'):
         out['experiment'] = str(meta['experiment'])[:60]
+    w = meta.get('words')
+    if isinstance(w, dict) and w.get('v'):   # (11.12, шаг 9) слова и упаковка: метки заголовка, обложки и начала
+        try:
+            from . import words
+            if words.flag_on(out['direction'] or 'news', ws):
+                out['words'] = words._brief(w)['labels']
+        except Exception as e:   # noqa — без меток слов страница цела
+            log.warning('слова %s: %s', eid, e)
     sid = meta.get('script_id')
     p = db.q1('SELECT data FROM studio_passports WHERE script_id = %s', (sid,)) if sid and db.table_exists('studio_passports') else None
     stories = [s for s in ((p or {}).get('data') or {}).get('stories') or [] if isinstance(s, dict) and s.get('rank')]
