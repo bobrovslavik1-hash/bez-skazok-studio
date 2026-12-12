@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           cache: pip
@@ -36,7 +36,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core fonts-noto-core
       - name: Зависимости сервера монтажа
         run: |
-          pip install -q -r worker/requirements.txt pyflakes
+          pip install -q -r worker/requirements.txt pyflakes scikit-image   # scikit-image — только образцы фото для cover_templates_test
           python -m playwright install --with-deps chromium
       - name: Тесты
         run: python ci/run_tests.py worker --jobs 3

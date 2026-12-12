@@ -116,6 +116,10 @@ def run_one(item):
     env = dict(os.environ, PYTHONUNBUFFERED='1', PGHOST=PG['host'], PGPORT=PG['port'], PGUSER=PG['user'])
     slug = ''.join(ch if ch.isalnum() else '_' for ch in name.split(' ')[0])
     env['MC_TMP'] = os.environ.get('MC_TMP') or f'/tmp/ci_{slug}'
+    if any(c[-1].startswith('worker/') or (len(c) > 1 and str(c[1]).startswith('worker/')) for c in cmds):
+        # сервер монтажа по умолчанию пишет в /data (как в контейнере) — в CI туда нельзя
+        env.setdefault('MEDIA_DIR', f'/tmp/ci_{slug}/media')
+        env.setdefault('STATE_DIR', f'/tmp/ci_{slug}/state')
     log = []
     if dbkind == 'pg':
         err = fresh_db('ci_' + slug, True)
