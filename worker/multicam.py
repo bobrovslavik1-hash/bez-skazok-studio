@@ -17,7 +17,6 @@
 Запасной ход везде: не совместилось / не вышло — выпуск собирается по одной записи ноутбука, как раньше."""
 import json
 import math
-import os
 import re
 import subprocess
 

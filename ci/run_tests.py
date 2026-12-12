@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Все самостоятельные тесты проекта одной командой — так же, как их гоняет GitHub (CI, .github/workflows).
+
+    python3 ci/run_tests.py studio      # Студия: тесты с Postgres и без
+    python3 ci/run_tests.py n8n         # код узлов n8n (node)
+    python3 ci/run_tests.py worker      # сервер монтажа (ffmpeg, tesseract; cover_templates — Chromium)
+    python3 ci/run_tests.py lint        # pyflakes + node --check app.js
+    python3 ci/run_tests.py all         # всё подряд
+    ... --only monthpack_check,k8r_check   # только эти
+    ... --jobs 4                            # сколько тестов сразу (по умолчанию — по числу ядер)
+
+Postgres: PGHOST / PGPORT / PGUSER (по умолчанию /tmp, 54329, postgres). Каждый тест Студии получает свою
+чистую базу ci_<имя> «как на сервере» (worker/schema.sql + миграции Студии) — тесты не мешают друг другу,
+рабочую базу не трогают (запускать только на тестовом Postgres!). Итог — таблица; в GitHub — ещё и в сводке
+запуска (GITHUB_STEP_SUMMARY). Код выхода 1, если хоть один тест упал.
+
+Не здесь (проверка глазами, нужен браузер и человек): studio/tests/ui_shots.py, prompter_e2e.py, roam_check.py;
+n8n/tests/replay_plan.js — отчёт по записи, а не проверка.
+"""
+import argparse
+import concurrent.futures as cf
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+PG = dict(host=os.environ.get('PGHOST', '/tmp'), port=os.environ.get('PGPORT', '54329'), user=os.environ.get('PGUSER', 'postgres'))
+PY = sys.executable
+T = 'studio/tests/'
+N = 'n8n/tests/'
+W = 'worker/tests/'
+K5 = 'n8n/К5_Монтажный_план.js'
+
+# (имя, база, [команды]) — база: 'pg' — своя база как на сервере (PGDATABASE), 'wipe' — пустая база
+# для тестов, которые сами всё стирают (STUDIO_TEST_DSN), None — без базы.
+STUDIO = [
+    ('alerts_check', 'pg', [[PY, T + 'alerts_check.py']]),
+    ('backup_check', 'pg', [[PY, T + 'backup_check.py']]),   # сам создаёт bk_src и bk_dst
+    ('comments_check', 'pg', [[PY, T + 'comments_check.py']]),
+    ('competitors_check', 'pg', [[PY, T + 'competitors_check.py']]),
+    ('cover_rotation_check', 'pg', [[PY, T + 'cover_rotation_check.py']]),
+    ('funnel_check', 'pg', [[PY, T + 'funnel_check.py']]),
+    ('live_check', 'pg', [[PY, T + 'live_check.py']]),
+    ('memory_check', 'pg', [[PY, T + 'memory_check.py']]),
+    # botstats берёт данные, которые оставил monthpack (MONTHPACK_KEEP=1), — одной цепочкой в одной базе
+    ('monthpack_check + botstats_check', 'pg', [['env', 'MONTHPACK_KEEP=1', PY, T + 'monthpack_check.py'], [PY, T + 'botstats_check.py']]),
+    ('peers_check', 'pg', [[PY, T + 'peers_check.py']]),
+    ('reportcheck_check', 'pg', [[PY, T + 'reportcheck_check.py']]),
+    ('social_deep_check', 'pg', [[PY, T + 'social_deep_check.py']]),
+    ('tg_stats_check', 'pg', [[PY, T + 'tg_stats_check.py']]),
+    ('tidy_check', 'pg', [[PY, T + 'tidy_check.py']]),
+    ('video_review_check', 'pg', [[PY, T + 'video_review_check.py']]),
+    ('voice_check', 'pg', [[PY, T + 'voice_check.py']]),
+    ('words_check', 'pg', [[PY, T + 'words_check.py']]),
+    ('ytdeep_check', 'pg', [[PY, T + 'ytdeep_check.py']]),
+    ('conns_check', 'wipe', [[PY, T + 'conns_check.py']]),
+    ('ig_unified_check', 'wipe', [[PY, T + 'ig_unified_check.py']]),
+    ('stats_archive_check', 'wipe', [[PY, T + 'stats_archive_check.py']]),
+    ('versions_check', 'wipe', [[PY, T + 'versions_check.py']]),
+    ('n8nedit_check', None, [[PY, T + 'n8nedit_check.py']]),
+    ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
+    ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
+]
+
+N8N = [(n, None, [['node', N + n + '.js']]) for n in (
+    'k13_check', 'k2_hold_check', 'k2_stats_check', 'k8_check', 'k8b_check', 'k8k_check', 'k8r_check',
+    'memory_1012_check', 'memory_check', 'qc_parse_check')] + [
+    ('opinion_check', None, [['node', N + 'opinion_check.js', K5, N + 'data_2026-12-01.json.gz']]),
+    ('retake_check', None, [['node', N + 'retake_check.js', K5, N + 'data_2026-12-10.json.gz']]),
+    ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
+]
+
+WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
+    'file_check_test', 'keyframes_test', 'voice_test', 'word_zoom_test', 'keyguard_test', 'chunk_cache_test',
+    'progress_test', 'chunk_cuts_test', 'cover_templates_test')] + [
+    # multicam_render берёт заготовки multicam_test из той же папки MC_TMP
+    ('multicam_test + multicam_render_test', None, [[PY, W + 'multicam_test.py'], [PY, W + 'multicam_render_test.py']]),
+]
+
+LINT = [
+    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
+    ('node --check app.js', None, [['node', '--check', 'studio/web/app.js']]),
+]
+
+SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}
+TIMEOUT = int(os.environ.get('CI_TEST_TIMEOUT', '900'))
+
+
+def psql(db, *args):
+    return subprocess.run(['psql', '-X', '-q', '-h', PG['host'], '-p', PG['port'], '-U', PG['user'], '-d', db, '-v', 'ON_ERROR_STOP=1', *args],
+                          capture_output=True, text=True, timeout=120)
+
+
+def fresh_db(name, server_like):
+    r = psql('postgres', '-c', f'DROP DATABASE IF EXISTS {name} WITH (FORCE)', '-c', f'CREATE DATABASE {name}')
+    if r.returncode:
+        return 'не создать базу: ' + r.stderr.strip()[-400:]
+    if not server_like:
+        return ''
+    r = psql(name, '-f', os.path.join(ROOT, 'worker', 'schema.sql'))
+    if r.returncode:
+        return 'worker/schema.sql: ' + r.stderr.strip()[-400:]
+    code = ("from app import config, db\n"
+            f"config.DB_DSN = 'host={PG['host']} port={PG['port']} user={PG['user']} dbname={name}'\n"
+            "db.init(); db.close()\n")
+    r = subprocess.run([PY, '-c', code], cwd=os.path.join(ROOT, 'studio'), capture_output=True, text=True, timeout=180)
+    if r.returncode:
+        return 'миграции Студии (db.init): ' + (r.stderr or r.stdout).strip()[-600:]
+    return ''
+
+
+def run_one(item):
+    name, dbkind, cmds = item
+    t0 = time.time()
+    env = dict(os.environ, PYTHONUNBUFFERED='1', PGHOST=PG['host'], PGPORT=PG['port'], PGUSER=PG['user'])
+    slug = ''.join(ch if ch.isalnum() else '_' for ch in name.split(' ')[0])
+    env['MC_TMP'] = os.environ.get('MC_TMP') or f'/tmp/ci_{slug}'
+    log = []
+    if dbkind == 'pg':
+        err = fresh_db('ci_' + slug, True)
+        env['PGDATABASE'] = 'ci_' + slug
+    elif dbkind == 'wipe':
+        dbn = 'test_' + slug   # слово «test» в адресе — защита этих тестов от рабочей базы
+        err = fresh_db(dbn, False)
+        host = PG['host']
+        env['STUDIO_TEST_DSN'] = (f'postgresql://{PG["user"]}@/{dbn}?host={host}&port={PG["port"]}&application_name=test' if host.startswith('/')
+                                  else f'postgresql://{PG["user"]}@{host}:{PG["port"]}/{dbn}?application_name=test')
+    else:
+        err = ''
+    if err:
+        return name, False, time.time() - t0, err
+    ok = True
+    for cmd in cmds:
+        try:
+            r = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=TIMEOUT)
+            out, rc = (r.stdout or '') + (r.stderr or ''), r.returncode
+        except subprocess.TimeoutExpired as e:
+            out, rc = ((e.stdout or b'').decode('utf-8', 'replace') if isinstance(e.stdout, bytes) else (e.stdout or '')) + \
+                f'\n… не уложился в {TIMEOUT} с', -1
+        log.append(f'$ {" ".join(cmd)}\n{out}')
+        # «couldn't stop thread … pool» — пул базы закрывается на выходе, это не ошибка
+        if rc != 0:
+            ok = False
+            break
+    return name, ok, time.time() - t0, '\n'.join(log)
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Тесты проекта (как в CI)')
+    ap.add_argument('sets', nargs='+', choices=[*SETS, 'all'])
+    ap.add_argument('--only', default='', help='имена через запятую')
+    ap.add_argument('--jobs', type=int, default=0)
+    a = ap.parse_args()
+    names = list(SETS) if 'all' in a.sets else a.sets
+    items = [it for s in names for it in SETS[s]]
+    if a.only:
+        want = {x.strip() for x in a.only.split(',') if x.strip()}
+        items = [it for it in items if want & {p.strip() for p in it[0].split('+')}]
+    jobs = a.jobs or max(2, os.cpu_count() or 2)
+    print(f'Тестов: {len(items)}, сразу по {jobs}', flush=True)
+    results = []
+    with cf.ThreadPoolExecutor(jobs) as ex:
+        for name, ok, sec, out in ex.map(run_one, items):
+            results.append((name, ok, sec, out))
+            print(f'{"✅" if ok else "❌"} {name}  ({sec:.0f} с)', flush=True)
+    bad = [r for r in results if not r[1]]
+    for name, _, _, out in bad:
+        tail = '\n'.join(out.strip().splitlines()[-60:])
+        print(f'\n========== ❌ {name} — конец вывода ==========\n{tail}\n', flush=True)
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a', encoding='utf-8') as f:
+            f.write(f'### {", ".join(names)}: {"✅ всё прошло" if not bad else f"❌ упало {len(bad)} из {len(results)}"}\n\n')
+            f.write('| Тест | Итог | Время |\n|---|---|---|\n')
+            for name, ok, sec, _ in sorted(results, key=lambda r: (r[1], r[0])):
+                f.write(f'| {name} | {"✅" if ok else "❌"} | {sec:.0f} с |\n')
+            for name, _, _, out in bad:
+                tail = '\n'.join(out.strip().splitlines()[-40:]).replace('```', "'''")
+                f.write(f'\n<details><summary>❌ {name}</summary>\n\n```\n{tail}\n```\n</details>\n')
+            f.write('\n')
+    print(f'\nИТОГ: {"всё прошло" if not bad else "упало " + ", ".join(b[0] for b in bad)} ({len(results) - len(bad)}/{len(results)})')
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()

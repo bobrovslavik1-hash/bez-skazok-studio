@@ -162,8 +162,9 @@ check(not res2['graphs'] and 'GetBroadcastStatsRequest' not in fk2.calls and ep2
 
 # 3. запись: дни, выпуски, месяц
 tg.save_days(D, rows)
-tg.save_days(D, {td: {'followers': None, 'sources': {'PM': 1}}})
-r = db.q1('SELECT * FROM studio_tg_daily WHERE direction_id = %s AND day = %s', (D, td))
+GD = '2026-12-11'   # день из образцов графиков (516 подписчиков, Search 1) — не «сегодня», иначе тест зависит от даты запуска
+tg.save_days(D, {GD: {'followers': None, 'sources': {'PM': 1}}})
+r = db.q1('SELECT * FROM studio_tg_daily WHERE direction_id = %s AND day = %s', (D, GD))
 check(r['followers'] == 516 and r['sources'].get('PM') == 1 and r['sources'].get('Search') == 1, 'пустое поле не затирает, источники дописываются')
 for eid, data in ep.items():
     stats.ingest(eid, 'telegram', data, early=False)

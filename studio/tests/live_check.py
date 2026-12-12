@@ -23,6 +23,8 @@ def _lit(v):
         return 'NULL'
     if isinstance(v, tuple) and v and v[0] == '__jsonb__':
         return _lit(json.dumps(v[1], ensure_ascii=False)) + '::jsonb'
+    if type(v).__name__ in ('Jsonb', 'Json') and hasattr(v, 'obj'):   # настоящий psycopg установлен (CI) — Jsonb из live.py
+        return _lit(json.dumps(v.obj, ensure_ascii=False, default=str)) + '::jsonb'
     if isinstance(v, bool):
         return 'TRUE' if v else 'FALSE'
     if isinstance(v, (int, float)):

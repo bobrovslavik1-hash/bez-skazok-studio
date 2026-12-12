@@ -1,6 +1,6 @@
 """Проверка правки узлов n8n через Студию без сервера: n8n и база подменены."""
-import copy, sys, types
-sys.path.insert(0, '.')
+import copy, os, sys, types
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))   # из любой папки (CI — из корня)
 from app import n8n, db, n8nedit
 
 WF = {'id': 'w1', 'name': 'К9 · тест', 'active': True, 'versionId': 'a', 'activeVersionId': 'a', 'settings': {'executionOrder': 'v1', 'binaryMode': 'x'},

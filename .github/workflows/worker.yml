@@ -1,0 +1,42 @@
+# Автопроверка сервера монтажа (ffmpeg, кадры, куски, мультикамера, обложки): только когда правился worker/,
+# потому что настоящий монтаж в тестах идёт 5–8 минут. Можно запустить и вручную: Actions → «Тесты сервера монтажа» → Run workflow.
+# Локально то же самое: python3 ci/run_tests.py worker
+name: Тесты сервера монтажа
+
+on:
+  push:
+    branches: [main]
+    paths: ['worker/**', 'ci/**', '.github/workflows/worker.yml']
+  pull_request:
+    paths: ['worker/**']
+  workflow_dispatch:
+
+concurrency:
+  group: worker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    name: Сервер монтажа
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: worker/requirements.txt
+      - name: ffmpeg, tesseract, шрифты
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core fonts-noto-core
+      - name: Зависимости сервера монтажа
+        run: |
+          pip install -q -r worker/requirements.txt pyflakes
+          python -m playwright install --with-deps chromium
+      - name: Тесты
+        run: python ci/run_tests.py worker --jobs 3

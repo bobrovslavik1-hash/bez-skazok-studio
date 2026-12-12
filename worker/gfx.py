@@ -445,7 +445,7 @@ def lower(d, brand, seconds=4.0):
            f".k{{font-size:20px;font-weight:800;letter-spacing:.22em;text-transform:uppercase;color:{ac};margin-bottom:6px;{an('left', .3, .4)}}}"
            f".t{{font-size:{tfs}px;font-weight:800;line-height:1.08;color:#fff;{an('left', .26, .45)}}}"
            f".s{{font-size:28px;font-weight:500;line-height:1.25;color:rgba(255,255,255,.78);margin-top:6px;{an('left', .38, .45)}}}")
-    body = (f"<div class=box><div class=bar></div><div class=pn>" + (f"<div class=k>{e(kick)}</div>" if kick else '')
+    body = ("<div class=box><div class=bar></div><div class=pn>" + (f"<div class=k>{e(kick)}</div>" if kick else '')
             + f"<div class=t>{e(title)}</div>" + (f"<div class=s>{e(sub)}</div>" if sub else '') + "</div></div>")
     return f"<html><head><meta charset=utf-8><style>{css}</style></head><body>{body}</body></html>"
 
