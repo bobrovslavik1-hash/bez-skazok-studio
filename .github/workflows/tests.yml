@@ -46,8 +46,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Клиент Postgres (psql)
-        run: which psql || (sudo apt-get update -q && sudo apt-get install -y -q postgresql-client)
+      - name: psql и ffmpeg (разбор кадров в video_review_check)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg postgresql-client
       - name: Зависимости Студии
         run: pip install -q -r studio/requirements.txt pyflakes
       - name: Тесты
