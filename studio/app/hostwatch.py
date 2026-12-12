@@ -136,22 +136,60 @@ def loop() -> None:
             sample()
             if n % 60 == 0:
                 db.x(f"DELETE FROM studio_metrics WHERE at < now() - interval '{KEEP_DAYS} days'")
+                check_disk_days()
             n += 1
         except Exception:  # фоновая задача не должна падать навсегда
             log.exception('сторож сервера: замер не удался')
 
 
+WEEK_SEC = 7 * 86400
+WARN_DAYS = 14            # 12.12 (пункт 4 разбора): запаса меньше чем на 14 дней — сообщение в Telegram
+
+
+def _avg_free(a, b):
+    r = db.q1('SELECT avg(disk_free_gb) AS v, count(*)::int AS n FROM studio_metrics WHERE at BETWEEN %s AND %s AND disk_free_gb IS NOT NULL', (a, b))
+    return float(r['v']) if r and r['n'] and r['v'] is not None else None
+
+
 def _disk_rate(now_free):
-    """Сколько ГБ в сутки уходит с диска: средний запас первых и последних 6 часов окна (монтаж временно занимает место — усредняем)."""
+    """Сколько ГБ в сутки уходит с диска (средний запас за 6 часов — монтаж временно занимает место).
+    12.12: записи выпусков живут 7 дней (К7), поэтому честный рост — неделя к неделе: те же 6 часов неделю назад и сейчас.
+    Раньше считали от первого замера — в первую неделю окно 7 дней только заполнялось, и прогноз пугал («43 дня»).
+    Истории меньше 7 дней — по-старому, от первого замера (с пометкой 'early')."""
     r = db.q1("SELECT min(at) AS a, max(at) AS b FROM studio_metrics WHERE at > now() - interval '14 days' AND disk_free_gb IS NOT NULL")
     if not r or not r['a'] or (r['b'] - r['a']).total_seconds() < 2 * 86400:
         return None
-    first = db.q1("SELECT avg(disk_free_gb) AS v FROM studio_metrics WHERE at BETWEEN %s AND %s + interval '6 hours'", (r['a'], r['a']))
-    last = db.q1("SELECT avg(disk_free_gb) AS v FROM studio_metrics WHERE at BETWEEN %s - interval '6 hours' AND %s", (r['b'], r['b']))
-    if not first or not last or first['v'] is None or last['v'] is None:
+    six = dt.timedelta(hours=6)
+    if (r['b'] - r['a']).total_seconds() >= WEEK_SEC + 6 * 3600:
+        wk = dt.timedelta(days=7)
+        last = _avg_free(r['b'] - six, r['b'])
+        first = _avg_free(r['b'] - wk - six, r['b'] - wk)
+        if first is not None and last is not None:
+            return (first - last) / 7
+    first = _avg_free(r['a'], r['a'] + six)
+    last = _avg_free(r['b'] - six, r['b'])
+    if first is None or last is None:
         return None
     days = (r['b'] - r['a']).total_seconds() / 86400 - 0.25
-    return (float(first['v']) - float(last['v'])) / max(days, 1)
+    return (first - last) / max(days, 1)
+
+
+def _days_left(free, rate):
+    if rate is None or free is None or rate <= 0.05:
+        return None
+    return max(0, int((free - 5) / rate))
+
+
+def check_disk_days() -> None:
+    """Раз в час: прогноз диска; запаса меньше WARN_DAYS дней — Telegram (не чаще раза в 12 ч)."""
+    s = live()
+    free = s.get('disk_free_gb')
+    rate = _disk_rate(free)
+    left = _days_left(free, rate)
+    if left is not None and left < WARN_DAYS:
+        _alert_once('host_alert_disk_days', f'💾 Диска на сервере хватит примерно на {left} дн.: свободно {free:g} ГБ, '
+                                            f'уходит ~{rate:.1f} ГБ в сутки (неделя к неделе).\n'
+                                            'Напиши Claude «что ест диск» — разберём по storage_report, что почистить.')
 
 
 def summary() -> dict:
@@ -169,8 +207,9 @@ def summary() -> dict:
     rate = _disk_rate(s.get('disk_free_gb'))
     if rate is not None:
         s['disk_gb_per_day'] = round(rate, 2)
-        if rate > 0.05 and s.get('disk_free_gb') is not None:
-            s['disk_days_left'] = max(0, int((s['disk_free_gb'] - 5) / rate))
+        left = _days_left(s.get('disk_free_gb'), rate)
+        if left is not None:
+            s['disk_days_left'] = left
     # вердикт простыми словами
     level, notes = 0, []
     free, total = s.get('disk_free_gb'), s.get('disk_total_gb')

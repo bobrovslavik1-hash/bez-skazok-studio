@@ -2,6 +2,9 @@
 Опубликованный выпуск → у него убираются запись и куски пересборки; заменённые/упавшие/отменённые попытки той же записи
 (тот же файл на Диске) — папкой целиком; чужие выпуски, неопубликованные и выключенное направление — не трогаются;
 второй проход ничего не делает (meta.tidy_at); сервер монтажа не ответил — повтор в следующий проход.
+12.12 (run_after): Facebook вышел → копия для Facebook (final_fb.mp4) убрана, готовое видео и шортсы остались; старый сервер
+монтажа (нет 'trim_fb') — ждём, не отмечаем; папка вставок сценария — когда все его записи опубликованы/заменены (идёт другая
+запись — не трогаем); заменённый сценарий — через сутки, свежий — нет; meta.tidy2_at — второй раз не делается.
 Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=studio python3 studio/tests/tidy_check.py"""
 import importlib.util, os, shutil, sys, tempfile
 
@@ -24,6 +27,10 @@ def fake_trim(body):
     p = os.path.join(MEDIA, body['episode_id'])
     if body.get('delete_all'):
         shutil.rmtree(p, ignore_errors=True)
+    if body.get('delete_fb'):
+        fp = os.path.join(p, 'out', 'final_fb.mp4')
+        if os.path.exists(fp):
+            os.remove(fp)
     if body.get('delete_chunks'):
         shutil.rmtree(os.path.join(p, 'out', 'chunks'), ignore_errors=True)
     if body.get('delete_raw'):
@@ -35,17 +42,64 @@ def fake_trim(body):
 
 fail = {}
 tidy._trim = fake_trim
+FEATS = {'set': {'trim_chunks'}}
+tidy._features = lambda: FEATS['set']
 
 
 def folder(eid, raw=True):
     d = os.path.join(MEDIA, eid)
     os.makedirs(os.path.join(d, 'out', 'chunks'), exist_ok=True)
-    for f in (['orig.mp4', 'raw.mp4'] if raw else []) + ['out/final.mp4', 'out/chunks/part_00.mp4', 'out/short_1.mp4', 'out/fb.mp4']:
+    for f in (['orig.mp4', 'raw.mp4'] if raw else []) + ['out/final.mp4', 'out/chunks/part_00.mp4', 'out/short_1.mp4', 'out/fb.mp4', 'out/final_fb.mp4']:
         open(os.path.join(d, f), 'w').write('x')
 
 
 def has(eid, rel=''):
     return os.path.exists(os.path.join(MEDIA, eid, rel))
+
+
+def scripts(eid):
+    os.makedirs(os.path.join(MEDIA, eid, 'inserts'), exist_ok=True)
+    open(os.path.join(MEDIA, eid, 'inserts', 'ins_1.mp4'), 'w').write('x')
+
+
+def after_checks():
+    """12.12: второй этап — копия для Facebook, папка вставок сценария, заменённые сценарии."""
+    psql("""UPDATE k_episodes SET meta = meta || '{"script_id": "news-t-s1", "social": {"facebook": {"ok": true}}}'::jsonb WHERE id = 'news-t-pub';
+    INSERT INTO k_episodes (id, direction_id, mode, status, meta, updated_at) VALUES
+      ('news-t-s1', 'news', 'sources', 'used', '{}', now() - interval '5 hours'),
+      ('news-t-s2', 'news', 'sources', 'used', '{}', now() - interval '5 hours'),
+      ('news-t-pub2', 'news', 'rec', 'published', '{"script_id": "news-t-s2", "tidy_at": "x"}', now() - interval '10 min'),
+      ('news-t-rec2', 'news', 'rec', 'preview_ready', '{"script_id": "news-t-s2"}', now() - interval '5 min'),
+      ('news-t-sold', 'news', 'sources', 'superseded', '{}', now() - interval '30 hours'),
+      ('news-t-snew', 'news', 'sources', 'superseded', '{}', now() - interval '2 hours'),
+      ('auto-t-s', 'auto', 'sources', 'superseded', '{}', now() - interval '30 hours')""")
+    for e in ('news-t-s1', 'news-t-s2', 'news-t-sold', 'news-t-snew', 'auto-t-s'):
+        scripts(e)
+    folder('news-t-pub2', raw=False)
+    CALLS.clear()
+    tidy.run_after()
+    check(has('news-t-pub', 'out/final_fb.mp4') and not lc.q1("SELECT meta->>'tidy2_at' AS a FROM k_episodes WHERE id = 'news-t-pub'")['a'],
+          'старый сервер монтажа (нет trim_fb) — копия для Facebook на месте, выпуск не отмечен (повтор потом)')
+    check(not has('news-t-sold') and has('news-t-snew') and has('auto-t-s'),
+          'заменённый сценарий старше суток убран; свежий и с выключенной уборкой — нет')
+    FEATS['set'] = {'trim_chunks', 'trim_fb'}
+    done = tidy.run_after()
+    check(not has('news-t-pub', 'out/final_fb.mp4') and has('news-t-pub', 'out/final.mp4') and has('news-t-pub', 'out/short_1.mp4'),
+          'Facebook вышел → final_fb.mp4 убран; готовое видео и шортсы остались')
+    check(not has('news-t-s1'), 'все записи сценария опубликованы → папка вставок сценария убрана')
+    check(has('news-t-s2') and has('news-t-pub2', 'out/final_fb.mp4'),
+          'по сценарию идёт другая запись (превью) → вставки остались; Facebook у выпуска не вышел → копия осталась')
+    m = lc.q1("SELECT meta->'tidy2' AS t, meta->>'tidy2_at' AS a FROM k_episodes WHERE id = 'news-t-pub'")
+    check(m['a'] and 'final_fb' in m['t']['removed'], 'итог в meta.tidy2 (папку сценария убрал ещё первый проход): %s' % m['t'])
+    check(not lc.q1("SELECT meta->>'tidy2_at' AS a FROM k_episodes WHERE id = 'news-t-pub2'")['a'], 'выпуск со «занятым» сценарием не отмечен')
+    check(any(d['id'] == 'news-t-pub' for d in done), 'run_after вернул убранное')
+    psql("UPDATE k_episodes SET status = 'superseded' WHERE id = 'news-t-rec2'")
+    tidy.run_after()
+    check(not has('news-t-s2') and lc.q1("SELECT meta->>'tidy2_at' AS a FROM k_episodes WHERE id = 'news-t-pub2'")['a'],
+          'другая запись заменена → папка сценария убрана, выпуск отмечен')
+    CALLS.clear()
+    tidy.run_after()
+    check(not [c for c in CALLS if c['episode_id'] in ('news-t-pub', 'news-t-pub2')], 'второй проход опубликованные не трогает')
 
 
 def main():
@@ -85,6 +139,7 @@ def main():
           'строки выпусков в базе остались (история, статистика, расходы)')
     CALLS.clear()
     check(tidy.run_once() == [] and not CALLS, 'второй проход ничего не делает')
+    after_checks()
     psql("DELETE FROM k_episodes WHERE id LIKE '%-t-%'")
     shutil.rmtree(MEDIA, ignore_errors=True)
     print('всё в порядке')

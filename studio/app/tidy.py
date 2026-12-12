@@ -5,7 +5,16 @@
 опубликованного выпуска, а «Пересобрать» держит ту же запись жёсткими ссылками в заменённых папках — ~10 ГБ висели 7 дней.
 Что остаётся: готовое видео опубликованного выпуска, версия для Facebook и шортсы — 7 дней (их берут Facebook, Threads,
 Telegram и перезаливка), дальше — ночная уборка К7. Строки выпусков в базе (история, статистика, расходы) не трогаем.
-Записи на Google Диске не трогаем. Раз в 10 минут; итог — meta.tidy у опубликованного выпуска (второй раз не делается)."""
+Записи на Google Диске не трогаем. Раз в 10 минут; итог — meta.tidy у опубликованного выпуска (второй раз не делается).
+
+12.12 (пункт 4 разбора «Аналитика», «исправь, почему место не чистим»): диск ел ~1,35 ГБ в день, из них после публикации лишнее —
+копия для Facebook (out/final_fb.mp4, ~0,4 ГБ: обложка первой секундой; нужна раз, перезалив соберёт её заново из final.mp4)
+и папка вставок сценария (~0,3 ГБ: вставки уже вшиты в готовое видео; описание вставок — в базе). Теперь:
+- Facebook вышел → final_fb.mp4 убираем (сервер монтажа умеет с features 'trim_fb'; старый — ждём, не отмечаем);
+- все записи сценария опубликованы или заменены (ни одна не ждёт монтажа/публикации) → папку сценария целиком;
+- заменённый новым сценарий (status superseded) — папку целиком через сутки.
+Готовое видео (final.mp4) и шортсы остаются 7 дней: из видео «Разбор видео по смыслу» берёт кадры на 2-й день, шортсы — Instagram.
+Итог — meta.tidy2_at / meta.tidy2."""
 import datetime as dt
 import logging
 import os
@@ -20,6 +29,10 @@ log = logging.getLogger('studio.tidy')
 EVERY_SEC = 600
 SIBLING_ST = ('superseded', 'error', 'cancelled')   # заменённые, упавшие и отменённые попытки той же записи
 FRESH_DAYS = 8                                        # опубликованные за последние дни (старше — уже убрал К7)
+SCRIPT_MODES = ('sources', 'topic')                   # сценарии (у них папка — только вставки)
+SCRIPT_BUSY = ('published', 'superseded', 'error', 'cancelled', 'deleted')   # записи сценария, которым вставки уже не нужны
+OLD_SCRIPT_H = 24                                     # заменённый сценарий — убрать через сутки
+_FEAT = {'at': 0.0, 'set': None}
 
 
 def _on(direction_id: str) -> bool:
@@ -42,6 +55,87 @@ def _trim(body: dict) -> int:
     if r.status_code != 200 or not d.get('ok'):
         raise RuntimeError('сервер монтажа: %s' % (d.get('error') or r.status_code))
     return int(d.get('freed_mb') or 0)
+
+
+def _features() -> set:
+    """Что умеет сервер монтажа (features из /health), помним 5 минут. Не ответил — пусто (ничего нового не делаем)."""
+    now = time.time()
+    if _FEAT['set'] is None or now - _FEAT['at'] > 300:
+        try:
+            h = httpx.get(config.WORKER_URL + '/health', headers={'X-Worker-Key': config.WORKER_KEY}, timeout=6).json()
+            _FEAT['set'] = set(h.get('features') or [])
+        except (httpx.HTTPError, ValueError, AttributeError):
+            _FEAT['set'] = set()
+        _FEAT['at'] = now
+    return _FEAT['set']
+
+
+def _fb_done(meta: dict) -> bool:
+    soc = ((meta or {}).get('social') or {}).get('facebook') or {}
+    pub = (((meta or {}).get('pub') or {}).get('published') or {}).get('facebook') or {}
+    return bool(soc.get('ok') or pub.get('id'))
+
+
+def run_after() -> list:
+    """12.12, второй этап после публикации: копия для Facebook и папка вставок сценария; заменённые сценарии через сутки."""
+    if not (config.WORKER_KEY and db.table_exists('k_episodes')):
+        return []
+    done = []
+    feats = _features()
+    pubs = db.q("""SELECT id, direction_id, meta FROM k_episodes
+        WHERE status = 'published' AND mode NOT IN ('sources', 'topic') AND updated_at > now() - make_interval(days => %s)
+          AND coalesce(meta->>'tidy_at', '') <> '' AND coalesce(meta->>'tidy2_at', '') = '' ORDER BY updated_at""", (FRESH_DAYS,))
+    for p in pubs:
+        if not _on(p['direction_id']):
+            continue
+        m = p.get('meta') or {}
+        freed, parts, wait = 0, [], False
+        try:
+            fb_file = os.path.exists(os.path.join(config.MEDIA_DIR, p['id'], 'out', 'final_fb.mp4'))
+            if fb_file and _fb_done(m):
+                if 'trim_fb' in feats:
+                    freed += _trim({'episode_id': p['id'], 'delete_fb': True})
+                    parts.append('final_fb')
+                else:
+                    wait = True   # старый сервер монтажа не умеет — дождёмся обновления
+            sid = m.get('script_id') or ''
+            if sid and sid != p['id'] and _exists(sid):
+                busy = db.q1("""SELECT count(*)::int AS n FROM k_episodes WHERE meta->>'script_id' = %s AND NOT (status = ANY(%s))""",
+                             (sid, list(SCRIPT_BUSY)))
+                st = db.q1('SELECT status, mode FROM k_episodes WHERE id = %s', (sid,))
+                if st and st.get('mode') in SCRIPT_MODES and not (busy and busy['n']):
+                    freed += _trim({'episode_id': sid, 'delete_all': True})
+                    parts.append(sid)
+                elif busy and busy['n']:
+                    wait = True   # по сценарию ещё идёт другая запись — вставки нужны
+        except (httpx.HTTPError, RuntimeError, ValueError) as e:
+            log.warning('уборка после публикации (2) %s: %s', p['id'], e)
+            continue
+        if wait:
+            continue
+        info = {'tidy2_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'tidy2': {'removed': parts, 'freed_mb': freed}}
+        db.x("UPDATE k_episodes SET meta = coalesce(meta, '{}'::jsonb) || %s WHERE id = %s", (Jsonb(info), p['id']))
+        db.audit('studio', 'tidy_published_2', {'id': p['id'], 'removed': parts, 'freed_mb': freed})
+        log.info('уборка после публикации (2) %s: %s, освобождено ~%d МБ', p['id'], parts, freed)
+        done.append({'id': p['id'], 'removed': parts, 'freed_mb': freed})
+    olds = db.q("""SELECT id, direction_id FROM k_episodes WHERE status = 'superseded' AND mode = ANY(%s)
+        AND updated_at < now() - make_interval(hours => %s) AND updated_at > now() - make_interval(days => %s)""",
+                (list(SCRIPT_MODES), OLD_SCRIPT_H, FRESH_DAYS))
+    for o in olds:
+        if not _on(o['direction_id']) or not _exists(o['id']):
+            continue
+        busy = db.q1("""SELECT count(*)::int AS n FROM k_episodes WHERE meta->>'script_id' = %s AND NOT (status = ANY(%s))""",
+                     (o['id'], list(SCRIPT_BUSY)))
+        if busy and busy['n']:
+            continue   # по заменённому сценарию всё же идёт запись — не трогаем
+        try:
+            freed = _trim({'episode_id': o['id'], 'delete_all': True})
+        except (httpx.HTTPError, RuntimeError, ValueError) as e:
+            log.warning('уборка заменённого сценария %s: %s', o['id'], e)
+            continue
+        db.audit('studio', 'tidy_script_superseded', {'id': o['id'], 'freed_mb': freed})
+        done.append({'id': o['id'], 'removed': [o['id']], 'freed_mb': freed})
+    return done
 
 
 def run_once() -> list:
@@ -83,6 +177,7 @@ def loop() -> None:
     while True:
         try:
             run_once()
+            run_after()
         except Exception as e:  # уборка не должна ронять Студию
             log.warning('уборка после публикации: %s', e)
         time.sleep(EVERY_SEC)

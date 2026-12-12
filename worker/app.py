@@ -4486,6 +4486,13 @@ async def trim(req: Request):
             if os.path.exists(fp):
                 freed += os.path.getsize(fp)
                 os.remove(fp)
+    if b.get('delete_fb'):  # 12.12, уборка после публикации: версия для Facebook (обложка первой секундой) после выхода в Facebook не нужна
+        if not ep or clean(ep) != ep:
+            return JSONResponse({'ok': False, 'error': 'bad episode_id'}, status_code=400)
+        fp = os.path.join(MEDIA, ep, 'out', 'final_fb.mp4')
+        if os.path.exists(fp):
+            freed += os.path.getsize(fp)
+            os.remove(fp)
     if b.get('delete_chunks'):  # 05.12, уборка после публикации: куски для быстрой пересборки опубликованному выпуску не нужны
         if not ep or clean(ep) != ep:
             return JSONResponse({'ok': False, 'error': 'bad episode_id'}, status_code=400)
@@ -4596,7 +4603,7 @@ async def cleanup(req: Request):
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
+           (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',))
 
 
