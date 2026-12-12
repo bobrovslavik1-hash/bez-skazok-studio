@@ -349,6 +349,15 @@ def backup_internal(name: str, request: Request):
         'X-Backup-Unknown': ','.join(info['unknown'])[:300] or '-'})
 
 
+@app.get('/internal/backup_check')
+def backup_check_internal(request: Request):
+    """n8n (ключ сервера монтажа): та же проверка, что MCP backup_check — копия → временные таблицы (откат) → строки 1:1."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    return backup.check()
+
+
 # ---------- статистика в боте (11.12, «Аналитик» шаг 10) ----------
 @app.post('/internal/bot')
 async def bot_internal(request: Request):
