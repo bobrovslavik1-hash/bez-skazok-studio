@@ -263,6 +263,10 @@ BEGIN
   IF to_regclass('public.k_episodes') IS NOT NULL THEN
     CREATE OR REPLACE FUNCTION studio_k_timeline() RETURNS trigger LANGUAGE plpgsql AS $f$
     BEGIN
+      -- (12.12) заливка из копии базы (backup.restore) переносит timeline как был — без отметки «сейчас»
+      IF current_setting('studio.restore', true) = '1' THEN
+        RETURN NEW;
+      END IF;
       IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
         NEW.meta := COALESCE(NEW.meta, '{}'::jsonb) || jsonb_build_object('timeline',
           COALESCE(NEW.meta->'timeline', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('s', NEW.status, 'at', now())));

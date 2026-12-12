@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
+from . import alerts, analyst, apify, auth, backup, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -327,6 +327,26 @@ async def analyst_internal(request: Request):
     v = _src_errors(analyst.view, did, month, config.WORKSPACE)
     rp = v.get('report') or {}
     return {k: rp.get(k) for k in ('id', 'status', 'stage', 'error', 'send_error', 'retried', 'keys_n', 'has_pdf', 'sent_at')} | {'recs': len(v.get('recs') or [])}
+
+
+# ---------- полная ночная копия базы (12.12) ----------
+@app.get('/internal/backup/{name}')
+def backup_internal(name: str, request: Request):
+    """n8n «💾 Бэкап» (ключ сервера монтажа): полная копия базы файлом .json.gz. Числа для подписи — в заголовках X-Backup-*.
+    Больше лимита Telegram — ошибка 507, n8n шлёт малую копию (запасной ход)."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    gz, info = backup.export_gz()
+    if len(gz) > backup.MAX_GZ:
+        raise HTTPException(507, f'копия {len(gz) // 1048576} МБ — больше лимита Telegram')
+    fname = backup.file_name()
+    return Response(gz, media_type='application/gzip', headers={
+        'Content-Disposition': f'attachment; filename="{fname}"', 'X-Backup-File': fname,
+        'X-Backup-Tables': str(len(info['tables'])), 'X-Backup-Rows': str(info['rows']),
+        'X-Backup-Episodes': str(info['episodes']), 'X-Backup-Sources': str(info['sources']),
+        'X-Backup-Raw-KB': str(info['raw_bytes'] // 1024), 'X-Backup-Gz-KB': str(len(gz) // 1024),
+        'X-Backup-Unknown': ','.join(info['unknown'])[:300] or '-'})
 
 
 # ---------- статистика в боте (11.12, «Аналитик» шаг 10) ----------

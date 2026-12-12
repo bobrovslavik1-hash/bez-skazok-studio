@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
+from . import alerts, analyst, backup, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -74,6 +74,14 @@ async def storage_report() -> dict:
     куски пересборки, шортсы, вставки; жёсткие ссылки — один раз), базы и самые большие таблицы, Docker (образы, кэш сборки,
     тома, логи контейнеров — отчёт update.sh раз в час), кто и когда это убирает, риски. Только чтение, ничего не удаляет."""
     return await _run(storage.report)
+
+
+@mcp.tool()
+async def backup_check() -> dict:
+    """Ночная копия базы: собрать полную копию как ночью (сжатую), распаковать и залить во временные копии таблиц
+    (транзакция откатывается — база не меняется), сверить строки 1:1 и повторную заливку (без дублей). Размер, влезает ли
+    в Telegram, таблицы вне копии (unknown — новые, дописать в backup.TABLES или EXCLUDED). Только чтение."""
+    return await _run(backup.check)
 
 
 @mcp.tool()
