@@ -109,6 +109,8 @@ def dump(t, order):
 # 1) база «как на сервере» со строками во всех таблицах
 fresh('bk_src')
 use('bk_src')
+for ddl in backup.FOREIGN_DDL.values():  # на сервере их создаёт n8n
+    db.x(ddl)
 allt = [r['t'] for r in db.q("SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")]
 known = {t for t, _, _ in backup.TABLES} | set(backup.EXCLUDED)
 check(set(allt) <= known, 'каждая таблица Студии — в копии или в исключениях с причиной: ' + (', '.join(sorted(set(allt) - known)) or 'новых нет'))
@@ -151,9 +153,9 @@ check(info['unknown'] == [] and info['missing'] == [], 'таблиц вне ко
 fresh('bk_dst')
 use('bk_dst', lazy=False)
 before = {r['t'] for r in db.q("SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public'")}
-check('studio_passports' in before and 'studio_comments' not in before, 'новая база: таблиц модулей (комментарии и др.) ещё нет')
+check('studio_passports' in before and 'studio_comments' not in before and 'n8n_chat_histories' not in before, 'новая база: таблиц модулей (комментарии и др.) и памяти бота n8n ещё нет')
 res = backup.restore(data)
-check(not res['skipped'], 'restore: пропущенных таблиц нет (таблицы модулей созданы сами)')
+check(not res['skipped'], 'restore: пропущенных таблиц нет (таблицы модулей и памяти бота созданы сами)')
 for t, _, order in backup.TABLES:
     exp = src[t]
     if t == 'studio_settings':

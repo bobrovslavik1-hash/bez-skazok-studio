@@ -88,8 +88,14 @@ EXTRA = [
     ('studio_claude_steps', 'TRUE', 'id'),
     ('studio_versions', 'TRUE', 'id'),
     ('studio_version_events', 'TRUE', 'id'),
+    # память ИИ-бота в n8n (узел Postgres Chat Memory) — таблицу создаёт n8n, не Студия
+    ('n8n_chat_histories', 'TRUE', 'id'),
 ]
 TABLES = CORE + EXTRA
+# таблицы, которые создаёт не Студия: на новом сервере restore создаёт их сам (схема n8n Postgres Chat Memory)
+FOREIGN_DDL = {
+    'n8n_chat_histories': 'CREATE TABLE IF NOT EXISTS n8n_chat_histories (id SERIAL PRIMARY KEY, session_id VARCHAR(255) NOT NULL, message JSONB NOT NULL)',
+}
 # поля, которые в копии заменяются (большое и не нужное для восстановления): добавка к строке (jsonb)
 OVERRIDE = {
     'studio_versions': ("CASE WHEN x.n8n IS NULL OR x.n8n ? 'pruned' OR x.num > (SELECT max(v.num) FROM studio_versions v "
@@ -245,6 +251,9 @@ def restore(data: dict) -> dict:
     _ensure_all()  # на новом сервере таблицы модулей ещё не созданы
     with db.pool.connection() as c, c.transaction():
         c.execute("SET LOCAL studio.restore = '1'")  # учёт этапов выпуска (триггер k_episodes) не дописывает «сейчас» в timeline
+        for t, ddl in FOREIGN_DDL.items():
+            if (data.get('tables') or {}).get(t):
+                c.execute(ddl)
         added, skipped = _insert_all(c, data.get('tables') or {})
     return {'added': added, 'skipped': skipped, 'created_at': data.get('created_at')}
 
