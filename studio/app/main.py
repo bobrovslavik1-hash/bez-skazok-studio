@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, backup, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
+from . import alerts, analyst, apify, auth, backup, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -52,6 +52,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=schedule.loop, name='publish-schedule', daemon=True).start()
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
+    threading.Thread(target=insfix.loop, name='insert-fix', daemon=True).start()   # ремонт вставок до записи (14.12, задача 47, fx_insert_fix)
     threading.Thread(target=tidy.loop, name='tidy-published', daemon=True).start()   # уборка после публикации (05.12, fx_tidy)
     threading.Thread(target=memory.loop, name='memory-passports', daemon=True).start()   # паспорта выпусков для памяти (08.12, fx_memory)
     threading.Thread(target=monthpack.loop, name='month-daybook', daemon=True).start()   # фон дня для месячной статистики (10.12, fx_month_stats)

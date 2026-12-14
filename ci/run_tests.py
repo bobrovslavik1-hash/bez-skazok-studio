@@ -50,6 +50,7 @@ STUDIO = [
     ('social_deep_check', 'pg', [[PY, T + 'social_deep_check.py']]),
     ('tg_stats_check', 'pg', [[PY, T + 'tg_stats_check.py']]),
     ('tidy_check', 'pg', [[PY, T + 'tidy_check.py']]),
+    ('insfix_check', 'pg', [[PY, T + 'insfix_check.py']]),   # 14.12 задача 47: ремонт вставок до записи
     ('hostwatch_check', 'pg', [[PY, T + 'hostwatch_check.py']]),   # 12.12: прогноз диска неделя к неделе, Telegram < 14 дней
     ('video_review_check', 'pg', [[PY, T + 'video_review_check.py']]),
     ('voice_check', 'pg', [[PY, T + 'voice_check.py']]),

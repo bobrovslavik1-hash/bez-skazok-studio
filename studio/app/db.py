@@ -451,6 +451,9 @@ INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:hidd
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_asr_reuse TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_stinger_quiet TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_review_reel TEXT NOT NULL DEFAULT 'TRUE';
+-- fx_insert_fix — ремонт вставок до записи (insfix.py): сломанный скрин — ещё раз, фото Wikimedia — поиск с повторами, «не то» фото
+--   источника — скрин самой статьи; итог в Telegram. Вкл. у всех
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_insert_fix TEXT NOT NULL DEFAULT 'TRUE';
 -- 10.12, «Аналитик» шаг 3 (docs/АНАЛИТИК/03_АВТООТЧЁТ.md): месячный отчёт сам, 3-го числа (analyst.py). Отчёты, память советов,
 -- итоги A/B-тестов обложек YouTube (вносит Алекс формой). Переключатель «Месячный отчёт сам» (fx_auto_report) — вкл. у новостей
 -- и «Автоматизации» один раз; выключен — отчёт не пишется, разбор вручную в чате (docs/МЕСЯЧНЫЙ_РАЗБОР.md)
