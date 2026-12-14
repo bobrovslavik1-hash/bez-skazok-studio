@@ -268,6 +268,16 @@ async def n8n_workflow(workflow: str, node: str = '', full: bool = False) -> dic
 
 
 @mcp.tool()
+async def n8n_lint(workflow: str = '', only_risky: bool = True) -> dict:
+    """Надёжность процессов n8n (14.12): узлы с внешними сервисами (Google, Telegram, AssemblyAI, Claude, YouTube…) и их защита.
+    red — нет повторов и сбой останавливает процесс (так упал монтаж 14.12); yellow — повтор стоит вместе с «продолжать при сбое»,
+    и n8n его не делает; info — без повтора, процесс идёт дальше. workflow — часть имени или id; пусто — все процессы конвейера.
+    Только чтение."""
+    from . import n8nlint
+    return await _ed(n8nlint.audit, workflow, only_risky)
+
+
+@mcp.tool()
 async def n8n_edit_node(workflow: str, node: str, field: str, new: str, old: str = '') -> dict:
     """Правка одного поля узла. field — путь через точку: parameters.jsCode, parameters.options.timeout, disabled.
     С old — заменить ровно одно вхождение текста old на new (для кода и промптов). Без old — записать new целиком

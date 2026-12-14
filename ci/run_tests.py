@@ -61,6 +61,7 @@ STUDIO = [
     ('views_hold_check', 'wipe', [[PY, T + 'views_hold_check.py']]),   # 14.12: 0 просмотров от Meta не затирает число
     ('versions_check', 'wipe', [[PY, T + 'versions_check.py']]),
     ('n8nedit_check', None, [[PY, T + 'n8nedit_check.py']]),
+    ('n8nlint_check', None, [[PY, T + 'n8nlint_check.py']]),   # 14.12 задача 47: надёжность процессов n8n
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
 ]
