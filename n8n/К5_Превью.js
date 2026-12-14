@@ -55,6 +55,9 @@ try {
   const dbtSet = new Set(((plan.edl || {}).inserts || []).filter(x => x && !['chapter', 'stinger'].includes(x.kind) && ((x.conf != null && x.conf < 0.8) || qcPre.has(String(x.marker)))).map(x => String(x.marker)));
   if (String(dd.fx_doubts || '').toUpperCase() === 'TRUE' && dbtSet.size) msg += '🔎 <b>Посмотри глазами только ' + dbtSet.size + ' ' + (dbtSet.size % 10 === 1 && dbtSet.size % 100 !== 11 ? 'вставку' : [2, 3, 4].includes(dbtSet.size % 10) && ![12, 13, 14].includes(dbtSet.size % 100) ? 'вставки' : 'вставок') + '</b> (№ ' + esc([...dbtSet].join(', ')) + ') — <a href="https://studio.194.146.12.84.sslip.io/#/episodes?ep=' + encodeURIComponent(e.episode_id) + '&check=1">экран сомнительных</a>\n';
 } catch (x) { /* без строки */ }
+// 14.12 (задача 47): нарезка мест для проверки (сервер монтажа review.mp4): только стыки вырезов, вставки под вопросом и мат —
+// 1–3 минуты вместо всего выпуска. Нет нарезки (выключена, мест нет, не собралась) — строки нет.
+if (r.review && r.review.url) msg += '\n🎞 <b><a href="' + esc(r.review.url) + '">Нарезка мест для проверки</a></b> — ' + r.review.n + ' ' + (r.review.n % 10 === 1 && r.review.n % 100 !== 11 ? 'место' : [2, 3, 4].includes(r.review.n % 10) && ![12, 13, 14].includes(r.review.n % 100) ? 'места' : 'мест') + ', ' + mm(r.review.duration_ms || 0) + ' вместо всего выпуска';
 msg += '\n▶️ <a href="' + esc(r.final_url) + '">Смотреть выпуск</a>';
 (r.shorts || []).forEach((s, i) => { msg += '\n📱 <a href="' + esc(s.url) + '">Шортс ' + (i + 1) + '</a>'; });
 if (r.srt_url) msg += '\n💬 <a href="' + esc(r.srt_url) + '">Субтитры (SRT)</a>';

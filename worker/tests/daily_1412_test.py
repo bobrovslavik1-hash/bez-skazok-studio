@@ -138,6 +138,10 @@ except RuntimeError as e:
 sp = app.review_spots([{'at_ms': 5000, 'why': 'склейка'}, {'at_ms': 6500, 'why': 'вставка под вопросом'}, {'at_ms': 15000, 'why': 'мат'},
                        {'at_ms': 99000, 'why': 'за концом'}], 20.0)
 check('места рядом — одно, за концом ролика — нет', len(sp) == 2 and 'вставка под вопросом' in sp[0]['why'], sp)
+many = [{'at_ms': i * 10000, 'why': 'дубль %d' % i, 'prio': 5} for i in range(30)] + [{'at_ms': 295000, 'why': 'твой вырез', 'prio': 1}]
+sp2 = app.review_spots(many, 400.0)
+check('мест больше 25 — важные остаются, по времени', len(sp2) == 25 and any(x['why'].startswith('твой вырез') or 'твой вырез' in x['why'] for x in sp2)
+      and all(sp2[i]['t'] < sp2[i + 1]['t'] for i in range(24)), len(sp2))
 d = tempfile.mkdtemp()
 src = os.path.join(d, 'final.mp4')
 subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30:duration=24', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=24',

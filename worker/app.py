@@ -3951,7 +3951,7 @@ def do_render(ep, edl):
     if edl.get('review_reel') and edl.get('review') and not edl.get('only_shorts'):   # 14.12: нарезка мест для проверки — необязательна
         prog(label='Нарезка мест для проверки', pct=98)
         try:
-            rv = make_review_reel(final, out, edl.get('review'))
+            rv = make_review_reel(final, out, list(edl.get('review') or []) + [{'at_ms': a * 1000, 'why': 'мат — запикан', 'prio': 4} for a, _b in bleeps])
             if rv:
                 review = {'url': pub(rv['path']), 'n': rv['n'], 'secs': rv['secs'], 'duration_ms': int(probe(rv['path'])['duration'] * 1000)}
         except Exception as e:
@@ -3973,20 +3973,26 @@ REVIEW_HEAD = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720
                '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n')
 
 
-def review_spots(spots, dur, gap=4.0, limit=40):
-    """Места для проверки ({at_ms, why}) → отсортированные, рядом стоящие (< gap с) — одним местом с общей причиной."""
+def review_spots(spots, dur, gap=4.0, limit=25):
+    """Места для проверки ({at_ms, why, prio}) → отсортированные, рядом стоящие (< gap с) — одним местом с общей причиной.
+    Мест больше limit — остаются самые важные (prio меньше: 1 твой вырез, 2 запинка, 3 вставка под вопросом, 4 мат, 5 дубль)."""
     res = []
     for sp in sorted((x for x in spots or [] if isinstance(x, dict)), key=lambda x: float(x.get('at_ms') or 0)):
         t = float(sp.get('at_ms') or 0) / 1000.0
         if t < 0 or t > dur:
             continue
         why = re.sub(r'\s+', ' ', str(sp.get('why') or 'проверь')).strip()[:90]
+        pr = int(sp.get('prio') or 5)
         if res and t - res[-1]['t'] < gap:
             if why not in res[-1]['why']:
                 res[-1]['why'] = (res[-1]['why'] + ' · ' + why)[:140]
+            res[-1]['prio'] = min(res[-1]['prio'], pr)
             continue
-        res.append({'t': t, 'why': why})
-    return res[:limit]
+        res.append({'t': t, 'why': why, 'prio': pr})
+    if len(res) > limit:
+        keep_ = sorted(range(len(res)), key=lambda i: (res[i]['prio'], res[i]['t']))[:limit]
+        res = [res[i] for i in sorted(keep_)]
+    return res
 
 
 def make_review_reel(final, out, spots, before=3.0, after=3.5):

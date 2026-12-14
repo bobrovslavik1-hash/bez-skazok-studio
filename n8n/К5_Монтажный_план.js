@@ -739,6 +739,18 @@ chapters.sort((a, b) => a.t - b.t); if (chapters.length) chapters[0].t = 0;
 const chaptersText = chapters.length >= 3 ? chapters.map(c => mmss(c.t) + ' ' + c.h).join('\n') : '';
 const cutMs = (full[1] - full[0]) - total;
 const brand = { brand_color: dir.brand_color || '#111111', accent_color: dir.accent_color || '#E53935', logo_url: dir.logo_url || '', channel: dir.name || '', title: String(script.title || script.yt_title || '').slice(0, 90) };
+// 14.12 (задача 47): места для проверки глазами — сервер монтажа собирает из них короткую нарезку (review.mp4, ~5–6 с на место),
+// «Превью» даёт ссылку: Алекс смотрит 1–3 минуты вместо всего выпуска. prio: 1 — твой вырез, 2 — второй заход / повтор слова,
+// 3 — вставка под вопросом, 5 — вырезанный дубль (мат добавляет сервер монтажа, prio 4). Мест больше 25 — сначала важные.
+const REVIEW = [];
+try {
+  const say = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 42);
+  for (const c of MANUAL) REVIEW.push({ at_ms: Math.round(toOut(c[0])), why: 'твой вырез', prio: 1 });
+  for (const h of hidden) if (h.kind !== 'пауза в слове') REVIEW.push({ at_ms: Math.round(toOut(h.at)), why: 'запинка (' + h.kind + '): «' + say(h.text) + '»', prio: 2 });
+  for (const p of inserts) if (p.conf != null && p.conf < 0.8 && !['chapter', 'stinger'].includes(p.kind)) REVIEW.push({ at_ms: p.at_ms, why: 'вставка №' + p.marker + ' — место под вопросом', prio: 3 });
+  const said = new Map(repeats.map(r => [Math.round(r.at / 1000), r]));
+  for (const c of retakes) { if (MANUAL.some(m => m[0] === c[0])) continue; const r = said.get(Math.round(c[0] / 1000)); REVIEW.push({ at_ms: Math.round(toOut(c[0])), why: 'вырезал дубль' + (r ? ': «' + say(r.text) + '»' : ''), prio: 5 }); }
+} catch (e) { REVIEW.length = 0; }
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
@@ -749,6 +761,8 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   keyguard: FXN('fx_keyguard'),   // 06.12 NODA: замазывать ключи и токены на записи экрана (сервер монтажа, Tesseract)
   chunk_cache: FXN('fx_fast_redo'),   // пересборка только изменённых кусков (03.12): после проверки кадров и с монтажного стола
   chunk_by_cuts: FX('fx_chunk_by_cuts'),   // 10.12: куски по склейкам записи — правка пересобирает свой кусок, «Пересобрать» берёт готовое у прошлого номера (сервер монтажа)
+  stinger_quiet: FX('fx_stinger_quiet'),   // 14.12: под «Радаром» и заставкой в начале — без микрофона ведущего (сервер монтажа)
+  review_reel: FX('fx_review_reel'), review: REVIEW,   // 14.12: нарезка мест для проверки (сервер монтажа → «Превью»)
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, manual_cuts: MANUAL.length, hidden_cuts: hidden.map(h => ({ at_ms: Math.round(toOut(h.at)), kind: h.kind, text: String(h.text).slice(0, 80) })), inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };

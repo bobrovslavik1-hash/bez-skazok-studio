@@ -443,6 +443,14 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_hidden_pauses TEXT;
 UPDATE studio_directions SET fx_hidden_pauses = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:hidden_pauses_1412');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:hidden_pauses_1412', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 14.12 задача 47 «ежедневный выпуск без поломок» (вкл. у всех; выкл. — как раньше):
+-- fx_asr_reuse — «Пересобрать» берёт расшифровку прошлого номера той же записи (сервер монтажа asr.json, К5 «Расшифровка уже есть?»):
+--   слова те же → план тот же, кроме правки → кэш кусков берёт готовые куски (14.12 новая расшифровка: 1 кусок из 7, 20 мин)
+-- fx_stinger_quiet — под «Радаром» на оставленной паузе и под заставкой в начале микрофон ведущего молчит (шорохи, движения)
+-- fx_review_reel — нарезка мест для проверки: стыки вырезов, вставки под вопросом, мат — ссылка в превью, 1–3 мин вместо выпуска
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_asr_reuse TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_stinger_quiet TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_review_reel TEXT NOT NULL DEFAULT 'TRUE';
 -- 10.12, «Аналитик» шаг 3 (docs/АНАЛИТИК/03_АВТООТЧЁТ.md): месячный отчёт сам, 3-го числа (analyst.py). Отчёты, память советов,
 -- итоги A/B-тестов обложек YouTube (вносит Алекс формой). Переключатель «Месячный отчёт сам» (fx_auto_report) — вкл. у новостей
 -- и «Автоматизации» один раз; выключен — отчёт не пишется, разбор вручную в чате (docs/МЕСЯЧНЫЙ_РАЗБОР.md)
