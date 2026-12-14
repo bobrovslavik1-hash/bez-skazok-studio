@@ -254,6 +254,29 @@ def _clean_extra(x) -> dict:
     return out
 
 
+# (14.12) Meta иногда отдаёт просмотры 0 (или меньше прежнего) при живых лайках: в ночь на 14.12 — Threads по всем постам
+# и Facebook по 5 выпускам; ноль записывался поверх настоящих чисел («Без сказок» 13.12 — 69 672, 14.12 — 8 812).
+# Просмотры «за всё время» не падают: меньше прежнего максимума — держим максимум, сырое число площадки — в extra.views_api.
+GROW_ONLY = ('facebook', 'threads', 'instagram')
+
+
+def _hold_views(ws: str, episode_id: str, platform: str, views: int, extra: dict) -> int:
+    try:
+        r = db.q1("SELECT GREATEST((SELECT MAX(views) FROM studio_stats_daily WHERE workspace_id = %s AND episode_id = %s AND platform = %s), "
+                  "(SELECT views FROM studio_stats WHERE workspace_id = %s AND episode_id = %s AND platform = %s)) AS m",
+                  (ws, episode_id, platform, ws, episode_id, platform))
+        best = (r or {}).get('m')
+    except Exception as e:  # noqa — без истории число записывается как пришло
+        log.warning('просмотры %s %s: прежний максимум не прочитан: %s', episode_id, platform, e)
+        return views
+    if best is not None and views < best:
+        log.info('просмотры %s %s: площадка дала %s, держим %s', episode_id, platform, views, best)
+        extra['views_api'] = views
+        return int(best)
+    extra['views_api'] = None
+    return views
+
+
 def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPACE, early: bool = True) -> dict:
     """Сохранить числа по одной площадке выпуска. Для POST /internal/stats (YouTube из n8n) и своего сбора."""
     episode_id = str(episode_id or '').strip()
@@ -267,13 +290,16 @@ def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPAC
         except (TypeError, ValueError):
             return None
     extra = _clean_extra(data.get('extra'))
+    views = num(data.get('views'))
+    if views is not None and platform in GROW_ONLY:
+        views = _hold_views(ws, episode_id, platform, views, extra)
     # пустое число не затирает старое (лайки скрыты, площадка не ответила); extra дописывается к старому
     db.x("INSERT INTO studio_stats (workspace_id, episode_id, platform, views, likes, comments, extra, checked_at) "
          "VALUES (%s, %s, %s, %s, %s, %s, %s, now()) "
          "ON CONFLICT (workspace_id, episode_id, platform) DO UPDATE SET views = COALESCE(EXCLUDED.views, studio_stats.views), "
          "likes = COALESCE(EXCLUDED.likes, studio_stats.likes), comments = COALESCE(EXCLUDED.comments, studio_stats.comments), "
          "extra = COALESCE(studio_stats.extra, '{}'::jsonb) || EXCLUDED.extra, checked_at = now()",
-         (ws, episode_id, platform, num(data.get('views')), num(data.get('likes')), num(data.get('comments')), db.Jsonb(extra)))
+         (ws, episode_id, platform, views, num(data.get('likes')), num(data.get('comments')), db.Jsonb(extra)))
     try:  # (05.12) история по дням — для аналитики «какой выпуск сколько набрал к какому дню»
         db.x("INSERT INTO studio_stats_daily (workspace_id, day, episode_id, platform, views, likes, comments, extra) "
              "SELECT workspace_id, %s, episode_id, platform, views, likes, comments, extra FROM studio_stats "
@@ -285,7 +311,7 @@ def ingest(episode_id: str, platform: str, data: dict, ws: str = config.WORKSPAC
     if early and platform in ('youtube', 'facebook', 'threads', 'telegram'):
         try:  # (10.12, Аналитик шаг 2) ранний замер с возрастом выпуска — для «ровесников» (fx_early_stats)
             from . import peers
-            peers.note(episode_id, platform, num(data.get('views')), num(data.get('likes')), num(data.get('comments')), ws=ws)
+            peers.note(episode_id, platform, views, num(data.get('likes')), num(data.get('comments')), ws=ws)
         except Exception as e:  # ранние замеры — дополнение
             log.warning('ранний замер %s %s: %s', episode_id, platform, e)
     return {'ok': True, 'episode_id': episode_id, 'platform': platform}

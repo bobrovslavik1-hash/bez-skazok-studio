@@ -58,6 +58,7 @@ STUDIO = [
     ('conns_check', 'wipe', [[PY, T + 'conns_check.py']]),
     ('ig_unified_check', 'wipe', [[PY, T + 'ig_unified_check.py']]),
     ('stats_archive_check', 'wipe', [[PY, T + 'stats_archive_check.py']]),
+    ('views_hold_check', 'wipe', [[PY, T + 'views_hold_check.py']]),   # 14.12: 0 просмотров от Meta не затирает число
     ('versions_check', 'wipe', [[PY, T + 'versions_check.py']]),
     ('n8nedit_check', None, [[PY, T + 'n8nedit_check.py']]),
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
