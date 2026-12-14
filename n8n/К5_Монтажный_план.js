@@ -482,13 +482,18 @@ const chapPos = new Map(), chapHow = new Map();
     const exp = si >= 0 ? Math.round(segWords.slice(0, si).reduce((x, y) => x + y, 0) * wordRatio) : from;
     const cand = [];
     const r = findOne(a, from, 80); if (r && r.pick.p < until) cand.push({ p: r.pick.p, how: 'якорь', bonus: 40 });
+    // 14.12 (задача 47): «Итог. Если коротко. Итог. Если коротко.» — первый заход вырезан как повтор, а findOne взял его → «начало
+    // главы не найдено в записи» (№113). Все точные вхождения — тоже кандидаты: из оставленных выберется ближайшее к ожидаемому.
+    for (const m of findAll(a, from, until)) if (!r || m.p !== r.pick.p) cand.push({ p: m.p, how: 'якорь', bonus: 30 });
     for (const f of findFuzzyAll(a, from, false, until)) cand.push({ p: f.p, how: 'якорь нечётко', bonus: 0 });
     if (si >= 0 && segs[si].heading) for (const f of findFuzzyAll(segs[si].heading, from, true, until)) cand.push({ p: f.p, how: 'заголовок', bonus: 0 });
     const ok = cand.filter(c => inKeep(W[c.p].s)).sort((x, y) => (Math.abs(x.p - exp) - x.bonus) - (Math.abs(y.p - exp) - y.bonus));
     if (ok.length) { chapPos.set(a, ok[0].p); chapHow.set(a, ok[0].how); from = ok[0].p + 1; }
   }
 }
-const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); const r = findOne(anchor, 0, 80); return r ? r.pick.p : -1; };
+const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); const r = findOne(anchor, 0, 80); if (!r) return -1;
+  if (inKeep(W[r.pick.p].s)) return r.pick.p;   // 14.12: взятый заход вырезан — ближайший оставленный после него (перезапись)
+  const k = findAll(anchor, r.pick.p + 1, Math.min(WT.length, r.pick.p + 300)).find(m => inKeep(W[m.p].s)); return k ? k.p : r.pick.p; };
 // мнение своими словами (03.12, план 10г; segments[].opinion — тезисы): ведущий говорит без текста — от конца фактов сюжета
 // до начала следующего. Там вставок нет (ведущий в кадре), шортс из мнения режется по этим границам. Без мнения в сценарии — всё как раньше
 const OPS = segs.map((sg, i) => (sg && Array.isArray(sg.opinion) && sg.opinion.length ? i : -1)).filter(i => i >= 0);
