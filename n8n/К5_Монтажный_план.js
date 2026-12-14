@@ -212,6 +212,17 @@ if (CUT_RETAKES) {
     }
   }
 }
+// 14.12 ручные вырезы (задача 46): места, которые Алекс показал по таймкодам готового ролика, — отрезки ЗАПИСИ, мс
+// ([от, до] или {from_ms, to_ms}; из времени ролика переводятся по его плану). Лежат у выпуска (meta.manual_cuts) и переходят
+// на «Пересобрать» той же записи: «Загрузить эпизод» собирает их у всех номеров с тем же файлом на Диске. Нет — всё как раньше.
+const MANUAL = (() => {
+  try {
+    let m = ep.manual_cuts; if (typeof m === 'string') m = JSON.parse(m || '[]');
+    return (Array.isArray(m) ? m : []).map(c => Array.isArray(c) ? [Number(c[0]), Number(c[1])] : [Number(c && c.from_ms), Number(c && c.to_ms)])
+      .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a);
+  } catch (e) { return []; }
+})();
+for (const c of MANUAL) { cuts.push(c); retakes.push(c); }
 // 05.12 заставка «Радар» (fx_stinger): после холодного открытия (cold_open_end) и перед каждой следующей темой (якорь главы) —
 // только там, где ты сам сделал паузу ≥ 2,3 с: из неё оставляем 2 с тишины, поверх — «Радар» 1,7 с. Паузы нет — «Радара» нет
 // (речь не режем и не накрываем). В начале ролика — «Радар» вместо обычной заставки; помолчал после «запись» до 4 с — он на тишине.
@@ -679,7 +690,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   chunk_by_cuts: FX('fx_chunk_by_cuts'),   // 10.12: куски по склейкам записи — правка пересобирает свой кусок, «Пересобрать» берёт готовое у прошлого номера (сервер монтажа)
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
-const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
+const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, manual_cuts: MANUAL.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
 stats.retakes = retakes.length;
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
 stats.stingers = inserts.filter(p => p.kind === 'stinger').length; stats.stinger_gaps = GAPS.length;   // 05.12: сколько «Радаров» встало между темами

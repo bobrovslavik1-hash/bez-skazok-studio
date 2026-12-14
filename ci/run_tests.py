@@ -70,6 +70,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     'memory_1012_check', 'memory_check', 'qc_parse_check')] + [
     ('opinion_check', None, [['node', N + 'opinion_check.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('retake_check', None, [['node', N + 'retake_check.js', K5, N + 'data_2026-12-10.json.gz']]),
+    ('manual_cuts_check', None, [['node', N + 'manual_cuts_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: ручные вырезы
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
 ]
 
