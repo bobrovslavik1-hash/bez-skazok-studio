@@ -537,7 +537,8 @@ RECT_JS = "() => { const m = document.querySelector('mark'); if (!m) return null
 async def shot_tg_post(ch, mid, highlight, out):
     """Пост Telegram — только сам пост: страница встраивания одного поста (?embed=1), снимок пузыря поста, без пустых полей.
     Очень длинный пост — кусок вокруг выделенной фразы (или начало), чтобы карточка не стала узкой полоской."""
-    ctx = await (await browser()).new_context(viewport={'width': 560, 'height': 1600}, device_scale_factor=2, locale='ru-RU',
+    # 14.12: окно уже (440 вместо 560) и чётче (×2,5): пузырь поста уже — буквы на карточке в кадре крупнее (≈22 px против 17 на 1080p)
+    ctx = await (await browser()).new_context(viewport={'width': 440, 'height': 1600}, device_scale_factor=2.5, locale='ru-RU',
                                               timezone_id='Europe/Sofia', user_agent=UA)
     try:
         page = await ctx.new_page()
@@ -630,14 +631,18 @@ def tg_excerpt(txt, highlight, limit=400):
     return ('…' + cut.lstrip()) if start > 0 else cut
 
 
-async def tg_post_card(ch, mid, highlight, out):
+async def tg_post_card(ch, mid, highlight, out, text='', owner=''):
     """07.12: пост Telegram нашей карточкой «пост в Telegram» (та же, что вставка post): текст поста обычным запросом,
-    картинка — без интернета. Текст не получили — фраза из сценария (это цитата из поста). Вернёт True, если текст из самого поста."""
+    картинка — без интернета. Текст не получили — фраза из сценария (это цитата из поста). Вернёт True, если текст из самого поста.
+    14.12: text — текст поста из материалов Студии (К4 отдаёт data.post_text): тогда t.me не нужен вовсе."""
     got = None
-    try:
-        got = await bg(tg_post_text, ch, mid)
-    except Exception as e:  # noqa
-        print('пост %s/%s: %s' % (ch, mid, e), flush=True)
+    if len(re.sub(r'\s+', ' ', str(text or '')).strip()) >= 12:
+        got = (str(owner or ch), re.sub(r'[ \t]+', ' ', NO_EMOJI.sub('', str(text))).strip(), '')
+    else:
+        try:
+            got = await bg(tg_post_text, ch, mid)
+        except Exception as e:  # noqa
+            print('пост %s/%s: %s' % (ch, mid, e), flush=True)
     owner, txt, date = got if got else (ch, '', '')
     txt = tg_excerpt(txt, highlight) if txt else re.sub(r'\s+', ' ', re.sub(r'[«»"“”]', '', str(highlight or ''))).strip()
     if len(txt) < 12:
@@ -665,18 +670,20 @@ async def screenshot(req: Request):
     out = os.path.join(epdir(b.get('episode_id'), 'inserts'), clean(b.get('name') or 'shot') + '.png')
     tidy = bool(b.get('tidy'))   # «Чистые скрины» у направления (03.12)
     tgm = TG_POST.match(url)
-    tg = tgm if tidy else None
+    # 14.12: пост Telegram — всегда только сам пост (страница t.me целиком в кадре нечитаема: пост мелко посередине), две попытки
+    tg = tgm
     if tg:
-        try:
-            async with SHOT:
-                found = await shot_tg_post(tg.group(1), tg.group(2), b.get('highlight'), out)
-            return {'path': out, 'credit': 'Скриншот: ' + domain(url), 'highlighted': found, 'tidy': 'tg_post',
-                    'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
-        except Exception as e:  # запасной ход — пост нашей карточкой (ниже)
-            print('чистый скрин поста не вышел:', e, flush=True)
+        for attempt in range(2):
+            try:
+                async with SHOT:
+                    found = await shot_tg_post(tg.group(1), tg.group(2), b.get('highlight'), out)
+                return {'path': out, 'credit': 'Скриншот: ' + domain(url), 'highlighted': found, 'tidy': 'tg_post',
+                        'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+            except Exception as e:  # запасной ход — пост нашей карточкой (ниже)
+                print('чистый скрин поста не вышел (%d):' % (attempt + 1), e, flush=True)
     if tgm:   # 07.12: страницу t.me целиком браузер с сервера не открывает (таймаут) — пост рисуем своей карточкой
         try:
-            from_post = await tg_post_card(tgm.group(1), tgm.group(2), b.get('highlight'), out)
+            from_post = await tg_post_card(tgm.group(1), tgm.group(2), b.get('highlight'), out, b.get('post_text') or '', b.get('channel') or '')
             return {'path': out, 'credit': 'Пост: t.me/' + tgm.group(1), 'highlighted': False, 'tidy': 'tg_card', 'from_post': from_post,
                     'captured_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
         except Exception as e:  # совсем не вышло — страница целиком, как раньше
@@ -1570,10 +1577,71 @@ def do_download(ep, name, url, max_seconds=None, media_only=False):
     return out
 
 
+COMMONS_API = 'https://commons.wikimedia.org/w/api.php'
+COMMONS_UA = 'BezSkazokPipeline/1.0 (bezskazokfm@proton.me)'
+
+
+def _commons_pick(js):
+    """Ответ поиска Commons → (адрес, запасной адрес, подпись) первого фото jpg/png — как узел К4 «Выбрать фото»."""
+    pages = sorted(((js or {}).get('query') or {}).get('pages', {}).values(), key=lambda p: p.get('index') or 0)
+    for p in pages:
+        ii = (p.get('imageinfo') or [None])[0]
+        if not ii:
+            continue
+        bare = lambda u: str(u or '').split('?')[0]   # noqa: E731
+        url = bare(ii.get('thumburl') or ii.get('url'))
+        if not re.search(r'\.(jpe?g|png)$', url, re.I):
+            continue
+        orig = bare(ii.get('url'))
+        alt = orig if orig != url and re.search(r'\.(jpe?g|png)$', orig, re.I) else ''
+        meta = ii.get('extmetadata') or {}
+        strip = lambda k: re.sub(r'<[^>]+>', '', str((meta.get(k) or {}).get('value') or '')).strip()   # noqa: E731
+        page = ii.get('descriptionurl') or 'https://commons.wikimedia.org/wiki/' + urllib.parse.quote(str(p.get('title') or '').replace(' ', '_'))
+        lic, lic_url = strip('LicenseShortName') or 'свободная лицензия', strip('LicenseUrl')
+        author = strip('Artist')[:80] or 'автор не указан'
+        return url, alt, 'Фото: %s / Wikimedia Commons, %s%s — %s' % (author, lic, (' (%s)' % lic_url) if lic_url else '', page)
+    return None
+
+
+def commons_search(q, tries=4):
+    """14.12 (задача 47): поиск фото на Wikimedia Commons с повторами. 14.12 оба архивных фото (NASAMS, Кириенко) пропали: Commons
+    ответил «cirrussearch-too-busy-error» (поиск занят) кодом 200 — повтор n8n на это не срабатывает, К4 видел «ничего не нашлось».
+    Здесь: до 4 попыток с паузой 3/8/15 с; со второй — без «filetype:bitmap» (лёгкий запрос), фото отбираются по расширению.
+    Вернёт (адрес, запасной, подпись) или бросит ошибку с причиной."""
+    q = re.sub(r'\s+', ' ', str(q or '')).strip()[:200]
+    if not q:
+        raise ValueError('нет запроса для Wikimedia')
+    last = 'ничего не нашлось'
+    for k in range(tries):
+        params = {'action': 'query', 'format': 'json', 'generator': 'search', 'gsrnamespace': '6', 'gsrlimit': '8',
+                  'gsrsearch': q + (' filetype:bitmap' if k == 0 else ''), 'prop': 'imageinfo', 'iiprop': 'url|extmetadata', 'iiurlwidth': '1920'}
+        try:
+            r = requests.get(COMMONS_API, params=params, headers={'User-Agent': COMMONS_UA}, timeout=30)
+            js = r.json() if r.status_code == 200 else {'error': {'code': 'http %d' % r.status_code}}
+        except Exception as e:  # noqa
+            js = {'error': {'code': str(e)[:120]}}
+        if js.get('error'):
+            last = 'Wikimedia: %s' % ((js['error'] or {}).get('code') or 'ошибка')
+        else:
+            got = _commons_pick(js)
+            if got:
+                return got
+            last = 'на Wikimedia ничего не нашлось'
+            if k >= 1:   # и с фильтром, и без — пусто: дальше ждать нечего
+                break
+        if k < tries - 1:
+            time.sleep((3, 8, 15)[min(k, 2)])
+    raise RuntimeError(last)
+
+
 @app.post('/download')
 async def download(req: Request):
     b = await req.json()
     urls = [u for u in (b.get('url'), b.get('alt_url')) if u]   # alt_url — запасной адрес того же файла
+    if not urls and b.get('wm_query'):   # 14.12: К4 не нашёл фото (Commons был занят) — ищем сами, с повторами
+        url_, alt_, credit_ = await bg(commons_search, b.get('wm_query'))
+        urls, b['credit'] = [u for u in (url_, alt_) if u], credit_
+        print('Wikimedia со второго захода: %s → %s' % (str(b.get('wm_query'))[:60], url_[:100]), flush=True)
     if not urls:
         raise ValueError('нет адреса')
     for k, u in enumerate(urls):
@@ -1607,7 +1675,10 @@ def do_media(ep, name, url, max_seconds):
     return out
 
 
-TG_POST = re.compile(r'^https://t\.me/(?:s/)?[A-Za-z0-9_]{4,}/\d+/?$')
+# 14.12 (задача 47): было «TG_POST» — то же имя, что у шаблона скрина поста выше (с группами канал/номер). Второе определение
+# затирало первое, и /screenshot падал на tgm.group(1) («no such group»): чистый скрин поста и карточка поста не делались
+# ни разу — шла страница t.me целиком (пост мелко посередине) или таймаут. Своё имя у каждого шаблона.
+TG_POST_URL = re.compile(r'^https://t\.me/(?:s/)?[A-Za-z0-9_]{4,}/\d+/?$')
 
 
 def do_post_video(ep, name, url, max_seconds):
@@ -1638,7 +1709,7 @@ async def media(req: Request):
     post = re.sub(r'^https://t\.me/s/', 'https://t.me/', str(b.get('post_url') or '').strip())   # yt-dlp понимает t.me/канал/номер
     # видео из поста — только если просили (переключатель «Больше живых кадров»). Лента иногда даёт само видео (…mp4?token=…),
     # но ссылка с токеном к монтажу может протухнуть — тогда видео берём со страницы поста; не вышло — фото из ленты, как раньше
-    if b.get('try_video') and TG_POST.match(post):
+    if b.get('try_video') and TG_POST_URL.match(post):
         if re.search(r'\.(mp4|webm|mov)(\?|$)', url, re.I):
             try:
                 return {'path': await bg(do_media, b.get('episode_id'), b.get('name'), url, b.get('max_seconds')),
@@ -2111,15 +2182,68 @@ async def job(jid: str):
 
 
 # ---------- звук для расшифровки ----------
-def do_audio(ep):
+def do_audio(ep, asr_reuse=False):
     ev(ep, 'audio', 'run')
     try:
         res = _do_audio(ep)
     except Exception:
         ev(ep, 'audio', 'err')
         raise
+    if asr_reuse:
+        try:
+            got = asr_from_prev(ep)
+            if got:
+                res['asr_reuse'] = got
+        except Exception as e:  # не взяли — К5 расшифрует заново, как раньше
+            print('расшифровку прошлого номера взять не вышло:', e, flush=True)
     ev(ep, 'audio', 'done')
     return res
+
+
+ASR_FILE = 'asr.json'
+
+
+def asr_save(ep, asr):
+    """14.12 (задача 47): расшифровка записи рядом с записью (К5 «План для рендера» кладёт её в edl.asr). «Пересобрать» даёт новый
+    номер, и раньше К5 расшифровывал запись заново: AssemblyAI каждый раз ставит слова чуть иначе → другие вырезы → кэш кусков
+    не срабатывал (14.12: из 7 кусков готовым взят 1, пересборка 20 мин). С той же расшифровкой план тот же, кроме правки."""
+    words = [w for w in ((asr or {}).get('words') or []) if isinstance(w, dict) and w.get('text') is not None]
+    if not words:
+        return False
+    raw = os.path.join(epdir(ep), 'raw.mp4')
+    rec = {'v': 1, 'saved_at': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'id': str(asr.get('id') or ''),
+           'language_code': asr.get('language_code'), 'audio_duration': asr.get('audio_duration'),
+           'raw_size': os.path.getsize(raw) if os.path.isfile(raw) else None,
+           'words': [{'text': w.get('text'), 'start': w.get('start'), 'end': w.get('end'), 'confidence': w.get('confidence')} for w in words]}
+    p = os.path.join(epdir(ep), ASR_FILE)
+    with open(p + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(rec, f, ensure_ascii=False)
+    os.replace(p + '.tmp', p)
+    return True
+
+
+def asr_from_prev(ep):
+    """Расшифровка той же записи у прошлого номера (папки с той же raw.mp4 — жёсткая ссылка, reuse_fetched), в виде ответа
+    AssemblyAI (id, status, words) — К5 «Расшифровка готова» берёт её вместо новой. Нет — None."""
+    raw = os.path.join(epdir(ep), 'raw.mp4')
+    size = os.path.getsize(raw) if os.path.isfile(raw) else None
+    for d_ in same_rec_dirs(ep):
+        p = os.path.join(d_, ASR_FILE)
+        try:
+            with open(p, encoding='utf-8') as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not rec.get('words') or (rec.get('raw_size') and size and rec['raw_size'] != size):
+            continue
+        try:   # и себе копию: следующий номер найдёт её, даже если старые папки уже убраны
+            take_file(p, os.path.join(epdir(ep), ASR_FILE))
+        except Exception:  # noqa
+            pass
+        print('расшифровка — у прошлого номера %s (%d слов), AssemblyAI не нужен' % (os.path.basename(d_), len(rec['words'])), flush=True)
+        return {'id': 'reuse-' + (rec.get('id') or os.path.basename(d_)), 'status': 'completed', 'words': rec['words'],
+                'language_code': rec.get('language_code'), 'audio_duration': rec.get('audio_duration'), 'reused_from': os.path.basename(d_)}
+    return None
 
 
 def _do_audio(ep):
@@ -2180,7 +2304,7 @@ def silence_map(src, min_ms=300, blip_ms=100):
 @app.post('/audio')
 async def audio(req: Request):
     b = await req.json()
-    return await bg(do_audio, b.get('episode_id'))
+    return await bg(do_audio, b.get('episode_id'), bool(b.get('asr_reuse')))
 
 
 # ---------- рендер ----------
@@ -2300,6 +2424,54 @@ def mat_spans(words, pad=40):
             else:
                 sp.append([a, b])
     return sp
+
+
+def word_secs(words):
+    """Слова плана ([[начало, конец, слово]] или {s, e, w}, мс) → отсортированные [(начало, конец)] в секундах."""
+    out = []
+    for w in words or []:
+        a, b = (w[0], w[1]) if isinstance(w, (list, tuple)) and len(w) >= 2 else ((w.get('s'), w.get('e')) if isinstance(w, dict) else (None, None))
+        try:
+            out.append((float(a) / 1000.0, float(b) / 1000.0))
+        except (TypeError, ValueError):
+            continue
+    return sorted(out)
+
+
+def quiet_spans(ins, words, intro_s=0.0, gaps=()):
+    """14.12 (задача 47, edl.stinger_quiet): под «Радаром» на оставленной паузе и под заставкой в начале микрофон ведущего молчит —
+    слышно только саму заставку. Раньше под ней шёл звук паузы записи: Алекс садится, двигается, шуршит. Речь не трогаем:
+    отрезок — от конца прошлого слова (+0,08 с) до начала следующего (−0,1 с), а заставка — его часть. Вклейки (gap) уже тихие.
+    Вернёт [[начало, конец]] в секундах ролика."""
+    ws = word_secs(words)
+    res = []
+
+    def free(a, b):   # [a, b] → шире до соседних слов, но не на слова
+        prev_e = max([e for s_, e in ws if s_ < a] or [0.0])
+        nxt_s = min([s_ for s_, e in ws if e > b] or [b + 0.4])
+        lo, hi = max(prev_e + 0.08, a - 0.6), min(nxt_s - 0.10, b + 0.4)
+        if any(s_ < hi and e > lo for s_, e in ws):   # слово внутри — не глушим этот кусок
+            return None
+        return [round(lo, 3), round(hi, 3)] if hi - lo >= 0.25 else None
+    if intro_s > 0 and ws:
+        hi = min(intro_s, ws[0][0] - 0.12)
+        if hi >= 0.3:
+            res.append([0.0, round(hi, 3)])
+    for it in ins or []:
+        if str(it.get('kind') or '') != 'stinger' or it.get('gap'):
+            continue
+        a = float(it.get('at_ms', 0) or 0) / 1000.0
+        sp = free(a, a + max(0.5, float(it.get('dur_ms', 1700) or 1700) / 1000.0))
+        if sp:
+            res.append(sp)
+    res.sort()
+    merged = []
+    for a, b in res:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return merged
 
 
 def mute_expr(spans):
@@ -3260,6 +3432,13 @@ def do_render(ep, edl):
             warn('Раскладка телефона не посчиталась — монтирую по записи ноутбука')
             mc_lay = None
     bleeps = mat_spans(edl.get('words')) if edl.get('bleep', True) else []  # мат — запикать
+    quiet = []   # 14.12: под «Радаром» и заставкой в начале — без микрофона ведущего (edl.stinger_quiet, нет ключа — включено)
+    if edl.get('stinger_quiet', True):
+        try:
+            quiet = quiet_spans(ins, edl.get('words'), intro_s if ('intro' in ov) else 0.0, gaps)
+        except Exception as e:  # не посчиталось — звук как раньше
+            print('тишина под «Радаром» не посчиталась:', e, flush=True)
+            quiet = []
     has_bump = 'intro' in ov and 'outro' in ov
     vtotal = total + (OUTRO_EXT_S if has_bump else 0.0)   # длина видео: с энд-картой — на 5 с дольше
     # звуки монтажа (секунда, звук, громкость) — по всем вставкам сразу: в монтаже по кускам видео собирается частями, а звук — целиком
@@ -3591,7 +3770,7 @@ def do_render(ep, edl):
         """Звук: куски по плану, писк на мате и на «×3», тишина под энд-карту, звуки монтажа одной дорожкой."""
         fl.append('[0:a]' + cut_audio(expr, bool(edl.get('denoise', True)), cut_bounds(keep) if edl.get('soft_cuts') else None) + '[acut]')
         gap_audio('acut', 'agap', gaps, fl)   # вклейки под «Радар»: тишина (пусто — как раньше)
-        fl.append('[agap]anull' + mute_expr(bleeps + [w[:2] for w in speed_win]) + '[aout]')
+        fl.append('[agap]anull' + mute_expr(bleeps + quiet + [w[:2] for w in speed_win]) + '[aout]')
         alast = 'aout'
         if has_bump:
             fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)
@@ -3762,17 +3941,94 @@ def do_render(ep, edl):
         try:
             fc = file_check(final, vtotal,
                             [{'name': x['name'], 'path': os.path.join(out, x['name'] + '.mp4')} for x in shorts], len(speed_win),
-                            bool(zinfo is not None and zinfo > .25))
+                            bool(zinfo is not None and zinfo > .25), OUTRO_EXT_S if has_bump else 0.0)
             fc['secs'] = int(time.time() - t0)
         except Exception as e:
             print('проверка файла не сработала:', e, flush=True)
             warn('Проверка готового файла не сработала — ролик без неё')
             fc = {'error': str(e)[:300]}
-    return {'final_url': pub(final), 'file_check': fc, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
+    review = None
+    if edl.get('review_reel') and edl.get('review') and not edl.get('only_shorts'):   # 14.12: нарезка мест для проверки — необязательна
+        prog(label='Нарезка мест для проверки', pct=98)
+        try:
+            rv = make_review_reel(final, out, edl.get('review'))
+            if rv:
+                review = {'url': pub(rv['path']), 'n': rv['n'], 'secs': rv['secs'], 'duration_ms': int(probe(rv['path'])['duration'] * 1000)}
+        except Exception as e:
+            print('нарезка для проверки не собралась:', e, flush=True)
+            warn('Нарезка мест для проверки не собралась — превью без неё')
+    return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None}}
+
+
+# ---------- нарезка для проверки (14.12, задача 47, edl.review + edl.review_reel) ----------
+REVIEW_HEAD = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nWrapStyle: 2\n\n[V4+ Styles]\n'
+               'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+               'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
+               'Style: L,%s,34,&H00FFFFFF,&H000000FF,&H00000000,&H50000000,1,0,0,0,100,100,0,0,3,10,0,7,28,28,24,1\n'
+               'Style: C,%s,46,&H0000D7FF,&H000000FF,&H00000000,&H50000000,1,0,0,0,100,100,0,0,3,10,0,8,28,28,92,1\n\n'
+               '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n')
+
+
+def review_spots(spots, dur, gap=4.0, limit=40):
+    """Места для проверки ({at_ms, why}) → отсортированные, рядом стоящие (< gap с) — одним местом с общей причиной."""
+    res = []
+    for sp in sorted((x for x in spots or [] if isinstance(x, dict)), key=lambda x: float(x.get('at_ms') or 0)):
+        t = float(sp.get('at_ms') or 0) / 1000.0
+        if t < 0 or t > dur:
+            continue
+        why = re.sub(r'\s+', ' ', str(sp.get('why') or 'проверь')).strip()[:90]
+        if res and t - res[-1]['t'] < gap:
+            if why not in res[-1]['why']:
+                res[-1]['why'] = (res[-1]['why'] + ' · ' + why)[:140]
+            continue
+        res.append({'t': t, 'why': why})
+    return res[:limit]
+
+
+def make_review_reel(final, out, spots, before=3.0, after=3.5):
+    """Короткий ролик из мест, где автоматика не уверена (склейки запинок и дублей, ручные вырезы, вставки «под вопросом», мат):
+    по ~6 с вокруг каждого места, 720p, сверху — номер, время в ролике и причина. Алекс смотрит 1–3 минуты с телефона вместо
+    всего выпуска. Вернёт {'path', 'n', 'secs'} или None (мест нет)."""
+    t0 = time.time()
+    dur = probe(final)['duration']
+    sp = review_spots(spots, dur)
+    if not sp:
+        return None
+    tmp = os.path.join(out, 'review_parts')
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        parts = []
+        for k, x in enumerate(sp):
+            a = max(0.0, x['t'] - before)
+            ln = min(dur, x['t'] + after) - a
+            if ln < 1.0:
+                continue
+            ass = os.path.join(tmp, 'l%02d.ass' % k)
+            with open(ass, 'w', encoding='utf-8') as f:
+                f.write(REVIEW_HEAD % (SUB_FONT, SUB_FONT))
+                f.write('Dialogue: 0,%s,%s,L,,0,0,0,,%s\n' % (ass_time(0), ass_time(ln * 1000), ass_txt('%d/%d · %s · %s' % (k + 1, len(sp), _mmss(x['t']), x['why']))))
+                f.write('Dialogue: 0,%s,%s,C,,0,0,0,,%s\n' % (ass_time(max(0, (x['t'] - a) * 1000 - 200)), ass_time((x['t'] - a) * 1000 + 500), ass_txt('▼ здесь')))
+            pp = os.path.join(tmp, 'p%02d.mp4' % k)
+            sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % a, '-t', '%.3f' % ln, '-i', final, '-vf', 'scale=1280:720,setsar=1,subtitles=%s' % ass,
+                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-r', str(FPS), '-c:a', 'aac', '-b:a', '96k', '-ar', '48000', '-ac', '2', pp],
+               timeout=300)
+            parts.append(pp)
+        if not parts:
+            return None
+        lst_ = os.path.join(tmp, 'list.txt')
+        with open(lst_, 'w', encoding='utf-8') as f:
+            f.write(''.join("file '%s'\n" % x for x in parts))
+        path = os.path.join(out, 'review.mp4')
+        sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst_, '-c', 'copy', '-movflags', '+faststart', path + '.tmp.mp4'], timeout=300)
+        os.replace(path + '.tmp.mp4', path)
+        return {'path': path, 'n': len(parts), 'secs': int(time.time() - t0)}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ---------- проверка готового файла до публикации (03.12, edl.file_check, переключатель «Проверка файла» у направления) ----------
@@ -3796,7 +4052,7 @@ def _spans(txt, start_re, end_re):
     return out, st
 
 
-def file_check(final, expect_s, shorts=(), speedups=0, screen=False):
+def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0):
     """Готовый ролик глазами FFmpeg, без Claude: потоки и длина (ffprobe), чёрный кадр, замёрзший кадр, тишина, громкость (ebur128).
     Один проход по ролику на маленькой картинке (5 кадров в секунду) — 1–3 минуты процессора на 30 минут видео.
     stop — серьёзное (ролик битый: нет звука или картинки, другая длина, долгая чернота или тишина) — публиковать нельзя, пока не посмотришь;
@@ -3852,7 +4108,9 @@ def file_check(final, expect_s, shorts=(), speedups=0, screen=False):
             stop.append('тишина больше половины ролика')
         else:
             lim = 9 if speedups else 4   # ускорение ×3 идёт без звука — до 8 с тишины там нормально
-            long_sil = [x for x in sil if x[1] - x[0] >= lim]
+            # 14.12: энд-карта в конце (tail_s, 5 с) тихая по задумке — тишина, что начинается в ней, не «проверь» (каждый день была
+            # строка «тишина дольше 4 с: 21:33–21:37» в самом конце, а такие ложные строки приучают не читать настоящие)
+            long_sil = [x for x in sil if x[1] - x[0] >= lim and not (tail_s and x[0] >= dur - tail_s - 1.0)]
             if long_sil:
                 warn.append('тишина дольше %d с: %s' % (lim, lst(long_sil)))
             if lufs > -99 and not (-17 <= lufs <= -11):
@@ -4182,7 +4440,14 @@ def do_render_safe(ep, edl):
 @app.post('/render')
 async def render(req: Request):
     b = await req.json()
-    return submit(do_render_safe, b.get('episode_id'), b.get('edl') or {}, ep=b.get('episode_id'), kind='render')
+    edl = b.get('edl') or {}
+    asr = edl.pop('asr', None) if isinstance(edl, dict) else None   # 14.12: расшифровка — в файл рядом с записью, в монтаж не идёт
+    if isinstance(asr, dict):
+        try:
+            asr_save(b.get('episode_id'), asr)
+        except Exception as e:  # не сохранилась — «Пересобрать» расшифрует заново, как раньше
+            print('расшифровку сохранить не вышло:', e, flush=True)
+    return submit(do_render_safe, b.get('episode_id'), edl, ep=b.get('episode_id'), kind='render')
 
 
 # ---------- кадры для проверки глазами ----------

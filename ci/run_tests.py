@@ -77,7 +77,8 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'file_check_test', 'keyframes_test', 'voice_test', 'word_zoom_test', 'keyguard_test', 'chunk_cache_test',
-    'progress_test', 'chunk_cuts_test', 'cover_templates_test', 'silence_map_test')] + [
+    'progress_test', 'chunk_cuts_test', 'cover_templates_test', 'silence_map_test',
+    'daily_1412_test')] + [   # 14.12 задача 47: скрин поста t.me, тишина под «Радаром», расшифровка у прошлого номера, Wikimedia, нарезка
     # multicam_render берёт заготовки multicam_test из той же папки MC_TMP
     ('multicam_test + multicam_render_test', None, [[PY, W + 'multicam_test.py'], [PY, W + 'multicam_render_test.py']]),
 ]
