@@ -2163,3 +2163,10 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .wd-hyp li { margin: 4px 0; }
 .wd-hyp .btn { margin-left: 6px; vertical-align: middle; }
 .wd-note { margin-bottom: 10px; }
+
+/* (14.12) просмотры: все площадки, кроме Threads | Threads отдельно */
+.v-bar { font-style: normal; color: var(--faint); opacity: .7; margin-right: 6px; font-weight: 400; }
+.st-num.st-th { color: var(--muted, var(--faint)); font-weight: 500; }
+.st-kpi .v-split { display: block; margin-top: 2px; font: 600 15px/1.2 var(--mono); color: var(--muted, var(--faint)); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.p-kv { flex-wrap: wrap; }
+.p-split { font: 600 15px/1.1 var(--mono); color: var(--muted, var(--faint)); white-space: nowrap; font-variant-numeric: tabular-nums; }

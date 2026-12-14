@@ -85,5 +85,13 @@ stats.ingest('ep1', 'youtube', {'views': 100})
 stats.ingest('ep1', 'youtube', {'views': 90})
 check(row('ep1', 'youtube')['views'] == 90, 'YouTube: число как пришло')
 
+# (14.12) итог направления: Threads отдельной цифрой (в «Пульте» и «Статистике» — «остальные | Threads»)
+db.x("INSERT INTO studio_directions (id, name, enabled) VALUES ('news', 'Новости', 'TRUE') ON CONFLICT DO NOTHING")
+db.x("""INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, script, meta, created_at) VALUES
+ ('ep1', 'news', 'rec', 'published', 'Y1', '{"yt_title": "Выпуск один"}', '{"fb_video_id": "F1", "threads_post_id": "T1"}', now())""")
+stats.ingest('ep1', 'facebook', {'views': 300})
+g = next(x for x in stats.directions()['directions'] if x['id'] == 'news')
+check(g['views_threads'] == 10100 and g['views'] == 10100 + 300 + 90, f'Направление: всего {g["views"]}, из них Threads {g["views_threads"]}')
+
 print('ИТОГ: ВСЁ ОК' if not fails else f'ИТОГ: ОШИБОК {fails}')
 sys.exit(1 if fails else 0)

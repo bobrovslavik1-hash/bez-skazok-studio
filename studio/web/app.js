@@ -2171,6 +2171,10 @@
   // ---------- Статистика ----------
   const fmtN = n => n == null ? null : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
   const statNum = (ic, n) => `<span class="st-num${n == null ? ' none' : ''}" title="${n == null ? 'ещё не собрано' : n}">${ic}${n == null ? '—' : fmtN(n)}</span>`;
+  // (14.12) просмотры направления: все площадки, кроме Threads | Threads отдельно (Threads даёт много просмотров, а толку мало)
+  const viewsOther = g => (g.views || 0) - (g.views_threads || 0);
+  const statViews = g => !g.has_counts ? statNum(I.eye, null) : !g.views_threads ? statNum(I.eye, g.views)
+    : `<span class="st-num" title="все площадки, кроме Threads: ${viewsOther(g)}">${I.eye}${fmtN(viewsOther(g))}</span><span class="st-num st-th" title="Threads отдельно: ${g.views_threads}"><i class="v-bar">|</i>${I.threads}${fmtN(g.views_threads)}</span>`;
   function bindRefresh(view) {
     const b = view.querySelector('[data-refresh]');
     if (b) b.addEventListener('click', async () => {
@@ -2186,7 +2190,7 @@
     return `<a class="card stat-dir" href="#/stats?dir=${encodeURIComponent(g.id)}" style="--dc:${esc(g.color || 'var(--faint)')}">
       <div class="sd-top"><span class="sd-mark"></span><h3>${esc(g.name)}</h3></div>
       <div class="faint">${g.episodes_n} ${plural(g.episodes_n, 'выпуск', 'выпуска', 'выпусков')}${g.last ? ' · последний ' + dt(g.last) : ''}</div>
-      <div class="stat-nums">${statNum(I.eye, g.has_counts ? g.views : null)}${statNum(I.heart, g.has_counts ? g.likes : null)}${statNum(I.chat, g.has_counts ? g.comments : null)}</div>
+      <div class="stat-nums">${statViews(g)}${statNum(I.heart, g.has_counts ? g.likes : null)}${statNum(I.chat, g.has_counts ? g.comments : null)}</div>
       <span class="sd-go">Выпуски ${I.chevR || '→'}</span></a>`;
   }
 
@@ -2216,7 +2220,8 @@
 </div>`;
     const kpi = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v == null ? '—' : fmtN(v)}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
     view.lastElementChild.outerHTML = tabs + `<div class="st-kpis">${kpi('Выпусков', g.episodes_n, g.last ? 'последний ' + dt(g.last) : '')}
-        ${kpi('Просмотры', g.has_counts ? g.views : null, 'все площадки')}${kpi('Лайки', g.has_counts ? g.likes : null)}${kpi('Комментарии', g.has_counts ? g.comments : null)}${kpi('Репосты', g.has_counts ? (g.shares || 0) : null)}
+        ${g.has_counts && g.views_threads ? `<div class="card st-kpi"><span class="faint">Просмотры</span><b class="num">${fmtN(viewsOther(g))}</b><span class="v-split"><i class="v-bar">|</i>Threads ${fmtN(g.views_threads)}</span><small class="faint">слева — все площадки, кроме Threads</small></div>`
+          : kpi('Просмотры', g.has_counts ? g.views : null, 'все площадки')}${kpi('Лайки', g.has_counts ? g.likes : null)}${kpi('Комментарии', g.has_counts ? g.comments : null)}${kpi('Репосты', g.has_counts ? (g.shares || 0) : null)}
         <a class="card st-kpi st-kpi-link${params.get('fol') != null ? ' on' : ''}" id="st-fol-kpi" href="#/stats?dir=${encodeURIComponent(did)}${params.get('fol') != null ? '' : '&fol=1'}"
           title="${params.get('fol') != null ? 'Назад к выпускам' : 'Подписчики по дням'}"><span class="faint">Подписчики</span><b class="num">—</b><small class="faint"></small></a></div>
       <div id="st-eps">${loading()}</div>
@@ -5806,15 +5811,17 @@
     const epViews = [], byPlat = {}, epNums = {};
     G.forEach(g => ((per[g.id] || {}).episodes || []).forEach(e => {
       let s = 0; epNums[e.id] = e.platforms || [];
-      (e.platforms || []).forEach(p => { if (typeof p.views === 'number') { s += p.views; byPlat[p.platform] = (byPlat[p.platform] || 0) + p.views; } });
+      (e.platforms || []).forEach(p => { if (typeof p.views === 'number') { if (p.platform !== 'threads') s += p.views; byPlat[p.platform] = (byPlat[p.platform] || 0) + p.views; } });
       epViews.push([Date.parse(e.rec || e.at || 0), s]);
     }));
     epViews.sort((a, b) => a[0] - b[0]);
     const c = (ov && ov.costs) || {}, bal = (ov && ov.balance) || {};
-    const kpi = (lb, v, dl, subTxt, sp) => `<div class="p-k"><div class="p-kl">${lb}</div><div class="p-kv"><b>${v}</b>${dl ? `<span class="p-dl${String(dl).startsWith('−') ? ' neg' : ''}">${dl}</span>` : ''}</div>
+    const kpi = (lb, v, dl, subTxt, sp, ext = '') => `<div class="p-k"><div class="p-kl">${lb}</div><div class="p-kv"><b>${v}</b>${ext}${dl ? `<span class="p-dl${String(dl).startsWith('−') ? ' neg' : ''}">${dl}</span>` : ''}</div>
       <div class="p-ks">${subTxt}</div>${sp}</div>`;
     const fPl = Object.entries(foll).filter(([, o]) => o.has).map(([p, o]) => `${LB[p] || p} ${nf(o.n)}`).join(' · ');
-    const kpis = kpi('Просмотры', nf(sum('views')), '', `всего · ${sum('episodes_n')} ${plural(sum('episodes_n'), 'выпуск', 'выпуска', 'выпусков')}`, sparkSVG(epViews.slice(-12).map(x => x[1]), true))
+    const thV = sum('views_threads');   // (14.12) Threads отдельно — через палку
+    const kpis = kpi('Просмотры', nf(sum('views') - thV), '', `${thV ? 'все площадки, кроме Threads' : 'всего'} · ${sum('episodes_n')} ${plural(sum('episodes_n'), 'выпуск', 'выпуска', 'выпусков')}`, sparkSVG(epViews.slice(-12).map(x => x[1]), true),
+        thV ? `<span class="p-split"><i class="v-bar">|</i>Threads ${nf(thV)}</span>` : '')
       + kpi(dir === 'avtomatizaciya-i-uroki' ? 'Новые подписчики' : 'Подписчики', nf(fTotal), fD1 ? (fD1 > 0 ? '+' : '−') + Math.abs(fD1) + ' за сутки' : '', fPl || 'появятся после первого сбора', sparkSVG(fSeries))
       + kpi('Лайки', nf(sum('likes')), '', `комментариев ${nf(sum('comments'))} · репостов ${nf(sum('shares'))}`, '')
       + kpi('Расходы Claude', money(c.today), '', `за 7 дней ${money(c.d7)}${bal.known ? ' · баланс ≈ ' + money(bal.estimate) : ''}`, '');

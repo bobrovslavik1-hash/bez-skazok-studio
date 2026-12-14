@@ -187,7 +187,7 @@ def directions(ws: str = config.WORKSPACE) -> dict:
     for item in pub:
         did = item['row']['direction_id'] or '—'
         g = by.setdefault(did, {'id': did, 'name': (names.get(did) or (did,))[0], 'color': (names.get(did) or ('', ''))[1],
-                               'episodes_n': 0, 'views': 0, 'likes': 0, 'comments': 0, 'shares': 0, 'last': None, 'has_counts': False})
+                               'episodes_n': 0, 'views': 0, 'views_threads': 0, 'likes': 0, 'comments': 0, 'shares': 0, 'last': None, 'has_counts': False})
         g['episodes_n'] += 1
         up = item['row'].get('updated_at')
         if up and (not g['last'] or up.isoformat() > g['last']):
@@ -198,6 +198,8 @@ def directions(ws: str = config.WORKSPACE) -> dict:
                 if isinstance(st.get(n), int):
                     g[n] += st[n]
                     g['has_counts'] = True
+            if p == 'threads' and isinstance(st.get('views'), int):  # (14.12) Threads отдельно: просмотров много, толку мало
+                g['views_threads'] += st['views']
             ex = st.get('extra') or {}  # (05.12) репосты: Facebook — shares, Threads — reposts (+ цитаты)
             for k in ('shares', 'reposts', 'quotes'):
                 if isinstance(ex.get(k), int):
@@ -207,7 +209,7 @@ def directions(ws: str = config.WORKSPACE) -> dict:
         if db.table_exists('studio_directions') else []
     for r in rows:
         if r['id'] not in by and r.get('enabled') == 'TRUE':
-            by[r['id']] = {'id': r['id'], 'name': r['name'], 'color': r.get('accent_color') or '', 'episodes_n': 0, 'views': 0, 'likes': 0,
+            by[r['id']] = {'id': r['id'], 'name': r['name'], 'color': r.get('accent_color') or '', 'episodes_n': 0, 'views': 0, 'views_threads': 0, 'likes': 0,
                            'comments': 0, 'shares': 0, 'last': None, 'has_counts': False}
     order = {r['id']: i for i, r in enumerate(rows)}
     dirs = sorted(by.values(), key=lambda g: order.get(g['id'], 999))
