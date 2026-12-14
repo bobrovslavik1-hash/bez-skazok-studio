@@ -182,13 +182,14 @@ if (RETAKE_WIN) {
 // «И, знаете, люди… И знаете, люди…». Сверка со сценарием их не видит: оговорка внутри фразы, свои слова, мнение. Оставляем последнюю попытку.
 // Переключатель — тот же «Резать дубли» (cut_retakes).
 const repeats = [];
+const HIDDEN = FXN('fx_hidden_pauses');   // 14.12: запинки внутри слова по звуку + повторы по ключам (ниже)
 if (CUT_RETAKES) {
   const T = WT0, isWord = (x) => !!x && x.length >= 4;
   const startOk = (i) => i === 0 || /[.?!…,:;»"]$/.test(String(W[i - 1].t).trim()) || (W[i].s - W[i - 1].e) >= 250;
   for (let i = 0; i < T.length; i++) {   // 1) 2–6 слов подряд сказаны дважды (не «меньше и меньше»: нужно 2+ полных слова)
     for (let n = 6; n >= 2; n--) {
       if (i + 2 * n > T.length) continue;
-      let ok = true; for (let k = 0; k < n; k++) if (!T[i + k] || T[i + k] !== T[i + n + k]) { ok = false; break; }
+      let ok = true; for (let k = 0; k < n; k++) if (!T[i + k] || (HIDDEN ? TK[i + k] !== TK[i + n + k] : T[i + k] !== T[i + n + k])) { ok = false; break; }   // 14.12: «говорит … / говорил …» — по ключам
       if (!ok || T.slice(i, i + n).filter(isWord).length < 2 || W[i + n].s - W[i].s > 8000) continue;
       const c = [W[i].s - 80, W[i + n].s - 80]; cuts.push(c); retakes.push(c);
       repeats.push({ at: W[i].s, kind: 'повтор', text: W.slice(i, i + 2 * n).map(w => w.t).join(' ') });
@@ -210,6 +211,65 @@ if (CUT_RETAKES) {
       }
       break;
     }
+  }
+}
+// 14.12 запинки внутри слова (fx_hidden_pauses, задача 46). AssemblyAI не пишет запинку словами: растягивает одно слово на всё
+// место («пригородной» 4,5 с, «Главное» 4,4 с), тишина и второй заход оказываются внутри слова — по словам их не видно.
+// Сервер монтажа отдаёт карту тишины по самому звуку («Звук для расшифровки» → silences, мс записи). Слово дольше нормы
+// (≥ 1 с и в 1,8 раза дольше, чем нужно на его буквы) с тишиной ≥ 0,5 с внутри:
+//  • после тишины внутри слова речи хватает на само слово (≥ 70 % нормы) — слово сказано ещё раз (новые слова расшифровка
+//    написала бы), это второй заход: вырез от начала первого (назад столько слов, сколько лишней речи сверх слова; не через
+//    конец предложения, не дальше 8 слов) до конца тишины;
+//  • иначе — вырезается сама тишина (по 150 мс у краёв, не дальше конца слова и не ближе 150 мс к следующему — паузу
+//    перед «Радаром» и начало следующего слова не трогаем; паузу между словами режет обычное правило).
+// Плюс «X, [пауза ≥ 0,4 с] X» — повтор одного слова (не растянутого): остаётся второй. Нет карты тишины — только повтор слова.
+const hidden = [];
+if (HIDDEN && CUT_RETAKES) {
+  let SIL = [];
+  try { const au = $('Звук для расшифровки').first().json; if (au && Array.isArray(au.silences)) SIL = au.silences.map(x => [Number(x[0]), Number(x[1])]).filter(([a, b]) => Number.isFinite(a) && b > a); } catch (err) { SIL = []; }
+  const letters = (t) => String(t || '').replace(/[^\p{L}\p{N}]/gu, '').length;
+  const need = (t) => 75 * letters(t) + 120;
+  const endS = (t) => /[.!?…][»"]?$/.test(String(t || '').trim());
+  const stretched = (k) => { const d = W[k].e - W[k].s; return d >= 1000 && d >= 1.8 * need(W[k].t); };
+  for (let i = 0; i < W.length; i++) {
+    const w = W[i];
+    if (!stretched(i)) continue;
+    let best = null;   // самая длинная тишина внутри слова
+    for (const [a, b] of SIL) { if (b <= w.s || a >= w.e) continue; const x = Math.max(a, w.s), y = Math.min(b, w.e); if (y - x >= 500 && (!best || y - x > best[1] - best[0])) best = [x, y]; }
+    if (!best) continue;
+    const [x, y] = best, post = w.e - y, extra = post - need(w.t);   // речь после тишины внутри слова и её «лишек»
+    // «Главное, [тишина] главное практическое»: второе «главное» AssemblyAI ставит отдельным словом на 0,1 с — а звук его
+    // внутри растянутого первого. Следующее слово с тем же ключом и короче нормы — тоже второй заход этого слова
+    const twin = i + 1 < W.length && TK[i] && TK[i + 1] === TK[i] && (W[i + 1].e - W[i + 1].s) < 0.6 * need(W[i + 1].t);
+    if (twin && x - w.s >= 150) {
+      const c = [w.s - 80, y - 100]; cuts.push(c); retakes.push(c);
+      hidden.push({ at: c[0], kind: 'второй заход', text: w.t + ' … ' + W[i + 1].t });
+    } else if (post >= 0.7 * need(w.t) && x - w.s >= 150) {   // после тишины слово сказано ещё раз (новые слова расшифровка написала бы)
+      // откуда второй заход: столько слов назад, сколько лишней речи сверх слова; заново обычно начинают с начала фразы
+      // (начало предложения, после запятой или паузы) — из таких мест в пределах допуска берём самое дальнее
+      let p = i, pick = i, gap = Math.abs(extra), far = -1;
+      const tol = Math.max(350, 0.3 * extra);
+      const phraseStart = (k) => k === 0 || endS(W[k - 1].t) || /[,;:—–-]$/.test(String(W[k - 1].t).trim()) || W[k].s - W[k - 1].e >= 250;
+      while (extra >= 300 && p > 0 && i - p < 8 && !endS(W[p - 1].t)) {
+        p--; const acc = W[i].s - W[p].s;
+        if (Math.abs(extra - acc) < gap) { gap = Math.abs(extra - acc); pick = p; }
+        if (phraseStart(p) && Math.abs(extra - acc) <= tol) far = p;
+        if (acc > extra + 1500) break;
+      }
+      if (far >= 0) pick = far;
+      const c = [W[pick].s - 80, y - 100]; cuts.push(c); retakes.push(c);
+      hidden.push({ at: c[0], kind: 'второй заход', text: W.slice(pick, i + 1).map(v => v.t).join(' ') });
+    } else {
+      const nextS = i + 1 < W.length ? W[i + 1].s : w.e + KEEP_MS;   // не дальше конца слова и не в начало следующего
+      const c = [x + KEEP_MS, Math.min(y >= w.e - 20 ? w.e : y - KEEP_MS, nextS - KEEP_MS)];
+      if (c[1] - c[0] >= 200) { cuts.push(c); pauses.push(c); hidden.push({ at: c[0], kind: 'пауза в слове', text: w.t }); }
+    }
+  }
+  for (let i = 0; i + 1 < W.length; i++) {   // «X, [пауза] X» — повтор одного слова
+    const a = TK[i], b = TK[i + 1];
+    if (!a || a !== b || String(WT0[i] || '').length < 4 || stretched(i) || stretched(i + 1) || W[i + 1].s - W[i].e < 400) continue;
+    const c = [W[i].s - 80, W[i + 1].s - 80]; cuts.push(c); retakes.push(c);
+    hidden.push({ at: c[0], kind: 'повтор слова', text: W[i].t + ' ' + W[i + 1].t });
   }
 }
 // 14.12 ручные вырезы (задача 46): места, которые Алекс показал по таймкодам готового ролика, — отрезки ЗАПИСИ, мс
@@ -690,7 +750,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   chunk_by_cuts: FX('fx_chunk_by_cuts'),   // 10.12: куски по склейкам записи — правка пересобирает свой кусок, «Пересобрать» берёт готовое у прошлого номера (сервер монтажа)
   words: words.map(w => [w.s, w.e, w.w]) };   // слова в новом времени: субтитры с подсветкой активного слова
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
-const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, manual_cuts: MANUAL.length, inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
+const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, manual_cuts: MANUAL.length, hidden_cuts: hidden.map(h => ({ at_ms: Math.round(toOut(h.at)), kind: h.kind, text: String(h.text).slice(0, 80) })), inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
 stats.retakes = retakes.length;
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
 stats.stingers = inserts.filter(p => p.kind === 'stinger').length; stats.stinger_gaps = GAPS.length;   // 05.12: сколько «Радаров» встало между темами

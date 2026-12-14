@@ -436,6 +436,13 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_retake_window TEXT NOT
 -- 10.12 пересборка: куски по склейкам записи (сервер монтажа edl.chunk_by_cuts, только вместе с fx_fast_redo). Правка в одном месте
 -- пересобирает один кусок, «Пересобрать» берёт готовые куски прошлого номера. Включено у всех; выключил — куски как раньше
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_chunk_by_cuts TEXT NOT NULL DEFAULT 'TRUE';
+-- 14.12 запинки внутри слова (задача 46): AssemblyAI прячет запинку и паузу в одном растянутом слове («пригородной» 4,5 с).
+-- К5 «Монтажный план» находит тишину по карте сервера монтажа (/audio → silences): паузу внутри слова вырезает, второй заход
+-- оставляет, первый вырезает; повторы подряд сравнивает по корням («говорит / говорил»). Включено у новостей; выкл. — как раньше
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_hidden_pauses TEXT;
+UPDATE studio_directions SET fx_hidden_pauses = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:hidden_pauses_1412');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:hidden_pauses_1412', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 10.12, «Аналитик» шаг 3 (docs/АНАЛИТИК/03_АВТООТЧЁТ.md): месячный отчёт сам, 3-го числа (analyst.py). Отчёты, память советов,
 -- итоги A/B-тестов обложек YouTube (вносит Алекс формой). Переключатель «Месячный отчёт сам» (fx_auto_report) — вкл. у новостей
 -- и «Автоматизации» один раз; выключен — отчёт не пишется, разбор вручную в чате (docs/МЕСЯЧНЫЙ_РАЗБОР.md)

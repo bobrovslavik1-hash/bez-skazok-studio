@@ -32,6 +32,10 @@ const missBySeg = {}; missed.forEach(x => { const g = segOf[String(x.marker)]; i
 const whyOf = (x) => { const g = segOf[String(x.marker)]; if (/не найдена/.test(x.why || '') && g !== undefined && missBySeg[g] >= 2) return 'кусок сюжета «' + String((script.segments[g] || {}).heading || '').slice(0, 40) + '», похоже, не прочитан'; if (/не найдена/.test(x.why || '')) return 'фразу сказал по-другому или пропустил'; return x.why || ''; };
 if (missed.length) msg += '⚠️ <b>Не встали ' + missed.length + ' из ' + (st.inserts_placed + missed.length) + ':</b>\n' + missed.slice(0, 8).map(x => '• №' + esc(x.marker) + ' ' + esc(what(x.marker)) + ' — ' + esc(whyOf(x))).join('\n') + (missed.length > 8 ? '\n…ещё ' + (missed.length - 8) : '') + '\n';
 if ((st.low_conf || []).length) msg += '🎯 Проверь место вставок: ' + st.low_conf.map(x => x.marker + ' на ' + mm(x.at_ms)).join(', ') + '\n';
+// 14.12 (задача 46): где монтаж сам вырезал запинки (тишина и второй заход внутри растянутого слова, повтор) и сколько вырезано
+// по твоим таймкодам — глянуть только эти стыки, а не весь ролик
+if ((st.hidden_cuts || []).length) msg += '✂️ Вырезал запинки — глянь стыки: ' + st.hidden_cuts.slice(0, 12).map(x => mm(x.at_ms) + (x.kind === 'второй заход' ? ' (второй заход)' : (x.kind === 'повтор слова' ? ' (повтор)' : ''))).join(', ') + (st.hidden_cuts.length > 12 ? ' …ещё ' + (st.hidden_cuts.length - 12) : '') + '\n';
+if (st.manual_cuts) msg += '✂️ По твоим таймкодам вырезано кусков: ' + st.manual_cuts + '\n';
 if ((st.opinion || []).length) msg += '💬 Мнение своими словами: ' + st.opinion.length + ' бл., ' + mm(st.opinion.reduce((s, x) => s + (x.to_ms - x.from_ms), 0)) + ' — там ты в кадре, без вставок' + (st.opinion_missed ? '; у ' + st.opinion_missed + ' бл. границы не нашлись' : '') + '\n';
 else if (st.opinion_missed) msg += '💬 Мнение своими словами: границы в записи не нашлись — вставки стоят как без него\n';
 if (!qcRan) msg += '⚠️ Кадры для автопроверки не получены — посмотри вставки сам.\n';

@@ -71,12 +71,13 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('opinion_check', None, [['node', N + 'opinion_check.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('retake_check', None, [['node', N + 'retake_check.js', K5, N + 'data_2026-12-10.json.gz']]),
     ('manual_cuts_check', None, [['node', N + 'manual_cuts_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: ручные вырезы
+    ('hidden_pauses_check', None, [['node', N + 'hidden_pauses_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: запинки внутри слова
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'file_check_test', 'keyframes_test', 'voice_test', 'word_zoom_test', 'keyguard_test', 'chunk_cache_test',
-    'progress_test', 'chunk_cuts_test', 'cover_templates_test')] + [
+    'progress_test', 'chunk_cuts_test', 'cover_templates_test', 'silence_map_test')] + [
     # multicam_render берёт заготовки multicam_test из той же папки MC_TMP
     ('multicam_test + multicam_render_test', None, [[PY, W + 'multicam_test.py'], [PY, W + 'multicam_render_test.py']]),
 ]

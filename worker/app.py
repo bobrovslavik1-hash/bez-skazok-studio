@@ -2132,7 +2132,49 @@ def _do_audio(ep):
     except Exception as e:
         print('не понял, экран это или камера:', e, flush=True)
         sc = None
-    return {'url': pub(out), 'duration_ms': int(dur * 1000), 'screen_share': sc}
+    try:  # 14.12: карта тишины по самому звуку — для запинок, которые расшифровка прячет внутри растянутого слова
+        sil, lv = silence_map(out)
+    except Exception as e:
+        print('карта тишины не построилась:', e, flush=True)
+        sil, lv = None, None
+    res = {'url': pub(out), 'duration_ms': int(dur * 1000), 'screen_share': sc}
+    if sil is not None:
+        res['silences'], res['silence_levels'] = sil, lv
+    return res
+
+
+def silence_map(src, min_ms=300, blip_ms=100):
+    """Тишина по звуку (14.12, задача 46). AssemblyAI не пишет запинку словами: растягивает одно слово на всё место
+    («пригородной» 4,5 с), тишина и второй заход оказываются внутри слова — К5 «Монтажный план» находит их по этой карте.
+    Громкость окнами 20 мс; шум комнаты — 10-я доля, речь — 90-я; порог — шум + 35 % разницы, но не выше шум + 12 дБ.
+    Отрезки тише порога не короче min_ms; всплески короче blip_ms внутри тишины (щелчок, вдох) тишину не рвут.
+    Вернёт ([[начало_мс, конец_мс], …], {'noise_db', 'speech_db', 'thr_db'}) или (None, None)."""
+    if np is None:
+        return None, None
+    p = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'],
+                       capture_output=True, timeout=900)
+    if p.returncode != 0 or len(p.stdout) < 64000:
+        return None, None
+    x = np.frombuffer(p.stdout, dtype=np.int16)
+    hop, step = 320, 20   # 20 мс
+    n = len(x) // hop
+    db = np.empty(n, dtype=np.float32)
+    for k in range(0, n, 3000):   # по минуте — без лишней памяти на длинных записях
+        fr = x[k * hop:min(n, k + 3000) * hop].reshape(-1, hop).astype(np.float32)
+        db[k:k + len(fr)] = 10.0 * np.log10((fr * fr).mean(axis=1) / 1073741824.0 + 1e-10)
+    noise, speech = float(np.percentile(db, 10)), float(np.percentile(db, 90))
+    thr = min(noise + 0.35 * (speech - noise), noise + 12.0)
+    q = (db < thr).astype(np.int8)
+    e = np.flatnonzero(np.diff(np.concatenate(([0], q, [0]))))
+    runs = [[int(a), int(b)] for a, b in zip(e[::2], e[1::2])]
+    merged = []
+    for a, b in runs:   # склеить тишину через короткий всплеск
+        if merged and (a - merged[-1][1]) * step <= blip_ms:
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    out = [[a * step, b * step] for a, b in merged if (b - a) * step >= min_ms]
+    return out, {'noise_db': round(noise, 1), 'speech_db': round(speech, 1), 'thr_db': round(thr, 1)}
 
 
 @app.post('/audio')
