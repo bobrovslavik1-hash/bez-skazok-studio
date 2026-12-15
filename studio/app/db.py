@@ -455,6 +455,10 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_review_reel TEXT NOT N
 -- растянутые слова AssemblyAI получают время GigaAM (метки 40 мс), второй заход, обрыв и повтор внутри них становятся отдельными
 -- словами, брошенный заход в паузе («эхо») — тоже; остальные слова — AssemblyAI как есть. Сбой/долго — слова AssemblyAI. Пусто — выкл.
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_local_asr TEXT;
+-- включено у новостей 15.12 (модель на сервере скачана — /health local_asr_model; выкл. переключателем — как раньше)
+UPDATE studio_directions SET fx_local_asr = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:local_asr_1512');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:local_asr_1512', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- fx_insert_fix — ремонт вставок до записи (insfix.py): сломанный скрин — ещё раз, фото Wikimedia — поиск с повторами, «не то» фото
 --   источника — скрин самой статьи; итог в Telegram. Вкл. у всех
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_insert_fix TEXT NOT NULL DEFAULT 'TRUE';

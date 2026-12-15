@@ -36,6 +36,10 @@ if ((st.low_conf || []).length) msg += '🎯 Проверь место вста�
 // по твоим таймкодам — глянуть только эти стыки, а не весь ролик
 if ((st.hidden_cuts || []).length) msg += '✂️ Вырезал запинки — глянь стыки: ' + st.hidden_cuts.slice(0, 12).map(x => mm(x.at_ms) + (x.kind === 'второй заход' ? ' (второй заход)' : (x.kind === 'повтор слова' ? ' (повтор)' : ''))).join(', ') + (st.hidden_cuts.length > 12 ? ' …ещё ' + (st.hidden_cuts.length - 12) : '') + '\n';
 if (st.manual_cuts) msg += '✂️ По твоим таймкодам вырезано кусков: ' + st.manual_cuts + '\n';
+// 15.12 (задача 50): точные слова — второй распознаватель GigaAM на сервере монтажа рядом с AssemblyAI
+const la = st.local_asr;
+if (la && la.status === 'ok') msg += '🎯 Точные слова (GigaAM): ' + (la.inserted ? 'нашёл скрытых слов: ' + la.inserted + ' (второй заход, обрыв, повтор) — ' + (la.inserted_at || []).slice(0, 8).map(x => mm(x.at_ms)).join(', ') : 'скрытых заходов нет') + (la.retimed ? '; время уточнено у ' + la.retimed + ' сл.' : '') + (la.waited_s > 20 ? ' · ждал ' + Math.round(la.waited_s) + ' с' : '') + '\n';
+else if (la && la.status && la.status !== 'off') msg += 'ℹ️ Точные слова не сработали (' + esc(la.status === 'suspect' ? 'не сошлись: ' + (la.suspect || '') : la.status) + ') — монтаж по словам AssemblyAI, как раньше.\n';
 if ((st.opinion || []).length) msg += '💬 Мнение своими словами: ' + st.opinion.length + ' бл., ' + mm(st.opinion.reduce((s, x) => s + (x.to_ms - x.from_ms), 0)) + ' — там ты в кадре, без вставок' + (st.opinion_missed ? '; у ' + st.opinion_missed + ' бл. границы не нашлись' : '') + '\n';
 else if (st.opinion_missed) msg += '💬 Мнение своими словами: границы в записи не нашлись — вставки стоят как без него\n';
 if (!qcRan) msg += '⚠️ Кадры для автопроверки не получены — посмотри вставки сам.\n';

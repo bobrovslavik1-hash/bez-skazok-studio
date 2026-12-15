@@ -38,6 +38,7 @@ QUANT = os.environ.get('LOCAL_ASR_QUANT', 'int8')          # '' — полная
 THREADS = int(os.environ.get('LOCAL_ASR_THREADS', '3') or 3)   # 4 ядра у сервера: одно оставляем остальному
 BATCH = int(os.environ.get('LOCAL_ASR_BATCH', '2') or 2)
 SR = 16000
+GAP_S = 0.35   # токены одного слова идут подряд; пауза больше — это уже другое слово (или запинка внутри слова — её и надо видеть)
 
 # ---------- слова: ключи как в «Монтажном плане» (К5, rkey / lat2cyr) ----------
 LAT = {'a': 'а', 'b': 'б', 'c': 'к', 'd': 'д', 'e': 'е', 'f': 'ф', 'g': 'г', 'h': 'х', 'i': 'и', 'j': 'дж', 'k': 'к', 'l': 'л', 'm': 'м',
@@ -385,7 +386,7 @@ def seg_words(seg):
                 words.append(cur)
             cur = None
             continue
-        if t.startswith(' ') or cur is None:
+        if t.startswith(' ') or cur is None or st - cur['e'] > GAP_S:   # пауза между токенами — новое слово, даже без пробела
             if cur:
                 words.append(cur)
             cur = {'text': t.strip(), 's': st, 'e': en, 'lp': [p] if p is not None else []}
