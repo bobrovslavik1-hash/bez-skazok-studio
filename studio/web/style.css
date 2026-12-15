@@ -522,6 +522,18 @@ details.mt:not([open]) > summary::after { transform: rotate(-90deg); }
 .dbt-row .meta { color: var(--warn); }
 .dbt-row.seen .meta { color: var(--muted); }
 .dbt-row.seen { opacity: .75; }
+.dbt-row.rm .grow { opacity: .6; }   /* 15.12: «Убрать» в сомнительных — до пересборки строка бледная */
+.dbt-row.rm .meta { color: var(--muted); }
+.dbt-go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 12px; border-top: 1px solid var(--line); }
+.dbt-go[hidden] { display: none; }
+.dbt-go [data-dbt-gotxt] { margin-right: auto; }
+@media (max-width: 560px) {   /* телефон: кнопки строки — отдельной строкой под текстом, текст во всю ширину */
+  .rows > li.dbt-row { flex-wrap: wrap; align-items: flex-start; padding: 12px 14px; }
+  .dbt-row .grow { flex-basis: calc(100% - 100px); }
+  .dbt-row .dbt-act { flex-basis: 100%; justify-content: flex-end; margin-top: 0; }
+  .dbt-go { justify-content: stretch; }
+  .dbt-go [data-dbt-go] { flex: 1; }
+}
 .note.okn { border-style: solid; border-color: color-mix(in srgb, var(--ok) 35%, transparent); color: var(--ok); background: var(--ok-soft); }
 .mt-act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .mt-rep[hidden], .mt-now[hidden] { display: none; }

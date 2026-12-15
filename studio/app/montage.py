@@ -188,6 +188,20 @@ def mark_ok(eid: str, marker: str, ok: bool = True, actor: str = 'owner') -> dic
     return {'ok': True, 'marker': marker, 'checked': ok}
 
 
+def _eta(edl: dict, meta: dict) -> dict:
+    """15.12: из чего Студия считает «≈ N мин» на кнопке пересборки. Ролик собран кусками по chunk_s секунд записи
+    (сервер монтажа CHUNK_S = 240) — в ролике кусок короче на долю вырезанного; пересборка собирает заново только куски
+    с правками (~150 с на кусок 240 с записи) плюс общая часть (~170 с: звук на весь ролик, склейка, шортсы, проверка файла).
+    Замер 15.12 (ruyl): 1 кусок из 6 — 5 мин 16 с."""
+    chunk_s = float(edl.get('chunk_s', 240) or 0)
+    st = (meta or {}).get('stats') or {}
+    tot, cut = float(st.get('total_ms') or 0), float(st.get('cut_ms') or 0)
+    ratio = tot / (tot + cut) if tot > 0 and cut >= 0 else 0.85
+    eff = chunk_s or 240.0   # одним заходом (chunk_s = 0) — весь ролик, считаем как все куски
+    return {'chunk_ms': int(eff * ratio * 1000), 'per_chunk_s': int(150 * eff / 240), 'base_s': 170,
+            'cache': bool(edl.get('chunk_cache')) and chunk_s > 0}
+
+
 def view(eid: str) -> dict:
     r = _ep(eid)
     edl = r.get('edl') or {}
@@ -214,7 +228,7 @@ def view(eid: str) -> dict:
     why = _why_not(r)
     return {
         'id': eid, 'status': r['status'], 'can_edit': not why, 'reason': why, 'inserts': ins, 'doubts_on': on,
-        'total_ms': _total_ms(edl, m), 'edited': bool(r.get('edited')),
+        'total_ms': _total_ms(edl, m), 'edited': bool(r.get('edited')), 'eta': _eta(edl, m),
         'subs': {'shorts': sum(1 for s in (edl.get('shorts') or []) if isinstance(s, dict) and s.get('words')), 'srt': bool(edl.get('srt'))}, 'limits': {'dur_min': DUR[0], 'dur_max': DUR[1], 'upload_mb': MAX_UPLOAD // 1048576},
         'job': dict({k: job.get(k) for k in ('status', 'at', 'by', 'done_at', 'error', 'changes', 'revert', 'partial', 'only_shorts')},
                     chunks_note=chunks_note(job.get('chunks'))) if job else None,
@@ -500,7 +514,7 @@ def chunks_brief(ch) -> dict | None:
 
 
 def chunks_note(ch) -> str:
-    """15.12: «заново — 1 кусок из 6 (9:00–12:31), остальные 5 взяты готовыми». Пусто — сервер монтажа не сказал (старая версия
+    """15.12: «заново собран 1 кусок из 6 (9:00–12:31), остальные 5 взяты готовыми». Пусто — сервер монтажа не сказал (старая версия
     или ролик собирался одним заходом)."""
     if not isinstance(ch, dict) or not ch.get('n'):
         return ''
@@ -513,7 +527,9 @@ def chunks_note(ch) -> str:
         return f'собраны заново все {_pieces(n)}'
     where = ', '.join(f'{_mmss(x[1])}–{_mmss(x[2])}' for x in redo) if (redo and len(redo) <= 3) else ''
     rest = n - k
-    return (f'заново — {_pieces(k)} из {n}' + (f' ({where})' if where else '')
+    k10, k100 = k % 10, k % 100
+    verb = 'собран' if (k10 == 1 and k100 != 11) else 'собраны' if (2 <= k10 <= 4 and not 12 <= k100 <= 14) else 'собрано'
+    return (f'заново {verb} {_pieces(k)} из {n}' + (f' ({where})' if where else '')
             + (f', остальные {rest} взяты готовыми' if rest > 1 else ', ещё один взят готовым'))
 
 
@@ -598,7 +614,7 @@ def poll_once() -> int:
                 took = (dt.datetime.fromisoformat(job['done_at']) - dt.datetime.fromisoformat(job['at'])).total_seconds()
             except (KeyError, TypeError, ValueError):
                 took = None
-            tk, note = _took(took), chunks_note(job.get('chunks'))   # «за 5 мин: заново — 1 кусок из 6 (9:00–12:31), …»
+            tk, note = _took(took), chunks_note(job.get('chunks'))   # «за 5 мин: заново собран 1 кусок из 6 (9:00–12:31), …»
             db.notify((f'✅ Монтажный стол: «{r["title"]}» снова собран как было' if job.get('revert') else
                        f'✅ Монтажный стол: «{r["title"]}» пересобран с правками ({job.get("changes") or 0})')
                       + (' ' + tk if tk else '') + (': ' + note if note else '') + '.'

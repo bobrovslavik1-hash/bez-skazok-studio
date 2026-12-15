@@ -1524,13 +1524,23 @@
         if (btn) show(() => d.inserts.find(it => it.i === Number(btn.dataset.mtFix)));
       });
     }
-    return { focus: (marker, ms) => show(() => d.inserts.find(it => String(it.marker) === String(marker)) || onScreen(ms)),
+    const toggleRemove = async marker => {  // 15.12: «Убрать» в списке сомнительных — та же правка, что в столе
+      try { await load(); } catch (x) { return null; }
+      if (!d.can_edit) { toast(d.reason || 'Сейчас править нельзя', true); return null; }
+      const it = d.inserts.find(x => String(x.marker) === String(marker));
+      if (!it) { toast('Этой вставки в монтаже нет — возможно, она не встала', true); return null; }
+      return det._mt ? det._mt.toggleRemove(it.i) : null;
+    };
+    return { toggleRemove, go: () => det._mt && det._mt.go(),
+      focus: (marker, ms) => show(() => d.inserts.find(it => String(it.marker) === String(marker)) || onScreen(ms)),
       open: () => { det.open = true; load().then(() => det.scrollIntoView({ behavior: 'smooth', block: 'start' })).catch(() => {}); },
       reload: () => { ready = null; if (det.open) load().catch(() => {}); } };
   }
 
   function renderMontage(det, b, d, id, vid) {
-    const ed = {};  // правки: номер вставки → что поменяли
+    const edKey = `${(d.job || {}).done_at || ''}|${(d.inserts || []).length}`;   // монтаж тот же — несохранённые правки остаются
+    if (det._edKey !== edKey) { det._edKey = edKey; det._ed = {}; det._subs = []; }
+    const ed = det._ed;  // правки: номер вставки → что поменяли
     const byI = {};
     (d.inserts || []).forEach(it => { byI[it.i] = it; });
     const cur = it => Object.assign({}, it, ed[it.i] || {});
@@ -1603,15 +1613,34 @@
       ${can ? `<div class="mt-foot"><span class="mt-count faint">Правок нет</span>
         <button class="btn" data-mt-reset hidden>Сбросить</button>
         ${d.edited ? '<button class="btn" data-mt-revert>Вернуть как было</button>' : ''}
-        <button class="btn primary" data-mt-go disabled>Пересобрать с правками</button></div>` : ''}`;
+        <button class="btn primary" data-mt-go disabled>Пересобрать с правками</button></div>` : ''}`;   // текст с «≈ N мин» — foot()
     const list = b.querySelector('.mt-list');
-    const subsEd = [];  // исправления субтитров: {from, to}
+    const subsEd = det._subs;  // исправления субтитров: {from, to}
+    const etaMin = () => {  // 15.12: ≈ сколько минут пересборка — заново только куски с правками (d.eta от Студии)
+      const ch = changes();
+      if (!ch.length) return null;
+      const E = d.eta || {}, cm = Math.max(1, E.chunk_ms || 200000);
+      const all = Math.max(1, Math.ceil((d.total_ms || 0) / cm));
+      let k = all;
+      if (E.cache !== false) {
+        const z = new Set();
+        ch.forEach(x => { z.add(Math.floor(byI[x.i].at_ms / cm)); if (x.at_ms != null) z.add(Math.floor(x.at_ms / cm)); });
+        k = Math.min(z.size, all);
+      }
+      const shots = ch.filter(x => x.replace && x.replace.url).length ? 60 : 0;
+      return Math.max(1, Math.round(((E.base_s || 170) + k * (E.per_chunk_s || 150) + shots) / 60));
+    };
+    const goText = () => { const m = etaMin(); return 'Пересобрать с правками' + (m ? ` · ≈ ${m} мин` : ''); };
     const foot = () => {
       const n = Object.keys(ed).length + subsEd.length;
+      const rm = Object.keys(ed).filter(k => ed[k].remove).map(k => String(byI[k].marker || ''));
+      det.dispatchEvent(new CustomEvent('mt-edits', { bubbles: true, detail: { n, removed: rm, go: goText() } }));
       const cnt = b.querySelector('.mt-count');
       if (!cnt) return;
       cnt.textContent = n ? `Правок: ${n}` : 'Правок нет';
-      b.querySelector('[data-mt-go]').disabled = !n;
+      const g = b.querySelector('[data-mt-go]');
+      g.disabled = !n;
+      g.textContent = goText();
       b.querySelector('[data-mt-reset]').hidden = !n;
     };
     const redraw = i => {
@@ -1758,7 +1787,8 @@
       if (!ch.length && !subsEd.length) return;
       const shots = ch.filter(x => x.replace && x.replace.url).length;
       const ask = !ch.length ? `Пересобрать шортсы с исправленными субтитрами (${subsEd.length})?\nВидео выпуска останется как есть, итог придёт в Telegram.`
-        : `Пересобрать выпуск с правками (${ch.length + subsEd.length})?${shots ? `\nСначала сделаю скрины страниц (${shots}) — это до минуты.` : ''}\nВидео заменится, когда сервер закончит, — итог придёт в Telegram.`;
+        : `Пересобрать выпуск с правками (${ch.length + subsEd.length})?${shots ? `\nСначала сделаю скрины страниц (${shots}) — это до минуты.` : ''}\n` +
+          `Займёт примерно ${etaMin()} мин: заново соберу только куски с правками, остальное возьму готовым.\nВидео заменится, когда сервер закончит, — итог придёт в Telegram.`;
       if (!confirm(ask)) return;
       go.disabled = true;
       go.textContent = shots ? 'Делаю скрины…' : 'Отправляю…';
@@ -1767,8 +1797,19 @@
           changes: ch.map(x => (x.replace ? { ...x, replace: { url: x.replace.url, b64: x.replace.b64, ext: x.replace.ext } } : x)) } });
         toast('Пересобираю — итог придёт в Telegram');
         openEpisode(id);
-      } catch (err) { toast(err.message, true); go.disabled = false; go.textContent = 'Пересобрать с правками'; }
+      } catch (err) { toast(err.message, true); go.disabled = false; go.textContent = goText(); }
     });
+    det._mt = {
+      toggleRemove: i => {
+        const x = Object.assign({}, ed[i] || {});
+        x.remove = !cur(byI[i]).remove;
+        setEd(i, x);
+        if (list && list.querySelector(`.mt-row[data-i="${i}"]`)) redraw(i); else foot();
+        return !!(ed[i] && ed[i].remove);
+      },
+      go: () => { if (go && !go.disabled) go.click(); },
+    };
+    if (sb && subsEd.length) sb.chips(); else foot();
     const reset = b.querySelector('[data-mt-reset]');
     if (reset) reset.addEventListener('click', () => {
       Object.keys(ed).forEach(k => delete ed[k]);
@@ -1910,13 +1951,16 @@
       ...(v.missed || []).map(x => `<li><span class="dot err"></span><div class="grow"><div class="title">Вставка ${esc(x.marker)} не встала</div>
         <div class="meta">${esc(x.why)}</div></div></li>`)] : [];
     const dbt = v && v.doubts;  // экран сомнительных вставок (fx_doubts); null — выключен
-    const dbtRow = x => `<li class="dbt-row${x.ok ? ' seen' : ''}" data-dbt="${esc(x.marker)}"><button class="btn small" data-dbt-span="${x.at_ms}" data-dur="${x.dur_ms}">▶ ${tc(x.at_ms)}</button>
-        <div class="grow"><div class="title">Вставка №${esc(x.marker)}${x.ok ? ' · <span class="oktxt">посмотрел ✓</span>' : ''}</div>${x.why.map(w => `<div class="meta">${esc(w)}</div>`).join('')}</div>
-        <div class="dbt-act"><button class="btn small${x.ok ? '' : ' primary'}" data-dbt-ok>${x.ok ? 'Вернуть' : 'Норм'}</button>
+    const canFix = ['preview_ready', 'partial'].includes(e.status);   // 15.12: «Убрать» — пока выпуск не ушёл на публикацию
+    const dbtRow = x => `<li class="dbt-row${x.ok ? ' seen' : ''}${x.rm ? ' rm' : ''}" data-dbt="${esc(x.marker)}"><button class="btn small" data-dbt-span="${x.at_ms}" data-dur="${x.dur_ms}">▶ ${tc(x.at_ms)}</button>
+        <div class="grow"><div class="title">Вставка №${esc(x.marker)}${x.rm ? ' · <b class="warntxt">уберу</b>' : x.ok ? ' · <span class="oktxt">посмотрел ✓</span>' : ''}</div>${x.why.map(w => `<div class="meta">${esc(w)}</div>`).join('')}</div>
+        <div class="dbt-act">${x.rm ? '' : `<button class="btn small${x.ok ? '' : ' primary'}" data-dbt-ok>${x.ok ? 'Вернуть' : 'Норм'}</button>`}
+        ${canFix ? `<button class="btn small${x.rm ? '' : ' danger'}" data-dbt-rm>${x.rm ? 'Не убирать' : 'Убрать'}</button>` : ''}
         <button class="btn small" data-mt-fixm="${esc(x.marker)}" data-ms="${x.at_ms}">Поправить</button></div></li>`;
     const dbtHTML = dbt && dbt.items.length ? `<div class="section-t" id="ep-doubts">Сомнительные вставки · <span data-dbt-left>${dbt.left}</span> из ${dbt.items.length}</div>
-      <div class="faint" style="margin-bottom:8px">Смотреть весь ролик не нужно — только эти места. «▶» — видео с 2 секунд до вставки, само встанет на паузу. В порядке — «Норм»; нет — «Поправить» (убрать, сдвинуть, заменить; пересборка одна на все).</div>
-      <div class="card"><ul class="rows">${dbt.items.map(dbtRow).join('')}</ul></div>`
+      <div class="faint" style="margin-bottom:8px">Смотреть весь ролик не нужно — только эти места. «▶» — видео с 2 секунд до вставки, само встанет на паузу. В порядке — «Норм»; лишняя — «Убрать»; не на месте — «Поправить» (сдвинуть, заменить). Пересборка одна на все правки.</div>
+      <div class="card"><ul class="rows">${dbt.items.map(dbtRow).join('')}</ul>
+        <div class="dbt-go" hidden><span class="faint" data-dbt-gotxt></span><button class="btn primary" data-dbt-go>Пересобрать с правками</button></div></div>`
       : dbt ? '<div class="note okn" style="margin:10px 0">✅ Сомнительных вставок нет — проверка мест и кадров замечаний не оставила.</div>' : '';
     const body = `
       <div data-live-for="${esc(e.id)}"></div>
@@ -1997,7 +2041,34 @@
       li.outerHTML = dbtRow(x);
       box.querySelector('[data-dbt-left]').textContent = dbt.left;
     });
+    const dbtGo = box.querySelector('.dbt-go');
+    if (dbtList) box.addEventListener('mt-edits', ev => {  // 15.12: правки стола → «уберу» в списке и полоса «Пересобрать» под ним
+      const rm = ev.detail.removed || [];
+      dbt.items.forEach(x => {
+        const v_ = rm.includes(String(x.marker));
+        if (!!x.rm === v_) return;
+        x.rm = v_;
+        const li = dbtList.querySelector(`.dbt-row[data-dbt="${CSS.escape(x.marker)}"]`);
+        if (li) li.outerHTML = dbtRow(x);
+      });
+      if (!dbtGo) return;
+      dbtGo.hidden = !ev.detail.n;
+      const mk = rm.filter(Boolean);
+      dbtGo.querySelector('[data-dbt-gotxt]').textContent = mk.length
+        ? `Уберу ${mk.map(m => '№' + m).join(', ')}${ev.detail.n > mk.length ? ` и ещё правок: ${ev.detail.n - mk.length}` : ''}`
+        : `Правок: ${ev.detail.n}`;
+      dbtGo.querySelector('[data-dbt-go]').textContent = ev.detail.go;
+    });
+    if (dbtGo) dbtGo.querySelector('[data-dbt-go]').addEventListener('click', () => { if (mt) mt.go(); });
     if (dbtList) dbtList.addEventListener('click', async ev => {
+      const rmb = ev.target.closest('[data-dbt-rm]');
+      if (rmb) {
+        if (!mt) return;
+        rmb.disabled = true;
+        await mt.toggleRemove(rmb.closest('.dbt-row').dataset.dbt);
+        rmb.disabled = false;
+        return;
+      }
       const sp = ev.target.closest('[data-dbt-span]');
       if (sp) { const at = Number(sp.dataset.dbtSpan); playSpan(vid, at - 2000, at + Number(sp.dataset.dur || 6000) + 1000); return; }
       const fx = ev.target.closest('[data-mt-fixm]');
