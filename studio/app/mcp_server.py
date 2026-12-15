@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, backup, claudelog, content, costs, cover, db, directions, feeds, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
+from . import alerts, analyst, backup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -381,6 +381,19 @@ async def cover_preview(episode_id: str, template: str = '', lines: str = '', ma
     if small:
         return [Image(data=base64.b64decode(small), format='jpeg'), info]
     return info
+
+
+@mcp.tool()
+async def local_asr_check(episode_id: str, action: str = 'status', windows: str = '') -> dict:
+    """Точные слова (15.12, задача 50): проверка GigaAM на прошлой записи, ничего в выпусках не меняет. action: start — сервер монтажа
+    берёт звук записи прямо с Диска и распознаёт GigaAM (минуты; идёт монтаж — откажет); status — итог: скорость (speed_x — во
+    сколько раз быстрее звука), память, слова GigaAM в окнах windows («116-135, 200-210» — секунды записи) и сверка со словами
+    AssemblyAI этого выпуска (merge: retimed — у каких слов время GigaAM и почему, inserted — какие слова вставлены); clean —
+    убрать папку проверки (/data/media/_asrcheck/<выпуск>)."""
+    try:
+        return await _run(localasr.check, episode_id.strip(), action.strip() or 'status', windows)
+    except Exception as e:  # noqa
+        return {'error': str(e)[-400:]}
 
 
 @mcp.tool()

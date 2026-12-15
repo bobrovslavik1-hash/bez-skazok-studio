@@ -7,3 +7,5 @@ playwright==1.49.0
 Pillow>=10
 numpy>=1.26
 opencv-python-headless==4.10.0.84
+# 15.12 задача 50: точные слова — GigaAM-v3 (MIT) через ONNX Runtime, без torch; модель качается в /data/state/models
+onnx-asr[cpu,hub]==0.13.0

@@ -451,6 +451,10 @@ INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:hidd
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_asr_reuse TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_stinger_quiet TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_review_reel TEXT NOT NULL DEFAULT 'TRUE';
+-- 15.12 задача 50 (план «Конвейер», шаг 1) — точные слова: GigaAM-v3 на сервере монтажа рядом с AssemblyAI (К5 «Точные слова (GigaAM)»):
+-- растянутые слова AssemblyAI получают время GigaAM (метки 40 мс), второй заход, обрыв и повтор внутри них становятся отдельными
+-- словами, брошенный заход в паузе («эхо») — тоже; остальные слова — AssemblyAI как есть. Сбой/долго — слова AssemblyAI. Пусто — выкл.
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_local_asr TEXT;
 -- fx_insert_fix — ремонт вставок до записи (insfix.py): сломанный скрин — ещё раз, фото Wikimedia — поиск с повторами, «не то» фото
 --   источника — скрин самой статьи; итог в Telegram. Вкл. у всех
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_insert_fix TEXT NOT NULL DEFAULT 'TRUE';

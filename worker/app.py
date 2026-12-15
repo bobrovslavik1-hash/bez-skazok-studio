@@ -1,7 +1,8 @@
 """«Без сказок» — сервер монтажа (worker) для конвейера n8n.
 Контракт API — в README конвейера. Тяжёлое (скачивание записи, рендер, доработка) выполняется строго по одному.
 Доступ: заголовок X-Worker-Key. Внешние адреса: только http(s), внутренние/частные сети запрещены (защита от SSRF)."""
-import io, os, re, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
+import io, os, re, sys, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
+import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from fastapi import FastAPI, Request
@@ -23,6 +24,10 @@ try:  # 06.12 NODA: ключи и токены на записи экрана �
     import keyguard
 except Exception:  # noqa
     keyguard = None
+try:  # 15.12 задача 50: точные слова — второй распознаватель GigaAM (onnx-asr); нет модуля — только AssemblyAI, как раньше
+    import asr_local
+except Exception:  # noqa
+    asr_local = None
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -2182,7 +2187,7 @@ async def job(jid: str):
 
 
 # ---------- звук для расшифровки ----------
-def do_audio(ep, asr_reuse=False):
+def do_audio(ep, asr_reuse=False, local_asr=False):
     ev(ep, 'audio', 'run')
     try:
         res = _do_audio(ep)
@@ -2196,6 +2201,11 @@ def do_audio(ep, asr_reuse=False):
                 res['asr_reuse'] = got
         except Exception as e:  # не взяли — К5 расшифрует заново, как раньше
             print('расшифровку прошлого номера взять не вышло:', e, flush=True)
+    if local_asr and not res.get('asr_reuse'):   # 15.12: GigaAM — параллельно AssemblyAI (у «Пересобрать» слова уже сверены)
+        try:
+            res['local_asr'] = la_start(epdir(ep), os.path.join(epdir(ep), 'audio.mp3'))
+        except Exception as e:  # noqa — не запустился: К5 возьмёт слова AssemblyAI
+            res['local_asr'] = {'status': 'error', 'error': str(e)[-300:]}
     ev(ep, 'audio', 'done')
     return res
 
@@ -2300,11 +2310,257 @@ def silence_map(src, min_ms=300, blip_ms=100):
     out = [[a * step, b * step] for a, b in merged if (b - a) * step >= min_ms]
     return out, {'noise_db': round(noise, 1), 'speech_db': round(speech, 1), 'thr_db': round(thr, 1)}
 
+# ---------- точные слова: второй распознаватель GigaAM (15.12, задача 50; план «Конвейер», шаг 1) ----------
+# AssemblyAI на запинках растягивает слово на 4–5 с — повтор и пауза внутри пропадают (14.12: 1:56, 2:57). GigaAM (onnx-asr, int8)
+# идёт отдельным процессом сразу после /audio, параллельно AssemblyAI; /asr_local ждёт его и сверяет слова (asr_local.merge).
+# Сбой, нет модели, долго, мало памяти — слова AssemblyAI как есть. Выключить на сервере: LOCAL_ASR=0 в worker.env.
+LOCAL_ASR_FILE = 'local_asr.json'
+LOCAL_ASR_ON = asr_local is not None and os.environ.get('LOCAL_ASR', '1') != '0' and importlib.util.find_spec('onnx_asr') is not None
+_LA = {'procs': {}, 'lock': threading.Lock()}
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _pid_alive(pid):
+    try:
+        with open('/proc/%d/stat' % int(pid)) as f:
+            return f.read().split(') ')[-1][:1] not in ('Z', 'X')
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def la_start(d, audio):
+    """Запустить GigaAM для звука audio, итог — d/local_asr.json. Не ждёт: распознавание идёт, пока К5 ждёт AssemblyAI."""
+    if not LOCAL_ASR_ON:
+        return {'status': 'off'}
+    if not os.path.isfile(audio):
+        return {'status': 'no_audio'}
+    out = os.path.join(d, LOCAL_ASR_FILE)
+    size = os.path.getsize(audio)
+    with _LA['lock']:
+        for k, pr in list(_LA['procs'].items()):
+            if pr.poll() is not None:
+                _LA['procs'].pop(k, None)
+            elif k != d:
+                return {'status': 'busy', 'note': 'уже распознаётся другая запись'}
+        if d in _LA['procs']:
+            return {'status': 'running'}
+        st = _read_json(out)
+        if st.get('status') == 'done' and st.get('audio_size') == size:
+            return {'status': 'done', 'note': 'уже распознано'}
+        m = mem_info()
+        if m.get('limit_gb') and m.get('used_gb') is not None and m['limit_gb'] - m['used_gb'] < 1.2:
+            return {'status': 'low_memory', 'free_gb': round(m['limit_gb'] - m['used_gb'], 2)}
+        os.makedirs(d, exist_ok=True)
+        with open(out + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump({'status': 'running', 'started': time.time(), 'audio_size': size}, f)
+        os.replace(out + '.tmp', out)
+        env = dict(os.environ, OMP_NUM_THREADS=str(asr_local.THREADS), HF_HOME=os.path.join(STATE, 'hf'), HF_HUB_DISABLE_TELEMETRY='1',
+                   HF_HUB_DISABLE_PROGRESS_BARS='1', PYTHONUNBUFFERED='1')
+        with open(os.path.join(d, 'local_asr.log'), 'ab') as log:
+            pr = subprocess.Popen(['nice', '-n', '10', sys.executable, os.path.abspath(asr_local.__file__), 'run', audio, out, '--state', STATE],
+                                  stdout=log, stderr=subprocess.STDOUT, env=env, cwd=d, start_new_session=True)
+        _LA['procs'][d] = pr
+    print('GigaAM: распознаю %s (процесс %d)' % (audio, pr.pid), flush=True)
+    return {'status': 'started', 'pid': pr.pid, 'model': asr_local.MODEL + ('-' + asr_local.QUANT if asr_local.QUANT else '')}
+
+
+def _la_stop(d, pid=None):
+    pr = _LA['procs'].pop(d, None)
+    try:
+        if pr is not None and pr.poll() is None:
+            pr.kill()
+            pr.wait(timeout=10)
+        elif pid and _pid_alive(pid):
+            os.kill(int(pid), 9)
+    except Exception:  # noqa
+        pass
+
+
+def la_wait(d, wait_s):
+    """Итог GigaAM для папки d: ждёт не дольше wait_s. Нет запуска — {'status': 'off'}; не успел — процесс останавливается
+    (монтажу нужны ядра), {'status': 'timeout'}."""
+    out = os.path.join(d, LOCAL_ASR_FILE)
+    t_end = time.time() + max(0.0, float(wait_s))
+    while True:
+        st = _read_json(out)
+        s_ = st.get('status')
+        if not st:
+            return {'status': 'off'}
+        if s_ in ('done', 'error'):
+            _LA['procs'].pop(d, None)
+            return st
+        pr = _LA['procs'].get(d)
+        alive = (pr.poll() is None) if pr is not None else _pid_alive(st.get('pid'))
+        if not alive and time.time() - float(st.get('started') or 0) > 20:   # 20 с — процесс мог ещё не записать свой номер
+            st = _read_json(out)
+            if st.get('status') in ('done', 'error'):
+                return st
+            return {'status': 'error', 'error': 'распознавание остановилось без итога (см. local_asr.log)'}
+        if time.time() >= t_end:
+            _la_stop(d, st.get('pid'))
+            return {'status': 'timeout', 'waited_s': round(float(wait_s))}
+        time.sleep(2)
+
+
+def do_asr_local(ep, tr, wait_s=420):
+    """К5 «Точные слова (GigaAM)»: ответ AssemblyAI → тот же ответ, слова сверены с GigaAM (+ local_asr — отчёт сверки).
+    Любой сбой — ответ AssemblyAI без изменений (и local_asr со статусом)."""
+    tr = tr if isinstance(tr, dict) else {}
+    out = dict(tr)
+    t0 = time.time()
+    rep = {}
+    if not ep:
+        out['local_asr'] = {'status': 'off', 'note': 'нет episode_id'}
+        return out
+    try:
+        d = epdir(ep)
+        st = la_wait(d, wait_s)
+        rep = {k: st.get(k) for k in ('status', 'model', 'audio_s', 'load_s', 'asr_s', 'speed_x', 'chunks', 'peak_mb', 'error', 'note')
+               if st.get(k) is not None}
+        rep['waited_s'] = round(time.time() - t0, 1)
+        words = tr.get('words') or []
+        if st.get('status') == 'done' and words:
+            try:
+                sil, _ = silence_map(os.path.join(d, 'audio.mp3'))
+            except Exception:  # noqa
+                sil = None
+            merged, mrep = asr_local.merge(words, st.get('words') or [], sil)
+            rep.update(mrep)
+            rep['status'] = 'ok'
+            out['words'] = merged
+            print('GigaAM: %s — время поменяно у %d слов, вставлено %d (ждал %.0f с)' % (ep, mrep.get('retimed_n', 0), mrep.get('inserted_n', 0),
+                                                                                       rep['waited_s']), flush=True)
+    except Exception as e:  # noqa — слова AssemblyAI как есть
+        rep = dict(rep, status='error', error=str(e)[-500:])
+    out['local_asr'] = rep
+    return out
+
+
+def _la_check_fetch(d, file_id):
+    """Проверка на старой записи (инструмент Студии local_asr_check): звук прямо с Диска, без 4K на диске сервера."""
+    st_p = os.path.join(d, 'check.json')
+    try:
+        os.makedirs(d, exist_ok=True)
+        audio = os.path.join(d, 'audio.mp3')
+        if not os.path.isfile(audio):
+            url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
+            tok = gtoken()
+            t0 = time.time()
+            r = subprocess.run(['ffmpeg', '-y', '-v', 'error', '-headers', 'Authorization: Bearer %s\r\n' % tok, '-i', url, '-vn', '-ac', '1',
+                                '-ar', '16000', '-b:a', '48k', audio + '.part.mp3'], capture_output=True, timeout=3600)
+            if r.returncode != 0:   # запасной ход — скачать файл целиком и взять звук
+                raw = os.path.join(d, 'raw.mp4')
+                drive_download(url, gtoken(), raw)
+                try:
+                    sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', audio + '.part.mp3'], timeout=1800)
+                finally:
+                    try:
+                        os.remove(raw)
+                    except OSError:
+                        pass
+            os.replace(audio + '.part.mp3', audio)
+            with open(st_p, 'w', encoding='utf-8') as f:
+                json.dump({'status': 'audio', 'fetch_s': round(time.time() - t0, 1)}, f)
+        res = la_start(d, audio)
+        with open(st_p, 'w', encoding='utf-8') as f:
+            json.dump(dict(_read_json(st_p), start=res), f, ensure_ascii=False)
+    except Exception as e:  # noqa
+        with open(st_p, 'w', encoding='utf-8') as f:
+            json.dump({'status': 'error', 'error': str(e)[-500:]}, f, ensure_ascii=False)
+
+
+def do_asr_check(b):
+    """Инструмент Студии local_asr_check. action: start — звук записи с Диска и GigaAM; status — итог: время, скорость, память,
+    слова GigaAM в окнах windows_ms, и сверка, если переданы слова AssemblyAI (words); clean — убрать папку проверки."""
+    d = os.path.join(MEDIA, '_asrcheck', clean(b.get('episode_id') or 'x', 80))
+    act = b.get('action') or 'status'
+    if act == 'clean':
+        _la_stop(d)
+        shutil.rmtree(d, ignore_errors=True)
+        return {'status': 'cleaned'}
+    if act == 'start':
+        if not LOCAL_ASR_ON:
+            return {'status': 'off', 'note': 'нет модуля asr_local или LOCAL_ASR=0'}
+        if any(j.get('status') == 'running' for j in JOBS.values()):
+            return {'status': 'busy_montage', 'note': 'идёт монтаж — проверка подождёт'}
+        st = _read_json(os.path.join(d, LOCAL_ASR_FILE))
+        if st.get('status') == 'running' and _pid_alive(st.get('pid')):
+            return {'status': 'running'}
+        if not b.get('drive_file_id') and not os.path.isfile(os.path.join(d, 'audio.mp3')):
+            return {'status': 'error', 'error': 'нет drive_file_id'}
+        for f in (LOCAL_ASR_FILE, 'check.json'):
+            try:
+                os.remove(os.path.join(d, f))
+            except OSError:
+                pass
+        threading.Thread(target=_la_check_fetch, args=(d, b.get('drive_file_id') or ''), daemon=True).start()
+        return {'status': 'fetching'}
+    chk = _read_json(os.path.join(d, 'check.json'))
+    st = _read_json(os.path.join(d, LOCAL_ASR_FILE))
+    res = {'check': chk, 'status': st.get('status') or chk.get('status') or 'none'}
+    for k in ('model', 'audio_s', 'load_s', 'asr_s', 'speed_x', 'chunks', 'peak_mb', 'error'):
+        if st.get(k) is not None:
+            res[k] = st[k]
+    gw = st.get('words') or []
+    res['g_words'] = len(gw)
+    wins = b.get('windows_ms') or []
+    res['windows'] = [{'from_ms': int(a), 'to_ms': int(z), 'gigaam': [[w['start'], w['end'], w['text']] for w in gw if a <= w['start'] < z]}
+                      for a, z in wins[:12]]
+    if st.get('status') == 'done' and b.get('words'):
+        try:
+            sil, _ = silence_map(os.path.join(d, 'audio.mp3'))
+        except Exception:  # noqa
+            sil = None
+        merged, mrep = asr_local.merge(b['words'], gw, sil)
+        res['merge'] = mrep
+        for w_ in res['windows']:
+            w_['merged'] = [[w['start'], w['end'], w['text'], w.get('src') or ''] for w in merged if w_['from_ms'] <= w['start'] < w_['to_ms']]
+    return res
+
+
+def _la_warm():
+    """После запуска сервера: скачать модель GigaAM в том состояния (≈0,25 ГБ, один раз), чтобы первый выпуск её не ждал."""
+    time.sleep(120)
+    if not LOCAL_ASR_ON or os.path.isdir(asr_local.model_dir(STATE)):
+        return
+    try:
+        env = dict(os.environ, HF_HOME=os.path.join(STATE, 'hf'), HF_HUB_DISABLE_TELEMETRY='1', HF_HUB_DISABLE_PROGRESS_BARS='1')
+        os.makedirs(os.path.join(STATE, 'models'), exist_ok=True)
+        with open(os.path.join(STATE, 'models', 'fetch.log'), 'ab') as log:
+            subprocess.run(['nice', '-n', '15', sys.executable, os.path.abspath(asr_local.__file__), 'fetch', '--state', STATE],
+                           stdout=log, stderr=subprocess.STDOUT, env=env, timeout=1800)
+    except Exception as e:  # noqa
+        print('GigaAM: модель не скачалась (попробую при первом выпуске):', e, flush=True)
+
+
+if LOCAL_ASR_ON and os.environ.get('LOCAL_ASR_WARM', '1') != '0' and STATE.startswith('/data/'):   # только на сервере, не в тестах
+    threading.Thread(target=_la_warm, daemon=True).start()
+
+
+@app.post('/asr_local')
+async def asr_local_ep(req: Request):
+    b = await req.json()
+    return await bg(do_asr_local, b.get('episode_id'), b.get('transcript') or {}, float(b.get('wait_s') or 420))
+
+
+@app.post('/asr_local/check')
+async def asr_local_check(req: Request):
+    b = await req.json()
+    return await bg(do_asr_check, b)
+
 
 @app.post('/audio')
 async def audio(req: Request):
     b = await req.json()
-    return await bg(do_audio, b.get('episode_id'), bool(b.get('asr_reuse')))
+    return await bg(do_audio, b.get('episode_id'), bool(b.get('asr_reuse')), bool(b.get('local_asr')))
 
 
 # ---------- рендер ----------
@@ -4918,7 +5174,8 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
-           ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel')   # 14.12 задача 47 — видно в studio_overview, что выложено
+           ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel') + \
+           (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',))   # 14.12 задача 47, 15.12 задача 50 — видно в studio_overview, что выложено
 
 
 # ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------
