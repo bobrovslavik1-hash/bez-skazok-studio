@@ -5269,7 +5269,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel') + \
-           (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',))   # 14.12 задача 47, 15.12 задача 50 — видно в studio_overview, что выложено
+           (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',)   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
 def features():
