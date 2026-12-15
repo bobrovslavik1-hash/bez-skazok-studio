@@ -55,20 +55,20 @@ def main():
     b = {'at': 25.0, 'badge': 'Источник: два'}
     dst = os.path.join(out, 'final.tmp.mp4')
     r1 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([a, b]), agraph, '', 30.0, cache=True)
-    assert r1 == {'chunks': 2, 'reused': 0}, r1
+    assert (r1['chunks'], r1['reused'], [x[0] for x in r1['redo']]) == (2, 0, [1, 2]), r1
     r2 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([a, b]), agraph, '', 30.0, cache=True)
-    assert r2 == {'chunks': 2, 'reused': 2}, r2
+    assert (r2['chunks'], r2['reused'], r2['redo']) == (2, 2, []), r2
     r3 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([b]), agraph, '', 30.0, cache=True)   # убрали первую вставку
-    assert r3 == {'chunks': 2, 'reused': 1}, r3
+    assert (r3['chunks'], r3['reused'], [x[0] for x in r3['redo']]) == (2, 1, [1]), r3   # 15.12: какой кусок собран заново
     b2 = dict(b, badge='Источник: другой')   # подпись поменялась — её кусок собирается заново
     r4 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([b2]), agraph, '', 30.0, cache=True)
-    assert r4 == {'chunks': 2, 'reused': 1}, r4
+    assert (r4['chunks'], r4['reused'], [x[0] for x in r4['redo']]) == (2, 1, [2]), r4
     dur = app.probe(dst)['duration']
     assert abs(dur - 30.0) < 0.5, dur
     left = sorted(os.listdir(os.path.join(out, 'chunks')))
     assert len(left) == 2, left   # куски прошлых сборок убраны
     r5 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([b2]), agraph, '', 30.0, cache=False)   # выключено — как раньше
-    assert r5 == {'chunks': 2, 'reused': 0}, r5
+    assert (r5['chunks'], r5['reused'], len(r5['redo'])) == (2, 0, 2), r5
     shutil.rmtree(d, ignore_errors=True)
     print('ok: пересборка по кускам — 5 проверок прошли')
 

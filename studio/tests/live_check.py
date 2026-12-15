@@ -228,12 +228,23 @@ def main():
                 VALUES ('%s', 'news', 'rec', 'rendering', 'x-%s', '{}', now() - interval '3 hours', now())""" % (eid, eid))
         shift(eid, 'preview_ready', 60)
         psql("""UPDATE k_episodes SET meta = meta || jsonb_build_object('montage_job', jsonb_build_object('jid', 'z', 'status', '%s',
-                'at', now() - interval '10 min', 'done_at', now() - interval '60 s', 'error', 'ffmpeg: кусок 3 не собрался')) WHERE id = '%s'""" % (stt, eid))
+                'at', now() - interval '10 min', 'done_at', now() - interval '60 s', 'error', 'ffmpeg: кусок 3 не собрался',
+                'chunks', '{"n": 6, "reused": 5, "redo": [[4, 540.5, 751.3]]}'::jsonb)) WHERE id = '%s'""" % (stt, eid))
     live.drop_cache()
     it2 = {i['id']: i for i in live.snapshot()['items']}
     a, b = it2.get('news-t-tbl-ok'), it2.get('news-t-tbl-bad')
     check(a and a['kind'] == 'table' and a['state'] == 'done' and a['head'].startswith('Пересобрано'), 'пересборка с правками готова — видно недолго')
     check(b and b['state'] == 'err' and 'Прежний вариант на месте' in b['err']['hint'] and b['acts'] == ['hide'], 'пересборка с правками не вышла — с подсказкой')
+    check(a['stages'][0].get('note') == 'Заново — 1 кусок из 6 (9:00–12:31), остальные 5 взяты готовыми', 'пересборка: что собрано заново (15.12)')
+    from studio.app import montage   # 15.12: подписи «что пересобрано» — Telegram, монтажный стол
+    cb = montage.chunks_brief({'chunks': 6, 'reused': 4, 'redo': [[2, 190.24, 395.0], [4, 540.5, 751.3]], 'mode': 'cuts'})
+    check(cb == {'n': 6, 'reused': 4, 'redo': [[2, 190.2, 395.0], [4, 540.5, 751.3]]}, 'куски: коротко для meta.montage_job')
+    check(montage.chunks_note(cb) == 'заново — 2 куска из 6 (3:10–6:35, 9:00–12:31), остальные 4 взяты готовыми', 'куски: два заново')
+    check(montage.chunks_note({'n': 6, 'reused': 6, 'redo': []}) == 'все 6 кусков без изменений — взяты готовыми', 'куски: все готовые')
+    check(montage.chunks_note({'n': 2, 'reused': 1}) == 'заново — 1 кусок из 2, ещё один взят готовым', 'куски: старый сервер (без redo)')
+    check(montage.chunks_note({'n': 5, 'reused': 0, 'redo': [[i, 0, 1] for i in range(1, 6)]}) == 'собраны заново все 5 кусков', 'куски: все заново')
+    check(montage.chunks_note(None) == '' and montage.chunks_brief({'chunks': 0}) is None, 'куски: сервер не сказал — пусто')
+    check(montage._took(45) == 'меньше чем за минуту' and montage._took(316) == 'за 5 мин', 'время пересборки словами')
 
     live.hide('news-t-err')
     live.hide('news-t-prev')

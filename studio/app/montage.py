@@ -216,7 +216,8 @@ def view(eid: str) -> dict:
         'id': eid, 'status': r['status'], 'can_edit': not why, 'reason': why, 'inserts': ins, 'doubts_on': on,
         'total_ms': _total_ms(edl, m), 'edited': bool(r.get('edited')),
         'subs': {'shorts': sum(1 for s in (edl.get('shorts') or []) if isinstance(s, dict) and s.get('words')), 'srt': bool(edl.get('srt'))}, 'limits': {'dur_min': DUR[0], 'dur_max': DUR[1], 'upload_mb': MAX_UPLOAD // 1048576},
-        'job': {k: job.get(k) for k in ('status', 'at', 'by', 'done_at', 'error', 'changes', 'revert', 'partial', 'only_shorts')} if job else None,
+        'job': dict({k: job.get(k) for k in ('status', 'at', 'by', 'done_at', 'error', 'changes', 'revert', 'partial', 'only_shorts')},
+                    chunks_note=chunks_note(job.get('chunks'))) if job else None,
     }
 
 
@@ -475,6 +476,53 @@ def revert(eid: str, actor: str = 'owner') -> dict:
     return _start(r, r['edl_auto'], actor, 0, revert=True)
 
 
+def _pieces(n: int) -> str:
+    """1 кусок, 2 куска, 5 кусков, 21 кусок."""
+    n10, n100 = n % 10, n % 100
+    w = 'кусок' if (n10 == 1 and n100 != 11) else 'куска' if (2 <= n10 <= 4 and not 12 <= n100 <= 14) else 'кусков'
+    return f'{n} {w}'
+
+
+def _mmss(s) -> str:
+    s = max(0, int(float(s or 0)))
+    return f'{s // 60}:{s % 60:02d}'
+
+
+def chunks_brief(ch) -> dict | None:
+    """15.12: что сервер монтажа собрал заново (ответ /render → result.chunks) — коротко, для meta.montage_job."""
+    if not isinstance(ch, dict) or not ch.get('chunks'):
+        return None
+    out = {'n': int(ch.get('chunks') or 0), 'reused': int(ch.get('reused') or 0)}
+    if isinstance(ch.get('redo'), list):
+        out['redo'] = [[int(x[0]), round(float(x[1]), 1), round(float(x[2]), 1)] for x in ch['redo'][:50]
+                       if isinstance(x, (list, tuple)) and len(x) >= 3]
+    return out
+
+
+def chunks_note(ch) -> str:
+    """15.12: «заново — 1 кусок из 6 (9:00–12:31), остальные 5 взяты готовыми». Пусто — сервер монтажа не сказал (старая версия
+    или ролик собирался одним заходом)."""
+    if not isinstance(ch, dict) or not ch.get('n'):
+        return ''
+    n = int(ch['n'])
+    redo = ch.get('redo') if isinstance(ch.get('redo'), list) else None
+    k = len(redo) if redo is not None else max(0, n - int(ch.get('reused') or 0))
+    if k == 0:
+        return f'все {_pieces(n)} без изменений — взяты готовыми'
+    if k >= n:
+        return f'собраны заново все {_pieces(n)}'
+    where = ', '.join(f'{_mmss(x[1])}–{_mmss(x[2])}' for x in redo) if (redo and len(redo) <= 3) else ''
+    rest = n - k
+    return (f'заново — {_pieces(k)} из {n}' + (f' ({where})' if where else '')
+            + (f', остальные {rest} взяты готовыми' if rest > 1 else ', ещё один взят готовым'))
+
+
+def _took(sec) -> str:
+    if sec is None:
+        return ''
+    return 'меньше чем за минуту' if sec < 60 else f'за {max(1, round(sec / 60))} мин'
+
+
 def _final_newer(eid: str, since: str | None) -> bool:
     """Видео выпуска уже заменено новым (сервер упал позже — на шортсах или обложке)?"""
     try:
@@ -528,6 +576,9 @@ def poll_once() -> int:
         partial = not ok and _final_newer(r['id'], job.get('at'))  # видео уже новое — значит, и план новый
         job.update(status='done' if ok else 'error', done_at=_now().isoformat(), partial=partial,
                    error=None if ok else str(j.get('error') or 'неизвестная ошибка')[:500])
+        cb = chunks_brief((j.get('result') or {}).get('chunks')) if ok else None
+        if cb:   # 15.12: сколько кусков собрано заново и где — для «Хода выпуска», монтажного стола и Telegram
+            job['chunks'] = cb
         patch = {'montage_job': job}
         prev = job.get('prev_status') or 'preview_ready'
         if ok or partial:
@@ -543,8 +594,15 @@ def poll_once() -> int:
                  "meta = meta || %s::jsonb, updated_at = now() WHERE id = %s", (prev, json.dumps(patch), r['id']))
         if ok:
             fct = filecheck.summary(patch.get('file_check'))
-            db.notify((f'✅ Монтажный стол: «{r["title"]}» снова собран как было.' if job.get('revert') else
-                       f'✅ Монтажный стол: «{r["title"]}» пересобран с правками ({job.get("changes") or 0}). Посмотри в Студии перед публикацией.')
+            try:
+                took = (dt.datetime.fromisoformat(job['done_at']) - dt.datetime.fromisoformat(job['at'])).total_seconds()
+            except (KeyError, TypeError, ValueError):
+                took = None
+            tk, note = _took(took), chunks_note(job.get('chunks'))   # «за 5 мин: заново — 1 кусок из 6 (9:00–12:31), …»
+            db.notify((f'✅ Монтажный стол: «{r["title"]}» снова собран как было' if job.get('revert') else
+                       f'✅ Монтажный стол: «{r["title"]}» пересобран с правками ({job.get("changes") or 0})')
+                      + (' ' + tk if tk else '') + (': ' + note if note else '') + '.'
+                      + ('' if job.get('revert') else ' Посмотри в Студии перед публикацией.')
                       + ('\n' + fct if fct else ''), 'episode')
         elif partial:
             db.notify(f'⚠️ Монтажный стол: «{r["title"]}» — видео пересобрано, но потом сервер споткнулся: {job["error"][:200]}. '

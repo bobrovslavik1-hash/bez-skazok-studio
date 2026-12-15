@@ -105,15 +105,29 @@ def main():
     c1 = r1['chunks']
     print('1) первая сборка:', c1, r1['timing'])
     assert c1['mode'] == 'cuts' and c1['reused'] == 0 and c1['chunks'] >= 3, c1
+    assert [x[0] for x in c1['redo']] == list(range(1, c1['chunks'] + 1)), c1['redo']
     r2 = app.do_render(epA, plan(keep, gap_raw, d))
     print('2) та же:', r2['chunks'])
     assert r2['chunks']['reused'] == c1['chunks'], r2['chunks']
     # 3) дубль в начале: вырезаем 8 с записи (1,0–9,0 с) — как правило «перечитка» 10.12
     keep3 = [(0, 1000), (9000, 19200)] + keep[2:]
     e3 = plan(keep3, gap_raw, d)
-    r3 = app.do_render(epA, e3)
+    labels, prog0 = [], app.prog   # 15.12: ход пересборки — что меняю и сколько беру готовыми
+    app.prog = lambda jid=None, bar=None, **kw: labels.append(kw['label']) if kw.get('label') else None
+    try:
+        r3 = app.do_render(epA, e3)
+    finally:
+        app.prog = prog0
     print('3) вырез 8 с в начале:', r3['chunks'])
     assert r3['chunks']['chunks'] == c1['chunks'] and r3['chunks']['reused'] == c1['chunks'] - 1, r3['chunks']
+    assert [x[0] for x in r3['chunks']['redo']] == [1] and r3['chunks']['redo'][0][1] == 0.0, r3['chunks']['redo']
+    n_ = c1['chunks']
+    want = 'Меняю кусок 1 из %d (0:00–' % n_
+    assert any(x.startswith(want) and x.endswith('остальные %d беру готовыми' % (n_ - 1)) for x in labels), labels
+    assert any(x.startswith('Меняю 1 кусок из %d (0:00–' % n_) for x in labels), labels   # готовые куски — сводкой
+    assert not any(x.startswith('Собираю видео: кусок') for x in labels), labels
+    assert any(x == 'Склеиваю куски в один ролик (без пережатия)' for x in labels), labels
+    print('   ход:', ' | '.join(dict.fromkeys(x for x in labels if 'кус' in x)))
     fa = os.path.join(app.epdir(epA, 'out'), 'final.mp4')
     da = app.probe(fa)['duration']
     exp = sum(b - a for a, b in keep3) / 1000.0 + 1.7
@@ -123,6 +137,7 @@ def main():
     r4 = app.do_render(epB, plan(keep3, gap_raw, d))
     print('4) «Пересобрать» новым номером:', r4['chunks'], r4['timing'])
     assert r4['chunks']['reused'] == c1['chunks'] and r4['chunks']['from_prev'] == c1['chunks'], r4['chunks']
+    assert r4['chunks']['redo'] == [], r4['chunks']
     fb = os.path.join(app.epdir(epB, 'out'), 'final.mp4')
     assert abs(app.probe(fb)['duration'] - da) < 0.05
     # 5) сравнение со сборкой по-старому (одним заходом, время всего ролика)

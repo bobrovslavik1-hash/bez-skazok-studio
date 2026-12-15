@@ -1585,7 +1585,7 @@
     const head = running ? `<div class="note">Пересобираю${job.revert ? ' как было' : job.only_shorts ? ` шортсы с исправленными субтитрами (${job.changes || 0})` : ` с правками (${job.changes || 0})`} — начато ${dt(job.at)}. ${job.only_shorts ? 'Шортсы заменятся сами' : 'Видео заменится само'}, итог придёт в Telegram.</div>`
       : !can ? `<div class="note">${esc(d.reason)}</div>`
       : job.status === 'error' ? `<div class="note warnnote">${job.partial ? 'Видео пересобрано, но шортсы или обложка могли остаться старыми' : 'Последняя пересборка не удалась'}: ${esc(job.error || '')}.${job.partial ? '' : ' Прежний вариант на месте.'}</div>`
-      : `<div class="faint mt-help">Нажми на картинку или время — видео перемотается к вставке. Поставь видео на паузу на неудачной вставке — под плеером появится «Поправить». Правки копятся, пересборка одна на все.${job.status === 'done' ? ` Последняя пересборка: ${dt(job.done_at)}.` : ''}</div>`;
+      : `<div class="faint mt-help">Нажми на картинку или время — видео перемотается к вставке. Поставь видео на паузу на неудачной вставке — под плеером появится «Поправить». Правки копятся, пересборка одна на все.${job.status === 'done' ? ` Последняя пересборка: ${dt(job.done_at)}${job.chunks_note ? ' — ' + esc(job.chunks_note) : ''}.` : ''}</div>`;
     const subsOn = can && d.subs && (d.subs.shorts || d.subs.srt);
     b.innerHTML = `${head}
       ${subsOn ? `<div class="mt-subs">

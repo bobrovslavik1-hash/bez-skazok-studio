@@ -223,6 +223,11 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
         ok_ = mjob['status'] == 'done'
         took = (m_end - _ts(mjob.get('at'))) if _ts(mjob.get('at')) else None
         s = {'k': 'render', 't': 'Пересборка с правками', 'st': 'done' if ok_ else 'err', 'took': took}
+        if ok_:
+            from .montage import chunks_note   # 15.12: «заново — 1 кусок из 6 (9:00–12:31), остальные 5 взяты готовыми»
+            note = chunks_note(mjob.get('chunks'))
+            if note:
+                s['note'] = note[:1].upper() + note[1:]
         er = None
         if not ok_:
             s['err'] = str(mjob.get('error') or 'не вышло')[:300]

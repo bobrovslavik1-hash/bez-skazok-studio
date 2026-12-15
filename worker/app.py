@@ -4566,6 +4566,31 @@ def chunk_sig(args, graph, out, portable=False):
     return h.hexdigest()[:16]
 
 
+def pieces(n):
+    """1 кусок, 2 куска, 5 кусков, 21 кусок."""
+    n10, n100 = n % 10, n % 100
+    w = 'кусок' if (n10 == 1 and n100 != 11) else 'куска' if (2 <= n10 <= 4 and not 12 <= n100 <= 14) else 'кусков'
+    return '%d %s' % (n, w)
+
+
+def redo_label(i, total, todo, hit, spans):
+    """15.12: ход пересборки, когда часть кусков готова: что меняю, где это в ролике и сколько беру готовыми.
+    i — кусок сейчас (с 0), todo — номера кусков, которые собираются заново, spans — (с, по) секунды ролика у каждого куска."""
+    ready = total - len(todo)
+    tail = ('остальные %d беру готовыми' % ready) if ready > 1 else 'ещё один беру готовым'
+    def where(k):
+        sp = spans[k] if 0 <= k < len(spans) else None
+        return ' (%s–%s)' % (_mmss(sp[0]), _mmss(sp[1])) if sp else ''
+    if not todo:
+        return 'Все %s без изменений — беру готовыми' % pieces(total)
+    if hit:   # готовый кусок проходит за секунду — показываем сводку
+        places = ', '.join(where(k).strip(' ()') for k in todo) if len(todo) <= 3 else ''
+        return 'Меняю %s из %d%s, %s' % (pieces(len(todo)), total, (' (%s)' % places) if places else '', tail)
+    if len(todo) == 1:
+        return 'Меняю кусок %d из %d%s — там правка; %s' % (i + 1, total, where(i), tail)
+    return 'Меняю %s из %d: сейчас кусок %d%s; %s' % (pieces(len(todo)), total, i + 1, where(i), tail)
+
+
 def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None, pr=None, cuts=False, look=None):
     """Монтаж по кускам: видео — кусками по ~4 минуты (в графе только вставки куска, время кадров — как в целом ролике),
     звук — одним заходом на весь ролик, потом склейка без пережатия. Память не растёт с длиной ролика и числом вставок:
@@ -4591,32 +4616,67 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
     if len(chunks) < 2:
         raise RuntimeError('ролик короткий — по кускам не нужно')
     parts, temp, off, h0 = [], [], 0, 0.0
+    redo = []   # 15.12: куски, собранные заново: [номер, с какой по какую секунду ролика]
+
+    def build(i, pk, h0_, T0_):
+        """Граф куска i (команда FFmpeg, файл графа) и, с кэшем, имя готового куска по отпечатку."""
+        last_ = i == len(chunks) - 1
+        hl_ = sum(seg_len(p) for p in pk)
+        gl_ = sum(d for h, d in (gaps or []) if h0_ - 1e-6 <= h < h0_ + hl_ - 1e-6)   # вклейки в этом куске
+        ss_ = max(0.0, grid(pk[0][0] - 1.0))
+        Z_ = None
+        if cuts:   # время куска — от его начала; Z — где он начинается в ролике (план монтажа, мс)
+            Z_ = h0_ + sum(d for h, d in (gaps or []) if h < h0_ - 1e-6)
+            args_, fl_, vlast_, _ = vgraph(0.0, (vtotal - Z_) if last_ else (hl_ + gl_), (ss_, pk, h0_, Z_), last_)
+        else:
+            args_, fl_, vlast_, _ = vgraph(T0_, vtotal if last_ else T0_ + hl_ + gl_, (ss_, pk, h0_), last_)
+        fl_.append('[%s]setpts=PTS-STARTPTS[vc]' % vlast_)
+        script_ = os.path.join(out, 'graph_%02d.txt' % i)
+        with open(script_, 'w', encoding='utf-8') as f:
+            f.write(';\n'.join(fl_))
+        if script_ not in temp:
+            temp.append(script_)
+        part_ = None
+        if cache:
+            if cuts:
+                part_ = os.path.join(cdir, 'k_%s.mp4' % chunk_sig(args_, ';\n'.join(fl_), out, portable=True))
+            else:
+                part_ = os.path.join(cdir, 'part_%02d_%s.mp4' % (i, chunk_sig(args_, ';\n'.join(fl_), out)))
+        return {'args': args_, 'script': script_, 'part': part_, 'hl': hl_, 'gl': gl_, 'last': last_,
+                'span': (Z_, vtotal if last_ else Z_ + hl_ + gl_) if Z_ is not None else None}
+
     try:
+        # 15.12: куски по склейкам — граф куска не зависит от прошлых, поэтому заранее видно, какие готовы (отпечаток тот же).
+        # Тогда ход пересборки честный: «Меняю 1 кусок из 6 (9:02–12:31), остальные 5 беру готовыми», проценты — по тому,
+        # что собирается заново. Не вышло посчитать заранее — идём по кускам как раньше.
+        pre = []
+        if cuts:
+            prog(jid, label='Смотрю, какие куски поменялись', pct=round(p0, 1))
+            try:
+                hh = 0.0
+                for i, pk in enumerate(chunks):
+                    b_ = build(i, pk, hh, 0.0)
+                    hh += b_['hl']
+                    nm = os.path.basename(b_['part'])
+                    b_['ready'] = os.path.isfile(b_['part']) or any(os.path.isfile(os.path.join(d_, 'out', 'chunks', nm)) for d_ in (look or []))
+                    pre.append(b_)
+            except Exception as e:
+                print('заранее посчитать готовые куски не вышло, иду по кускам как раньше:', e, flush=True)
+                pre = []
+        todo = [i for i, b_ in enumerate(pre) if not b_['ready']]
+        edit = bool(pre) and len(todo) < len(chunks)   # пересборка: часть кусков уже собрана
+        spans = [b_['span'] for b_ in pre]
+        todo_s = sum(max(0.1, spans[i][1] - spans[i][0]) for i in todo) if edit else 0.0
+        acc = 0.0   # сколько секунд ролика из изменённых кусков уже собрано заново
         for i, pk in enumerate(chunks):
             T0 = off / float(FPS)
-            last = i == len(chunks) - 1
-            hl = sum(seg_len(p) for p in pk)
-            gl = sum(d for h, d in (gaps or []) if h0 - 1e-6 <= h < h0 + hl - 1e-6)   # вклейки в этом куске
-            T1 = vtotal if last else T0 + hl + gl
-            ss = max(0.0, grid(pk[0][0] - 1.0))
-            if cuts:   # время куска — от его начала; Z — где он начинается в ролике (план монтажа, мс)
-                Z = h0 + sum(d for h, d in (gaps or []) if h < h0 - 1e-6)
-                args, fl, vlast, _ = vgraph(0.0, (vtotal - Z) if last else (hl + gl), (ss, pk, h0, Z), last)
-            else:
-                args, fl, vlast, _ = vgraph(T0, T1, (ss, pk, h0), last)
-            h0 += hl
-            fl.append('[%s]setpts=PTS-STARTPTS[vc]' % vlast)
-            script = os.path.join(out, 'graph_%02d.txt' % i)
-            with open(script, 'w', encoding='utf-8') as f:
-                f.write(';\n'.join(fl))
-            temp.append(script)
+            b_ = pre[i] if pre else build(i, pk, h0, T0)
+            h0 += b_['hl']
+            args, script, part = b_['args'], b_['script'], b_['part']
+            T1 = vtotal if b_['last'] else T0 + b_['hl'] + b_['gl']
             t0 = time.time()
-            part, hit = None, False
+            hit = False
             if cache:
-                if cuts:
-                    part = os.path.join(cdir, 'k_%s.mp4' % chunk_sig(args, ';\n'.join(fl), out, portable=True))
-                else:
-                    part = os.path.join(cdir, 'part_%02d_%s.mp4' % (i, chunk_sig(args, ';\n'.join(fl), out)))
                 used.add(os.path.basename(part))
                 hit, prev = os.path.isfile(part), False
                 if not hit and cuts and take_ready(os.path.basename(part), os.path.join('out', 'chunks'), part, look):
@@ -4628,20 +4688,29 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                     except Exception:
                         hit = False
             done_s = off / float(FPS)
-            prog(jid, label='Собираю видео: кусок %d из %d%s' % (i + 1, len(chunks), ' (без изменений — беру готовый)' if hit else ''),
-                 pct=round(p0 + (pv - p0) * min(1.0, done_s / max(1.0, vtotal)), 1), chunk=[i + 1, len(chunks)])
+            if edit:
+                d0 = acc
+                prog(jid, label=redo_label(i, len(chunks), todo, hit, spans), chunk=[i + 1, len(chunks)],
+                     pct=round(p0 + (pv - p0) * min(1.0, acc / max(1.0, todo_s)), 1))
+            else:
+                d0 = done_s
+                prog(jid, label='Собираю видео: кусок %d из %d%s' % (i + 1, len(chunks), ' (без изменений — беру готовый)' if hit else ''),
+                     pct=round(p0 + (pv - p0) * min(1.0, done_s / max(1.0, vtotal)), 1), chunk=[i + 1, len(chunks)])
             if not hit:
                 if not part:
                     part = os.path.join(out, 'part_%02d.mp4' % i)
                     temp.append(part)
                 tmp_part = part + '.tmp.mp4' if cache else part
                 seg_s = max(0.1, T1 - T0)
+                base_s = todo_s if edit else vtotal
                 sh(args + ['-filter_complex_script', script, '-map', '[vc]', '-an'] + VENC + [tmp_part], timeout=3 * 3600,
-                   track=(seg_s, lambda f_, sp_, t_, d0=done_s, sl=seg_s: prog(jid, pct=round(p0 + (pv - p0) * min(1.0, (d0 + sl * (f_ or 0)) / max(1.0, vtotal)), 1),
-                                                                             speed_x=round(sp_, 2) if sp_ else None)))
+                   track=(seg_s, lambda f_, sp_, t_, d0=d0, sl=seg_s, bs=base_s: prog(jid, pct=round(p0 + (pv - p0) * min(1.0, (d0 + sl * (f_ or 0)) / max(1.0, bs)), 1),
+                                                                                       speed_x=round(sp_, 2) if sp_ else None)))
                 if cache:
                     os.replace(tmp_part, part)
                 n = nb_frames(part)
+                acc += seg_s
+                redo.append([i + 1, round(T0, 1), round(T0 + n / float(FPS), 1)])
             else:
                 reused += 1
             print('кусок %d/%d: %.0f–%.0f с ролика, %d кадров, %d с%s' % (i + 1, len(chunks), T0, T0 + n / float(FPS), n, time.time() - t0,
@@ -4654,11 +4723,11 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
         args, fl = ['ffmpeg', '-y', '-v', 'error', '-i', raw], []
         alast = agraph(args, fl, 1, sfx_p)
         pa = pv + (p1 - pv) * 0.7
-        prog(jid, label='Свожу звук: голос, звуки монтажа, писк', pct=round(pv, 1), chunk=None)
+        prog(jid, label='Свожу звук: голос, звуки монтажа, писк' + (' — на весь ролик' if edit else ''), pct=round(pv, 1), chunk=None)
         sh(args + ['-filter_complex', ';'.join(fl), '-map', '[%s]' % alast, '-vn', '-c:a', 'aac', '-b:a', '160k', audio], timeout=3600,
            track=(vtotal, lambda f_, sp_, t_: prog(jid, pct=round(pv + (pa - pv) * (f_ or 0), 1))))
         ta, tc = time.time() - ta, time.time()
-        prog(jid, label='Склеиваю куски в один ролик', pct=round(pa, 1))
+        prog(jid, label='Склеиваю куски в один ролик' + (' (без пережатия)' if edit else ''), pct=round(pa, 1))
         lst = os.path.join(out, 'parts.txt')
         temp.append(lst)
         with open(lst, 'w', encoding='utf-8') as f:
@@ -4676,7 +4745,7 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                     except OSError:
                         pass
             print('пересборка по кускам: готовыми взято %d из %d%s' % (reused, len(chunks), (' (у прошлого номера — %d)' % from_prev) if from_prev else ''), flush=True)
-        res = {'chunks': len(chunks), 'reused': reused}
+        res = {'chunks': len(chunks), 'reused': reused, 'redo': redo}
         if cuts:   # 10.12: сколько взято у прошлого номера выпуска и сколько шло видео / звук / склейка
             res.update(mode='cuts', from_prev=from_prev, secs={'video': int(tv), 'audio': int(ta), 'concat': int(time.time() - tc)})
         return res
