@@ -52,6 +52,12 @@ try:
         filt.append(''.join('[a%d]' % k for k in range(len(parts))) + 'concat=n=%d:v=0:a=1[o]' % len(parts))
         subprocess.run(['ffmpeg', '-y', '-v', 'error', *inputs, '-filter_complex', ';'.join(filt), '-map', '[o]', '-ac', '1', '-ar', '16000', wav],
                        check=True)
+        offs, acc = [], 0.0   # где в склейке начинается каждая фраза (длина фразы + 2,5 с паузы)
+        for pw in parts:
+            d_ = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', pw],
+                                      capture_output=True, text=True).stdout.strip() or 0)
+            offs.append((acc, d_))
+            acc += d_ + 2.5
     else:
         print('    (нет espeak-ng — проверяю только ход на тоне без речи)')
         subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=8', '-ac', '1', '-ar', '16000', wav], check=True)
@@ -76,6 +82,11 @@ try:
         import asr_local as LA
         gl = [w for w in words if LA.rkey(w['text']) == LA.rkey('главное')]
         ok(len(words) >= 5, 'речь распознана: %d слов' % len(words))
+        firsts = []
+        for a_, d_ in offs:   # первое слово каждой фразы — в начале фразы (время от начала записи, а не куска)
+            ws_ = [w for w in words if a_ * 1000 - 300 <= w['start'] <= (a_ + d_) * 1000]
+            firsts.append(round(ws_[0]['start'] / 1000.0 - a_, 2) if ws_ else None)
+        ok(all(f_ is not None and -0.3 <= f_ <= 0.8 for f_ in firsts), 'время слов — от начала записи: фразы начинаются через %s с' % firsts)
         ok(len(gl) >= 2 and gl[1]['start'] - gl[0]['end'] >= 1500,
            '«Главное. [2,5 с] Главное…» — два отдельных слова, пауза между ними видна: %s' % [(w['text'], w['start'], w['end']) for w in gl])
         # второй прогон — модель уже на диске, без сети

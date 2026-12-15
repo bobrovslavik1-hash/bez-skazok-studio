@@ -31,4 +31,23 @@ try:
     raise SystemExit('ожидалась ошибка')
 except n8nedit.EditError:
     pass
+# 15.12 (задача 50): новый узел в существующую связь
+state['w']['nodes'].append({'name': 'Дальше', 'type': 'n8n-nodes-base.code', 'parameters': {}, 'position': [400, 0]})
+state['w']['nodes'][0]['position'] = [0, 0]
+state['w']['connections'] = {'Код': {'main': [[{'node': 'Дальше', 'type': 'main', 'index': 0}], [{'node': 'Дальше', 'type': 'main', 'index': 0}]]}}
+spec = '{"node": {"name": "Новый", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.4, "onError": "continueRegularOutput", "parameters": {"url": "http://x"}}, "before": "Дальше", "output": 0}'
+r = n8nedit.edit_node('w1', 'Код', '__insert__', spec)
+c = state['w']['connections']
+assert r['ok'] and c['Код']['main'][0][0]['node'] == 'Новый' and c['Новый']['main'][0][0]['node'] == 'Дальше', c
+assert c['Код']['main'][1][0]['node'] == 'Дальше', 'другой выход не тронут'
+nn = [n for n in state['w']['nodes'] if n['name'] == 'Новый'][0]
+assert nn['position'] == [200, 160] and nn['id'] and nn['onError'] == 'continueRegularOutput'
+for bad_spec in ('{"node": {"name": "Новый", "type": "x"}, "before": "Дальше"}',          # уже есть
+                 '{"node": {"name": "Ещё", "type": "x"}, "before": "Код"}',               # нет связи Код → Код
+                 'не json'):
+    try:
+        n8nedit.edit_node('w1', 'Код', '__insert__', bad_spec)
+        raise SystemExit('ожидалась ошибка: ' + bad_spec)
+    except n8nedit.EditError:
+        pass
 print('n8nedit ok')

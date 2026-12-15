@@ -206,6 +206,17 @@ far = [x for x in r2['retimed'] if x['why'] == 'не на месте']
 ok(len(far) <= 2, 'слов «не на месте» почти нет (подделки ±40 мс): %d' % len(far))
 
 
+# ---------- предохранители: распознавания «не сходятся» — слова AssemblyAI как есть ----------
+Gs = [dict(g, start=g['start'] + 550, end=g['end'] + 550) for g in G1]   # сдвиг всех меток на 0,55 с
+os_, rs = LA.merge(A1, Gs, None)
+ok(rs.get('suspect') and [w['start'] for w in os_] == [w['start'] for w in A1], 'сдвиг всех меток GigaAM — сверка отменена: %s' % rs.get('suspect'))
+Gc = [dict(g, start=g['start'] % 20000, end=g['start'] % 20000 + (g['end'] - g['start'])) for g in G1]   # время «от начала куска»
+Gc.sort(key=lambda g: g['start'])
+oc, rc = LA.merge(A1, Gc, None)
+ok(rc.get('suspect') and [w['start'] for w in oc] == [w['start'] for w in A1], 'время GigaAM не от начала записи — сверка отменена: %s' % rc.get('suspect'))
+ok(not r1.get('suspect') and not r2.get('suspect'), 'на честных данных предохранитель молчит')
+
+
 # ---------- 3) «Монтажный план» на сверенных словах (без «Запинок внутри слова» и без карты тишины) ----------
 RUN = r"""
 const fs = require('fs'), zlib = require('zlib');

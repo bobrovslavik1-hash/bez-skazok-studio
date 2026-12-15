@@ -2,6 +2,7 @@
 Перед каждой записью — копия прежнего графа в studio_n8n_backups (откат: n8n_undo). Опубликованный процесс после записи
 публикуется заново и проверяется, что живая версия = сохранённой."""
 import json
+import uuid
 
 from psycopg.types.json import Jsonb
 
@@ -93,11 +94,46 @@ def _walk(obj, path: list):
     return obj, (int(last) if isinstance(obj, list) else last)
 
 
+def _insert(wid: str, w: dict, src: dict, spec: str, actor: str) -> dict:
+    """15.12 (задача 50): вставить новый узел в существующую связь «src → before» (выход output). spec — JSON
+    {"node": {name, type, typeVersion, parameters[, credentials, onError, retryOnFail, …]}, "before": "имя узла", "output": 0}.
+    Узел встаёт между ними: src → новый → before; остальные связи src не трогаются. Копия до правки — как у любой правки."""
+    try:
+        sp = json.loads(spec) if isinstance(spec, str) else spec
+    except (ValueError, TypeError):
+        raise EditError('__insert__: нужен JSON {"node": {...}, "before": "узел", "output": 0}')
+    nd, before, out = dict(sp.get('node') or {}), str(sp.get('before') or ''), int(sp.get('output') or 0)
+    if not nd.get('name') or not nd.get('type'):
+        raise EditError('__insert__: у нового узла нужны name и type')
+    names = {n.get('name') for n in w.get('nodes') or []}
+    if nd['name'] in names:
+        raise EditError(f'узел «{nd["name"]}» уже есть')
+    dst = _node(w, before)
+    conns = w.setdefault('connections', {})
+    outs = (conns.get(src['name']) or {}).get('main') or []
+    if out >= len(outs) or not any(c.get('node') == dst['name'] for c in (outs[out] or [])):
+        raise EditError(f'нет связи «{src["name"]}» (выход {out}) → «{dst["name"]}»')
+    p1, p2 = src.get('position') or [0, 0], dst.get('position') or [0, 0]
+    nd.setdefault('id', str(uuid.uuid4()))
+    nd.setdefault('typeVersion', 1)
+    nd.setdefault('parameters', {})
+    nd['position'] = [int((p1[0] + p2[0]) / 2), int((p1[1] + p2[1]) / 2) + 160]
+    w['nodes'].append(nd)
+    for c in outs[out]:
+        if c.get('node') == dst['name']:
+            c['node'] = nd['name']
+    conns[nd['name']] = {'main': [[{'node': dst['name'], 'type': 'main', 'index': 0}]]}
+    return _save(wid, w, actor, f'новый узел «{nd["name"]}» между «{src["name"]}» и «{dst["name"]}»')
+
+
 def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: str = 'claude-mcp') -> dict:
-    """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value."""
+    """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value.
+    field «__insert__» (15.12): вставить новый узел после node в его связь с узлом before (new — JSON, см. _insert)."""
     wid, _ = find(ref)
     w = n8n.workflow(wid)
     n = _node(w, node)
+    if field == '__insert__':
+        return _insert(wid, w, n, new, actor)
     path = [p for p in str(field or '').split('.') if p]
     if not path or path[0] in ('id', 'name', 'type'):
         raise EditError('укажи поле узла, например parameters.jsCode (id, name, type не меняем)')

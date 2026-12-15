@@ -88,6 +88,16 @@ app.asr_save('ep_reuse', TR)
 res3 = app.do_audio('ep_reuse2', True, True)
 ok(res3.get('asr_reuse') and 'local_asr' not in res3, '«Пересобрать»: расшифровка прошлого номера — GigaAM не запускается')
 
+# 2б) «Точные слова» выключили и нажали «Пересобрать» — слова AssemblyAI без сверки (asr_aai.json от сверки)
+app.asr_save('ep_ok', out)   # так делает /render: edl.asr — уже сверенные слова
+os.link(os.path.join(app.epdir('ep_ok'), 'raw.mp4'), os.path.join(app.epdir('ep_ok_r'), 'raw.mp4'))
+on_ = app.asr_from_prev('ep_ok_r', original=False)
+off_ = app.asr_from_prev('ep_ok_r', original=True)
+ok(on_ and [w['text'] for w in on_['words']] == ['Главное,', 'главное', 'практическое'], '«Пересобрать», точные слова вкл. — сверенные слова')
+ok(off_ and [w['text'] for w in off_['words']] == ['Главное,', 'практическое'] and off_['words'][0]['end'] == 2800,
+   '«Пересобрать», точные слова выкл. — слова AssemblyAI как были')
+ok(os.path.isfile(os.path.join(app.epdir('ep_ok_r'), 'asr_aai.json')), 'копия слов AssemblyAI переходит к новому номеру')
+
 # 3) выключено (К5 не просил) — ответ AssemblyAI сразу и без изменений
 make_ep('ep_off')
 app.do_audio('ep_off', False, False)
@@ -125,7 +135,7 @@ ok(pr is not None and pr.poll() is not None, 'долгий процесс ост
 st6 = app.do_asr_check({'episode_id': 'nope', 'action': 'status'})
 ok(st6.get('status') == 'none' and st6.get('g_words') == 0, 'проверка: нет запуска — статус none')
 ok(app.do_asr_check({'episode_id': 'nope', 'action': 'clean'}).get('status') == 'cleaned', 'проверка: уборка')
-ok('local_asr' in app.FEATURES, '/health: метка local_asr')
+ok('local_asr' in app.FEATURES and 'local_asr_model' not in app.features(), '/health: метка local_asr; модели нет — без local_asr_model')
 
 shutil.rmtree(TMP, ignore_errors=True)
 print('ИТОГ:', 'ошибок нет' if not bad else 'ошибок: %d' % bad)

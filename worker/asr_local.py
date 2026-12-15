@@ -268,7 +268,21 @@ def merge(A, G, silences=None):
                 out[k]['start'] = int(out[k - 1]['start']) + 30
                 out[k]['end'] = max(int(out[k]['end']), int(out[k]['start']) + 30)
     rep['retimed_n'], rep['inserted_n'] = len(rep['retimed']), len(rep['inserted'])
+    far_n = sum(1 for x in rep['retimed'] if x.get('why') == 'не на месте')
+    rep['far_n'] = far_n
     rep['retimed'], rep['inserted'] = rep['retimed'][:60], rep['inserted'][:60]
+    # предохранители: если распознавания «не сходятся» целиком (сдвиг времени, другая запись, модель ошиблась), правок слишком
+    # много — это не запинки, а сбой. Тогда слова AssemblyAI как есть, в отчёте — почему.
+    why = ''
+    if len(A) >= 200 and rep['matched'] < 0.5 * len(A):
+        why = 'совпало меньше половины слов (%d из %d)' % (rep['matched'], len(A))
+    elif rep['matched'] >= 200 and far_n > 0.08 * rep['matched']:
+        why = 'у %d слов время расходится больше 0,3 с — похоже на сдвиг' % far_n
+    elif rep['inserted_n'] > max(30, 0.04 * len(A)):
+        why = 'слишком много лишних слов (%d)' % rep['inserted_n']
+    if why:
+        rep['suspect'] = why
+        return [dict(w) for w in A], rep
     return out, rep
 
 
@@ -290,13 +304,34 @@ def load(state=None, model=MODEL, quant=QUANT, threads=THREADS):
         return onnx_asr.load_model(model, path=d, quantization=quant or None, sess_options=so).with_timestamps()
     os.makedirs(os.path.dirname(d), exist_ok=True)
     tmp = '%s.part-%d' % (d, os.getpid())
-    shutil.rmtree(tmp, ignore_errors=True)
-    m = onnx_asr.load_model(model, path=tmp, quantization=quant or None, sess_options=so)
+    err = None
+    for k in range(3):   # Hugging Face иногда отвечает 429/5xx — три попытки с паузой
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            m = onnx_asr.load_model(model, path=tmp, quantization=quant or None, sess_options=so)
+            break
+        except Exception as e:  # noqa
+            err = e
+            print('модель не скачалась (попытка %d): %s' % (k + 1, why(e)), flush=True)
+            time.sleep(10 * (k + 1))
+    else:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise RuntimeError('модель не скачалась с Hugging Face: ' + why(err))
     try:
         os.replace(tmp, d)
     except OSError:   # параллельно скачала другая копия — берём её
         shutil.rmtree(tmp, ignore_errors=True)
     return m.with_timestamps()
+
+
+def why(e):
+    """Ошибка с причинами по цепочке (onnx-asr прячет ответ Hugging Face в __cause__)."""
+    parts, seen = [], 0
+    while e is not None and seen < 4:
+        parts.append('%s: %s' % (type(e).__name__, str(e)[:300]))
+        e = e.__cause__ or e.__context__
+        seen += 1
+    return ' ← '.join(parts)
 
 
 def decode(path):
@@ -410,7 +445,7 @@ def run(audio, out, state=None, model=MODEL, quant=QUANT, threads=THREADS):
                'load_s': round(t1 - t0, 1), 'asr_s': round(took, 1), 'speed_x': round(dur / took, 1) if took > 0 else None,
                'chunks': len(sp), 'peak_mb': _peak_mb(), 'audio_size': size}
     except Exception as e:  # noqa — сервер монтажа увидит ошибку и возьмёт слова AssemblyAI
-        res = {'status': 'error', 'error': (type(e).__name__ + ': ' + str(e))[-800:], 'model': model, 'audio_size': size,
+        res = {'status': 'error', 'error': why(e)[-1200:], 'model': model, 'audio_size': size,
                'peak_mb': _peak_mb()}
     res.update(pid=os.getpid(), started=t0, finished=time.time())
     _write(out, res)

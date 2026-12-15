@@ -2196,7 +2196,7 @@ def do_audio(ep, asr_reuse=False, local_asr=False):
         raise
     if asr_reuse:
         try:
-            got = asr_from_prev(ep)
+            got = asr_from_prev(ep, original=not local_asr)
             if got:
                 res['asr_reuse'] = got
         except Exception as e:  # не взяли — К5 расшифрует заново, как раньше
@@ -2211,6 +2211,7 @@ def do_audio(ep, asr_reuse=False, local_asr=False):
 
 
 ASR_FILE = 'asr.json'
+ASR_AAI_FILE = 'asr_aai.json'   # 15.12: слова AssemblyAI до сверки с GigaAM (asr.json — уже сверенные, их берёт «Пересобрать»)
 
 
 def asr_save(ep, asr):
@@ -2232,9 +2233,10 @@ def asr_save(ep, asr):
     return True
 
 
-def asr_from_prev(ep):
+def asr_from_prev(ep, original=False):
     """Расшифровка той же записи у прошлого номера (папки с той же raw.mp4 — жёсткая ссылка, reuse_fetched), в виде ответа
-    AssemblyAI (id, status, words) — К5 «Расшифровка готова» берёт её вместо новой. Нет — None."""
+    AssemblyAI (id, status, words) — К5 «Расшифровка готова» берёт её вместо новой. Нет — None.
+    15.12: original — «Точные слова» выключены: слова AssemblyAI до сверки с GigaAM (asr_aai.json), если сверка была."""
     raw = os.path.join(epdir(ep), 'raw.mp4')
     size = os.path.getsize(raw) if os.path.isfile(raw) else None
     for d_ in same_rec_dirs(ep):
@@ -2246,10 +2248,22 @@ def asr_from_prev(ep):
             continue
         if not rec.get('words') or (rec.get('raw_size') and size and rec['raw_size'] != size):
             continue
+        pa = os.path.join(d_, ASR_AAI_FILE)
         try:   # и себе копию: следующий номер найдёт её, даже если старые папки уже убраны
             take_file(p, os.path.join(epdir(ep), ASR_FILE))
+            if os.path.isfile(pa):
+                take_file(pa, os.path.join(epdir(ep), ASR_AAI_FILE))
         except Exception:  # noqa
             pass
+        if original and os.path.isfile(pa):
+            try:
+                with open(pa, encoding='utf-8') as f:
+                    orig = json.load(f).get('words')
+                if orig:
+                    rec = dict(rec, words=orig)
+                    print('«Точные слова» выключены — беру слова AssemblyAI без сверки', flush=True)
+            except (OSError, ValueError):
+                pass
         print('расшифровка — у прошлого номера %s (%d слов), AssemblyAI не нужен' % (os.path.basename(d_), len(rec['words'])), flush=True)
         return {'id': 'reuse-' + (rec.get('id') or os.path.basename(d_)), 'status': 'completed', 'words': rec['words'],
                 'language_code': rec.get('language_code'), 'audio_duration': rec.get('audio_duration'), 'reused_from': os.path.basename(d_)}
@@ -2434,10 +2448,21 @@ def do_asr_local(ep, tr, wait_s=420):
                 sil = None
             merged, mrep = asr_local.merge(words, st.get('words') or [], sil)
             rep.update(mrep)
-            rep['status'] = 'ok'
-            out['words'] = merged
-            print('GigaAM: %s — время поменяно у %d слов, вставлено %d (ждал %.0f с)' % (ep, mrep.get('retimed_n', 0), mrep.get('inserted_n', 0),
-                                                                                       rep['waited_s']), flush=True)
+            if mrep.get('suspect'):   # предохранитель сверки: слова AssemblyAI как есть
+                rep['status'] = 'suspect'
+            else:
+                rep['status'] = 'ok'
+                out['words'] = merged
+                try:   # слова AssemblyAI без сверки — для «Пересобрать» с выключенными «Точными словами» (asr_from_prev original)
+                    with open(os.path.join(d, ASR_AAI_FILE + '.tmp'), 'w', encoding='utf-8') as f:
+                        json.dump({'v': 1, 'words': [{'text': w.get('text'), 'start': w.get('start'), 'end': w.get('end'),
+                                                       'confidence': w.get('confidence')} for w in words if isinstance(w, dict)]}, f, ensure_ascii=False)
+                    os.replace(os.path.join(d, ASR_AAI_FILE + '.tmp'), os.path.join(d, ASR_AAI_FILE))
+                except Exception as e:  # noqa
+                    print('GigaAM: слова AssemblyAI не сохранились:', e, flush=True)
+            print('GigaAM: %s — %s: время поменяно у %d слов, вставлено %d (ждал %.0f с)%s' % (
+                ep, rep['status'], mrep.get('retimed_n', 0), mrep.get('inserted_n', 0), rep['waited_s'],
+                (' — ' + mrep['suspect']) if mrep.get('suspect') else ''), flush=True)
     except Exception as e:  # noqa — слова AssemblyAI как есть
         rep = dict(rep, status='error', error=str(e)[-500:])
     out['local_asr'] = rep
@@ -5178,6 +5203,15 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',))   # 14.12 задача 47, 15.12 задача 50 — видно в studio_overview, что выложено
 
 
+def features():
+    """FEATURES + то, что меняется на ходу: local_asr_model — модель GigaAM уже скачана (15.12)."""
+    try:
+        extra = ('local_asr_model',) if (LOCAL_ASR_ON and os.path.isdir(asr_local.model_dir(STATE))) else ()
+    except Exception:  # noqa
+        extra = ()
+    return list(FEATURES) + list(extra)
+
+
 # ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------
 BRIEF = {'fetch': ('light',), 'render': ('safe_mode', 'gaps_dropped', 'file_check', 'chunks', 'duration_ms', 'inserts_used')}
 
@@ -5218,4 +5252,4 @@ async def progress(episode_id: str = ''):
 @app.get('/health')
 async def health():
     return {'ok': True, 'jobs_running': sum(1 for j in JOBS.values() if j.get('status') == 'running'), 'google_key': os.path.exists(SA_FILE),
-            'mem': mem_info(), 'features': list(FEATURES)}
+            'mem': mem_info(), 'features': features()}
