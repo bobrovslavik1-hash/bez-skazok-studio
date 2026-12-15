@@ -70,7 +70,23 @@ def main():
     r5 = app.render_chunked(raw, out, dst, keep, 10.0, make_vgraph([b2]), agraph, '', 30.0, cache=False)   # выключено — как раньше
     assert (r5['chunks'], r5['reused'], len(r5['redo'])) == (2, 0, 2), r5
     shutil.rmtree(d, ignore_errors=True)
-    print('ok: пересборка по кускам — 5 проверок прошли')
+    # 15.12 (задача 52, правка 3): куски по 2 минуты записи — запись 21 мин со склейками каждые 7–40 с
+    import random
+    rnd, t, keep_l = random.Random(15), 0.0, []
+    while t < 1270:
+        a = t + rnd.uniform(0.3, 2.0)
+        b = min(1277.0, a + rnd.uniform(7, 40))
+        keep_l.append((round(a, 2), round(b, 2), 1))
+        t = b
+    for R, lo, hi in ((240.0, 5, 6), (120.0, 10, 11)):
+        ch = app.plan_chunks_cuts(keep_l, R)
+        flat = [p for c in ch for p in c]
+        assert lo <= len(ch) <= hi, (R, len(ch))
+        assert abs(sum(app.seg_len(p) for p in flat) - sum(b - a for a, b, _ in keep_l)) < 1e-6, R   # ни кусочка не потеряно и не повторено
+        assert all(app.seg_len(p) > 0 for p in flat) and all(flat[k][1] <= flat[k + 1][0] + 1e-9 for k in range(len(flat) - 1)), R
+        assert all(sum(app.seg_len(p) for p in c) >= 20 for c in ch), R   # короткий кусок прилипает к соседу
+    print('ok: пересборка по кускам — 5 проверок прошли; куски по 2 мин: 21 мин записи → %d кусков вместо %d'
+          % (len(app.plan_chunks_cuts(keep_l, 120.0)), len(app.plan_chunks_cuts(keep_l, 240.0))))
 
 
 if __name__ == '__main__':

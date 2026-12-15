@@ -75,6 +75,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('manual_cuts_check', None, [['node', N + 'manual_cuts_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: ручные вырезы
     ('hidden_pauses_check', None, [['node', N + 'hidden_pauses_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: запинки внутри слова
     ('review_check', None, [['node', N + 'review_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12 задача 47: места для нарезки, тишина под «Радаром»
+    ('chunk_s_check', None, [['node', N + 'chunk_s_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 15.12 задача 52: куски по 2 минуты (edl.chunk_s)
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
 ]
 
