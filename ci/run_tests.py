@@ -177,7 +177,9 @@ def main():
     with cf.ThreadPoolExecutor(jobs) as ex:
         for name, ok, sec, out in ex.map(run_one, items):
             results.append((name, ok, sec, out))
-            print(f'{"✅" if ok else "❌"} {name}  ({sec:.0f} с)', flush=True)
+            # 15.12: тест сам пропустил проверку (внешний сбой сети — строка «ПРОПУСК …») — видно ⏭ и причину, а не тихий ✅
+            skip = next((ln.strip() for ln in out.splitlines() if ln.startswith('ПРОПУСК')), '') if ok else ''
+            print(f'{"⏭" if skip else ("✅" if ok else "❌")} {name}  ({sec:.0f} с){"  — " + skip[:200] if skip else ""}', flush=True)
     bad = [r for r in results if not r[1]]
     for name, _, _, out in bad:
         tail = '\n'.join(out.strip().splitlines()[-60:])
