@@ -387,7 +387,7 @@ const prompt = 'Ниже материалы, собранные из источ�
 const safe = s => String(s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 // 16.12 (Алекс, задача 55): отбор и порядок сюжетов — не Haiku, а Sonnet 5.5 (≈ $0,2 в день при ~55 тыс. токенов материалов; Opus 5.5 ≈ $0,4 — с 1 января на кредитах Claude Max).
 // Запасной ход: SEL_MODEL = 'claude-haiku-5-5' (или n8n_undo). Ответ разбирает «Статьи для чтения» — берёт блок type 'text', размышления модели не мешают.
-const SEL_MODEL = 'claude-sonnet-5-5';
+const SEL_MODEL = 'claude-opus-5-5';   // 16.12 19:16 Алекс: «переподключи на Opus» (≈ $0,4 в день); дешевле — 'claude-sonnet-5-5' (≈ $0,2)
 const out = { empty: false, body: { model: SEL_MODEL, max_tokens: 24000, output_config: { effort: 'low' }, messages: [{ role: 'user', content: safe(prompt) }] } };
 if (SMART) { out.clusters = clusters; out.select_stats = stat; }
 if (memOut) { out.memory = memOut; out.memo = memo; }
