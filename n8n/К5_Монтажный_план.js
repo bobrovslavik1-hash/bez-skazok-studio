@@ -230,13 +230,16 @@ const SA = (() => {
       // брошенная попытка идёт по сценарию подряд: «может закончиться, а может и НЕ закончиться» — это не дубль (в первом
       // заходе пропущены слова сценария), «Министр финансов предложил поднять… Министр финансов…» — дубль
       const gaps = hi >= lo ? Math.max(0, (hi - lo + 1) - cov.size - swaps) : 0;
+      // повтор читается по сценарию ровно: «война может закончиться, а может И НЕ закончиться» (17.12, свои слова внутри повтора) —
+      // не дубль; слово-паразит в длинном повторе допустимо
+      let extra = 0; for (let q = i, k = 0; q < m && k < 40; q++, k++) { if (posAny[q] > hi) break; if (posAny[q] < 0) extra++; }
       let next = 0, seen = 0;   // после возврата ведущий читает сценарий: из 5 слов речи 3+ совпали (значимые)
       for (let q = i; q < m && seen < 5; q++) { seen++; if (content(q)) next++; }
       const from = W[P[a]].s, till = W[P[i]].s, sec = (till - from) / 1000;
       if (a >= i || sec <= 0.25 || sec > 60) continue;
       const dense = bigN ? hit / bigN : 0;   // брошенная попытка — это сценарий (а не свои слова, случайно совпавшие)
       const item = { from, till, p0: P[a], p1: P[i], si: sOf[to], conf: Math.min(1, (next / 5) * 0.5 + Math.min(1, dense) * 0.5) };
-      (next >= 3 && hit >= 1 && dense >= 0.6 && sec <= 30 && gaps <= (hi - lo >= 10 ? 1 : 0) ? saFound : saDoubt).push(item);
+      (next >= 3 && hit >= 1 && dense >= 0.6 && sec <= 30 && gaps <= (hi - lo >= 10 ? 1 : 0) && extra <= (hi - to >= 5 ? 1 : 0) ? saFound : saDoubt).push(item);
     }
     // начало сюжета по выравниванию: самое раннее из последних прочтений первых 12 слов сюжета (заголовок или первая фраза)
     const segStart = segAt.map((a, k) => { const b = Math.min(k + 1 < segAt.length ? segAt[k + 1] : n, a + 12); let best = -1;
