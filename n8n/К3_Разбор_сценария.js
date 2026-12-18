@@ -131,7 +131,7 @@ s.source_list = usedIds.map(id => ({ sid: id, title: sources[id].title || '', so
 s.inserts = inserts; s.sources = sources;
 // 18.12 «Тест длины» (fx_len_test, задача 66): вариант — в сценарий: по нему «Направления» чередуют выпуски, а Студия ставит метки эксперимента
 if (c.len_variant) s.len_variant = c.len_variant;
-const lenNote = c.len_variant === 'short' ? '🧪 Тест длины: КОРОТКИЙ выпуск — готовый ролик 12–15 мин (5–6 глав + «Коротко»). Читай бодро, без длинных отступлений.\n'
+const lenNote = c.len_variant === 'short' ? '🧪 Тест длины: КОРОТКИЙ выпуск — готовый ролик ≈ 12 мин (5–6 глав + «Коротко»). Читай бодро, без длинных отступлений.\n'
   : c.len_variant === 'long' ? '🧪 Тест длины: обычный выпуск — для сравнения с коротким.\n' : '';
 const dayNote = s.day_thought ? '💡 Мысль дня: ' + String(s.day_thought).slice(0, 200) + '\n' : '';   // 18.12 fx_day_thought
 const plainTxt = segs.map(x => (x.heading ? '— ' + String(x.heading).toUpperCase() + ' —\n\n' : '') + String(x.text || '').replace(/\s*\[\d+\]/g, ''));

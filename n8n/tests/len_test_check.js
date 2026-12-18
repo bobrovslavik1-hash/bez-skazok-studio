@@ -1,6 +1,6 @@
-// 18.12 (задача 66): «Тест длины: 12–15 мин через выпуск» (fx_len_test) и «Подача: мысль дня и заголовок-формула» (fx_day_thought) в К3,
+// 18.12 (задача 66): «Тест длины: ≈ 12 мин через выпуск» (fx_len_test) и «Подача: мысль дня и заголовок-формула» (fx_day_thought) в К3,
 // без n8n и без Claude:  node n8n/tests/len_test_check.js
-// 1) «Конфиг»: короткий — заказ 17 мин (≈ 12–15 мин ролика), обычный — как заказано, выключено / «тема» — поля len_variant нет;
+// 1) «Конфиг»: короткий — заказ 15 мин (≈ 12 мин ролика), обычный — как заказано, выключено / «тема» — поля len_variant нет;
 // 2) «Промпт сценария»: выключено — промпт байт в байт как в HEAD; мысль дня — правила и поле day_thought; короткий — 5–6 глав
 //    + «Коротко», объём на 6 сюжетов, а не на 12; обычный вариант — без правил короткого;
 // 3) «Разбор сценария»: вариант пишется в сценарий (script.len_variant), строки 🧪 и 💡 в «Сценарий готов».
@@ -23,13 +23,13 @@ const dir = over => Object.assign({ id: 'news', name: 'Без сказок — �
   language: 'ru', delivery: 'opinion', sources_on: 'TRUE', fx_len_test: 'FALSE', len_next: '' }, over);
 const konf = (over, req) => run('К3_Конфиг.js', { 'Старт': [Object.assign({ direction_id: 'news', minutes: 30, mode: 'sources' }, req)] }, [dir(over)])[0];
 let k = konf({ fx_len_test: 'TRUE', len_next: 'short' });
-ok(k.len_variant === 'short' && k.minutes === 17 && k.words === 17 * 130 && k.stories === 7, 'короткий: заказ 17 мин, 2210 слов, 7 сюжетов (' + k.minutes + ', ' + k.words + ', ' + k.stories + ')');
+ok(k.len_variant === 'short' && k.minutes === 15 && k.words === 15 * 130 && k.stories === 6, 'короткий: заказ 15 мин, 1950 слов, 6 сюжетов (' + k.minutes + ', ' + k.words + ', ' + k.stories + ')');
 k = konf({ fx_len_test: 'TRUE', len_next: 'long' });
 ok(k.len_variant === 'long' && k.minutes === 30 && k.words === 3900, 'обычный: как заказано — 30 мин');
 k = konf({ fx_len_test: 'TRUE', len_next: '' });
 ok(k.len_variant === 'short', 'нет прошлого варианта — первый короткий');
 k = konf({ fx_len_test: 'TRUE', len_next: 'short' }, { minutes: 12 });
-ok(k.minutes === 12, 'заказ короче 17 мин (12) — не удлиняем');
+ok(k.minutes === 12, 'заказ короче 15 мин (12) — не удлиняем');
 k = konf({});
 ok(!('len_variant' in k) && k.minutes === 30, 'выключено — поля len_variant нет, 30 мин');
 k = konf({ fx_len_test: 'TRUE', len_next: 'short' }, { mode: 'topic', topic: 'что-то' });
@@ -64,9 +64,10 @@ ok(/- МЫСЛЬ ДНЯ \(поле day_thought\)/.test(day) && /"day_thought":"�
 ok(!/КОРОТКИЙ ВЫПУСК/.test(day), 'мысль дня без теста длины — без правил короткого');
 const facts = P({ delivery: 'facts' }, D({ fx_day_thought: 'TRUE' }));
 ok(/МЫСЛЬ ДНЯ/.test(facts) && !/МНЕНИЕ ГЛАВНЫХ СЮЖЕТОВ/.test(facts), 'подача «только новости» — мысль дня есть, правила мнения нет');
-const sh = P({ len_variant: 'short', minutes: 17, words: 2210, stories: 7 }, D({ fx_day_thought: 'TRUE', fx_len_test: 'TRUE', fx_memory: 'TRUE' }), MP);
+const sh = P({ len_variant: 'short', minutes: 15, words: 1950, stories: 6 }, D({ fx_day_thought: 'TRUE', fx_len_test: 'TRUE', fx_memory: 'TRUE' }), MP);
 ok(/ФОРМАТ «КОРОТКИЙ ВЫПУСК»/.test(sh) && /возьми 5–6 самых свежих/.test(sh) && /СВЕЖЕСТЬ/.test(sh) && /15–25 секунд \(40–60 слов\)/.test(sh) && / → мысль дня → /.test(sh)
-  && /2–3 тезиса на сюжет/.test(sh), 'короткий: 5–6 глав + «Коротко», свежее за сутки, вступление 15–25 с с мыслью дня, 2–3 тезиса');
+  && /около 12 минут/.test(sh) && /так же, как в обычном/.test(sh) && !/2–3 тезиса/.test(sh) && /3-4 тезиса/.test(sh),
+  'короткий: ≈ 12 мин, 5–6 глав + «Коротко», свежее за сутки, вступление 15–25 с с мыслью дня, мнение — как в обычном (3–4 тезиса)');
 ok(/на каждый из 6 полноценных сюжетов/.test(sh) && !/на каждый из 12 полноценных/.test(sh), 'короткий: объём на 6 сюжетов, а не на 12 из отбора');
 const lg = P({ len_variant: 'long' }, D({ fx_len_test: 'TRUE', fx_memory: 'TRUE' }), MP);
 ok(!/КОРОТКИЙ ВЫПУСК/.test(lg) && /на каждый из 12 полноценных сюжетов/.test(lg), 'обычный вариант теста — без правил короткого, объём на 12');
@@ -81,7 +82,7 @@ const scr = { title: 'Тест', yt_title: 'Удар по мосту. Бронь
   claims: [], inserts: [], shorts: [], chapters: [] };
 const parse = cf => run('К3_Разбор_сценария.js', { 'Конфиг': [Object.assign({ episode_id: 'news-test', chat_id: '1', topic: '' }, conf, cf)], 'Промпт сценария': [{ sources: {} }],
   'Промпт отбора': [{}], 'Статьи для чтения': [{}] }, claude(scr))[0];
-let r = parse({ len_variant: 'short', minutes: 17, words: 2210 });
+let r = parse({ len_variant: 'short', minutes: 15, words: 1950 });
 let saved = JSON.parse(Buffer.from(r.script_b64, 'base64').toString('utf8'));
 ok(saved.len_variant === 'short' && /^🧪 Тест длины: КОРОТКИЙ выпуск/.test(r.summary) && /💡 Мысль дня: Война всё сильнее/.test(r.summary) && !r.thin,
   'разбор: len_variant в сценарии, 🧪 и 💡 в «Сценарий готов», короткий — не «мало»');

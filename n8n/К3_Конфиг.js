@@ -6,11 +6,12 @@ const d = dirs.find(x => String(x.id) === String(req.direction_id));
 if (!d) throw new Error('Направление не найдено в таблице настроек: ' + req.direction_id);
 const st = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' }).replace(/\D/g, '');
 const minutes0 = Math.min(90, Math.max(3, Number(req.minutes) || Number(d.minutes) || 15));
-// 18.12 «Тест длины» (fx_len_test, задача 66, решение Алекса): выпуски по очереди — короткий (готовый ролик 12–15 мин) и обычный.
+// 18.12 «Тест длины» (fx_len_test, задача 66, решение Алекса): выпуски по очереди — короткий (готовый ролик ≈ 12 мин) и обычный (≈ 22–25).
 // «Направления» отдаёт len_next — вариант после прошлой записи этого направления (до сегодняшнего дня); первый — короткий.
-// Короткий — заказ 17 мин: 18.12 заказ 30 → запись 24:02 → ролик 22 мин (≈ 0,75), значит 17 → ≈ 12–14 мин. Выключено — как раньше
+// Короткий — заказ 15 мин (18.12 вечер, Алекс: «короткий — на минут 12»): заказ 30 → ролик 17:41–24:08 (11–18.12), 18.12 — 24:08
+// ≈ 133 слова в минуту текста + мнение ≈ 25 с на сюжет; 15 мин → ≈ 1270 слов текста + 6 мнений ≈ 12 мин. Выключено — как раньше
 const LEN = on(d.fx_len_test) && (req.mode || d.mode || 'topic') === 'sources' ? (String(d.len_next || '') === 'long' ? 'long' : 'short') : '';
-const SHORT_MIN = 17;
+const SHORT_MIN = 15;
 const minutes = LEN === 'short' ? Math.min(minutes0, SHORT_MIN) : minutes0;
 const wpm = Number(d.words_per_min) || 130;
 const kinds = String(d.inserts || 'card,quote,number').split(',').map(s => s.trim()).filter(Boolean).filter(k => k !== 'ai_image' || on(d.ai_images));
