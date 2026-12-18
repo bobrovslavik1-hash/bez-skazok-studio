@@ -26,6 +26,7 @@ import stat
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 HIDE = '<скрыто>'
 VERSION = 1
@@ -41,7 +42,8 @@ SAFE_VALUES = {
     'N8N_PROXY_HOPS', 'N8N_PAYLOAD_SIZE_MAX', 'N8N_METRICS', 'N8N_PUBLIC_API_DISABLED', 'N8N_BASIC_AUTH_ACTIVE',
     'N8N_USER_MANAGEMENT_DISABLED', 'NODE_FUNCTION_ALLOW_BUILTIN', 'NODE_FUNCTION_ALLOW_EXTERNAL', 'QUEUE_BULL_REDIS_HOST',
     'PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'POSTGRES_USER', 'POSTGRES_DB', 'N8N_API_URL', 'N8N_PUBLIC_URL', 'WORKER_URL',
-    'STUDIO_PUBLIC_URL', 'MEDIA_DIR', 'CACHE_TYPE', 'PORT', 'HOST', 'LANG', 'PYTHONUNBUFFERED',
+    'STUDIO_PUBLIC_URL', 'MEDIA_DIR', 'CACHE_TYPE', 'PORT', 'HOST', 'LANG', 'LC_ALL', 'PYTHONUNBUFFERED', 'DOMAIN', 'SA_FILE',
+    'PATH', 'HOME', 'PGDATA', 'PG_VERSION', 'PG_MAJOR', 'GOSU_VERSION', 'NODE_VERSION', 'YARN_VERSION', 'PYTHON_VERSION', 'CADDY_VERSION',
 }  # MEDIA_PUBLIC_BASE / PUBLIC_BASE — нет: в адресе медиа токен доступа (/m/<токен>)
 SSHD_KEYS = ('port', 'permitrootlogin', 'passwordauthentication', 'pubkeyauthentication', 'kbdinteractiveauthentication',
              'challengeresponseauthentication', 'permitemptypasswords', 'maxauthtries', 'x11forwarding', 'allowusers', 'allowgroups',
@@ -105,13 +107,23 @@ def known_secrets(env_items):
         val = val.strip().strip('"\'')
         if name.strip() in SAFE_VALUES or len(val) < 8:
             continue
-        out.add(val)
-        if '://' in val:
-            rest = val.split('://', 1)[1]
-            userinfo = rest.split('@', 1)[0] if '@' in rest.split('/', 1)[0] else ''
-            for part in re.split(r'[/:@?&=#]', rest) + [userinfo]:
+        if '://' in val:   # адрес: имя сервера открытое, прячем пароль и случайные куски пути и параметров (токен медиа)
+            try:
+                u = urlsplit(val)
+            except ValueError:
+                out.add(val)
+                continue
+            if u.password:
+                out.add(u.password)
+            for part in re.split(r'[/?&=#;:@]', u.path + '?' + u.query):
                 if len(part) >= 12 and re.search(r'\d', part) and re.search(r'[A-Za-z]', part):
                     out.add(part)
+            continue
+        if re.match(r'^/[\w./:-]*$', val) and not re.search(r'[A-Za-z0-9]{20,}', val):
+            continue   # обычный путь (/data/state, PATH)
+        if re.match(r'^\d+(\.\d+)+([-+~._][\w.+~-]*)?$', val):
+            continue   # версия (16.16-1.pgdg120+1)
+        out.add(val)
     return sorted(out, key=len, reverse=True)
 
 
@@ -939,6 +951,10 @@ def selftest():
                            'TZ=Europe/Sofia', 'SHORT=abc'])
     ok('masks: media token', 'q7Rk2Lp9Xw3vN8bT' in masks and 'wk_5551234abc' in masks and 'postgresdb' not in masks and 'abc' not in masks)
     ok('masks: applied', scrub('handle_path /m/q7Rk2Lp9Xw3vN8bT/* {', masks) == 'handle_path /m/' + HIDE + '/* {')
+    m2 = known_secrets(['PUBLIC_BASE=https://media.1.2.3.4.sslip.io/m/q7Rk2Lp9Xw3vN8bT', 'STATE=/data/state', 'X_VER=16.16-1.pgdg120+1',
+                        'DB=postgres://bot:Pw0rd1234@postgres/x', 'POSTGRES_PASSWORD=plainwordsecret'])
+    ok('masks: host, path, version stay open', not any('sslip' in m or m == '/data/state' or 'pgdg' in m for m in m2))
+    ok('masks: url password and plain secret', 'Pw0rd1234' in m2 and 'plainwordsecret' in m2 and 'q7Rk2Lp9Xw3vN8bT' in m2)
     sql, _ = to_sql({'t': "it's"})
     ok('sql quote', "it''s" in sql and sql.count("'main'") == 1)
     for b in bad:
