@@ -61,7 +61,7 @@ clean()
 # 1. миграция
 news = db.q1("SELECT fx_day_thought, fx_len_test FROM studio_directions WHERE id = 'news'")
 if news:
-    check(news['fx_day_thought'] == 'TRUE' and news['fx_len_test'] == 'TRUE', 'миграция: у новостей «Тест длины» и «Мысль дня» включены')
+    check(news['fx_day_thought'] == 'TRUE' and news['fx_len_test'] == 'FALSE', 'миграции: у новостей «Мысль дня» включена, «Тест длины» выключен (Алекс 18.12 вечером)')
 others = db.q("SELECT id, fx_len_test FROM studio_directions WHERE id <> 'news'")
 check(all(r['fx_len_test'] != 'TRUE' for r in others), 'у остальных направлений «Тест длины» выключен')
 db.x("INSERT INTO studio_directions (workspace_id, id, name, mode, fx_len_test) VALUES ('main', %s, 'Тест длины', 'sources', 'FALSE')", (D,))
