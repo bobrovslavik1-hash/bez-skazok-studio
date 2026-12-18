@@ -1,0 +1,186 @@
+{
+ "nodes": [
+  {
+   "id": "7c000000-0000-4000-8000-000000000001",
+   "name": "Раз в минуту",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "minutes",
+       "minutesInterval": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "7c000000-0000-4000-8000-000000000002",
+   "name": "Код К5",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    220,
+    0
+   ],
+   "executeOnce": true,
+   "parameters": {
+    "method": "GET",
+    "url": "https://raw.githubusercontent.com/bobrovslavik1-hash/bez-skazok-studio/main/n8n/%D0%9A5_%D0%9C%D0%BE%D0%BD%D1%82%D0%B0%D0%B6%D0%BD%D1%8B%D0%B9_%D0%BF%D0%BB%D0%B0%D0%BD.js",
+    "options": {
+     "timeout": 60000,
+     "response": {
+      "response": {
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "7c000000-0000-4000-8000-000000000003",
+   "name": "Направления",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    440,
+    0
+   ],
+   "executeOnce": true,
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT (row_number() OVER (ORDER BY sort, created_at, id) + 1)::int AS row_number, id, enabled, name, mode, sources_on, inserts, ai_images, language, minutes, words_per_min, shorts, drive_folder_id, brand_color, accent_color, logo_url, style_prompt, publish_youtube, publish_telegram, publish_tiktok, youtube_privacy, stock_sources, cut_pauses, pause_cut_ms, pause_keep_ms, cut_retakes, insert_brief, host_on_camera, fx_sfx, fx_bleep, fx_zoom, fx_denoise, fx_speedup, fx_shorts_fit, fx_long_inserts, fx_smart_anchors, coalesce(fx_clean_shots, 'FALSE') AS fx_clean_shots, coalesce(fx_pip_docs, 'FALSE') AS fx_pip_docs, coalesce(fx_exit, 'FALSE') AS fx_exit, coalesce(fx_read_time, 'FALSE') AS fx_read_time, coalesce(fx_smart_inserts, 'FALSE') AS fx_smart_inserts, coalesce(fx_file_check, 'FALSE') AS fx_file_check, coalesce(to_jsonb(studio_directions)->>'fx_anchor_order', 'FALSE') AS fx_anchor_order, coalesce(to_jsonb(studio_directions)->>'fx_fast_redo', 'FALSE') AS fx_fast_redo, coalesce(to_jsonb(studio_directions)->>'fx_pip_mix', 'FALSE') AS fx_pip_mix, coalesce(to_jsonb(studio_directions)->>'fx_soft_cuts', 'TRUE') AS fx_soft_cuts, coalesce(to_jsonb(studio_directions)->>'fx_precheck', 'FALSE') AS fx_precheck, coalesce(to_jsonb(studio_directions)->>'fx_align', 'FALSE') AS fx_align, coalesce(to_jsonb(studio_directions)->>'fx_max_host', 'FALSE') AS fx_max_host, coalesce(to_jsonb(studio_directions)->>'fx_keyterms', 'FALSE') AS fx_keyterms, coalesce(to_jsonb(studio_directions)->>'fx_stinger', 'FALSE') AS fx_stinger, coalesce(to_jsonb(studio_directions)->>'fx_doubts', 'FALSE') AS fx_doubts, coalesce(to_jsonb(studio_directions)->>'fx_stinger_gap', 'FALSE') AS fx_stinger_gap, coalesce(to_jsonb(studio_directions)->>'fx_multicam', 'FALSE') AS fx_multicam, coalesce(to_jsonb(studio_directions)->>'fx_keyguard', 'FALSE') AS fx_keyguard, coalesce(to_jsonb(studio_directions)->>'fx_retake_window', 'TRUE') AS fx_retake_window, coalesce(to_jsonb(studio_directions)->>'fx_chunk_by_cuts', 'TRUE') AS fx_chunk_by_cuts, coalesce(to_jsonb(studio_directions)->>'fx_hidden_pauses', 'FALSE') AS fx_hidden_pauses, coalesce(to_jsonb(studio_directions)->>'fx_asr_reuse', 'TRUE') AS fx_asr_reuse, coalesce(to_jsonb(studio_directions)->>'fx_stinger_quiet', 'TRUE') AS fx_stinger_quiet, coalesce(to_jsonb(studio_directions)->>'fx_review_reel', 'TRUE') AS fx_review_reel, coalesce(to_jsonb(studio_directions)->>'fx_local_asr', 'FALSE') AS fx_local_asr, coalesce(to_jsonb(studio_directions)->>'fx_short_chunks', 'TRUE') AS fx_short_chunks, coalesce(to_jsonb(studio_directions)->>'fx_corner', 'FALSE') AS fx_corner FROM studio_directions WHERE workspace_id = 'main' ORDER BY sort, created_at, id",
+    "options": {}
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "7c000000-0000-4000-8000-000000000004",
+   "name": "Выпуски",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    660,
+    0
+   ],
+   "executeOnce": true,
+   "parameters": {
+    "jsCode": "return ['ВПИШИ-ID-ВЫПУСКА-1', 'ВПИШИ-ID-ВЫПУСКА-2'].map(id => ({ json: { id } }));"
+   }
+  },
+  {
+   "id": "7c000000-0000-4000-8000-000000000005",
+   "name": "Слова и сценарий",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    880,
+    0
+   ],
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "GET",
+    "url": "=http://studio:8000/internal/montage_data/{{ $json.id }}",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "7c000000-0000-4000-8000-000000000006",
+   "name": "Сверка",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1100,
+    0
+   ],
+   "parameters": {
+    "jsCode": "\nconst code = String($('Код К5').first().json.data || '');\nconst dirs = $('Направления').all().map(i => i.json);\nconst out = [];\nfor (const it of $input.all()) {\n  const D = it.json || {};\n  if (!D.words || !D.script) { out.push({ json: { episode: D.episode || '?', error: D.error || 'нет данных' } }); continue; }\n  const W = D.words.map(([s, e, t]) => ({ s, e, t }));\n  const txt = (a, b) => W.filter(w => w.s >= a && w.s < b).map(w => w.t).join(' ');\n  const run = (extra) => {\n    const dir = Object.assign({}, dirs.find(d => String(d.id) === 'news') || { id: 'news' }, extra);\n    const nodes = { 'Загрузить эпизод': [{ json: { id: D.episode, direction_id: 'news', script: D.script } }],\n      'Расшифровка готова': [{ json: { words: D.words.map(([s, e, t]) => ({ text: t, start: s, end: e })) } }],\n      'Звук для расшифровки': [{ json: { screen_share: 0.05 } }], 'Направления': [{ json: dir }] };\n    const $$ = (n) => ({ first: () => nodes[n][0], all: () => nodes[n] });\n    const ins = (D.script.inserts || []).map(i => ({ json: { marker: String(i.marker), kind: i.kind, path: '/x/' + i.marker, status: 'ok', note: '', spec: {} } }));\n    const t0 = Date.now();\n    const o = new Function('$', '$input', 'Buffer', code)($$, { all: () => ins }, typeof Buffer !== 'undefined' ? Buffer : undefined)[0].json;\n    return { o, ms: Date.now() - t0 };\n  };\n  try {\n    const a = run({}), b = run({ fx_script_align: 'TRUE' });\n    const cuts = (o) => { const k = o.edl.keep, c = []; for (let i = 1; i < k.length; i++) c.push([k[i - 1].out_ms, k[i].in_ms]); return c; };\n    const ca = cuts(a.o), cb = cuts(b.o);\n    const ov = (x, ys) => ys.some(y => y[0] < x[1] - 300 && y[1] > x[0] + 300);\n    const mm = (ms) => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');\n    const chap = (o) => (o.edl.inserts || []).filter(x => x.kind === 'chapter').length;\n    const miss = (o) => (o.stats.inserts_missed || []).filter(m => /глав/.test(m.why || '')).map(m => m.marker);\n    const sa = b.o.stats.script_align || {};\n    out.push({ json: {\n      episode: D.episode, words: W.length, length: mm(W[W.length - 1].e),\n      now: { retakes: a.o.stats.retakes, cut_s: Math.round(a.o.stats.cut_ms / 100) / 10, chapters: chap(a.o), chapters_missed: miss(a.o), inserts: a.o.stats.inserts_placed, review: (a.o.edl.review || []).length, ms: a.ms },\n      new: { retakes: b.o.stats.retakes, cut_s: Math.round(b.o.stats.cut_ms / 100) / 10, chapters: chap(b.o), chapters_missed: miss(b.o), inserts: b.o.stats.inserts_placed, review: (b.o.edl.review || []).length, ms: b.ms, jumps: sa.jumps, found: sa.found, doubt: sa.doubt },\n      added: cb.filter(c => !ov(c, ca) && c[1] - c[0] > 700).map(c => ({ at: mm(c[0]), sec: Math.round((c[1] - c[0]) / 100) / 10, cut: txt(c[0], c[1]).slice(0, 200), next: txt(c[1], c[1] + 5000).slice(0, 110) })),\n      lost: ca.filter(c => !ov(c, cb) && c[1] - c[0] > 700).map(c => ({ at: mm(c[0]), sec: Math.round((c[1] - c[0]) / 100) / 10, cut: txt(c[0], c[1]).slice(0, 160) })),\n      doubts: (sa.doubts || []).map(d => ({ at: mm(d.from), text: txt(d.from, d.till).slice(0, 120), next: txt(d.till, d.till + 3500).slice(0, 90) })),\n      chapters_new: (b.o.edl.inserts || []).filter(x => x.kind === 'chapter' && !(a.o.edl.inserts || []).some(y => y.kind === 'chapter' && String(y.marker) === String(x.marker))).map(x => ({ marker: x.marker, at_out: mm(x.at_ms) })),\n    } });\n  } catch (e) { out.push({ json: { episode: D.episode, error: String(e && e.stack || e).slice(0, 600) } }); }\n}\nreturn out;\n"
+   }
+  }
+ ],
+ "connections": {
+  "Раз в минуту": {
+   "main": [
+    [
+     {
+      "node": "Код К5",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Код К5": {
+   "main": [
+    [
+     {
+      "node": "Направления",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Направления": {
+   "main": [
+    [
+     {
+      "node": "Выпуски",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Выпуски": {
+   "main": [
+    [
+     {
+      "node": "Слова и сценарий",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Слова и сценарий": {
+   "main": [
+    [
+     {
+      "node": "Сверка",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Europe/Sofia",
+  "saveDataSuccessExecution": "all"
+ },
+ "_note": "18.12, Главный план 5: сверка монтажа старым и новым способом на свежих выпусках прямо на сервере (слова — /internal/montage_data, папки живут 7 дней). Создать ВРЕМЕННЫМ процессом (n8n_create_workflow), вписать id выпусков, включить на 1 минуту, выключить, прочитать вывод узла «Сверка» (n8n-mcp n8n_executions filtered), удалить (правило в CLAUDE.md)."
+}
