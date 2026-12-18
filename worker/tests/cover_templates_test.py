@@ -133,6 +133,31 @@ async def main():
     assert pv['path'].endswith('cover_alt1.jpg'), pv['path']
     old = await app.cover(Req(dict(B, lines=['Строка один', 'Строка два'], photos=photos[:2])))   # прежний вызов без шаблона
     assert old['template'] == 'two_photos' and old['path'].endswith('/out/cover.jpg'), old
+    # 18.12 «Обложка v2» (задача 57): правый нижний угол (x > 1000, y > 590 на 1280×720) пустой — там YouTube пишет длительность ролика.
+    # Без фото фон тёмный: в углу не должно быть ни одной светлой буквы; прежняя обложка с той же длинной строкой туда заходит
+    long2 = ['12 погибших за сутки', 'Пробки на блокпостах Львова']
+    zone = (1000, 590, 1280, 720)
+    for v2, want_empty in ((True, True), (False, False)):
+        res = await app.cover(Req(dict(B, template='two_photos', color='#E53935', lines=long2, photos=[], v2=v2, preview='zone%d' % v2)))
+        im = Image.open(res['path']).convert('L').crop(zone)
+        bright = max(im.getdata())
+        assert (bright < 110) == want_empty, ('v2' if v2 else 'v1', 'яркость в углу длительности', bright)
+        print('угол длительности, %s: %s (яркость %d)' % ('v2' if v2 else 'прежняя', 'пусто' if bright < 110 else 'текст заходит', bright))
+    dark = os.path.join(ins, 'dark.jpg')   # «Главное» без фото не рисуется — тёмное фото, чтобы в углу светлыми были только буквы
+    Image.new('RGB', (1600, 900), (8, 8, 8)).save(dark)
+    res = await app.cover(Req(dict(B, template='main', color='#FFD60A', lines=['США могут остановить помощь Украине'], slots=[[dark]], v2=True,
+                                   preview='zone_main')))
+    bright = max(Image.open(res['path']).convert('L').crop(zone).getdata())
+    assert bright < 110, ('main v2: яркость в углу длительности', bright)
+    print('угол длительности, «Главное» v2: пусто (яркость %d)' % bright)
+    for name in ('two_photos', 'main', 'number'):   # v2 рисуется у всех трёх шаблонов с фото
+        body = dict(CASES[name], v2=True, preview='v2_' + name)
+        if name == 'two_photos':
+            body['lines'] = ['12 погибших за сутки', 'Отсрочки после 25']
+        res = await app.cover(Req(body))
+        assert res.get('template') == name and os.path.getsize(res['path']) > 20000, (name, res)
+        shutil.copyfile(res['path'], os.path.join(OUT, 'v2_' + name + '.jpg'))
+        print('v2', name, ': ок')
     if 'p' in app.PW:
         await app.PW['b'].close()
         await app.PW['p'].stop()

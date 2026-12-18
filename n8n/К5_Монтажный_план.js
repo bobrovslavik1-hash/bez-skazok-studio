@@ -618,6 +618,17 @@ if (FXN('fx_pip_mix') && HOST_CAM) {
   let n = 0;
   for (const p of inserts) { if (p.kind === 'chapter' || p.kind === 'lower' || p.kind === 'callout' || p.kind === 'stinger') continue; const k = n++ % 5; p.layout = (k === 2 || k === 4) ? 'full' : 'full_pip'; }
 }
+// 18.12 «Ведущий крупно, вставка в углу» (fx_corner, Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи (1-е, 3-е, 5-е…) —
+// маленькой карточкой справа сверху, ведущий на весь кадр (сервер монтажа: layout 'corner'; старый сервер рисует как 'full_pip').
+// Видео с места, карты и своя графика — как было: им нужен весь кадр
+if (FXN('fx_corner') && HOST_CAM) {
+  let n = 0;
+  for (const p of inserts) {
+    if (p.kind !== 'screenshot' && p.kind !== 'source_media') continue;
+    if (/\.(mp4|mov|webm|mkv|m4v)$/i.test(String(p.path || ''))) continue;
+    if (n++ % 2 === 0) p.layout = 'corner';
+  }
+}
 for (const p of placed) if (p.dur_ms < 2000 && p.kind !== 'stinger') missed.push({ marker: p.marker, why: p.why || 'слишком близко к соседней вставке' });
 // 05.12 «Не дольше 30 с одному в кадре» (fx_max_host, Алекс: «голым в кадре дольше 30 с не держать»): где ведущий без вставок дольше 30 с,
 // ставим на 6 с картинку ЭТОЙ ЖЕ темы, ведущий — в окошке в углу (говорит дальше). Сначала — готовые фото/видео/карты темы, которые не

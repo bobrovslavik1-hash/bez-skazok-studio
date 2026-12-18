@@ -62,6 +62,18 @@ COLORS = {'red': ('#E53935', 'красный'), 'yellow': ('#FFD60A', 'жёлт�
 HIST_STATUS = ('recording', 'rendering', 'redo', 'preview_ready', 'partial', 'publish_requested', 'publishing', 'published')
 TOPIC_STOP = {'украи', 'росси', 'сша', 'америк', 'европ', 'киев', 'киеве', 'москв', 'мира', 'войны', 'война'}   # страны — не тема
 
+# ---------- 18.12 «Обложка v2» (переключатель fx_cover_v2, Алекс 17.12: «сегодняшняя заставка поломанная») ----------
+# Данные 03–17.12: «два фото» с лицами ньюсмейкеров — медиана ≈450 просмотров за сутки; цитата, лицо ведущего, карта, цифра на тёмном
+# фоне — 8–188. Ротация «не как вчера» выталкивала из лучшего шаблона (17.12: тема «погибших» совпала со вчерашней → «Цитата» без фото).
+# v2: только шаблоны с фото — «два фото» → «главное» → «цифра» (с фото), без случайности и без запрета повторять шаблон и тему;
+# лента — красная (у «главного» — жёлтая); сервер рисует крупнее и не заходит в правый нижний угол, где YouTube ставит длительность.
+V2_TEMPLATES = ('two_photos', 'main', 'number')
+V2_COLORS = {'two_photos': 'red', 'main': 'yellow', 'number': 'red'}
+
+
+def v2_on(d: dict) -> bool:
+    return str((d or {}).get('fx_cover_v2') or 'FALSE').upper() == 'TRUE'
+
 
 def _ep(eid: str) -> dict:
     r = db.q1('SELECT id, direction_id, created_at, status, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
@@ -391,6 +403,8 @@ def variants(r: dict, d: dict, p: dict, ins: dict, cands: list) -> list:
         if mp:
             out.append({'template': 'map', 'lines': ln[:1], 'map': mp['path'], 'marker': mp['marker'], 'topic': mp['story'] or ln[0],
                         'w': .7, 'src': 'code'})
+    if v2_on(d):   # v2: только шаблоны с фото; «главное» и «цифра» — только если к ним нашёлся снимок
+        out = [c for c in out if c['template'] in V2_TEMPLATES and (c['template'] == 'two_photos' or any((c.get('slots') or [[]])[0]))]
     best = {}
     for c in out:
         if c['template'] not in best or c['w'] > best[c['template']]['w']:
@@ -404,9 +418,16 @@ def variants(r: dict, d: dict, p: dict, ins: dict, cands: list) -> list:
     return list(best.values())
 
 
-def order(r: dict, cand: list, hist: list, tired: list) -> list:
+def order(r: dict, cand: list, hist: list, tired: list, v2: bool = False) -> list:
     """Порядок кандидатов: сначала разрешённые по всем правилам, потом с послаблениями (тема, затем шаблон не как у последней);
-    внутри — случайно с весами (вес Claude; шаблон, которого не было в 5 последних, — ×1,6). Случай свой у каждого выпуска."""
+    внутри — случайно с весами (вес Claude; шаблон, которого не было в 5 последних, — ×1,6). Случай свой у каждого выпуска.
+    v2 (18.12): без случайности и без «не как вчера» — «два фото» → «главное» → «цифра», внутри — вариант Claude раньше запасного;
+    «усталая» тема (память выпусков) — по-прежнему в конец."""
+    if v2:
+        pri = {t: i for i, t in enumerate(V2_TEMPLATES)}
+        for c in cand:
+            c['level'] = 4 if any(same_topic(c['topic'], t) for t in tired) else 0
+        return sorted(cand, key=lambda c: (c['level'], pri.get(c['template'], 9), -float(c.get('w') or 0)))
     rnd = random.Random(int(hashlib.sha1(str(r['id']).encode()).hexdigest()[:8], 16))
     last2 = [h['template'] for h in hist[:2]]
     recent = {h['template'] for h in hist}
@@ -433,8 +454,10 @@ def order(r: dict, cand: list, hist: list, tired: list) -> list:
     return out
 
 
-def pick_color(r: dict, tpl: str, hist: list) -> str:
-    """Цвет шаблона: случайный из его палитры, но не как у последней обложки."""
+def pick_color(r: dict, tpl: str, hist: list, v2: bool = False) -> str:
+    """Цвет шаблона: случайный из его палитры, но не как у последней обложки. v2 — всегда один (узнаваемость серии)."""
+    if v2 and tpl in V2_COLORS:
+        return V2_COLORS[tpl]
     rnd = random.Random(int(hashlib.sha1((str(r['id']) + tpl).encode()).hexdigest()[:8], 16))
     pal = TEMPLATES[tpl]['colors']
     last = hist[0]['color'] if hist else ''
@@ -451,7 +474,8 @@ def choose(r: dict, d: dict) -> dict:
     mem = mem if isinstance(mem, dict) else {}
     tired = [str(t) for t in (mem.get('fatigue') or []) if t] + \
         [str(x.get('title')) for x in (mem.get('stories') or []) if isinstance(x, dict) and x.get('fat') and x.get('title')]
-    return {'order': order(r, variants(r, d, p, ins, cands), hist, tired), 'hist': hist, 'plan': p, 'cands': cands, 'ins': ins}
+    return {'order': order(r, variants(r, d, p, ins, cands), hist, tired, v2_on(d)), 'hist': hist, 'plan': p, 'cands': cands, 'ins': ins,
+            'v2': v2_on(d)}
 
 
 def _date_short(r: dict) -> str:
@@ -469,6 +493,8 @@ def _body(r: dict, d: dict, c: dict, ch: dict, sh: int, b64: bool = False, previ
     body = {'episode_id': r['id'], 'label': _label(d), 'date': _date(r), 'date_short': _date_short(r), 'b64': b64,
             'brand': {'accent_color': d.get('accent_color') or '#E53935'}, 'template': tpl, 'color': COLORS[c['color']][0],
             'avoid': [h for x in ch['hist'][:3] for h in x['hashes']], 'shift': sh}
+    if ch.get('v2'):   # 18.12: сервер рисует крупнее и оставляет пустым правый нижний угол (длительность ролика на YouTube)
+        body['v2'] = True
     if tpl == 'two_photos':
         p = _plan(r, sh) if sh else ch['plan']
         ph = p['photos'] if sh else ([by_m[m] for m in (c.get('photos') or []) if m in by_m] or p['photos'])
@@ -542,7 +568,7 @@ def _render_rot(r: dict, d: dict, old: dict, sh: int, step, actor: str, b64: boo
     for i in range(len(od)):
         j = (k + i) % len(od)
         c = od[j]
-        c['color'] = pick_color(r, c['template'], ch['hist'])
+        c['color'] = pick_color(r, c['template'], ch['hist'], ch.get('v2', False))
         code, res = _post_worker(_body(r, d, c, ch, sh, b64))
         if code == 409:
             errs.append(f"{TEMPLATES[c['template']]['name']}: {res.get('message') or res.get('error') or 'нет данных'}")
@@ -597,7 +623,7 @@ def preview(eid: str, template: str = '', lines: list | None = None, marker: str
         c = next((x for x in ch['order'] if x['template'] == template), None)
         if not c:
             raise CoverError(f'У выпуска нет данных для шаблона «{TEMPLATES[template]["name"]}»')
-    c['color'] = color if color in COLORS else pick_color(r, template, ch['hist'])
+    c['color'] = color if color in COLORS else pick_color(r, template, ch['hist'], ch.get('v2', False))
     code, res = _post_worker(_body(r, d, c, ch, 0, preview='pv_' + template))
     if code != 200:
         raise CoverError(res.get('message') or f'сервер монтажа ответил {code}')
@@ -622,7 +648,7 @@ def alternatives(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> 
         for c in [x for x in ch['order'] if x['template'] != cov.get('template')]:
             if len(files) >= 2:
                 break
-            c['color'] = pick_color(r, c['template'], ch['hist'])
+            c['color'] = pick_color(r, c['template'], ch['hist'], ch.get('v2', False))
             code, res = _post_worker(_body(r, d, c, ch, 0, preview='alt%d' % (len(files) + 1)))
             if code == 200 and res.get('template') == c['template']:
                 files.append({'template': c['template'], 'name': TEMPLATES[c['template']]['name'], 'color': c['color'],

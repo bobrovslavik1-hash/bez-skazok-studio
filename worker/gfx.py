@@ -666,7 +666,7 @@ _COVER_FIT = """<script>(function(){
   function fitH(el,max,min,h){var s=max;el.style.fontSize=s+'px';while(el.scrollHeight>h&&s>min){s-=2;el.style.fontSize=s+'px';}return s;}
   function go(){
     var a=document.querySelector('.l1 span'),b=document.querySelector('.l2 span'),q=document.querySelector('.q');
-    var s1=a?fitW(a,%(m1)d,58,%(w1)d):0, s2=b?fitW(b,%(m2)d,54,%(w2)d):0;
+    var s1=a?fitW(a,%(m1)d,%(n1)d,%(w1)d):0, s2=b?fitW(b,%(m2)d,%(n2)d,%(w2)d):0;
     if(a&&b&&s2>s1){b.style.fontSize=s1+'px';}
     if(q){fitH(q,52,30,%(qh)d);}
     document.body.setAttribute('data-ready','1');
@@ -757,7 +757,15 @@ def cover_html(d, brand):
            'letter-spacing:.5px;text-shadow:OUT7,0 8px 24px rgba(0,0,0,.7)}'
            ).replace('FONT', COVER_FONT).replace('ACCENT', ac).replace('BADGE', bc).replace('INK1', cover_ink(ac) if d.get('color') else '#fff') \
         .replace('OUT5', _outline(5)).replace('OUT7', _outline(7))
-    fit = _COVER_FIT % {'m1': 126, 'w1': 1140, 'm2': 118, 'w2': 1190, 'qh': 160}
+    fit = _COVER_FIT % {'m1': 126, 'n1': 58, 'w1': 1140, 'm2': 118, 'n2': 54, 'w2': 1190, 'qh': 160}
+    if d.get('v2'):
+        # 18.12 «Обложка v2»: строки выше и уже — правый нижний угол (x > 1000, y > 590) пустой, там YouTube ставит длительность ролика
+        # (раньше «ПЯТЬ ПОГИБШИХ В САРОВЕ» читалось как «ПЯТЬ ПОГИБШИХ В»); буквы не мельче 72–76 px — читается с телефона
+        css += '.hl{bottom:78px}.shade{background:linear-gradient(0deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.66) 30%,rgba(0,0,0,0) 62%),' \
+               'linear-gradient(180deg,rgba(0,0,0,.5) 0%,rgba(0,0,0,0) 26%)}'
+        # нижняя граница кегля низкая нарочно: строка до 20 знаков встаёт крупно (90–118 px), а слишком длинная — уменьшается,
+        # но не уезжает вправо под длительность ролика
+        fit = _COVER_FIT % {'m1': 128, 'n1': 44, 'w1': 1100, 'm2': 118, 'n2': 40, 'w2': 930, 'qh': 160}
     return ('<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>%s</style></head><body>%s<div class="shade"></div>%s%s%s%s</body></html>'
             % (css, bg, q, badge, hl, fit))
 
@@ -982,11 +990,16 @@ def _cv_main(d, ac, base, badge):
                   '.h1{color:#fff;width:1188px;text-shadow:OUT7,0 8px 26px rgba(0,0,0,.7)}'
                   '.h2{color:AC;width:1188px;text-shadow:OUT5,0 6px 20px rgba(0,0,0,.7)}'
                   ).replace('AC', ac).replace('INK', cover_ink(ac)).replace('OUT7', _outline(7)).replace('OUT5', _outline(5))
+    m1, m2 = (56, 36)
+    if d.get('v2'):   # 18.12 «Обложка v2»: правый нижний угол пустой (длительность ролика), строки крупнее
+        css += '.hl{bottom:78px}.h1{width:930px}.h2{width:930px}'
+        m1, m2 = (44, 36)   # не мельче 44/36 только у слишком длинной строки; короткая встаёт крупно
     body = (img + '<div class="edge"></div><div class="shade"></div>'
             + ('<div class="rib"><span class="up one" data-max="74" data-min="40" data-w="560">%s</span></div>' % e(tag) if tag else '')
             + '<div class="hl">'
-            + ('<div class="up h1" data-max="132" data-min="56" data-h="262">%s</div>' % e(ln[0]) if ln else '')
-            + ('<div class="up h2" data-max="70" data-min="36" data-h="80">%s</div>' % e(ln[1]) if len(ln) > 1 else '')
+            + ('<div class="up h1" data-max="132" data-min="%d" data-h="262">%s</div>' % (m1, e(ln[0])) if ln else '')
+            + ('<div class="up h2" data-max="%d" data-min="%d" data-h="%d">%s</div>' % (84 if d.get('v2') else 70, m2, 96 if d.get('v2') else 80, e(ln[1]))
+               if len(ln) > 1 else '')
             + '</div>' + badge)
     return _cover_doc(css, body)
 

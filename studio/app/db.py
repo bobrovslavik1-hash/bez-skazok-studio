@@ -545,6 +545,21 @@ UPDATE studio_directions SET fx_bot_stats = 'FALSE' WHERE fx_bot_stats IS NULL;
 UPDATE studio_directions SET fx_bot_stats = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:bot_stats_1112');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:bot_stats_1112', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 18.12, задача 57 «Обложка v2» (Алекс 17.12: «сегодняшняя заставка поломанная», исследование 17.12): только шаблоны с фото
+-- («два фото» → «главное» → «цифра»), без ротации «не как вчера», 2 строки до 20 знаков о темах №1–2, крупный текст, правый нижний угол
+-- пустой (длительность ролика). Вкл. у новостей один раз; откат — выключить (вернётся ротация 08.12)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cover_v2 TEXT;
+UPDATE studio_directions SET fx_cover_v2 = 'FALSE' WHERE fx_cover_v2 IS NULL;
+UPDATE studio_directions SET fx_cover_v2 = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_v2_1812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_v2_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 18.12, задача 57 «Ведущий крупно, вставка в углу» (Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи — маленькой карточкой
+-- справа сверху, ведущий на весь кадр (К5 «Монтажный план» layout 'corner', сервер монтажа). Вкл. у новостей один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_corner TEXT;
+UPDATE studio_directions SET fx_corner = 'FALSE' WHERE fx_corner IS NULL;
+UPDATE studio_directions SET fx_corner = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_corner_1812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_corner_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 """
 
 

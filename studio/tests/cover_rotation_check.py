@@ -225,6 +225,31 @@ norm = pubtexts._norm({'cover': {'lines': ['a'], 'variants': [{'template': 'map'
 check(norm['cover']['variants'] == [{'template': 'map', 'marker': '13', 'lines': ['x'], 'photos': []}] and norm['cover']['edits'] == {'map': ['y']},
       'тексты: варианты и правки обложки не теряются')
 
+# 9. 18.12 «Обложка v2» (задача 57): только шаблоны с фото, без «не как вчера», «два фото» первым (хотя 2 прошлые — тоже «два фото»),
+# цвет один, серверу — v2; просьба к Claude — новые правила (темы №1–2, до 20 знаков, без «не повторяй недавние», без цитат)
+db.x("UPDATE studio_directions SET fx_cover_v2 = 'TRUE' WHERE id = 'ctest'")
+r2 = cover._ep(eid)
+d2 = cover._dir(r2, 'main')
+ch2 = cover.choose(r2, d2)
+od2 = [c['template'] for c in ch2['order']]
+check(od2 and od2[0] == 'two_photos' and set(od2) <= set(cover.V2_TEMPLATES), 'v2: порядок %s — «два фото» первым, только шаблоны с фото' % od2)
+check(all(c.get('level', 0) == 0 for c in ch2['order']), 'v2: без «не как вчера» — прошлые «два фото» не отодвигают')
+check(cover.pick_color(r2, 'two_photos', ch2['hist'], True) == 'red' and cover.pick_color(r2, 'main', ch2['hist'], True) == 'yellow', 'v2: цвет один')
+check(cover.choose(r2, d2)['order'][0]['template'] == 'two_photos', 'v2: выбор тот же при пересборке')
+db.x("UPDATE k_episodes SET meta = meta - 'cover' WHERE id = %s", (eid,))   # как новый выпуск: обложки ещё не было
+calls.clear()
+cover.render(eid, 'main', 'test')
+mv = cover._ep(eid)['meta']['cover']
+check(mv['template'] == 'two_photos' and mv['color'] == 'red' and calls and calls[-1].get('v2') is True and len(calls) == 1,
+      'v2: обложка «два фото», красная, серверу — v2: %s, %s' % (mv['template'], mv['color']))
+rr, meta, scr, dd = pubtexts._ctx(eid, 'main')
+sysp2, user2 = pubtexts._prompt(rr, meta, scr, dd, [])
+check('НЕ ДЛИННЕЕ 20 знаков' in sysp2 and '«Это абсурд»' in sysp2 and '"two_photos"' in sysp2 and 'Недавние обложки' not in sysp2,
+      'v2: просьба к Claude — правила обложки v2, без «не повторяй недавние»')
+check('ЦИФРЫ' in user2 and 'ЦИТАТЫ' not in user2 and 'КАРТЫ' not in user2, 'v2: из списков — только цифры')
+db.x("UPDATE studio_directions SET fx_cover_v2 = 'FALSE' WHERE id = 'ctest'")
+check(cover.choose(cover._ep(eid), cover._dir(cover._ep(eid), 'main'))['order'][0].get('level') is not None, 'v2 выключено — снова ротация 08.12')
+
 db.x("DELETE FROM k_episodes WHERE id LIKE %s", (P + '%',))
 db.x("DELETE FROM k_inserts WHERE episode_id LIKE %s", (P + '%',))
 db.x("DELETE FROM studio_directions WHERE id = 'ctest'")

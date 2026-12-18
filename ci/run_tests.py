@@ -76,6 +76,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('hidden_pauses_check', None, [['node', N + 'hidden_pauses_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: запинки внутри слова
     ('review_check', None, [['node', N + 'review_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12 задача 47: места для нарезки, тишина под «Радаром»
     ('chunk_s_check', None, [['node', N + 'chunk_s_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 15.12 задача 52: куски по 2 минуты (edl.chunk_s)
+    ('corner_check', None, [['node', N + 'corner_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 18.12 задача 57: вставка в углу (layout 'corner')
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
 ]
 
@@ -84,7 +85,8 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'progress_test', 'chunk_cuts_test', 'cover_templates_test', 'silence_map_test',
     'daily_1412_test',   # 14.12 задача 47: скрин поста t.me, тишина под «Радаром», расшифровка у прошлого номера, Wikimedia, нарезка
     'local_asr_test', 'local_asr_flow_test',   # 15.12 задача 50: точные слова — сверка AssemblyAI + GigaAM, ход на сервере
-    'local_asr_model_test')] + [   # 15.12: настоящая модель GigaAM (Hugging Face) на речи espeak-ng
+    'local_asr_model_test',   # 15.12: настоящая модель GigaAM (Hugging Face) на речи espeak-ng
+    'corner_layout_test')] + [   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
     # multicam_render берёт заготовки multicam_test из той же папки MC_TMP
     ('multicam_test + multicam_render_test', None, [[PY, W + 'multicam_test.py'], [PY, W + 'multicam_render_test.py']]),
 ]

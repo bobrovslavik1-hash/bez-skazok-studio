@@ -1466,7 +1466,8 @@ async def cover(req: Request):
          'label': str(b.get('label') or '')[:30], 'date': str(b.get('date') or '')[:20], 'template': tpl, 'color': str(b.get('color') or '')[:9],
          'number': str(b.get('number') or '')[:18], 'source': str(b.get('source') or '')[:48], 'who': str(b.get('who') or '')[:110],
          'date_short': str(b.get('date_short') or '')[:8], 'kicker': str(b.get('kicker') or '')[:32],
-         'post': {'channel': str(pst.get('channel') or '')[:48], 'text': str(pst.get('text') or '')[:1500], 'highlight': str(pst.get('highlight') or '')[:240]}}
+         'post': {'channel': str(pst.get('channel') or '')[:48], 'text': str(pst.get('text') or '')[:1500], 'highlight': str(pst.get('highlight') or '')[:240]},
+         'v2': bool(b.get('v2'))}   # 18.12 «Обложка v2»: крупнее, правый нижний угол (длительность ролика) пустой
     pv = clean(b.get('preview'), 24) if b.get('preview') else ''   # превью (MCP, «Варианты»): своя картинка, обложка выпуска не меняется
     out = os.path.join(epdir(ep, 'out'), ('cover_%s.jpg' % pv) if pv else 'cover.jpg')
     await shoot_cover(gfx.cover_page(d, b.get('brand') or {}), out)
@@ -2992,6 +2993,19 @@ def card_geom(w, h, pip=False):
     return cw, ch, (W - cw) // 2, (H - ch) // 2
 
 
+CORNER_W, CORNER_HMAX, CORNER_PAD = 0.34, 0.50, 48   # 18.12 вставка в углу: ширина — 34 % кадра, высота — до 50 %, поле — 48 px (1080p)
+
+
+def corner_geom(w, h):
+    """18.12 «Ведущий крупно, вставка в углу» (fx_corner, как у Наки): карточка справа сверху — ширина ~34 % кадра (652 px при 1080p),
+    высота до половины кадра; ведущий остаётся на весь кадр (без размытого фона и без окошка)."""
+    a = (w / float(h)) if (w and h) else 16 / 9.0
+    maxw, maxh = int(W * CORNER_W), int(H * CORNER_HMAX)
+    cw, ch = (maxw, maxw / a) if a >= maxw / float(maxh) else (maxh * a, maxh)
+    cw, ch = max(64, int(cw) // 2 * 2), max(64, int(ch) // 2 * 2)
+    return cw, ch, (W - CORNER_PAD - cw) // 2 * 2, CORNER_PAD
+
+
 def card_assets(folder, k, cw, ch):
     """Маска скругления и мягкая тень с тонкой светлой обводкой — PNG для монтажа."""
     from PIL import Image, ImageDraw, ImageFilter
@@ -3923,24 +3937,34 @@ def do_render(ep, edl):
             # фото, скрин и вертикальное/квадратное видео — карточкой со скруглением и тенью поверх размытой записи (как в новостях);
             # горизонтальное видео — на весь кадр, своя графика — как есть
             as_card = kind not in gfx.CARD_KINDS and (not is_video or (mw and mh and mw / float(mh) < 1.5))
+            # 18.12 «Ведущий крупно, вставка в углу» (К5 layout 'corner', fx_corner): карточка справа сверху поверх живого ведущего
+            corner = as_card and it.get('layout') == 'corner'
             # документ (скрин статьи, пост) — ведущий в окошке в углу, карточка левее (переключатель «Ведущий в окошке на документах»)
-            pip_doc = bool(edl.get('pip_docs')) and (kind == 'screenshot' or bool(edl.get('pip_mix'))) and it.get('layout', 'full_pip') != 'full'
+            pip_doc = (not corner) and bool(edl.get('pip_docs')) and (kind == 'screenshot' or bool(edl.get('pip_mix'))) and it.get('layout', 'full_pip') != 'full'
             if as_card:
-                cw, ch, cx, cy = card_geom(mw, mh, pip_doc)
+                cw, ch, cx, cy = corner_geom(mw, mh) if corner else card_geom(mw, mh, pip_doc)
                 nf = max(1, int(round(du * FPS)))
                 try:
-                    mask_p, shadow_p, bg_p = once(('card', k), lambda: card_assets(out, k, cw, ch) + (
-                        card_bg(raw, it['_raw'] if '_raw' in it else out_to_raw(ungapped(at, gaps), keep), os.path.join(out, 'card_bg_%d.jpg' % k), bgc),))
+                    if corner:   # ведущий на весь кадр — размытый фон под карточкой не нужен
+                        mask_p, shadow_p, bg_p = once(('card', k), lambda: card_assets(out, k, cw, ch) + (None,))
+                    else:
+                        mask_p, shadow_p, bg_p = once(('card', k), lambda: card_assets(out, k, cw, ch) + (
+                            card_bg(raw, it['_raw'] if '_raw' in it else out_to_raw(ungapped(at, gaps), keep), os.path.join(out, 'card_bg_%d.jpg' % k), bgc),))
                 except Exception as e:  # без Pillow или без кадра — обычная вставка на весь кадр
                     print('карточка не собралась, ставлю на весь кадр:', e, flush=True)
-                    as_card = False
+                    as_card = corner = False
             if as_card:
                 for f_ in (mask_p, shadow_p, bg_p):
-                    if f_ not in tmp_files:
+                    if f_ and f_ not in tmp_files:
                         tmp_files.append(f_)
-                bI, sI, mI, vI = nin, nin + 1, nin + 2, nin + 3
-                nin += 4
-                args += IN1 + ['-i', bg_p] + IN1 + ['-i', shadow_p] + IN1 + ['-i', mask_p]
+                if corner:
+                    bI, sI, mI, vI = None, nin, nin + 1, nin + 2
+                    nin += 3
+                    args += IN1 + ['-i', shadow_p] + IN1 + ['-i', mask_p]
+                else:
+                    bI, sI, mI, vI = nin, nin + 1, nin + 2, nin + 3
+                    nin += 4
+                    args += IN1 + ['-i', bg_p] + IN1 + ['-i', shadow_p] + IN1 + ['-i', mask_p]
                 if is_video:
                     args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
                     fl.append("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
@@ -3970,6 +3994,13 @@ def do_render(ep, edl):
                     lay += (',drawtext=fontfile=%s:textfile=%s:fontsize=30:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12:x=%d:y=%d-th'
                             % (FONT, tf, CARD_M + 26, CARD_M + ch - 26))
                 fl.append(lay + '[kl%d]' % k)
+                if corner:   # карточка (с тенью) сама по себе, на месте в углу; въезд — плавное появление
+                    fl.append(("[kl%d]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,"
+                               "setpts=PTS-STARTPTS+%.3f/TB[i%d]") % (k, fd, max(0.0, du - fd), fd, at, k))
+                    fl.append("[%s][i%d]overlay=x=%d:y=%d:eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]"
+                              % (cur, k, cx - CARD_M, cy - CARD_M, at, at + du, k))
+                    cur = 'v%d' % k
+                    continue
                 fl.append('[%d:v]loop=loop=%d:size=1:start=0,setpts=N/%d/TB,format=yuv420p[kb%d]' % (bI, nf, FPS, k))
                 # уход вставки (переключатель «Уход вставки»): карточка уезжает вниз, пока гаснет
                 y_out = ("+70*max(0,(t-%.3f)/%.2f)" % (max(0.0, du - fd), fd)) if edl.get('exit_fx') else ''
@@ -5264,7 +5295,7 @@ async def cleanup(req: Request):
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
