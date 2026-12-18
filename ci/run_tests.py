@@ -71,6 +71,7 @@ STUDIO = [
     ('loginwatch_check', None, [[PY, T + 'loginwatch_check.py']]),
     ('secret_scan selftest', None, [[PY, 'ci/secret_scan.py', '--selftest']]),   # 18.12 задача 62: сторож входа в Студию, сторож сервера   # 18.12 Главный план 4.3: restore.sh --dry — копия → файлы по местам, новый адрес
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
+    ('threads_hook_check', None, [[PY, T + 'threads_hook_check.py']]),   # 18.12 задача 64: Threads — крючок под обложкой, ссылка в последнем
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
 ]
 

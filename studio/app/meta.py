@@ -845,11 +845,13 @@ def _with_link(text: str, link: str, limit: int = 500) -> str:
 _LINK_ERR = re.compile(r'lien|link|ссылк|enlace|collegament|verknüpf', re.I)   # Meta пишет ошибку на языке аккаунта
 
 
-def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, did: str = MAIN_DIR, image: str = '') -> dict:
+def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, did: str = MAIN_DIR, image: str = '',
+                     link_last: bool = False) -> dict:
     """Цепочка: первый пост — со ссылкой на видео, каждый следующий — ответом на предыдущий.
     done — посты, которые уже вышли: повтор продолжает с места, вышедшее второй раз не идёт.
     image — обложка выпуска: первый пост выходит картинкой, ссылка — текстом (когда ссылка не на YouTube: карточка Facebook
-    в Threads выходит без картинки — 04.12 так и было)."""
+    в Threads выходит без картинки — 04.12 так и было).
+    link_last (18.12, «Threads: цепляющая цепочка»): ссылка на видео — в последнем посте, первый — только картинка и крючок."""
     th = conn('threads', did, ws)   # аккаунт направления выпуска; своего нет — не публикуем
     token = vault.unseal(th.get('enc')) if th.get('enc') else None
     if not token:
@@ -857,7 +859,7 @@ def _threads_publish(posts: list, link: str, ws: str, done: list | None = None, 
     chain, err = list(done or []), ''
     try:
         for i in range(len(chain), len(posts)):
-            lk = link if i == 0 else ''
+            lk = link if i == ((len(posts) - 1) if link_last else 0) else ''
             if i == 0 and image:
                 try:
                     chain.append(_threads_post(th, token, _with_link(posts[0], lk), '', '', image))
@@ -958,8 +960,9 @@ def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
     ep = db.q1('SELECT id, direction_id, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
     if not ep:
         raise LookupError('Нет такого выпуска')
-    d = db.q1('SELECT name, publish_facebook, publish_threads, publish_youtube, youtube_privacy FROM studio_directions WHERE workspace_id = %s AND id = %s',
-              (ws, ep['direction_id'])) or {}
+    d = db.q1('SELECT name, publish_facebook, publish_threads, publish_youtube, youtube_privacy, '
+              "COALESCE(to_jsonb(studio_directions)->>'fx_threads_hook', 'FALSE') AS fx_threads_hook "
+              'FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, ep['direction_id'])) or {}
     meta = ep.get('meta') or {}
     tg = targets(eid, ws)
     title, description, posts = _texts(ep)
@@ -992,7 +995,11 @@ def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
             else:
                 link = patch.get('fb_url') or meta.get('fb_url') or ''
                 image = _cover_url(eid, meta)   # карточка не на YouTube — обложку ставим картинкой
-            out['threads'] = r = _threads_publish(posts, link, ws, chain, ep.get('direction_id') or MAIN_DIR, image)
+            # 18.12 «Threads: цепляющая цепочка» (fx_threads_hook): первый пост — всегда обложка картинкой и крючок, ссылка — в последнем
+            hook = str(d.get('fx_threads_hook') or 'FALSE').upper() == 'TRUE'
+            if hook:
+                image = _cover_url(eid, meta)
+            out['threads'] = r = _threads_publish(posts, link, ws, chain, ep.get('direction_id') or MAIN_DIR, image, link_last=hook)
             if r.get('chain'):
                 patch.update(threads_post_id=r['chain'][0], threads_chain=r['chain'], threads_total=max(len(posts), len(r['chain'])),
                              threads_url=r.get('url') or meta.get('threads_url') or '')

@@ -569,6 +569,14 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_script_align TEXT;
 UPDATE studio_directions SET fx_script_align = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_script_align_1812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_script_align_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 18.12, задача 64 «Threads: цепляющая цепочка» (Алекс: «в Threads читают — нужна триггер-движуха, правда, но с хуком»):
+-- 1-й пост — обложка картинкой и крючок, 2-й — «главное за день», сюжеты с позицией и живым вопросом, ссылка — в последнем.
+-- Вкл. у новостей один раз; выключи — цепочка как раньше (pubtexts.py, meta.py)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_threads_hook TEXT;
+UPDATE studio_directions SET fx_threads_hook = 'FALSE' WHERE fx_threads_hook IS NULL;
+UPDATE studio_directions SET fx_threads_hook = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_threads_hook_1812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_threads_hook_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 59 (Главный план 3) «Пульс выпуска»: сегодня есть сценарий или запись, а превью нет к 16:00 — Telegram «стоит на шаге X»;
 -- не опубликовано к 17:00 — ещё одно (alerts.py, правило 15). Вкл. у новостей один раз; выключи — молчит
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_pulse TEXT;
