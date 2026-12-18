@@ -64,12 +64,14 @@ STUDIO = [
     ('n8nedit_check', None, [[PY, T + 'n8nedit_check.py']]),
     ('n8nlint_check', None, [[PY, T + 'n8nlint_check.py']]),   # 14.12 задача 47: надёжность процессов n8n
     ('inventory_check', None, [[PY, T + 'inventory_check.py']]),   # 18.12 Главный план 4.1: опись сервера без секретов
+    ('error_queue_check', 'pg', [[PY, T + 'error_queue_check.py']]),   # 18.12 Главный план 3: сообщение о сбое без повторов
+    ('pulse_check', 'pg', [[PY, T + 'pulse_check.py']]),   # 18.12 Главный план 3: «пульс» выпуска 16:00 / 17:00
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
 ]
 
 N8N = [(n, None, [['node', N + n + '.js']]) for n in (
-    'k13_check', 'k2_hold_check', 'k2_stats_check', 'k8_check', 'k8b_check', 'k8k_check', 'k8r_check',
+    'error_alert_check', 'k13_check', 'k2_hold_check', 'k2_stats_check', 'k8_check', 'k8b_check', 'k8k_check', 'k8r_check',
     'memory_1012_check', 'memory_check', 'qc_parse_check')] + [
     ('opinion_check', None, [['node', N + 'opinion_check.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('retake_check', None, [['node', N + 'retake_check.js', K5, N + 'data_2026-12-10.json.gz']]),

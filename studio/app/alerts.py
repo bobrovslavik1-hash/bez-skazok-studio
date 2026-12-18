@@ -16,6 +16,10 @@ fire(rule, key, text, urgent) — одно правило по одному кл
   3  yt_quota       — оценка расхода квоты YouTube Data API за сутки (по Тихоокеанскому времени) больше 80 % из 10 000;
   14 montage_bad    — после сборки не встало больше 20 % вставок (до публикации, ссылка на экран сомнительных).
      Сомнительные места отдельно не шлём: их число уже есть в сообщении превью К5 (у новостей обычно 5–10 — был бы спам).
+  15 pulse_preview / pulse_publish — «пульс» выпуска (18.12, Главный план 3, переключатель fx_pulse, вкл. у новостей):
+                      сегодня есть сценарий или запись, а превью нет к 16:00 — «стоит на шаге X»; превью есть, но не опубликовано
+                      к 17:00 (или монтаж всё ещё идёт) — второе сообщение. Монтаж меньше часа без ошибки — норма, ждём.
+                      Каждое — раз в день; часы и «норма» — 'alerts:cfg' pulse_*_h, pulse_grace_min.
 
 Переключатель «Алерты в Telegram» (fx_alerts) у направления. Выключен у всех — ничего не проверяется и не шлётся.
 Ошибка в одном правиле — запись в лог, остальные правила работают. Пороги — studio_settings 'alerts:cfg' (без правки кода).
@@ -40,6 +44,8 @@ DEFAULTS = {
     'daily_stale_h': 26, 'reach_stale_h': 72, 'token_err_h': 2,
     'quota_units': 10000, 'quota_share': 0.8, 'quota_upload': 1600, 'quota_thumb': 50, 'quota_captions': 400, 'quota_reads': 300,
     'missed_share': 0.2, 'missed_min_total': 5,
+    'pulse_preview_h': 16, 'pulse_publish_h': 17, 'pulse_until_h': 22,   # «пульс»: часы по Софии; позже pulse_until_h не шлём
+    'pulse_grace_min': 60,   # запись монтируется меньше часа и без ошибки — это норма, «пульс» ждёт, а не шлёт
 }
 PLAT_NAME = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram', 'telegram': 'Telegram'}
 PUB_S = ('publish_requested', 'publishing', 'published')   # 'partial' — «Готов частично», это ещё проверка, не публикация
@@ -360,8 +366,120 @@ def rule_montage_bad(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
     return out
 
 
+# ---------- правило 15: «пульс» выпуска (18.12, Главный план 3) ----------
+PREVIEW_S = ('preview_ready', 'partial') + PUB_S
+
+
+def pulse_dirs(ws: str = config.WORKSPACE) -> set:
+    """Направления с переключателем «Пульс выпуска» (fx_pulse)."""
+    try:
+        return {r['id'] for r in db.q("SELECT id FROM studio_directions d WHERE workspace_id = %s "
+                                      "AND coalesce(to_jsonb(d)->>'fx_pulse', 'FALSE') = 'TRUE'", (ws,))}
+    except Exception:   # noqa — колонки ещё нет: выключено
+        return set()
+
+
+def _fired(rule: str, key: str, day, ws: str) -> bool:
+    return bool(db.q1('SELECT 1 AS x FROM studio_alerts WHERE workspace_id = %s AND rule = %s AND key = %s AND day = %s', (ws, rule, key, day)))
+
+
+def _hm(t: dt.datetime | None) -> str:
+    return t.astimezone(TZ).strftime('%H:%M') if t else '?'
+
+
+def _ago(now: dt.datetime, t: dt.datetime | None) -> str:
+    if not t:
+        return ''
+    m = max(0, int((now - t).total_seconds() // 60))
+    return '%d мин' % m if m < 60 else '%d ч %02d мин' % (m // 60, m % 60)
+
+
+def _t_status(m: dict, statuses) -> dt.datetime | None:
+    ts = [_ts(x.get('at')) for x in (m.get('timeline') or []) if isinstance(x, dict) and x.get('s') in statuses]
+    ts = [t for t in ts if t]
+    return min(ts) if ts else None
+
+
+def _step(r: dict) -> str:
+    """Где стоит запись — словами: из «Хода выпуска» (тот же текст, что сверху Студии), а нет его — по статусу."""
+    m = r.get('meta') or {}
+    if r['status'] == 'error':
+        return 'монтаж упал' + (': ' + str(m.get('fail'))[:200] if m.get('fail') else '')
+    try:
+        from . import live
+        it = next((x for x in (live.snapshot().get('items') or []) if x.get('id') == r['id']), None)
+        if it and it.get('head'):
+            pct = (' — %d %%' % int(it['pct'])) if it.get('pct') is not None and it.get('state') == 'run' else ''
+            eta = (', осталось ≈ %d мин' % max(1, int(it['eta']) // 60)) if it.get('eta') else ''
+            return str(it['head']) + pct + eta
+    except Exception as e:   # noqa — «Ход выпуска» не ответил: хватит статуса
+        log.info('пульс: ход выпуска: %s', e)
+    from .services import STATUS
+    return STATUS.get(r['status'], r['status'] or '?')
+
+
+def rule_pulse(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
+    """Сегодня есть сценарий или запись, а превью нет к 16:00 → «стоит на шаге X»; к 17:00 не опубликовано → второе сообщение."""
+    if not db.table_exists('k_episodes'):
+        return 0
+    loc = now.astimezone(TZ)
+    h_prev, h_pub, h_end = int(c['pulse_preview_h']), int(c['pulse_publish_h']), int(c['pulse_until_h'])
+    if not (h_prev <= loc.hour < h_end):
+        return 0
+    pd = pulse_dirs(ws)
+    if not pd:
+        return 0
+    day = loc.date()
+    start = loc.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
+    out = 0
+    for d in sorted(pd):
+        k_prev, k_pub = f'{d}:{day}', f'{d}:{day}'
+        need_prev, need_pub = not _fired('pulse_preview', k_prev, day, ws), loc.hour >= h_pub and not _fired('pulse_publish', k_pub, day, ws)
+        if not need_prev and not need_pub:
+            continue
+        scripts = db.q("SELECT id, status, coalesce(script->>'yt_title', script->>'title', topic, id) AS title FROM k_episodes "
+                       "WHERE direction_id = %s AND mode = ANY(%s) AND created_at >= %s AND coalesce(status, '') NOT IN ('cancelled', 'superseded') "
+                       "ORDER BY created_at DESC", (d, ['sources', 'topic'], start - dt.timedelta(hours=2)))
+        recs = db.q("""SELECT e.id, e.status, e.meta, e.created_at,
+                              coalesce(e.script->>'yt_title', s.script->>'yt_title', s.script->>'title', e.topic, e.id) AS title
+                       FROM k_episodes e LEFT JOIN k_episodes s ON s.id = e.meta->>'script_id'
+                       WHERE e.direction_id = %s AND e.mode = 'rec' AND e.created_at >= %s
+                         AND coalesce(e.status, '') NOT IN ('cancelled', 'superseded') ORDER BY e.created_at DESC""", (d, start))
+        if not scripts and not recs:
+            continue   # сегодня выпуска не было в планах (нет ни сценария, ни записи) — молчим
+        prev = [r for r in recs if r['status'] in PREVIEW_S]
+        pub = [r for r in recs if r['status'] in PUB_S]
+        last = recs[0] if recs else None
+        # запись монтируется меньше pulse_grace_min и без ошибки — норма: ждём следующей проверки (раз в 5 мин), а не шлём
+        busy = bool(last) and last['status'] != 'error' and not prev and \
+            (now - (_ts(last.get('created_at')) or now)) < dt.timedelta(minutes=int(c['pulse_grace_min']))
+        if need_prev and not prev and not busy:
+            if not last:
+                txt = (f"⏰ {h_prev}:00 — превью сегодняшнего выпуска ещё нет: сценарий готов, записи пока нет.\n"
+                       "Если пишешь позже — всё в порядке, это просто напоминание." + _link(scripts[0]['id']))
+            else:
+                t_rec = _ts(last.get('created_at'))
+                txt = (f"⏰ {h_prev}:00 — превью ещё нет: «{last['title']}» стоит на шаге «{_step(last)}» "
+                       f"(запись пришла в {_hm(t_rec)}, прошло {_ago(now, t_rec)})." + _link(last['id']))
+            out += fire('pulse_preview', k_prev, txt, True, d, {'episode': last['id'] if last else ''}, now, ws) == 'sent'
+        if need_pub and not pub:
+            if prev:
+                r = prev[0]
+                t_p = _t_status(r.get('meta') or {}, ('preview_ready', 'partial')) or _ts(r.get('created_at'))
+                txt = (f"⏰ {h_pub}:00 — выпуск не опубликован: превью «{r['title']}» готово с {_hm(t_p)}.\n"
+                       "Студия → выпуск → «🚀 Опубликовать везде»." + _link(r['id']))
+            elif last and not busy:
+                t_rec = _ts(last.get('created_at'))
+                txt = (f"⏰ {h_pub}:00 — выпуска ещё нет: «{last['title']}» стоит на шаге «{_step(last)}», "
+                       f"запись пришла в {_hm(t_rec)} (прошло {_ago(now, t_rec)})." + _link(last['id']))
+            else:
+                continue   # записи нет и в 17:00 (напоминание было в 16:00) или монтаж идёт в пределах нормы — второе не шлём
+            out += fire('pulse_publish', k_pub, txt, True, d, {'episode': (prev or recs)[0]['id']}, now, ws) == 'sent'
+    return out
+
+
 RULES = [('1 не опубликовалось', rule_not_published), ('2 сбор сломан', rule_collect_broken), ('3 квота YouTube', rule_quota),
-         ('14 брак монтажа', rule_montage_bad)]
+         ('14 брак монтажа', rule_montage_bad), ('15 пульс выпуска', rule_pulse)]
 
 
 def run_once(now: dt.datetime | None = None, ws: str = config.WORKSPACE) -> dict:
