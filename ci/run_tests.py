@@ -63,6 +63,7 @@ STUDIO = [
     ('versions_check', 'wipe', [[PY, T + 'versions_check.py']]),
     ('n8nedit_check', None, [[PY, T + 'n8nedit_check.py']]),
     ('n8nlint_check', None, [[PY, T + 'n8nlint_check.py']]),   # 14.12 задача 47: надёжность процессов n8n
+    ('inventory_check', None, [[PY, T + 'inventory_check.py']]),   # 18.12 Главный план 4.1: опись сервера без секретов
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
 ]
@@ -92,7 +93,9 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
 ]
 
 LINT = [
-    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
+    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', 'deploy/inventory.py', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
+    # 18.12: скрипты сервера — синтаксис (сломанный update.sh остановил бы автообновление)
+    ('bash -n deploy', None, [['bash', '-n', 'deploy/update.sh'], ['bash', '-n', 'deploy/install.sh']]),
     ('node --check app.js', None, [['node', '--check', 'studio/web/app.js']]),
 ]
 

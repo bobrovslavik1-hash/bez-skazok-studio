@@ -56,6 +56,27 @@ if [ ! -f "$HS" ] || [ $(( $(date +%s) - $(stat -c %Y "$HS" 2>/dev/null || echo 
       docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v v="$J" >/dev/null 2>>"$LOG" || log "хранилище: отчёт не записался"
   ) || true
 fi
+# ---------- опись сервера (18.12, Главный план 4.1): только чтение → Студия ----------
+# deploy/inventory.py: контейнеры, образы, тома, папки, порты, cron и службы, имена переменных (без значений), Caddy, версии.
+# На сервере ничего не меняет. Пишет studio_settings 'host:inventory' (Студия → MCP server_inventory, docs/АРХИТЕКТУРА.md).
+# Раз в 6 часов и сразу, когда скрипт описи поменялся. Отдельный процесс, предел 4 минуты, без замка обновлений (9>&-):
+# сбой или зависание описи обновлениям не мешает.
+HI=$DIR/.host-inventory-at
+if [ -f "$SRC/deploy/inventory.py" ]; then
+  HIS=$(sha256sum "$SRC/deploy/inventory.py" 2>/dev/null | cut -c1-16)
+  if [ "$HIS" != "$(cat "$HI" 2>/dev/null)" ] || [ $(( $(date +%s) - $(stat -c %Y "$HI" 2>/dev/null || echo 0) )) -ge 21600 ]; then
+    echo "$HIS" > "$HI"
+    if command -v python3 >/dev/null 2>&1; then
+      cp "$SRC/deploy/inventory.py" /tmp/studio-inventory.py &&
+        ( cd "$DIR" && timeout 240 python3 -I /tmp/studio-inventory.py --dir "$DIR" --pg "$PG_SERVICE" --pg-user "$PG_USER" --pg-db "$PG_DB" \
+            --compose-base "$COMPOSE_BASE" --override "$OVR" >>"$LOG" 2>&1 9>&- ) || log "опись сервера: не получилась (код $?)"
+    else
+      log "опись сервера: на сервере нет python3"
+      printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'host:inventory', '{\"error\": \"на сервере нет python3\"}'::jsonb, now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+        ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" >/dev/null 2>>"$LOG" ) || true
+    fi
+  fi
+fi
 cd "$SRC" || exit 0
 if ! git fetch -q origin main 2>>"$LOG"; then
   n=$(( $(cat "$FETCH_FAILS" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FETCH_FAILS"

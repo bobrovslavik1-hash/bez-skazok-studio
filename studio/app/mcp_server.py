@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, backup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats
+from . import alerts, analyst, backup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -613,3 +613,14 @@ async def experiment_mark(experiment_id: int, episode_id: str, arm: str = 'test'
         return await _run(monthpack.exp_mark, experiment_id, episode_id, arm, 'claude')
     except (ValueError, LookupError) as e:
         return {'error': str(e)}
+
+
+@mcp.tool()
+async def server_inventory(section: str = '') -> dict:
+    """Опись сервера (18.12, Главный план 4.1; только чтение, без секретов): что стоит на сервере и от чего зависит студия —
+    контейнеры и образы, тома и папки с размерами, открытые порты, cron и службы, имена переменных окружения (без значений),
+    Caddy, версии n8n / Postgres / Caddy, файлы compose, входы n8n по именам и где ими пользуются, таблицы баз, внешние сервисы,
+    риски. Хост пишет опись раз в 6 часов и после смены скрипта (deploy/inventory.py из update.sh). Без section — сводка и риски;
+    section — один раздел: host, docker, compose, n8n, postgres, caddy, ports, schedule, security, files, logins, workflows,
+    tables, services, risks."""
+    return await _run(inventory.report, section)
