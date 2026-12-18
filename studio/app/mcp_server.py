@@ -94,6 +94,37 @@ async def backup_check() -> dict:
 
 
 @mcp.tool()
+async def montage_data(episode_id: str) -> dict:
+    """Слова записи и сценарий выпуска — для сверки монтажа на настоящей записи (18.12, Главный план 5): {"words": [[начало мс,
+    конец мс, слово], …], "script": {…}} — тот же вид, что n8n/tests/data_*.json.gz. Слова — asr.json сервера монтажа в папке
+    выпуска (сверенные AssemblyAI + GigaAM; папки живут 7 дней). Только чтение. Большой ответ — бери с _save_result_to_file."""
+    return await _run(_montage_data, episode_id)
+
+
+def _montage_data(episode_id: str) -> dict:
+    import json as _json
+    import os as _os
+    import re as _re
+    from . import config as _cfg
+    eid = _re.sub(r'[^A-Za-z0-9_.-]', '', str(episode_id or ''))
+    if not eid:
+        return {'error': 'нужен id выпуска'}
+    row = db.q1('SELECT id, script FROM k_episodes WHERE id = %s', (eid,))
+    if not row:
+        return {'error': 'нет такого выпуска'}
+    p = _os.path.join(_cfg.MEDIA_DIR, eid, 'asr.json')
+    if not _os.path.isfile(p):
+        return {'error': 'слов записи нет на сервере (папка выпуска убрана — живёт 7 дней, или расшифровки не было)'}
+    with open(p, encoding='utf-8') as f:
+        rec = _json.load(f)
+    words = [[w.get('start'), w.get('end'), w.get('text')] for w in rec.get('words') or [] if w.get('text') is not None]
+    sc = row['script']
+    if isinstance(sc, str):
+        sc = _json.loads(sc or '{}')
+    return {'episode': eid, 'saved_at': rec.get('saved_at'), 'words': words, 'script': sc or {}}
+
+
+@mcp.tool()
 async def costs_summary(days: int = 30) -> dict:
     """Расходы на Claude: сегодня, 7 и 30 дней, по дням, моделям и процессам; оценка баланса."""
     return await _run(costs.summary, days)

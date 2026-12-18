@@ -147,6 +147,97 @@ function startsOf(A, from, to) {   // где в записи начинаетс�
   return res;
 }
 const contSc = (A, p) => { const a = A.slice(0, 12); return a.length ? lcs(a, TK.slice(p, p + a.length + 3)) / a.length : 0; };   // насколько дальше то же предложение
+// 18.12 ДУБЛИ ПО СЦЕНАРИЮ (Главный план 5, переключатель fx_script_align «Дубли по сценарию», без значения — выключено).
+// Вся речь выстраивается напротив сценария слово в слово (Витерби), но ведущему можно ВЕРНУТЬСЯ назад (до 80 слов сценария) —
+// это и есть дубль: начал фразу, сбился, прочитал заново. Решает сам текст сценария, а не похожесть начал предложений.
+// Вырез — от начала брошенной попытки до начала новой («последний полный дубль»; обрывки — тоже в вырез). Возврат засчитывается,
+// только если после него ведущий действительно читает сценарий (3+ слова из 5 совпали) и в брошенной попытке было слово того же
+// места. Уверенно — вырез (в нарезку «вырезал дубль»); неуверенно — не режем, а кладём в нарезку «похоже на дубль». Мнение своими
+// словами в сценарии текстом не записано — там возврату не за что зацепиться. Не вышло (слишком длинно, ошибка) — как раньше (fx_retake_window).
+const SALIGN = FXN('fx_script_align');
+const saFound = [], saDoubt = [];
+const SA = (() => {
+  if (!SALIGN) return null;
+  try {
+    // слова сценария по порядку: заголовок сюжета (ведущий часто читает его вслух — пропустить его почти бесплатно) и предложения
+    const S = [], sOf = [], GSk = [], segAt = []; let si = 0;
+    for (const sg of segs) {
+      segAt.push(S.length);
+      for (const k of norm(String(sg.heading || '')).map(rkey).filter(Boolean)) { S.push(k); sOf.push(-1); GSk.push(-0.15); }
+      for (const st of String(sg.text || '').replace(/\s*\[\d+\]/g, '').split(/(?<=[.!?…])\s+/)) {
+        if (norm0(st).length < 3) continue;
+        for (const k of (sentKeys[si] || [])) { S.push(k); sOf.push(si); GSk.push(-1); }
+        si++;
+      }
+    }
+    const P = []; for (let p = 0; p < TK.length; p++) if (TK[p]) P.push(p);
+    const n = S.length, m = P.length; if (n < 20 || !m || n * m > 30e6) return null;
+    const BACK = 80, GJ = -6, GT = -0.6, W1 = n + 1;
+    const sc = (j, i) => (S[j] === TK[P[i]] ? (S[j].length >= 3 ? 3 : 1) : -2);
+    const bt = new Uint8Array((m + 1) * W1);   // 0 — слово речи = слово сценария, 1 — слово сценария пропущено, 2 — лишнее слово речи, 3+k — возврат на k слов
+    let prev = new Float64Array(W1), row = new Float64Array(W1);
+    const JV = new Float64Array(W1), JK = new Uint8Array(W1), dq = new Int32Array(W1 + 1);
+    for (let j = 1; j <= n; j++) { prev[j] = prev[j - 1] + GSk[j - 1]; bt[j] = 1; }
+    for (let i = 1; i <= m; i++) {
+      // лучший «откуда вернуться» для каждого места j': максимум prev[j'+1 .. j'+BACK] (скользящее окно справа налево)
+      let h = 0, t = 0;
+      for (let j = n; j >= 0; j--) {
+        const add = j + 1; if (add <= n) { while (t > h && prev[dq[t - 1]] <= prev[add]) t--; dq[t++] = add; }
+        while (t > h && dq[h] > j + BACK) h++;
+        if (t > h) { JV[j] = prev[dq[h]] + GJ; JK[j] = dq[h] - j; } else { JV[j] = -1e18; JK[j] = 0; }
+      }
+      const base = i * W1;
+      row[0] = prev[0] + GT; bt[base] = 2;
+      for (let j = 1; j <= n; j++) {
+        const s1 = sc(j - 1, i - 1);
+        let best = prev[j - 1] + s1, b = 0;
+        const u = prev[j] + GT; if (u > best) { best = u; b = 2; }
+        const l = row[j - 1] + GSk[j - 1]; if (l > best) { best = l; b = 1; }
+        if (s1 > 0 && JK[j - 1]) { const jp = JV[j - 1] + s1; if (jp > best) { best = jp; b = 3 + JK[j - 1]; } }
+        row[j] = best; bt[base + j] = b;
+      }
+      const tmp = prev; prev = row; row = tmp;
+    }
+    const tailS = new Float64Array(W1); for (let q = n - 1; q >= 0; q--) tailS[q] = tailS[q + 1] + GSk[q];
+    let j = 0, bv = -1e18; for (let q = 0; q <= n; q++) { const v = prev[q] + tailS[q]; if (v > bv) { bv = v; j = q; } }
+    const pos = new Int32Array(m).fill(-1), jumps = [];   // слово речи → слово сценария; возвраты: [номер слова речи, куда, откуда]
+    for (let i = m; i > 0 || j > 0;) {
+      const b = i > 0 ? bt[i * W1 + j] : 1;
+      if (i === 0) { j--; continue; }
+      if (b === 0) { if (sc(j - 1, i - 1) > 0) pos[i - 1] = j - 1; i--; j--; }
+      else if (b === 1) j--;
+      else if (b === 2) i--;
+      else { pos[i - 1] = j - 1; jumps.push([i - 1, j - 1, j - 1 + (b - 3)]); i--; j += (b - 3) - 1; }
+    }
+    jumps.reverse();
+    const lastAt = new Int32Array(n).fill(-1);   // слово сценария → где в записи оно прочитано последний раз (номер слова W)
+    for (let q = 0; q < m; q++) if (pos[q] >= 0) lastAt[pos[q]] = P[q];
+    const content = (i) => pos[i] >= 0 && S[pos[i]].length >= 3;
+    const big = (i) => String(TK[P[i]]).length >= 3;   // значимое слово речи (не «и», «в», «на»)
+    for (const [i, to] of jumps) {
+      // начало брошенной попытки: идём назад по словам, совпавшим со сценарием не раньше места возврата; 5 значимых слов подряд
+      // без совпадения (свои слова, мнение) или совпадение раньше места возврата — попытка началась после них
+      let a = i, hit = 0, miss = 0;
+      for (let q = i - 1; q >= 0; q--) {
+        if (pos[q] >= 0 && pos[q] < to) break;
+        if (content(q)) { a = q; hit++; miss = 0; } else if (big(q) && ++miss >= 5) break;
+        if (W[P[i]].s - W[P[q]].s > 90000) break;
+      }
+      let bigN = 0; for (let q = a; q < i; q++) if (big(q)) bigN++;
+      let next = 0, seen = 0;   // после возврата ведущий читает сценарий: из 5 слов речи 3+ совпали (значимые)
+      for (let q = i; q < m && seen < 5; q++) { seen++; if (content(q)) next++; }
+      const from = W[P[a]].s, till = W[P[i]].s, sec = (till - from) / 1000;
+      if (a >= i || sec <= 0.25 || sec > 60) continue;
+      const dense = bigN ? hit / bigN : 0;   // брошенная попытка — это сценарий (а не свои слова, случайно совпавшие)
+      const item = { from, till, p0: P[a], p1: P[i], si: sOf[to], conf: Math.min(1, (next / 5) * 0.5 + Math.min(1, dense) * 0.5) };
+      (next >= 3 && hit >= 1 && dense >= 0.6 && sec <= 30 ? saFound : saDoubt).push(item);
+    }
+    // начало сюжета по выравниванию: самое раннее из последних прочтений первых 12 слов сюжета (заголовок или первая фраза)
+    const segStart = segAt.map((a, k) => { const b = Math.min(k + 1 < segAt.length ? segAt[k + 1] : n, a + 12); let best = -1;
+      for (let q = a; q < b; q++) if (lastAt[q] >= 0 && (best < 0 || lastAt[q] < best)) best = lastAt[q]; return best; });
+    return { n, m, jumps: jumps.length, segStart };
+  } catch (e) { return null; }
+})();
 if (RETAKE_WIN) {
   for (let i = 0; i < sentences.length; i++) {
     const A = sentKeys[i]; let all = startsOf(A, cur, cur + 400);   // сначала рядом (до 400 слов), дальше — только уверенное совпадение
@@ -177,6 +268,13 @@ if (RETAKE_WIN) {
   if (!r) continue;
   if (CUT_RETAKES && r.pick.p > r.first.p) { cuts.push([W[r.first.p].s - 120, W[r.pick.p].s - 120]); retakes.push(cuts[cuts.length - 1]); }
   cur = r.pick.p + 1;
+}
+// дубли по сценарию дополняют прежние: всё, что нашёл прежний поиск, остаётся; новое — только там, где прежний ничего не вырезал
+if (SA) {
+  const hitOld = (a, b) => retakes.some(([x, y]) => x < b - 200 && y > a + 200);
+  for (let k = saFound.length - 1; k >= 0; k--) if (hitOld(saFound[k].from, saFound[k].till)) saFound.splice(k, 1);
+  for (let k = saDoubt.length - 1; k >= 0; k--) if (hitOld(saDoubt[k].from, saDoubt[k].till) || saFound.some(r => r.from < saDoubt[k].till && r.till > saDoubt[k].from)) saDoubt.splice(k, 1);
+  if (CUT_RETAKES) for (const r of saFound) { const c = [Math.max(r.from - 120, r.p0 > 0 ? W[r.p0 - 1].e : 0), r.till - 120]; cuts.push(c); retakes.push(c); }
 }
 // --- повторы вне сценария (04.12, разбор выпуска Алексом): «перед этим наступлением, перед этим наступлением» и брошенное начало
 // «И, знаете, люди… И знаете, люди…». Сверка со сценарием их не видит: оговорка внутри фразы, свои слова, мнение. Оставляем последнюю попытку.
@@ -487,6 +585,11 @@ const chapPos = new Map(), chapHow = new Map();
     for (const m of findAll(a, from, until)) if (!r || m.p !== r.pick.p) cand.push({ p: m.p, how: 'якорь', bonus: 30 });
     for (const f of findFuzzyAll(a, from, false, until)) cand.push({ p: f.p, how: 'якорь нечётко', bonus: 0 });
     if (si >= 0 && segs[si].heading) for (const f of findFuzzyAll(segs[si].heading, from, true, until)) cand.push({ p: f.p, how: 'заголовок', bonus: 0 });
+    // 18.12 (Главный план 5, fx_script_align): ничего не нашлось — место начала сюжета из выравнивания всей речи со сценарием
+    if (SA && si >= 0 && SA.segStart[si] >= from && !cand.some(c => inKeep(W[c.p].s))) {
+      let p = SA.segStart[si]; while (p < WT.length - 1 && !inKeep(W[p].s)) p++;
+      if (p < until + 600) cand.push({ p, how: 'по сценарию', bonus: 0 });
+    }
     const ok = cand.filter(c => inKeep(W[c.p].s)).sort((x, y) => (Math.abs(x.p - exp) - x.bonus) - (Math.abs(y.p - exp) - y.bonus));
     if (ok.length) { chapPos.set(a, ok[0].p); chapHow.set(a, ok[0].how); from = ok[0].p + 1; }
   }
@@ -765,6 +868,7 @@ try {
   for (const h of hidden) if (h.kind !== 'пауза в слове') REVIEW.push({ at_ms: Math.round(toOut(h.at)), why: 'запинка (' + h.kind + '): «' + say(h.text) + '»', prio: 2 });
   for (const p of inserts) if (p.conf != null && p.conf < 0.8 && !['chapter', 'stinger'].includes(p.kind)) REVIEW.push({ at_ms: p.at_ms, why: 'вставка №' + p.marker + ' — место под вопросом', prio: 3 });
   const said = new Map(repeats.map(r => [Math.round(r.at / 1000), r]));
+  for (const d of saDoubt) REVIEW.push({ at_ms: Math.round(toOut(d.from)), why: 'похоже на дубль (не вырезал): «' + say(W.filter(w => w.s >= d.from && w.s < d.till).map(w => w.t).join(' ')) + '»', prio: 4 });   // 18.12 дубли по сценарию: неуверенно — не режем, а показываем
   for (const c of retakes) { if (MANUAL.some(m => m[0] === c[0])) continue; const r = said.get(Math.round(c[0] / 1000)); REVIEW.push({ at_ms: Math.round(toOut(c[0])), why: 'вырезал дубль' + (r ? ': «' + say(r.text) + '»' : ''), prio: 5 }); }
 } catch (e) { REVIEW.length = 0; }
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
@@ -784,6 +888,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
 const low_conf = inserts.filter(p => p.conf < 0.8).map(p => ({ marker: p.marker, at_ms: p.at_ms, conf: p.conf })); // неуверенные места → человеку на проверку
 const stats = { total_ms: Math.round(total), cut_ms: Math.round(cutMs), cuts: merged.length, manual_cuts: MANUAL.length, hidden_cuts: hidden.map(h => ({ at_ms: Math.round(toOut(h.at)), kind: h.kind, text: String(h.text).slice(0, 80) })), inserts_placed: inserts.length, inserts_missed: missed, low_conf, shorts: shorts.length, settings: { cut_pauses: CUT_PAUSES, cut_retakes: CUT_RETAKES, pause_cut_ms: PAUSE_MS, pause_keep_ms: KEEP_MS }, speedups: speedSegs.length, screen_share: SCREEN };
 stats.retakes = retakes.length;
+if (SALIGN) stats.script_align = SA ? { jumps: SA.jumps, found: saFound.length, doubt: saDoubt.length, doubts: saDoubt.slice(0, 30).map(d => ({ from: d.from, till: d.till, conf: Math.round(d.conf * 100) / 100 })) } : { off: 'выравнивание не вышло — дубли как раньше' };   // 18.12 дубли по сценарию
 // 15.12 (задача 50): точные слова — сверка AssemblyAI с GigaAM на сервере монтажа («Точные слова (GigaAM)» перед «Расшифровка готова»)
 stats.local_asr = (() => { try { const l = tr.local_asr; if (!l) return null; return { status: l.status, model: l.model, asr_s: l.asr_s, waited_s: l.waited_s, speed_x: l.speed_x, retimed: l.retimed_n, inserted: l.inserted_n, suspect: l.suspect || null, error: l.error ? String(l.error).slice(0, 200) : null, inserted_at: (l.inserted || []).slice(0, 20).map(x => ({ at_ms: Math.round(toOut(x.at)), text: x.text, why: x.why })) }; } catch (e) { return null; } })();
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»

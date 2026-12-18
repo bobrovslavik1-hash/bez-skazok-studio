@@ -81,7 +81,8 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('hidden_pauses_check', None, [['node', N + 'hidden_pauses_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: запинки внутри слова
     ('review_check', None, [['node', N + 'review_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12 задача 47: места для нарезки, тишина под «Радаром»
     ('chunk_s_check', None, [['node', N + 'chunk_s_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 15.12 задача 52: куски по 2 минуты (edl.chunk_s)
-    ('corner_check', None, [['node', N + 'corner_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 18.12 задача 57: вставка в углу (layout 'corner')
+    ('corner_check', None, [['node', N + 'corner_check.js', K5, N + 'data_2026-12-10.json.gz']]),
+    ('script_align_check', None, [['node', N + 'script_align_check.js', K5, N + 'data_2026-11-30.json.gz', N + 'data_2026-12-01.json.gz', N + 'data_2026-12-10.json.gz']]),   # 18.12 Главный план 5: дубли по сценарию, главы по выравниванию   # 18.12 задача 57: вставка в углу (layout 'corner')
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
 ]
 
