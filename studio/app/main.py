@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, backup, catalog, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
+from . import alerts, analyst, apify, auth, backup, catalog, hostbackup, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -357,6 +357,88 @@ def backup_check_internal(request: Request):
     if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
         raise HTTPException(403, 'Нет доступа')
     return backup.check()
+
+
+# ---------- копии секретов и процессов n8n (18.12, Главный план 4.2) ----------
+def _wkey(request: Request) -> None:
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+
+
+@app.get('/internal/hostbackup/plan')
+def hostbackup_plan(request: Request):
+    """n8n «💾 Копия процессов и секретов» (ключ сервера монтажа): что отправить в Telegram — ключ (один раз) и свежие копии."""
+    _wkey(request)
+    return hostbackup.plan()
+
+
+@app.get('/internal/hostbackup/file/{item}')
+def hostbackup_file(item: str, request: Request):
+    _wkey(request)
+    try:
+        name, body = hostbackup.file(item)
+    except (hostbackup.CopyError, ValueError) as e:
+        raise HTTPException(404, str(e))
+    return Response(body, media_type='application/octet-stream', headers={'Content-Disposition': f'attachment; filename="{name}"'})
+
+
+@app.post('/internal/hostbackup/sent')
+async def hostbackup_sent(request: Request):
+    _wkey(request)
+    b = await _body(request)
+    try:
+        return hostbackup.sent(str(b.get('id') or ''), {'message_id': b.get('message_id')})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get('/api/copies')
+def copies_status(user=Depends(auth.current_user)):
+    """Настройки → «🔐 Ключ копий»: есть ли ключ, последние копии, последний запуск на сервере."""
+    return hostbackup.status(user['workspace_id'])
+
+
+@app.post('/api/copies/key')
+async def copies_key(request: Request, user=Depends(auth.current_user)):
+    """Создать ключ копий паролем Алекса. Пароль нигде не хранится и не пишется в журнал."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    pw, pw2 = str(b.get('password') or ''), str(b.get('password2') or '')
+    if pw != pw2:
+        raise HTTPException(400, 'Пароли не совпадают')
+    try:
+        await run_in_threadpool(hostbackup.create_key, pw, user['login'], bool(b.get('replace')), user['workspace_id'])
+    except hostbackup.CopyError as e:
+        raise HTTPException(400, str(e))
+    return hostbackup.status(user['workspace_id'])
+
+
+@app.post('/api/copies/check')
+async def copies_check(request: Request, user=Depends(auth.current_user)):
+    """Проверить пароль: открывает ли он ключ и последнюю копию секретов (файлы сходятся с manifest)."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    try:
+        res = await run_in_threadpool(hostbackup.check_password, str(b.get('password') or ''), user['workspace_id'])
+    except hostbackup.CopyError as e:
+        db.audit(user['login'], 'Ключ копий: пароль не подошёл', {}, user['workspace_id'])
+        raise HTTPException(400, str(e))
+    db.audit(user['login'], 'Ключ копий: пароль проверен', {'copy_ok': (res.get('copy') or {}).get('ok')}, user['workspace_id'])
+    return res
+
+
+@app.get('/api/copies/key-file')
+def copies_key_file(user=Depends(auth.current_user)):
+    """Скачать ключ копий (он зашифрован паролем — без пароля бесполезен)."""
+    _owner(user)
+    try:
+        body = hostbackup.key_file(user['workspace_id'])
+    except hostbackup.CopyError as e:
+        raise HTTPException(404, str(e))
+    return Response(body, media_type='application/octet-stream', headers={'Content-Disposition': f'attachment; filename="{hostbackup.KEY_FILE}"'})
 
 
 # ---------- статистика в боте (11.12, «Аналитик» шаг 10) ----------

@@ -66,6 +66,7 @@ STUDIO = [
     ('inventory_check', None, [[PY, T + 'inventory_check.py']]),   # 18.12 Главный план 4.1: опись сервера без секретов
     ('error_queue_check', 'pg', [[PY, T + 'error_queue_check.py']]),   # 18.12 Главный план 3: сообщение о сбое без повторов
     ('pulse_check', 'pg', [[PY, T + 'pulse_check.py']]),   # 18.12 Главный план 3: «пульс» выпуска 16:00 / 17:00
+    ('hostbackup_check', 'pg', [[PY, T + 'hostbackup_check.py']]),   # 18.12 Главный план 4.2: ключ копий, копии секретов и процессов n8n
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
 ]
@@ -95,7 +96,7 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
 ]
 
 LINT = [
-    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', 'deploy/inventory.py', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
+    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', 'deploy/inventory.py', 'deploy/hostbackup.py', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
     # 18.12: скрипты сервера — синтаксис (сломанный update.sh остановил бы автообновление)
     ('bash -n deploy', None, [['bash', '-n', 'deploy/update.sh'], ['bash', '-n', 'deploy/install.sh']]),
     ('node --check app.js', None, [['node', '--check', 'studio/web/app.js']]),

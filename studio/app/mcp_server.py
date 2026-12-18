@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, backup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory
+from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -82,8 +82,15 @@ async def storage_report() -> dict:
 async def backup_check() -> dict:
     """Ночная копия базы: собрать полную копию как ночью (сжатую), распаковать и залить во временные копии таблиц
     (транзакция откатывается — база не меняется), сверить строки 1:1 и повторную заливку (без дублей). Размер, влезает ли
-    в Telegram, таблицы вне копии (unknown — новые, дописать в backup.TABLES или EXCLUDED). Только чтение."""
-    return await _run(backup.check)
+    в Telegram, таблицы вне копии (unknown — новые, дописать в backup.TABLES или EXCLUDED). host_copies (18.12, Главный план 4.2) —
+    копии секретов и процессов n8n с сервера: есть ли ключ копий, последние копии (когда, размер, ушли ли в Telegram),
+    последний запуск deploy/hostbackup.py и его ошибки. Только чтение."""
+    res = await _run(backup.check)
+    try:
+        res['host_copies'] = await _run(hostbackup.status)
+    except Exception as e:   # noqa — проверка копии базы не должна падать из-за копий хоста
+        res['host_copies'] = {'error': str(e)[:200]}
+    return res
 
 
 @mcp.tool()

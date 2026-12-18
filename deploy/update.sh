@@ -77,6 +77,28 @@ if [ -f "$SRC/deploy/inventory.py" ]; then
     fi
   fi
 fi
+# ---------- копии секретов и процессов n8n (18.12, Главный план 4.2) ----------
+# deploy/hostbackup.py: n8n export процессов и входов + архив .env, studio.env, worker.env, ключ Google, compose, Caddyfile →
+# Студия (шифрует ключом копий, хранит 3 дня; в Telegram шлёт процесс n8n «💾 Копия процессов и секретов»).
+# Раз в сутки в 03:00–03:59 по времени сервера и сразу, когда скрипт поменялся. Не во время монтажа или публикации.
+# Отдельный процесс, предел 10 минут, без замка обновлений (9>&-): сбой копии обновлениям не мешает.
+HB=$DIR/.host-backup-at
+if [ -f "$SRC/deploy/hostbackup.py" ] && command -v python3 >/dev/null 2>&1; then
+  HBS=$(sha256sum "$SRC/deploy/hostbackup.py" 2>/dev/null | cut -c1-16)
+  HBDUE=""
+  [ "$HBS" != "$(cat "$HB" 2>/dev/null)" ] && HBDUE=1
+  [ "$(date +%H)" = 03 ] && [ $(( $(date +%s) - $(stat -c %Y "$HB" 2>/dev/null || echo 0) )) -ge 72000 ] && HBDUE=1
+  if [ -n "$HBDUE" ]; then
+    HBBUSY=$(printf "SELECT count(*) FROM k_episodes WHERE status IN ('recording', 'rendering', 'publishing') AND updated_at > now() - interval '2 hours';\n" |
+      ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
+    # Студия ещё старая (без app.hostbackup) — ждём, отметку не ставим
+    if [ "${HBBUSY:-1}" = 0 ] && ( cd "$DIR" && docker compose exec -T studio python -c "import app.hostbackup, pyrage" >/dev/null 2>&1 ); then
+      echo "$HBS" > "$HB"
+      cp "$SRC/deploy/hostbackup.py" /tmp/studio-hostbackup.py &&
+        ( cd "$DIR" && timeout 600 python3 -I /tmp/studio-hostbackup.py --dir "$DIR" >>"$LOG" 2>&1 9>&- ) || log "копии хоста: не получились (код $?)"
+    fi
+  fi
+fi
 cd "$SRC" || exit 0
 if ! git fetch -q origin main 2>>"$LOG"; then
   n=$(( $(cat "$FETCH_FAILS" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FETCH_FAILS"

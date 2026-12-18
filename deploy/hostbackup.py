@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Копия секретов и процессов n8n с сервера (Главный план 4.2, 18.12). Запускает update.sh: ночью раз в сутки (03:00–03:59
+по времени сервера) и сразу после смены этого файла, если монтаж свободен. Только стандартная библиотека Python 3.
+
+Что делает:
+  1. n8n export:workflow --all и n8n export:credentials --all внутри контейнера n8n (входы остаются зашифрованы ключом n8n),
+     файлы забирает `docker compose cp` во временную папку (права 700), в контейнере сразу стирает.
+  2. Процессы — gzip → Студия (`python -m app.hostbackup put workflows`): хранится 3 дня, ночью уходит в Telegram.
+  3. Архив секретов: .env, docker-compose.yml, override, Caddyfile, studio.env, .studio-state, install_konveyer.sh,
+     konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n + manifest.json (размер и sha256 каждого
+     файла, версия n8n, коммит, имя сервера) → проверка, что архив читается → Студия (`put secrets`) шифрует ключом копий.
+     Ключа копий ещё нет — Студия отвечает «ключ не создан», это не сбой.
+  4. Отчёт о запуске → Студия (`python -m app.hostbackup report`): MCP backup_check, Настройки, правило алертов 16.
+Ничего на сервере не меняет и не удаляет, кроме своей временной папки. Секреты не печатает.
+
+    python3 -I deploy/hostbackup.py --dir /opt/n8n
+    python3 -I deploy/hostbackup.py --selftest      # без сервера: сборка и проверка архива на выдуманных файлах
+"""
+import argparse
+import datetime as dt
+import gzip
+import hashlib
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+SECRET_FILES = ['.env', 'docker-compose.yml', 'docker-compose.override.yml', 'Caddyfile', 'studio.env', '.studio-state',
+                'install_konveyer.sh', 'konveyer-worker/worker.env']
+SECRET_DIRS = ['konveyer-secrets']
+FORMAT = 'bez-skazok-secrets'
+
+
+def sh(cmd, cwd, inp=None, timeout=300):
+    return subprocess.run(cmd, cwd=cwd, input=inp, capture_output=True, timeout=timeout)
+
+
+def sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def n8n_export(d: str, tmp: str, what: str) -> bytes:
+    """what: workflow | credentials. Возвращает JSON-файл байтами (в контейнере файл сразу стирается)."""
+    inside = f'/tmp/studio-export-{what}-{os.getpid()}.json'
+    try:
+        r = sh(['docker', 'compose', 'exec', '-T', 'n8n', 'n8n', f'export:{what}', '--all', f'--output={inside}'], d, timeout=420)
+        if r.returncode:
+            tail = (r.stderr or r.stdout).decode('utf-8', 'replace').strip().splitlines()[-1:] or ['']
+            raise RuntimeError(f'n8n export:{what}: код {r.returncode} {tail[0][:160]}')
+        out = os.path.join(tmp, f'{what}.json')
+        r = sh(['docker', 'compose', 'cp', f'n8n:{inside}', out], d, timeout=120)
+        if r.returncode:
+            raise RuntimeError(f'docker compose cp {what}: код {r.returncode} {r.stderr.decode("utf-8", "replace")[-160:]}')
+        with open(out, 'rb') as f:
+            body = f.read()
+        os.remove(out)
+        if not isinstance(json.loads(body), list):
+            raise RuntimeError(f'n8n export:{what}: не список')
+        return body
+    finally:
+        sh(['docker', 'compose', 'exec', '-T', 'n8n', 'rm', '-f', inside], d, timeout=60)
+
+
+def build_archive(d: str, extra: dict, meta: dict) -> tuple:
+    """Архив секретов tar.gz в памяти: файлы с сервера + extra {путь в архиве: байты} + manifest.json.
+    Возвращает (байты, manifest)."""
+    files, missing = {}, []
+    for rel in SECRET_FILES:
+        p = os.path.join(d, rel)
+        if os.path.isfile(p):
+            with open(p, 'rb') as f:
+                files[rel] = f.read()
+        else:
+            missing.append(rel)
+    for rel in SECRET_DIRS:
+        p = os.path.join(d, rel)
+        if not os.path.isdir(p):
+            missing.append(rel + '/')
+            continue
+        for name in sorted(os.listdir(p)):
+            fp = os.path.join(p, name)
+            if os.path.isfile(fp):
+                with open(fp, 'rb') as f:
+                    files[f'{rel}/{name}'] = f.read()
+    files.update(extra)
+    man = {'format': FORMAT, 'version': 1, **meta, 'missing': missing,
+           'files': [{'path': k, 'bytes': len(v), 'sha256': sha(v)} for k, v in sorted(files.items())]}
+    buf = io.BytesIO()
+    now = int(time.time())
+    with tarfile.open(fileobj=buf, mode='w:gz') as tf:
+        for k, v in [('manifest.json', json.dumps(man, ensure_ascii=False, indent=1).encode())] + sorted(files.items()):
+            ti = tarfile.TarInfo(k)
+            ti.size, ti.mtime, ti.mode = len(v), now, 0o600
+            tf.addfile(ti, io.BytesIO(v))
+    return buf.getvalue(), man
+
+
+def verify_archive(raw: bytes, man: dict) -> None:
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as tf:
+        for f in man['files']:
+            body = tf.extractfile(f['path']).read()
+            if len(body) != f['bytes'] or sha(body) != f['sha256']:
+                raise RuntimeError('архив не сходится с manifest: ' + f['path'])
+
+
+def put(d: str, kind: str, raw: bytes, meta: dict) -> dict:
+    r = sh(['docker', 'compose', 'exec', '-T', 'studio', 'python', '-m', 'app.hostbackup', 'put', kind, '--meta',
+            json.dumps(meta, ensure_ascii=False)], d, inp=raw, timeout=300)
+    try:
+        return json.loads(r.stdout.decode().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {'error': f'Студия не приняла копию (код {r.returncode}): {r.stderr.decode("utf-8", "replace")[-200:]}'}
+
+
+def run(d: str) -> dict:
+    t0 = time.time()
+    rep = {'started_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'host': socket.gethostname(), 'steps': {}}
+    tmp = tempfile.mkdtemp(prefix='studio-hostbackup-')
+    os.chmod(tmp, 0o700)
+    try:
+        meta = {'created_at': rep['started_at'], 'host': rep['host']}
+        r = sh(['docker', 'compose', 'exec', '-T', 'n8n', 'n8n', '--version'], d, timeout=60)
+        meta['n8n_version'] = r.stdout.decode().strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else None
+        r = sh(['git', '-C', os.path.join(d, 'studio-src'), 'rev-parse', '--short', 'HEAD'], d, timeout=30)
+        meta['repo_commit'] = r.stdout.decode().strip() or None
+        extra = {}
+        try:
+            wf = n8n_export(d, tmp, 'workflow')
+            extra['n8n/workflows.json'] = wf
+            res = put(d, 'workflows', gzip.compress(wf, 9), meta)
+            rep['steps']['workflows'] = res
+        except Exception as e:   # noqa — один шаг с ошибкой не отменяет остальные
+            rep['steps']['workflows'] = {'error': str(e)[:300]}
+        try:
+            extra['n8n/credentials.json'] = n8n_export(d, tmp, 'credentials')
+        except Exception as e:   # noqa
+            rep['steps']['credentials'] = {'error': str(e)[:300]}
+        r = sh(['crontab', '-l'], d, timeout=30)
+        if r.returncode == 0:
+            extra['host/crontab-root.txt'] = r.stdout
+        try:
+            raw, man = build_archive(d, extra, meta)
+            verify_archive(raw, man)
+            rep['steps']['secrets'] = put(d, 'secrets', raw, meta) | {'missing': man['missing']}
+        except Exception as e:   # noqa
+            rep['steps']['secrets'] = {'error': str(e)[:300]}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    rep['seconds'] = round(time.time() - t0, 1)
+    errs = [f'{k}: {v["error"]}' for k, v in rep['steps'].items() if isinstance(v, dict) and v.get('error')]
+    no_key = [e for e in errs if 'ключ копий не создан' in e]
+    rep['ok'] = not [e for e in errs if e not in no_key]
+    rep['no_key'] = bool(no_key)
+    rep['errors'] = errs
+    sh(['docker', 'compose', 'exec', '-T', 'studio', 'python', '-m', 'app.hostbackup', 'report'], d,
+       inp=json.dumps(rep, ensure_ascii=False).encode(), timeout=120)
+    return rep
+
+
+def selftest() -> int:
+    d = tempfile.mkdtemp(prefix='hb-selftest-')
+    try:
+        for rel, body in (('.env', 'N8N_ENCRYPTION_KEY=test\n'), ('studio.env', 'STUDIO_SECRET=x\n'), ('Caddyfile', 'a.sslip.io {}\n'),
+                          ('konveyer-worker/worker.env', 'WORKER_KEY=y\n'), ('konveyer-secrets/sa.json', '{"type": "service_account"}')):
+            os.makedirs(os.path.dirname(os.path.join(d, rel)) or d, exist_ok=True)
+            with open(os.path.join(d, rel), 'w') as f:
+                f.write(body)
+        extra = {'n8n/workflows.json': b'[{"name": "x", "nodes": []}]', 'n8n/credentials.json': b'[{"id": "1", "data": "enc"}]'}
+        raw, man = build_archive(d, extra, {'created_at': 'now', 'host': 'test'})
+        verify_archive(raw, man)
+        paths = {f['path'] for f in man['files']}
+        need = {'.env', 'studio.env', 'Caddyfile', 'konveyer-worker/worker.env', 'konveyer-secrets/sa.json', 'n8n/workflows.json',
+                'n8n/credentials.json'}
+        assert need <= paths, paths
+        assert 'docker-compose.yml' in man['missing'] and 'install_konveyer.sh' in man['missing'], man['missing']
+        bad = bytearray(raw)
+        try:   # испорченный архив проверка не пропускает
+            verify_archive(bytes(bad[:len(bad) // 2]), man)
+            return 1
+        except Exception:   # noqa
+            pass
+        print('selftest ok:', len(man['files']), 'файлов,', len(raw), 'байт')
+        return 0
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--dir', default='/opt/n8n')
+    ap.add_argument('--selftest', action='store_true')
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    rep = run(a.dir)
+    w, s = rep['steps'].get('workflows') or {}, rep['steps'].get('secrets') or {}
+    print(f"{dt.datetime.now():%F %T} копии хоста: процессы — {'ошибка: ' + w['error'] if w.get('error') else str(w.get('workflows')) + ' шт.'}; "
+          f"секреты — {'нет ключа копий' if rep['no_key'] else ('ошибка: ' + s['error']) if s.get('error') else str(s.get('files')) + ' файлов'}; "
+          f"{rep['seconds']} с")
+    return 0 if rep['ok'] else 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

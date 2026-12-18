@@ -20,6 +20,8 @@ fire(rule, key, text, urgent) — одно правило по одному кл
                       сегодня есть сценарий или запись, а превью нет к 16:00 — «стоит на шаге X»; превью есть, но не опубликовано
                       к 17:00 (или монтаж всё ещё идёт) — второе сообщение. Монтаж меньше часа без ошибки — норма, ждём.
                       Каждое — раз в день; часы и «норма» — 'alerts:cfg' pulse_*_h, pulse_grace_min.
+  16 copies         — копии сервера (18.12, Главный план 4.2, hostbackup.py): копии процессов n8n или секретов нет больше 30 ч
+                      (секретов — только когда ключ копий создан) или она не ушла в Telegram за 6 ч. Ночью копится до утра.
 
 Переключатель «Алерты в Telegram» (fx_alerts) у направления. Выключен у всех — ничего не проверяется и не шлётся.
 Ошибка в одном правиле — запись в лог, остальные правила работают. Пороги — studio_settings 'alerts:cfg' (без правки кода).
@@ -46,6 +48,7 @@ DEFAULTS = {
     'missed_share': 0.2, 'missed_min_total': 5,
     'pulse_preview_h': 16, 'pulse_publish_h': 17, 'pulse_until_h': 22,   # «пульс»: часы по Софии; позже pulse_until_h не шлём
     'pulse_grace_min': 60,   # запись монтируется меньше часа и без ошибки — это норма, «пульс» ждёт, а не шлёт
+    'copies_stale_h': 30, 'copies_unsent_h': 6,   # 16 копии сервера (18.12, Главный план 4.2)
 }
 PLAT_NAME = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram', 'telegram': 'Telegram'}
 PUB_S = ('publish_requested', 'publishing', 'published')   # 'partial' — «Готов частично», это ещё проверка, не публикация
@@ -478,8 +481,35 @@ def rule_pulse(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
     return out
 
 
+def rule_copies(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
+    """16 (18.12, Главный план 4.2): копия процессов n8n или секретов не делалась больше copies_stale_h (секретов — только если
+    ключ копий создан раньше), или сделана, но не ушла в Telegram за copies_unsent_h. Молчит, пока хост ни разу не запускал копию."""
+    from . import hostbackup
+    st = hostbackup.status(ws)
+    run = st.get('host_run') or {}
+    if not run:
+        return 0
+    stale, unsent, n = float(c['copies_stale_h']), float(c['copies_unsent_h']), 0
+    why = '; '.join(run.get('errors') or [])[:300]
+    tail = f'\nПоследний запуск: {_ago(now, _ts(run.get("started_at"))) or "?"} назад{". Ошибка: " + why if why else ""}.\nСкажи Claude «посмотри копии».'
+    names = {'workflows': 'процессов n8n', 'secrets': 'секретов'}
+    for kind in ('workflows', 'secrets'):
+        if kind == 'secrets':
+            k = st['key']
+            if not k.get('set') or (_ts(k.get('created_at')) or now) > now - dt.timedelta(hours=stale):
+                continue
+        last = (st['last'] or {}).get(kind) or {}
+        at = _ts(last.get('at'))
+        if not at or at < now - dt.timedelta(hours=stale):
+            n += fire('copies', f'stale:{kind}', f'⚠️ Копия {names[kind]} не делалась больше {int(stale)} ч.' + tail, now=now, ws=ws) == 'sent'
+        elif not last.get('sent_at') and at < now - dt.timedelta(hours=unsent):
+            n += fire('copies', f'unsent:{kind}', f'⚠️ Копия {names[kind]} сделана, но не ушла в Telegram: процесс n8n '
+                      '«💾 Копия процессов и секретов» не отправил её. Скажи Claude «посмотри копии».', now=now, ws=ws) == 'sent'
+    return n
+
+
 RULES = [('1 не опубликовалось', rule_not_published), ('2 сбор сломан', rule_collect_broken), ('3 квота YouTube', rule_quota),
-         ('14 брак монтажа', rule_montage_bad), ('15 пульс выпуска', rule_pulse)]
+         ('14 брак монтажа', rule_montage_bad), ('15 пульс выпуска', rule_pulse), ('16 копии сервера', rule_copies)]
 
 
 def run_once(now: dt.datetime | None = None, ws: str = config.WORKSPACE) -> dict:

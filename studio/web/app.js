@@ -5326,6 +5326,7 @@
               <li>Токен никому не пересылай и в чат не вставляй.</li></ol></div></div>
           <div class="card" id="svc-apify"></div>
           <div class="card" id="svc-gemini"></div>
+          <div class="card" id="copies-key"></div>
           <div class="card"><div class="card-h"><h2>Сменить пароль</h2></div><div class="card-b">
             <div class="form-row" style="margin-bottom:8px"><input class="input" type="password" id="pw0" placeholder="Текущий пароль" autocomplete="current-password" style="flex:1"></div>
             <div class="form-row"><input class="input" type="password" id="pw1" placeholder="Новый, от 10 символов" autocomplete="new-password" style="flex:1"><button class="btn primary" id="pwsave">Сменить</button></div>
@@ -5346,10 +5347,60 @@
       </div>`;
     drawApify($('#svc-apify'), (d.services || {}).apify || {}, d.role === 'owner');
     drawGemini($('#svc-gemini'), (d.services || {}).gemini || {}, d.role === 'owner');
+    drawCopies($('#copies-key'), d.role === 'owner');
     view.querySelector('[data-look-s]').addEventListener('click', openLook);
     $('#pwsave').addEventListener('click', async () => {
       try { await api('/api/password', { body: { current: $('#pw0').value, new: $('#pw1').value } }); toast('Пароль изменён'); $('#pw0').value = $('#pw1').value = ''; }
       catch (e) { toast(e.message, true); }
+    });
+  }
+
+  // Ключ копий (18.12, Главный план 4.2): пароль Алекса шифрует закрытую часть ключа; сервер копирует секреты открытой частью.
+  // Пароль не хранится нигде: ни в Студии, ни в журнале. Потеряешь пароль — копии секретов не открыть.
+  async function drawCopies(box, owner) {
+    if (!box) return;
+    let c;
+    try { c = await api('/api/copies'); } catch (e) { box.innerHTML = `<div class="card-h"><h2>🔐 Ключ копий</h2></div><div class="card-b">${esc(e.message)}</div>`; return; }
+    const k = c.key || {}, L = c.last || {}, run = c.host_run || {};
+    const kb = n => n == null ? '—' : n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' МБ' : Math.max(1, Math.round(n / 1024)) + ' КБ';
+    const row = (t, x, extra) => x ? `<dt>${t}</dt><dd>${dt(x.at)} · ${kb(x.bytes)}${extra}${x.sent_at ? ' · ушла в Telegram' : ' · <span class="muted">ещё не в Telegram</span>'}</dd>` : `<dt>${t}</dt><dd class="muted">ещё не было</dd>`;
+    box.innerHTML = `<div class="card-h"><h2>🔐 Ключ копий</h2>${k.set ? badge('создан', 'ok') : badge('не создан', 'warn')}</div><div class="card-b">
+      <p style="margin-top:0">Каждую ночь сервер копирует то, чего нет в копии базы: входы n8n, ключ шифрования n8n, studio.env, worker.env, ключ Google, compose и Caddyfile.
+        Копию он шифрует ключом копий, а открыть её можно только твоим паролем. Пароль нигде не хранится — ни на сервере, ни у Claude.</p>
+      <dl class="kv">${row('Процессы n8n', L.workflows, L.workflows && L.workflows.workflows != null ? ` · ${L.workflows.workflows} шт.` : '')}
+        ${k.set ? row('Секреты', L.secrets, L.secrets && L.secrets.files != null ? ` · файлов ${L.secrets.files}` : '') : ''}
+        ${run.started_at ? `<dt>Последний запуск</dt><dd>${when(run.started_at)}${(run.errors || []).filter(e => !/ключ копий не создан/.test(e)).length ? ` · <span class="errtxt">${esc(run.errors.filter(e => !/ключ копий не создан/.test(e)).join('; '))}</span>` : ''}</dd>` : ''}
+        ${k.set ? `<dt>Ключ</dt><dd>создан ${dt(k.created_at)} · …${esc(k.recipient_tail || '')}${k.sent_at ? ' · файл ключа в Telegram' : ' · файл ключа придёт в Telegram в течение часа'}</dd>` : ''}</dl>
+      ${!owner ? '<p class="muted" style="margin-bottom:0">Ключ создаёт только владелец кабинета.</p>' : k.set ? `
+        <form class="form-row" id="cpcheck" autocomplete="off" style="margin-top:12px"><input class="input" type="password" id="cppw" placeholder="Пароль ключа копий" autocomplete="off" style="flex:1;min-width:200px">
+          <button class="btn small" type="submit">Проверить пароль и копию</button></form>
+        <div class="actions" style="margin-top:10px"><a class="btn small" href="/api/copies/key-file">${I.ext}Скачать файл ключа</a></div>` : `
+        <ol class="steps"><li>Придумай пароль от 12 знаков — например, 3–4 слова через пробел.</li>
+          <li>Запиши его в менеджер паролей и на бумагу. Потеряешь — копии секретов не открыть, восстановить пароль нельзя.</li>
+          <li>Введи два раза и нажми «Создать ключ». Файл ключа придёт в Telegram — закрепи это сообщение.</li></ol>
+        <form id="cpform" autocomplete="off"><div class="form-row" style="margin-bottom:8px"><input class="input" type="password" id="cp1" placeholder="Пароль копий, от 12 знаков" autocomplete="new-password" style="flex:1"></div>
+          <div class="form-row"><input class="input" type="password" id="cp2" placeholder="Ещё раз" autocomplete="new-password" style="flex:1"><button class="btn primary" type="submit">Создать ключ</button></div></form>`}</div>`;
+    const form = $('#cpform', box);
+    if (form) form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const btn = form.querySelector('button'), p1 = $('#cp1', box), p2 = $('#cp2', box);
+      if (p1.value !== p2.value) { toast('Пароли не совпадают', true); return; }
+      btn.disabled = true; btn.textContent = 'Создаю…';
+      try { await api('/api/copies/key', { body: { password: p1.value, password2: p2.value } }); p1.value = p2.value = ''; toast('Ключ копий создан. Первая копия секретов — этой ночью'); drawCopies(box, owner); }
+      catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Создать ключ'; }
+    });
+    const chk = $('#cpcheck', box);
+    if (chk) chk.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const btn = chk.querySelector('button'), inp = $('#cppw', box);
+      btn.disabled = true;
+      try {
+        const r = await api('/api/copies/check', { body: { password: inp.value } });
+        inp.value = '';
+        const cp = r.copy;
+        toast(!cp ? 'Пароль подходит. Копии секретов ещё не было — проверь завтра' : cp.ok ? `Пароль подходит, копия открывается: файлов ${cp.files}, входов n8n ${cp.credentials ?? '—'}` : 'Пароль подходит, но копия не открылась: ' + cp.error, cp && !cp.ok);
+      } catch (e) { toast(e.message, true); }
+      btn.disabled = false;
     });
   }
 
