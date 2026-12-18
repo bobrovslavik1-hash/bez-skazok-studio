@@ -18,6 +18,7 @@
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -674,11 +675,23 @@ def sec_schedule(a, ctx):
         pass
     out['cron_d'] = crond
     out['cron_periodic'] = {}
+    foreign = []   # (18.12, 4.5) скрипты расписания, которые не ставил ни один пакет: путь, размер, sha256, начало (секреты скрыты)
     for per in ('hourly', 'daily', 'weekly', 'monthly'):
         try:
             out['cron_periodic'][per] = sorted(x for x in os.listdir('/etc/cron.' + per) if not x.startswith('.'))
         except OSError:
-            pass
+            continue
+        for x in out['cron_periodic'][per]:
+            path = f'/etc/cron.{per}/{x}'
+            if x == 'placeholder' or run(['dpkg', '-S', path], 10)[0] == 0:
+                continue
+            try:
+                body = open(path, 'rb').read()
+            except OSError:
+                continue
+            foreign.append({'path': path, 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()[:16],
+                            'head': body[:600].decode('utf-8', 'replace').splitlines()[:12]})
+    out['cron_foreign'] = foreign
     users = {}
     try:
         for f in sorted(os.listdir('/var/spool/cron/crontabs')):
@@ -753,6 +766,12 @@ def sec_security(a, ctx):
     out['deploy_key'] = os.path.exists('/root/.ssh/studio_deploy')
     rc, f2b = run(['systemctl', 'is-active', 'fail2ban'], 10)
     out['fail2ban'] = f2b.strip() or 'нет'
+    if out['fail2ban'] == 'active':   # (18.12, 4.5) сколько неудачных входов по SSH увидел и сколько адресов забанил
+        rc, st = run(['fail2ban-client', 'status', 'sshd'], 15)
+        if rc == 0:
+            num = lambda k: next((int(m) for m in re.findall(k + r':\s*(\d+)', st)), None)
+            out['fail2ban_sshd'] = {'failed_now': num('Currently failed'), 'failed_total': num('Total failed'),
+                                    'banned_now': num('Currently banned'), 'banned_total': num('Total banned')}
     rc, uu = run(['systemctl', 'is-enabled', 'unattended-upgrades'], 10)
     out['unattended_upgrades'] = uu.strip() or 'нет'
     out['auto_upgrades_conf'] = _lines(_read('/etc/apt/apt.conf.d/20auto-upgrades'), 10)

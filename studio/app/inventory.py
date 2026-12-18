@@ -173,6 +173,10 @@ def risks(h: dict | None) -> list:
         if sshd.get('permitrootlogin') == 'yes':
             out.append('root может входить по SSH и с паролем (PermitRootLogin yes).')
     sec = h.get('security') or {}
+    if isinstance(sshd, dict) and sshd.get('passwordauthentication') == 'yes' and sec.get('fail2ban') not in (None, 'active'):
+        out.append('Защиты от подбора пароля SSH нет (fail2ban: %s) — update.sh ставит её сам (18.12, «да» Алекса).' % sec.get('fail2ban'))
+    for c in (h.get('schedule') or {}).get('cron_foreign') or []:
+        out.append('Скрипт расписания не из пакетов: %s (%d байт) — проверить, что это и кто его поставил (4.5).' % (c.get('path'), c.get('bytes') or 0))
     ufw = ports.get('ufw')
     ipt = ports.get('iptables_input') or {}
     if (ufw == 'нет ufw' or (isinstance(ufw, list) and any('inactive' in str(x) for x in ufw[:2]))) and ipt.get('policy') == 'ACCEPT' and not ipt.get('rules'):
@@ -181,13 +185,14 @@ def risks(h: dict | None) -> list:
     if up.get('security'):
         out.append('Не поставлено обновлений безопасности системы: %d (всего обновлений %d).' % (up['security'], up.get('total', 0)))
     if sec.get('reboot_required'):
-        out.append('Система просит перезагрузку после обновлений.')
+        out.append('Система просит перезагрузку после обновлений — update.sh перезагрузит её сам ночью, 05:20–05:40 по Софии, '
+                   'если не идёт монтаж или публикация (18.12, «да» Алекса).')
     if sec.get('unattended_upgrades') not in (None, 'enabled'):
         out.append('Автоматические обновления безопасности не включены (unattended-upgrades: %s).' % sec.get('unattended_upgrades'))
     nn = h.get('n8n') or {}
     if 'внутри тома' in str(nn.get('encryption_key') or ''):
         out.append('Ключ шифрования входов n8n лежит только в томе n8n на этом сервере: без него копия входов бесполезна. '
-                   'Копии вне сервера пока нет (4.2).')
+                   'Копия вне сервера — в ночном архиве секретов (4.2), когда создан ключ копий.')
     if nn.get('community_nodes'):
         out.append('В n8n стоят community-узлы (%s) — при восстановлении их нужно поставить до импорта процессов.' % ', '.join(sorted(nn['community_nodes'])))
     cons = (h.get('docker') or {}).get('containers') or []
@@ -258,7 +263,7 @@ def brief(h: dict | None = None) -> dict:
     out['schedule'] = {'root_crontab': sch.get('root_crontab'), 'cron_d': sch.get('cron_d'), 'custom_units': sch.get('custom_units'),
                        'timers': sch.get('timers'), 'failed': sch.get('units_failed')}
     sec = h.get('security') or {}
-    out['security'] = {k: sec.get(k) for k in ('sshd', 'authorized_keys', 'login_users', 'fail2ban', 'unattended_upgrades', 'upgradable',
+    out['security'] = {k: sec.get(k) for k in ('sshd', 'authorized_keys', 'login_users', 'fail2ban', 'fail2ban_sshd', 'unattended_upgrades', 'upgradable',
                                                  'reboot_required', 'deploy_key')}
     pt = h.get('ports') or {}
     out['firewall'] = {'ufw': (pt.get('ufw') or [])[:3] if isinstance(pt.get('ufw'), list) else pt.get('ufw'),

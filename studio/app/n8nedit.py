@@ -224,8 +224,32 @@ def set_active(ref: str, active: bool, actor: str = 'claude-mcp') -> dict:
     return {'ok': True, 'id': wid, 'name': name, 'active': n8n.workflow(wid).get('active')}
 
 
+TEMP_MARK = 'ВРЕМЕННО'
+
+
+def delete_temp(ref: str, actor: str = 'claude-mcp') -> dict:
+    """(18.12, решение Алекса: «всегда удаляй временные процессы, чтобы не копился мусор») Удалить ВРЕМЕННЫЙ процесс:
+    в названии «ВРЕМЕННО» и он выключен. Рабочие процессы так не удалить. Перед удалением — полная копия графа
+    в studio_n8n_backups (reason «удалён»): вернуть можно через n8n_create_workflow из этой копии."""
+    wid, name = find(ref)
+    if TEMP_MARK not in str(name).upper():
+        raise EditError(f'«{name}» не временный (в названии нет «{TEMP_MARK}») — так удаляются только временные процессы')
+    cur = n8n.workflow(wid)
+    if cur.get('active'):
+        raise EditError(f'«{name}» включён — временный процесс удаляется только выключенным')
+    db.x('INSERT INTO studio_n8n_backups (wid, name, graph, actor, reason) VALUES (%s, %s, %s, %s, %s)',
+         (wid, name, Jsonb({'nodes': cur.get('nodes'), 'connections': cur.get('connections'), 'settings': cur.get('settings')}),
+          actor, 'удалён (временный процесс)'))
+    n8n._send('DELETE', f'/workflows/{wid}')
+    db.audit(actor, 'n8n_delete_temp', {'wid': wid, 'name': name})
+    return {'ok': True, 'deleted': wid, 'name': name, 'backup': 'копия графа — studio_n8n_backups (n8n_backups по id)'}
+
+
 def backups(ref: str, limit: int = 10) -> list:
-    wid, _ = find(ref)
+    try:
+        wid, _ = find(ref)
+    except EditError:   # процесса уже нет (удалён) — ищем копии по id
+        wid = str(ref or '').strip()
     rows = db.q('SELECT id, name, actor, reason, at FROM studio_n8n_backups WHERE wid=%s ORDER BY at DESC LIMIT %s', (wid, limit))
     return [{**r, 'at': r['at'].isoformat()} for r in rows]
 

@@ -83,4 +83,22 @@ try:
 except n8nedit.EditError as e:
     assert 'не сохранил' in str(e)
 n8n._send = _send_ok
+# 18.12 (правило Алекса): удаляются только временные и выключенные, с копией
+n8n.workflows = lambda force=False: {'w1': {'name': 'К9 · тест', 'active': True}, 't1': {'name': 'Студия · ВРЕМЕННО · проверка', 'active': False},
+                                     't2': {'name': 'Временно · включённый', 'active': True}}
+TMP = {'t1': {'id': 't1', 'name': 'Студия · ВРЕМЕННО · проверка', 'active': False, 'nodes': [{'name': 'A'}], 'connections': {}},
+       't2': {'id': 't2', 'name': 'Временно · включённый', 'active': True, 'nodes': [], 'connections': {}}}
+n8n.workflow = lambda wid: copy.deepcopy(TMP.get(wid) or state['w'])
+dels = []
+n8n._send = lambda m, path, body=None: dels.append((m, path)) or {}
+bk.clear()
+for ref, why in (('w1', 'не временный'), ('t2', 'включён')):
+    try:
+        n8nedit.delete_temp(ref)
+        raise SystemExit('ожидалась ошибка: ' + ref)
+    except n8nedit.EditError as e:
+        assert why in str(e), e
+assert dels == [] and bk == [], (dels, bk)
+r = n8nedit.delete_temp('t1')
+assert r['ok'] and dels == [('DELETE', '/workflows/t1')] and len(bk) == 1 and 'удалён' in bk[0][4], (r, dels, bk)
 print('n8nedit ok')

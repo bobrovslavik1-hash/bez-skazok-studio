@@ -315,6 +315,13 @@ async def n8n_set_active(workflow: str, active: bool) -> dict:
 
 
 @mcp.tool()
+async def n8n_delete_temp(workflow: str) -> dict:
+    """Удалить ВРЕМЕННЫЙ процесс n8n (18.12, правило Алекса: созданные Claude временные процессы удалять самому, когда не нужны):
+    только если в названии «ВРЕМЕННО» и он выключен. Перед удалением — копия графа (n8n_backups по id). Рабочие так не удалить."""
+    return await _ed(n8nedit.delete_temp, workflow)
+
+
+@mcp.tool()
 async def n8n_backups(workflow: str, limit: int = 10) -> list | dict:
     """Копии процесса до правок через Студию (id, когда, кто, что правили)."""
     return await _ed(n8nedit.backups, workflow, limit)

@@ -20,12 +20,40 @@ log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 [ -f /root/.ssh/studio_deploy ] && export GIT_SSH_COMMAND="ssh -i /root/.ssh/studio_deploy -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
 export GIT_TERMINAL_PROMPT=0
 FETCH_FAILS=$DIR/.studio-fetch-fails
+RB=$DIR/.reboot-pending   # отметка «перезагружаю после обновлений» (время в секундах)
 
 # в подоболочке: не меняет текущую папку вызывающего кода
 notify() (
   cd "$DIR" && printf "INSERT INTO studio_outbox (text, kind) VALUES (:'t', 'deploy');\n" |
     docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v t="$1" >/dev/null 2>&1 || true
 )
+
+# ---------- после ночной перезагрузки (18.12, Главный план 4.5, «да» Алекса) ----------
+# Контейнеры поднимаются сами (restart: unless-stopped). Запасной ход: docker compose start для тех, что не поднялись.
+# Итог — studio_settings 'host:reboot'; не поднялось что-то — сообщение в Telegram. Всё поднялось — тихо, только в журнал.
+if [ -f "$RB" ]; then
+  RBT=$(cat "$RB" 2>/dev/null || echo 0); RBAGE=$(( $(date +%s) - ${RBT:-0} )); UPS=$(cut -d. -f1 /proc/uptime)
+  if [ "$UPS" -lt "$RBAGE" ]; then
+    for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 4; done
+    sleep 30
+    ( cd "$DIR" && docker compose start >>"$LOG" 2>&1 ) || true
+    sleep 30
+    DOWN=$(cd "$DIR" && for s in $(docker compose config --services 2>/dev/null); do
+      st=$(docker inspect -f '{{.State.Status}}' "$(docker compose ps -aq "$s" 2>/dev/null | head -n 1)" 2>/dev/null)
+      [ "$st" = running ] || printf '%s ' "$s"; done)
+    rm -f "$RB"
+    printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'host:reboot', jsonb_build_object('at', now(), 'boot_s', :'u'::int, 'down', :'d'), now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+      ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v u="$UPS" -v d="${DOWN% }" >/dev/null 2>&1 ) || true
+    if [ -n "$DOWN" ]; then
+      DOWN=${DOWN% }; log "после перезагрузки не поднялись: $DOWN"
+      notify "🚨 После ночной перезагрузки сервера не поднялись: $DOWN. Claude посмотрит журнал обновлений."
+    else
+      log "перезагрузка после обновлений прошла, всё поднялось (загрузка $UPS с)"
+    fi
+  elif [ "$RBAGE" -gt 3600 ]; then
+    rm -f "$RB"; log "перезагрузка не случилась за час — попробую следующей ночью"
+  fi
+fi
 
 # ---------- хранилище (05.12): раз в час — что занимает Docker (образы, кэш сборки, тома, логи контейнеров) → Студия ----------
 # Замер: пишет studio_settings 'host:storage' (Студия → MCP storage_report).
@@ -97,6 +125,57 @@ if [ -f "$SRC/deploy/hostbackup.py" ] && command -v python3 >/dev/null 2>&1; the
       cp "$SRC/deploy/hostbackup.py" /tmp/studio-hostbackup.py &&
         ( cd "$DIR" && timeout 600 python3 -I /tmp/studio-hostbackup.py --dir "$DIR" >>"$LOG" 2>&1 9>&- ) || log "копии хоста: не получились (код $?)"
     fi
+  fi
+fi
+# ---------- защита от подбора пароля SSH (18.12, Главный план 4.5, «да» Алекса) ----------
+# fail2ban: 6 неверных паролей за 10 минут с одного адреса — бан этого адреса на 30 минут (только SSH; сайт и n8n не трогает).
+# Один раз; не вышло — до 5 попыток (каждые 2 мин), потом одно сообщение. Готово — отметка .host-security-v1, опись обновляется.
+SEC=$DIR/.host-security-v1
+if [ ! -f "$SEC" ]; then
+  SECBUSY=$(printf "SELECT count(*) FROM k_episodes WHERE status IN ('recording', 'rendering', 'publishing', 'publish_requested') AND updated_at > now() - interval '3 hours';\n" |
+    ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
+  if systemctl is-active -q fail2ban 2>/dev/null && [ -f /etc/fail2ban/jail.d/studio-sshd.local ]; then
+    touch "$SEC"
+  elif [ "${SECBUSY:-1}" != 0 ]; then
+    :   # идёт монтаж или публикация — ставим потом (не считается попыткой)
+  else
+    SECN=$(( $(cat "$DIR/.host-security-tries" 2>/dev/null || echo 0) + 1 )); echo "$SECN" > "$DIR/.host-security-tries"
+    if [ "$SECN" -le 5 ]; then
+      [ "$SECN" -ge 2 ] && NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive timeout 240 apt-get -q -o DPkg::Lock::Timeout=120 update >>"$LOG" 2>&1
+      # NEEDRESTART_SUSPEND: установка не перезапускает другие службы (Docker с контейнерами остаётся как есть)
+      if NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive timeout 300 apt-get install -y -q -o DPkg::Lock::Timeout=120 fail2ban python3-systemd >>"$LOG" 2>&1; then
+        mkdir -p /etc/fail2ban/jail.d
+        printf '# Студия «Без сказок» (18.12, Главный план 4.5): защита SSH от подбора пароля\n[sshd]\nenabled = true\nbackend = systemd\nmaxretry = 6\nfindtime = 10m\nbantime = 30m\nignoreip = 127.0.0.1/8 ::1\n' \
+          > /etc/fail2ban/jail.d/studio-sshd.local
+        systemctl enable fail2ban >>"$LOG" 2>&1; systemctl restart fail2ban >>"$LOG" 2>&1; sleep 5
+        if systemctl is-active -q fail2ban && fail2ban-client status sshd >/dev/null 2>&1; then
+          touch "$SEC"; rm -f "$DIR/.host-security-tries" "$DIR/.host-inventory-at"
+          log "fail2ban включён: SSH — 6 неверных паролей за 10 мин, бан адреса на 30 мин"
+        else
+          log "fail2ban поставлен, но не запустился (попытка $SECN из 5): $(systemctl status fail2ban --no-pager 2>&1 | tail -n 3 | tr '\n' ' ')"
+        fi
+      else
+        log "fail2ban: apt-get не прошёл (попытка $SECN из 5)"
+      fi
+      [ "$SECN" -eq 5 ] && [ ! -f "$SEC" ] && notify "⚠️ Не получилось включить защиту сервера от подбора пароля (fail2ban). Claude посмотрит журнал обновлений."
+    fi
+  fi
+fi
+# ---------- перезагрузка после обновлений (18.12, Главный план 4.5, «да» Алекса) ----------
+# Система просит перезагрузку (новое ядро) → ночью 04:20–04:39 по времени сервера (05:20–05:39 по Софии), только если
+# не идёт монтаж, публикация или запись и сервер монтажа свободен. Простой 2–3 минуты. Проверка после — в начале этого файла.
+# Не чаще раза в сутки (.reboot-last) — защита от перезагрузок по кругу.
+if [ -f /var/run/reboot-required ] && [ ! -f "$RB" ] && [ "$(date +%-H)" = 4 ] && [ "$(date +%-M)" -ge 20 ] && [ "$(date +%-M)" -lt 40 ] &&
+   [ $(( $(date +%s) - $(stat -c %Y "$DIR/.reboot-last" 2>/dev/null || echo 0) )) -ge 72000 ]; then
+  RBBUSY=$(printf "SELECT count(*) FROM k_episodes WHERE status IN ('recording', 'rendering', 'publishing', 'publish_requested', 'redo') AND updated_at > now() - interval '3 hours';\n" |
+    ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
+  RBJOBS=$( cd "$DIR" && docker compose exec -T worker python -c "import json,urllib.request;print(json.load(urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=5)).get('jobs_running',0))" 2>/dev/null | tr -d '[:space:]')
+  if [ "${RBBUSY:-1}" = 0 ] && [ "${RBJOBS:-1}" = 0 ]; then
+    date +%s > "$RB"; touch "$DIR/.reboot-last"
+    log "перезагрузка после обновлений: $(cat /var/run/reboot-required.pkgs 2>/dev/null | tr '\n' ' ' | head -c 200)"
+    sync; systemctl reboot; exit 0
+  else
+    log "перезагрузка отложена: идёт монтаж или публикация (выпусков в работе ${RBBUSY:-?}, задач монтажа ${RBJOBS:-?})"
   fi
 fi
 cd "$SRC" || exit 0
