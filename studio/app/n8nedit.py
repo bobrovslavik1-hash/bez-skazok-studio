@@ -10,6 +10,8 @@ from . import db, n8n
 
 SETTINGS = ('executionOrder', 'timezone', 'saveDataErrorExecution', 'saveDataSuccessExecution', 'saveManualExecutions',
             'saveExecutionProgress', 'executionTimeout', 'errorWorkflow', 'callerPolicy', 'callerIds')
+# 18.12 (Главный план 3): поля узла, которые можно менять пачкой (field «__merge__») — повторы, «продолжать при сбое» и т. п.
+NODE_KEYS = ('retryOnFail', 'maxTries', 'waitBetweenTries', 'onError', 'alwaysOutputData', 'executeOnce', 'notes', 'notesInFlow', 'disabled')
 
 
 class EditError(Exception):
@@ -126,14 +128,55 @@ def _insert(wid: str, w: dict, src: dict, spec: str, actor: str) -> dict:
     return _save(wid, w, actor, f'новый узел «{nd["name"]}» между «{src["name"]}» и «{dst["name"]}»')
 
 
+def _set_setting(wid: str, w: dict, key: str, new: str, actor: str) -> dict:
+    """18.12: настройка процесса (не узла), например errorWorkflow — какой процесс сообщает о сбое. Пустое new — убрать."""
+    if key not in SETTINGS:
+        raise EditError('такую настройку процесса не меняем: %s (можно: %s)' % (key, ', '.join(SETTINGS)))
+    try:
+        val = json.loads(new)
+    except (ValueError, TypeError):
+        val = new
+    st = dict(w.get('settings') or {})
+    if val in ('', None):
+        st.pop(key, None)
+    else:
+        st[key] = val
+    w['settings'] = st
+    res = _save(wid, w, actor, 'настройка процесса %s' % key)
+    got = (n8n.workflow(wid).get('settings') or {}).get(key)
+    if (got or None) != (st.get(key) or None):
+        raise EditError('n8n не сохранил настройку %s (сейчас: %r) — копия до правки есть, откат n8n_undo' % (key, got))
+    return {**res, 'settings': {key: got}}
+
+
 def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: str = 'claude-mcp') -> dict:
     """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value.
-    field «__insert__» (15.12): вставить новый узел после node в его связь с узлом before (new — JSON, см. _insert)."""
+    field «__insert__» (15.12): вставить новый узел после node в его связь с узлом before (new — JSON, см. _insert).
+    field «__merge__» (18.12): new — JSON-объект полей узла из NODE_KEYS (retryOnFail, maxTries, waitBetweenTries, onError…)
+    одной правкой; null — убрать поле. field «__settings__.errorWorkflow» (18.12): настройка процесса, node — любое."""
     wid, _ = find(ref)
     w = n8n.workflow(wid)
+    if str(field or '').startswith('__settings__.'):
+        return _set_setting(wid, w, str(field).split('.', 1)[1], new, actor)
     n = _node(w, node)
     if field == '__insert__':
         return _insert(wid, w, n, new, actor)
+    if field == '__merge__':
+        try:
+            patch = json.loads(new)
+        except (ValueError, TypeError):
+            raise EditError('для __merge__ нужен JSON-объект, например {"retryOnFail": true, "maxTries": 3, "waitBetweenTries": 5000}')
+        if not isinstance(patch, dict) or not patch:
+            raise EditError('для __merge__ нужен непустой JSON-объект')
+        bad = [k for k in patch if k not in NODE_KEYS]
+        if bad:
+            raise EditError('эти поля узла пачкой не меняем: %s (можно: %s)' % (', '.join(bad), ', '.join(NODE_KEYS)))
+        for k, v in patch.items():
+            if v is None:
+                n.pop(k, None)
+            else:
+                n[k] = v
+        return _save(wid, w, actor, 'узел «%s», поля %s' % (n['name'], ', '.join(patch)))
     path = [p for p in str(field or '').split('.') if p]
     if not path or path[0] in ('id', 'name', 'type'):
         raise EditError('укажи поле узла, например parameters.jsCode (id, name, type не меняем)')

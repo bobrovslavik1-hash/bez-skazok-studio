@@ -283,7 +283,9 @@ async def n8n_lint(workflow: str = '', only_risky: bool = True) -> dict:
 async def n8n_edit_node(workflow: str, node: str, field: str, new: str, old: str = '') -> dict:
     """Правка одного поля узла. field — путь через точку: parameters.jsCode, parameters.options.timeout, disabled.
     С old — заменить ровно одно вхождение текста old на new (для кода и промптов). Без old — записать new целиком
-    (JSON-значение или текст). Перед записью Студия сохраняет копию процесса; опубликованный процесс публикуется заново."""
+    (JSON-значение или текст). Перед записью Студия сохраняет копию процесса; опубликованный процесс публикуется заново.
+    Особые field: «__insert__» — новый узел в связь; «__merge__» — new JSON-объект полей узла одной правкой (retryOnFail, maxTries,
+    waitBetweenTries, onError…; null — убрать); «__settings__.errorWorkflow» — настройка процесса (node — любое)."""
     return await _ed(n8nedit.edit_node, workflow, node, field, new, old)
 
 

@@ -50,4 +50,37 @@ for bad_spec in ('{"node": {"name": "Новый", "type": "x"}, "before": "Да�
         raise SystemExit('ожидалась ошибка: ' + bad_spec)
     except n8nedit.EditError:
         pass
+# 18.12 (Главный план 3): поля узла пачкой и настройка процесса
+r = n8nedit.edit_node('w1', 'Дальше', '__merge__', '{"retryOnFail": true, "maxTries": 3, "waitBetweenTries": 5000, "onError": null}')
+dn = [n for n in state['w']['nodes'] if n['name'] == 'Дальше'][0]
+assert r['ok'] and dn['retryOnFail'] is True and dn['maxTries'] == 3 and dn['waitBetweenTries'] == 5000 and 'onError' not in dn, dn
+for bad in ('{"parameters": {}}', '{}', '[1]', 'не json', '{"type": "x"}'):
+    try:
+        n8nedit.edit_node('w1', 'Дальше', '__merge__', bad)
+        raise SystemExit('ожидалась ошибка: ' + bad)
+    except n8nedit.EditError:
+        pass
+r = n8nedit.edit_node('w1', '-', '__settings__.errorWorkflow', 'neIAc6S8GoHNipQs')
+assert r['ok'] and state['puts'][-1]['settings']['errorWorkflow'] == 'neIAc6S8GoHNipQs' and r['settings'] == {'errorWorkflow': 'neIAc6S8GoHNipQs'}, r
+assert state['puts'][-1]['settings'].get('executionOrder') == 'v1', 'прочие настройки не потерялись'
+r = n8nedit.edit_node('w1', '-', '__settings__.errorWorkflow', '')
+assert 'errorWorkflow' not in state['puts'][-1]['settings']
+try:
+    n8nedit.edit_node('w1', '-', '__settings__.binaryMode', 'x')
+    raise SystemExit('ожидалась ошибка: чужая настройка')
+except n8nedit.EditError:
+    pass
+# n8n молча не сохранил настройку — ошибка, а не «готово»
+_send_ok = n8n._send
+def send_drop(m, path, body=None):
+    if m == 'PUT' and body and 'settings' in body:
+        body = dict(body, settings={k: v for k, v in body['settings'].items() if k != 'errorWorkflow'})
+    return _send_ok(m, path, body)
+n8n._send = send_drop
+try:
+    n8nedit.edit_node('w1', '-', '__settings__.errorWorkflow', 'abc')
+    raise SystemExit('ожидалась ошибка: настройка не сохранилась')
+except n8nedit.EditError as e:
+    assert 'не сохранил' in str(e)
+n8n._send = _send_ok
 print('n8nedit ok')
