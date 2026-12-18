@@ -562,8 +562,13 @@ UPDATE studio_directions SET fx_corner = 'TRUE', updated_at = now(), updated_by 
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_corner_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 61 (Главный план 5) «Дубли по сценарию»: К5 «Монтажный план» выстраивает всю речь напротив сценария (Витерби с возвратами
 -- назад) — возврат = дубль, вырез от брошенной попытки до последней; главы, которых прежний поиск не нашёл, — по выравниванию.
--- Дополняет прежний поиск (все его вырезы остаются). Выключено у всех, пока Алекс не скажет «да»
+-- Дополняет прежний поиск (все его вырезы остаются). Узел «Направления» в К5 передаёт его с 18.12
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_script_align TEXT;
+-- 18.12 днём: сверка на 6 записях (30.11, 01.12, 10.12, 15–17.12) — прежние вырезы все на месте, найдены главы, которые прежний
+-- поиск терял (16.12: №102, 108, 113; 10.12: №105), лишних вырезов нет. Решение Алекса 18.12 «делай, что можешь» → вкл. у новостей один раз
+UPDATE studio_directions SET fx_script_align = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_script_align_1812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_script_align_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 59 (Главный план 3) «Пульс выпуска»: сегодня есть сценарий или запись, а превью нет к 16:00 — Telegram «стоит на шаге X»;
 -- не опубликовано к 17:00 — ещё одно (alerts.py, правило 15). Вкл. у новостей один раз; выключи — молчит
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_pulse TEXT;
