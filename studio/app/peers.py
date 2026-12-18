@@ -281,6 +281,23 @@ def _once(rule: str, key: str, ws: str) -> bool:
     return not db.q1('SELECT 1 AS x FROM studio_alerts WHERE workspace_id = %s AND rule = %s AND key = %s LIMIT 1', (ws, rule, key))
 
 
+def _fire_once(rule: str, key: str, txt: str, urgent: bool, d: str, data: dict, now: dt.datetime, ws: str) -> str:
+    """Событие выпуска (взлёт, провал, всплеск, шортс) — одно сообщение за всё время, а не раз в сутки.
+    18.12: «шортс выстрелил» пришёл вечером 17.12, а после полуночи по Софии (новый день — новый ключ) — второй раз утром."""
+    if not _once(rule, key, ws):
+        return 'dup'
+    return _fire(rule, key, txt, urgent, d, data, now, ws)
+
+
+def vs_usual(cm: dict, who: str = '', dat: str = '') -> str:
+    """«×N к обычному…» — только если обычное не около нуля. Медиана < 10 → честно: «а обычно … набирает около N»
+    (18.12: «×912 к обычному шортсу» при медиане 1 — число без смысла)."""
+    med = float(cm.get('med') or 0)
+    if cm.get('ratio') and med >= 10:
+        return f"×{cm['ratio']} к обычному{(' ' + dat) if dat else ''}"
+    return f"а обычно {who or 'выпуск'} к этому времени набирает около {int(round(med))}"
+
+
 def _title(eid: str) -> str:
     r = db.q1("SELECT coalesce(script->>'yt_title', script->>'title', id) AS t FROM k_episodes WHERE id = %s", (eid,)) if db.table_exists('k_episodes') else None
     return (r or {}).get('t') or eid
@@ -315,15 +332,15 @@ def rule_rise_fall(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
                 break
             cm = compare(value_at(own, a), peers_at(d, 'youtube', a, t, e, ws, c, eps, ser), c)
             if _is_up(cm, c) and cm['x'] >= float(c['up_min']):
-                txt = (f"🚀 Выпуск взлетает: «{_title(e)}» — {int(cm['x'])} просмотров за {AGE_RU[k]}, это ×{cm['ratio']} к обычному "
+                txt = (f"🚀 Выпуск взлетает: «{_title(e)}» — {int(cm['x'])} просмотров за {AGE_RU[k]}, {vs_usual(cm)} "
                        f"(медиана {int(cm['med'])} у {cm['n']} прошлых выпусков в том же возрасте).\n"
                        "Сейчас самое время: закрепи комментарий, сделай шортс из лучшего места, перепости.")
-                sent += _fire('yt_rise', e, txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
+                sent += _fire_once('yt_rise', e, txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
                 break
             if a >= 180 and _is_down(cm, c):
                 txt = (f"📉 Выпуск проседает: «{_title(e)}» — {int(cm['x'])} просмотров за {AGE_RU[k]}, это ×{cm['ratio']} к обычному "
                        f"(медиана {int(cm['med'])}).\nЕщё можно сменить обложку или заголовок — первые часы решают.")
-                sent += _fire('yt_fall', e, txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
+                sent += _fire_once('yt_fall', e, txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
                 break
     return sent
 
@@ -346,9 +363,9 @@ def rule_social_spike(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
                 if not cm:
                     continue   # в этом возрасте замеров нет — смотрим возраст помладше
                 if cm['ratio'] and cm['ratio'] >= float(c['spike_x']) and cm['x'] >= float(c['spike_min']):
-                    txt = (f"🔥 Всплеск в {PLAT_RU[p]}: «{_title(e)}» — {int(cm['x'])} просмотров за {AGE_RU[k]}, ×{cm['ratio']} к обычному.\n"
+                    txt = (f"🔥 Всплеск в {PLAT_RU[p]}: «{_title(e)}» — {int(cm['x'])} просмотров за {AGE_RU[k]}, {vs_usual(cm, 'пост')}.\n"
                            "Отвечай в комментариях, пока пост на волне.")
-                    sent += _fire('social_spike', f'{e}:{p}', txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
+                    sent += _fire_once('social_spike', f'{e}:{p}', txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
                 break
     return sent
 
@@ -371,8 +388,8 @@ def rule_short_hit(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
                     continue
                 if cm['ratio'] and cm['ratio'] >= float(c['short_x']) and cm['x'] >= float(c['short_min']):
                     txt = (f"⚡ Шортс выстрелил: «{_title(e)}», шортс {item} — {int(cm['x'])} просмотров за {AGE_RU[k]}, "
-                           f"×{cm['ratio']} к обычному шортсу.\nЗакрепи под ним комментарий со ссылкой на полный выпуск.")
-                    sent += _fire('short_hit', f'{e}:{item}', txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
+                           f"{vs_usual(cm, 'шортс', 'шортсу')}.\nЗакрепи под ним комментарий со ссылкой на полный выпуск.")
+                    sent += _fire_once('short_hit', f'{e}:{item}', txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
                 break
     return sent
 

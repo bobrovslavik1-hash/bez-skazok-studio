@@ -138,6 +138,16 @@ for a, v in ((60, 600), (185, 1600)):
     peers.note(P + 'fb', 'youtube_short', int(v * 0.55), item='s2', now=t + dt.timedelta(minutes=a))
 check(peers.rule_social_spike(dirs, NOW, {}, 'main') == 1 and 'Всплеск в Facebook' in outbox()[-1], 'всплеск Facebook (×5) — срочно, «отвечай в комментариях»')
 check(peers.rule_short_hit(dirs, NOW, {}, 'main') == 1 and 'Шортс выстрелил' in outbox()[-1] and 's2' in outbox()[-1], 'шортс ×5,5 к обычному (330 через 1 ч) — срочно')
+# 18.12: после полуночи по Софии (новый день) то же событие выпуска не приходит второй раз
+n_ob = len(outbox())
+db.x("UPDATE studio_alerts SET day = day - 1 WHERE rule IN ('short_hit', 'social_spike', 'yt_rise') AND key LIKE %s", (P + '%',))
+check(peers.rule_short_hit(dirs, NOW, {}, 'main') == 0 and peers.rule_social_spike(dirs, NOW, {}, 'main') == 0
+      and peers.rule_rise_fall(dirs, NOW, {}, 'main') == 0 and len(outbox()) == n_ob,
+      'шортс, всплеск и взлёт на следующий день не повторяются (одно сообщение на событие выпуска)')
+# 18.12: «×912 к обычному шортсу» при медиане 1 — вместо кратности честное «обычно около N»
+check(peers.vs_usual({'x': 912, 'med': 1.0, 'ratio': 912.0}, 'шортс', 'шортсу') == 'а обычно шортс к этому времени набирает около 1'
+      and peers.vs_usual({'x': 330, 'med': 60.0, 'ratio': 5.5}, 'шортс', 'шортсу') == '×5.5 к обычному шортсу',
+      'кратность только при медиане ≥ 10, иначе «а обычно … около N»')
 
 # ---------- 5. «только запись»: итог суток, отписки, стоимость ----------
 before = len(outbox())
