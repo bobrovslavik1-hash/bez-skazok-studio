@@ -46,7 +46,7 @@ METRICS = {'yt_d7_views': 'YouTube: просмотры на 7-й день', 'ctr
            'ret_at30s': 'смотрят через 30 с', 'yt_d7_avg_pct': '% просмотра (YouTube, 7-й день)', 'yt_d7_subs': 'подписки с ролика (7-й день)',
            'fb_d7_views': 'Facebook: просмотры на 7-й день', 'th_d7_views': 'Threads: просмотры на 7-й день',
            'th_d7_comments': 'Threads: ответы на 7-й день', 'yt_d1_views': 'YouTube: просмотры за сутки',
-           'ret_hook3': 'смотрят в конце «крючка» (точка 3 кривой)'}
+           'ret_hook3': 'смотрят в конце «крючка» (точка 3 кривой)', 'yt_d7_watch_min': 'YouTube: минуты просмотра на 7-й день'}
 GROUP_METRICS = ('yt_d7_views', 'ctr_w1', 'ret_avg', 'yt_d7_avg_pct', 'fb_d7_views', 'yt_d1_views', 'ret_hook3')
 RULES = ['Медианы вместо средних: один залетевший выпуск не делает формат хорошим.',
          'Сравнивать со своей базой прошлого месяца, а не с чужими каналами.',
@@ -249,10 +249,39 @@ def _exp_out(r: dict) -> dict:
     return o
 
 
+# 18.12 (задача 66): эксперименты, в которых вариант выпуска ставит сам конвейер — метки «вариант / база» по полю сценария записи
+# (К3 «Разбор сценария» пишет script.len_variant при «Тесте длины»). Ручная метка (experiment_mark) не перезаписывается.
+AUTO_ARMS = {'len1215': ('len_variant', {'short': 'test', 'long': 'base'})}
+
+
+def auto_marks(rows: list, ws: str = config.WORKSPACE) -> int:
+    """Проставить метки экспериментам из AUTO_ARMS (режим marks): записи направления, у сценария которых есть это поле. Сколько новых."""
+    if not db.table_exists('k_episodes'):
+        return 0
+    n = 0
+    for r in rows:
+        spec = AUTO_ARMS.get(r.get('code') or '')
+        if not spec or r.get('mode') != 'marks':
+            continue
+        field, arms = spec
+        for e in db.q("SELECT rec.id, s.script->>%s AS v FROM k_episodes rec JOIN k_episodes s ON s.id = rec.meta->>'script_id' "
+                      "WHERE rec.direction_id = %s AND rec.mode = 'rec' AND coalesce(rec.status, '') <> 'superseded' AND s.script ? %s",
+                      (field, r['direction_id'], field)):
+            arm = arms.get(e.get('v') or '')
+            if arm and db.q1('INSERT INTO studio_experiment_marks (experiment_id, episode_id, arm, created_by) VALUES (%s, %s, %s, %s) '
+                             'ON CONFLICT (experiment_id, episode_id) DO NOTHING RETURNING experiment_id', (r['id'], e['id'], arm, 'auto')):
+                n += 1
+    return n
+
+
 def exp_list(did: str = '', ws: str = config.WORKSPACE) -> list:
     ensure()
     rows = db.q('SELECT * FROM studio_experiments WHERE workspace_id = %s AND (%s = \'\' OR direction_id = %s) '
                 'ORDER BY coalesce(started, created_at::date) DESC, id DESC', (ws, did or '', did or ''))
+    try:
+        auto_marks(rows, ws)
+    except Exception as e:   # noqa — метки сами не встали: журнал всё равно показываем
+        print('auto_marks:', e, flush=True)
     marks = {}
     if rows:
         for m in db.q('SELECT experiment_id, episode_id, arm FROM studio_experiment_marks WHERE experiment_id = ANY(%s)', ([r['id'] for r in rows],)):
@@ -583,7 +612,7 @@ def _arms(exp: dict, pool: list, marks: list, d_today: dt.date) -> dict:
         base = [e for e in pool if e.get('published') and b0 <= _date(e['published']) < s]
         how = f'вариант {s:%d.%m}–{end:%d.%m}, база — {span} дн. до старта ({b0:%d.%m}–{(s - dt.timedelta(days=1)):%d.%m})'
     keys = [exp['metric_key']] if exp.get('metric_key') in METRICS else []
-    keys += [k for k in ('yt_d7_views', 'ctr_w1', 'ret_avg', 'ret_at30s', 'yt_d7_avg_pct', 'yt_d7_subs', 'fb_d7_views', 'th_d7_comments') if k not in keys]
+    keys += [k for k in ('yt_d7_views', 'ctr_w1', 'ret_avg', 'ret_at30s', 'yt_d7_avg_pct', 'yt_d7_subs', 'fb_d7_views', 'th_d7_comments', 'yt_d7_watch_min') if k not in keys]
     arm = lambda xs: {'n': len(xs), 'ids': [x['id'] for x in xs], 'median': {k: _med(x.get(k) for x in xs) for k in keys},
                       'have': {k: sum(1 for x in xs if x.get(k) is not None) for k in keys}}
     t, b = arm(test), arm(base)

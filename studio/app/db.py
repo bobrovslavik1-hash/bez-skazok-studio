@@ -586,6 +586,19 @@ UPDATE studio_directions SET fx_audio_master = 'FALSE' WHERE fx_audio_master IS 
 UPDATE studio_directions SET fx_audio_master = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_audio_master_1812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_audio_master_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 18.12, задача 66 (Алекс: «включай правила», «с завтрашнего дня 12–15 минут, сравним с выпусками»):
+-- fx_day_thought — «Подача: мысль дня и заголовок-формула» (К3 «Промпт сценария»): одна мысль выпуска во вступлении и в итоге, мнение главных
+--   сюжетов — ответ на вопрос сюжета, заголовок YouTube по формуле, рубрики и «Коротко»;
+-- fx_len_test — «Тест длины: 12–15 мин через выпуск» (К3 «Конфиг» + «Направления»): короткий (заказ 17 мин → ролик 12–15) и обычный по очереди,
+--   первый — короткий; вариант пишется в сценарий (script.len_variant), метки эксперимента «len1215» Студия ставит сама (monthpack.auto_marks).
+-- Оба вкл. у новостей один раз; выключи — как раньше
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_day_thought TEXT;
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_len_test TEXT;
+UPDATE studio_directions SET fx_day_thought = 'FALSE' WHERE fx_day_thought IS NULL;
+UPDATE studio_directions SET fx_len_test = 'FALSE' WHERE fx_len_test IS NULL;
+UPDATE studio_directions SET fx_day_thought = 'TRUE', fx_len_test = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_len_test_1812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_len_test_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 59 (Главный план 3) «Пульс выпуска»: сегодня есть сценарий или запись, а превью нет к 16:00 — Telegram «стоит на шаге X»;
 -- не опубликовано к 17:00 — ещё одно (alerts.py, правило 15). Вкл. у новостей один раз; выключи — молчит
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_pulse TEXT;

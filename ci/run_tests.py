@@ -46,6 +46,7 @@ STUDIO = [
     # botstats берёт данные, которые оставил monthpack (MONTHPACK_KEEP=1), — одной цепочкой в одной базе
     ('monthpack_check + botstats_check', 'pg', [['env', 'MONTHPACK_KEEP=1', PY, T + 'monthpack_check.py'], [PY, T + 'botstats_check.py']]),
     ('peers_check', 'pg', [[PY, T + 'peers_check.py']]),
+    ('len_test_check', 'pg', [[PY, T + 'len_test_check.py']]),   # 18.12 задача 66: тест длины — len_next в К3 «Направления», метки эксперимента сами
     ('reportcheck_check', 'pg', [[PY, T + 'reportcheck_check.py']]),
     ('social_deep_check', 'pg', [[PY, T + 'social_deep_check.py']]),
     ('tg_stats_check', 'pg', [[PY, T + 'tg_stats_check.py']]),
@@ -87,7 +88,8 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('corner_check', None, [['node', N + 'corner_check.js', K5, N + 'data_2026-12-10.json.gz']]),
     ('script_align_check', None, [['node', N + 'script_align_check.js', K5, N + 'data_2026-11-30.json.gz', N + 'data_2026-12-01.json.gz', N + 'data_2026-12-10.json.gz']]),   # 18.12 Главный план 5: дубли по сценарию, главы по выравниванию   # 18.12 задача 57: вставка в углу (layout 'corner')
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
-    ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
+    ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
+    ('k3_len_test_check', None, [['node', N + 'len_test_check.js']]),   # 18.12 задача 66: тест длины и мысль дня в К3 («Конфиг», «Промпт сценария», «Разбор»)   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (

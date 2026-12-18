@@ -129,6 +129,11 @@ try {
 const usedIds = [...new Set(claims.flatMap(c => c.sources))];
 s.source_list = usedIds.map(id => ({ sid: id, title: sources[id].title || '', source_name: sources[id].source_name || '', url: sources[id].url })).filter(x => x.url);
 s.inserts = inserts; s.sources = sources;
+// 18.12 «Тест длины» (fx_len_test, задача 66): вариант — в сценарий: по нему «Направления» чередуют выпуски, а Студия ставит метки эксперимента
+if (c.len_variant) s.len_variant = c.len_variant;
+const lenNote = c.len_variant === 'short' ? '🧪 Тест длины: КОРОТКИЙ выпуск — готовый ролик 12–15 мин (5–6 глав + «Коротко»). Читай бодро, без длинных отступлений.\n'
+  : c.len_variant === 'long' ? '🧪 Тест длины: обычный выпуск — для сравнения с коротким.\n' : '';
+const dayNote = s.day_thought ? '💡 Мысль дня: ' + String(s.day_thought).slice(0, 200) + '\n' : '';   // 18.12 fx_day_thought
 const plainTxt = segs.map(x => (x.heading ? '— ' + String(x.heading).toUpperCase() + ' —\n\n' : '') + String(x.text || '').replace(/\s*\[\d+\]/g, ''));
 const prompter = segs.map((x, i) => plainTxt[i] + (x && Array.isArray(x.opinion) ? '\n\n💬 СВОИМИ СЛОВАМИ:\n' + x.opinion.map(t => '• ' + t).join('\n') : '')).join('\n\n\n');
 const words = plainTxt.join(' ').split(/\s+/).filter(Boolean).length;   // мнение тезисами в слова не входит
@@ -144,7 +149,7 @@ return [{
     title: s.title || '', words, facts_text: memNote ? facts.slice(0, 4000 - memNote.length) + memNote : facts.slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
     script_b64: b64(JSON.stringify(s, (k, v) => typeof v === 'string' ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') : v)),   // 07.12: половинка эмодзи (обрезанный заголовок источника) ломала запись в базу — убираем
     thin, story_n: storyN,
-    summary: thinNote + '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
+    summary: thinNote + lenNote + '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n' + dayNote + '⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
   },
   binary: { data: { data: b64(prompter), mimeType: 'text/plain', fileName: 'суфлёр_' + c.episode_id + '.txt' } }
 }];
