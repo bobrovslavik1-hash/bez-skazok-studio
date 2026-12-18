@@ -96,7 +96,8 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'daily_1412_test',   # 14.12 задача 47: скрин поста t.me, тишина под «Радаром», расшифровка у прошлого номера, Wikimedia, нарезка
     'local_asr_test', 'local_asr_flow_test',   # 15.12 задача 50: точные слова — сверка AssemblyAI + GigaAM, ход на сервере
     'local_asr_model_test',   # 15.12: настоящая модель GigaAM (Hugging Face) на речи espeak-ng
-    'corner_layout_test')] + [   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
+    'corner_layout_test',   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
+    'audio_master_test')] + [   # 18.12 задача 65 (Главный план 6.1): звук −14 LUFS, пик ≤ −1 dBTP, видео не пережимается
     # multicam_render берёт заготовки multicam_test из той же папки MC_TMP
     ('multicam_test + multicam_render_test', None, [[PY, W + 'multicam_test.py'], [PY, W + 'multicam_render_test.py']]),
 ]

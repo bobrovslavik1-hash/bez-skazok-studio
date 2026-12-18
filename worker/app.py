@@ -4108,6 +4108,7 @@ def do_render(ep, edl):
             warn('Звуки монтажа не собрались — монтирую без них')
     final = os.path.join(out, 'final.mp4')
     chunk_info = None
+    am_info = None   # edl.audio_master: итог второго прохода звука
     if not (edl.get('only_shorts') and os.path.isfile(final)):  # монтажный стол поправил только субтитры шортсов — выпуск не трогаем
         try:
             chunk_s = float(edl.get('chunk_s', CHUNK_S) or 0)
@@ -4141,6 +4142,18 @@ def do_render(ep, edl):
                     os.remove(bf)
                 except OSError:
                     pass
+        if edl.get('audio_master'):   # 18.12: громкость −14 LUFS и потолок пиков; не вышло — ролик как был, с пометкой
+            prog(label='Выравниваю звук: громкость −14 LUFS, без хрипа на пиках', pct=86)
+            try:
+                am_info = audio_master(final + '.tmp.mp4', final + '.am.mp4')
+                os.replace(final + '.am.mp4', final + '.tmp.mp4')
+                print('звук выровнен:', am_info, flush=True)
+            except Exception as e:
+                print('выравнивание звука не вышло, оставляю как было:', e, flush=True)
+                warn('Выравнивание звука не вышло — звук как раньше')
+                am_info = {'error': str(e)[:300]}
+                if os.path.exists(final + '.am.mp4'):
+                    os.remove(final + '.am.mp4')
         os.replace(final + '.tmp.mp4', final)
     srt = os.path.join(out, 'subs.srt')
     with open(srt, 'w', encoding='utf-8') as f:
@@ -4272,7 +4285,7 @@ def do_render(ep, edl):
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
-            'multicam': mc_info, 'keyguard': kg_info,
+            'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None}}
 
 
@@ -4368,6 +4381,65 @@ def _spans(txt, start_re, end_re):
             out.append((st, float(m.group(1))))
             st = None
     return out, st
+
+
+# ---------- звук готового ролика: громкость и потолок пиков (18.12, Главный план 6.1, задача 65, edl.audio_master) ----------
+MASTER_I = -14.0          # цель громкости выпуска, LUFS (YouTube −14)
+MASTER_LIMIT_DB = -2.0    # потолок лимитера на 4× частоте: с запасом на AAC — истинный пик готового файла не выше −1 dBTP
+MASTER_GAIN_MAX = 6.0     # поправка громкости не больше ±6 дБ (больше — что-то не так с записью, не «чиним» молча)
+
+
+def _loudness(src, timeout=1800):
+    """(громкость LUFS, истинный пик dBTP) звуковой дорожки файла — ebur128, как в file_check."""
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-v', 'info', '-i', src, '-map', '0:a:0', '-af', 'ebur128=peak=true',
+                        '-f', 'null', '-'], capture_output=True, text=True, timeout=timeout)
+    log = r.stderr or ''
+    if r.returncode:
+        raise RuntimeError('ffmpeg: ' + log.strip()[-300:])
+    m_i = re.findall(r'^\s*I:\s*(-?[\d.]+|-inf)\s*LUFS', log, re.M)
+    m_p = re.findall(r'^\s*Peak:\s*(-?[\d.]+|-inf)\s*dBFS', log, re.M)
+    i = float(m_i[-1]) if m_i and m_i[-1] != '-inf' else None
+    tp = float(m_p[-1]) if m_p and m_p[-1] != '-inf' else None
+    return i, tp
+
+
+def master_filter(gain_db, limit_db=MASTER_LIMIT_DB):
+    """Одно усиление до цели + лимитер с 4× передискретизацией (ловит межвыборочные пики, из-за которых AAC «хрипит»)."""
+    return ('volume=%.2fdB,aresample=192000,alimiter=limit=%.4f:attack=1:release=60:level=0,aresample=48000'
+            % (gain_db, 10 ** (limit_db / 20.0)))
+
+
+def audio_master(src, dst, target_i=MASTER_I, limit_db=MASTER_LIMIT_DB):
+    """Второй проход звука готового ролика: замер всего ролика (голос + звуки монтажа + «Радар»), одно усиление до −14 LUFS
+    и лимитер. Лимитер на громких местах немного снижает громкость — тогда ещё один заход с поправкой (только звук, секунды).
+    Видео не пережимается (копия). Пики 16–18.12 были +0,2…+0,6 dBFS («может хрипеть»): первый проход loudnorm идёт по кускам
+    голоса, а звуки монтажа ложатся сверху уже после него. Ошибка — исключение: вызывающий оставляет ролик как был."""
+    t0 = time.time()
+    i_in, tp_in = _loudness(src)
+    if i_in is None or i_in < -45:
+        raise RuntimeError('звука почти нет — громкость не трогаю')
+    aud = dst + '.a.m4a'
+    clamp = lambda g: max(-MASTER_GAIN_MAX, min(MASTER_GAIN_MAX, g))
+    gain, i_out, tp_out, tries = clamp(target_i - i_in), None, None, 0
+    try:
+        for tries in (1, 2):
+            sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-map', '0:a:0', '-vn', '-af', master_filter(gain, limit_db),
+                '-c:a', 'aac', '-b:a', '160k', aud], timeout=1800)
+            i_out, tp_out = _loudness(aud)
+            if i_out is None or abs(target_i - i_out) <= 0.5 or clamp(gain + target_i - i_out) == gain:
+                break
+            gain = clamp(gain + target_i - i_out)   # лимитер «съел» часть громкости — добавляем и собираем ещё раз
+        sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-i', aud, '-map', '0:v?', '-map', '1:a:0', '-c', 'copy',
+            '-movflags', '+faststart', dst], timeout=1800)
+    finally:
+        if os.path.exists(aud):
+            os.remove(aud)
+    d0, d1 = probe(src)['duration'], probe(dst)['duration']
+    if abs(d1 - d0) > 0.5:
+        raise RuntimeError('после выравнивания звука длина %.1f с вместо %.1f' % (d1, d0))
+    rnd = lambda v: None if v is None else round(v, 1)
+    return {'i_in': rnd(i_in), 'tp_in': rnd(tp_in), 'gain_db': round(gain, 2), 'i_out': rnd(i_out), 'tp_out': rnd(tp_out),
+            'tries': tries, 'limit_db': limit_db, 'secs': int(time.time() - t0)}
 
 
 def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0):
@@ -5299,7 +5371,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
-           ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel') + \
+           ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',)   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 

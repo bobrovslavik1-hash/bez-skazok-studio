@@ -577,6 +577,15 @@ UPDATE studio_directions SET fx_threads_hook = 'FALSE' WHERE fx_threads_hook IS 
 UPDATE studio_directions SET fx_threads_hook = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_threads_hook_1812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_threads_hook_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 18.12, задача 65 (Главный план 6.1) «Звук: −14 LUFS без хрипа»: второй проход звука готового ролика на сервере монтажа —
+-- замер всего ролика (голос + звуки монтажа + «Радар»), одно усиление до −14 LUFS, лимитер на 4× частоте (пик ≤ −1 dBTP).
+-- 16–18.12 file_check каждый день: пики +0,2…+0,6 dBFS «может хрипеть», громкость −15. Видео не пережимается; ошибка — звук как раньше.
+-- Узел «Направления» К5 передаёт его с 18.12. Вкл. у новостей один раз; выключи — как раньше
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_audio_master TEXT;
+UPDATE studio_directions SET fx_audio_master = 'FALSE' WHERE fx_audio_master IS NULL;
+UPDATE studio_directions SET fx_audio_master = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_audio_master_1812');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_audio_master_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 59 (Главный план 3) «Пульс выпуска»: сегодня есть сценарий или запись, а превью нет к 16:00 — Telegram «стоит на шаге X»;
 -- не опубликовано к 17:00 — ещё одно (alerts.py, правило 15). Вкл. у новостей один раз; выключи — молчит
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_pulse TEXT;
