@@ -12,7 +12,7 @@ import re
 
 import httpx
 
-from . import config, db
+from . import config, db, inventory
 
 log = logging.getLogger('studio.storage')
 GB = 1073741824.0
@@ -126,4 +126,11 @@ def report() -> dict:
     else:
         risks.append('Нет отчёта хоста (update.sh пишет его раз в час) — образы, кэш сборки и логи Docker не видны.')
     out['risks'] = risks
+    # 18.12 (Главный план 4.1): опись сервера коротко — версии, контейнеры, сервисы compose, имена переменных, тома, расписание,
+    # безопасность и риски. Целиком по разделам — MCP server_inventory.
+    try:
+        out['inventory'] = inventory.brief()
+    except Exception as e:  # опись — дополнение: её сбой не ломает отчёт о хранилище
+        log.warning('опись сервера: %s', e)
+        out['inventory'] = {'error': str(e)[:200]}
     return out

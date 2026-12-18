@@ -111,6 +111,12 @@ check('server_inventory: сводка', rep['host']['versions']['n8n'] == '1.99.
 check('server_inventory: раздел ports', inventory.report('ports')['data'] == RISKY['ports'])
 check('server_inventory: logins', inventory.report('logins')['data'][0]['id'] in ('c1', 'c2'))
 check('server_inventory: неизвестный раздел', 'нет раздела' in inventory.report('xyz')['error'])
+b = inventory.brief(dict(RISKY, compose={'services': {'n8n': {'image': 'n8nio/n8n', 'volumes': [{'source': 'n8n_data', 'target': '/home/node/.n8n'}],
+                                                         'env_names': ['N8N_ENCRYPTION_KEY']}},
+                                         'env_files': [{'path': '/opt/n8n/studio.env', 'exists': True, 'names': ['PGPASSWORD'], 'empty': []}]}))
+check('brief для storage_report: сервисы, тома, риски', b['compose_services']['n8n']['volumes'] == ['n8n_data → /home/node/.n8n']
+      and b['env_files'][0]['names'] == ['PGPASSWORD'] and b['risks'] and b['summary']['versions']['n8n'] == '1.99.0')
+check('brief без описи', inventory.brief({}).get('summary', {}).get('missing') is True)
 
 print('\n' + ('ВСЁ ОК' if ok else 'ЕСТЬ ОШИБКИ'))
 sys.exit(0 if ok else 1)

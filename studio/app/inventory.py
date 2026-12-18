@@ -237,6 +237,38 @@ def summary(h: dict | None) -> dict:
     }
 
 
+def brief(h: dict | None = None) -> dict:
+    """Опись коротко — для storage_report (раздел inventory): сводка, сервисы compose, файлы переменных (имена), тома, расписание,
+    безопасность и риски. Целиком по разделам — server_inventory(section=…)."""
+    h = h if h is not None else _host()
+    out = {'summary': summary(h), 'risks': risks(h)}
+    if not h or h.get('error'):
+        return out
+    cp = h.get('compose') or {}
+    out['compose_services'] = {k: {'image': v.get('image'), 'build': v.get('build'), 'ports': v.get('ports'), 'env_files': v.get('env_files'),
+                                   'volumes': [x if isinstance(x, str) else '%s → %s%s' % (x.get('source'), x.get('target'), ' (ro)' if x.get('read_only') else '')
+                                               for x in v.get('volumes') or []],
+                                   'env_names': v.get('env_names'), 'env_values': v.get('env_values'), 'mem_limit': v.get('mem_limit'),
+                                   'restart': v.get('restart'), 'depends_on': v.get('depends_on')}
+                               for k, v in (cp.get('services') or {}).items()}
+    out['compose_files'] = cp.get('files')
+    out['env_files'] = [{k: e.get(k) for k in ('path', 'exists', 'mode', 'mtime', 'names', 'empty')} for e in cp.get('env_files') or []]
+    out['volumes'] = [{'name': v.get('name'), 'used_by': v.get('used_by')} for v in (h.get('docker') or {}).get('volumes') or []]
+    sch = h.get('schedule') or {}
+    out['schedule'] = {'root_crontab': sch.get('root_crontab'), 'cron_d': sch.get('cron_d'), 'custom_units': sch.get('custom_units'),
+                       'timers': sch.get('timers'), 'failed': sch.get('units_failed')}
+    sec = h.get('security') or {}
+    out['security'] = {k: sec.get(k) for k in ('sshd', 'authorized_keys', 'login_users', 'fail2ban', 'unattended_upgrades', 'upgradable',
+                                                 'reboot_required', 'deploy_key')}
+    pt = h.get('ports') or {}
+    out['firewall'] = {'ufw': (pt.get('ufw') or [])[:3] if isinstance(pt.get('ufw'), list) else pt.get('ufw'),
+                       'iptables_input': pt.get('iptables_input'), 'docker_published': pt.get('docker_published')}
+    fl = h.get('files') or {}
+    out['files'] = {'dir_sizes_gb': fl.get('dir_sizes_gb'), 'secrets_dir': [x.get('name') for x in fl.get('secrets_dir') or []],
+                    'backups_on_disk': fl.get('backups_on_disk'), 'repo': fl.get('repo'), 'studio_state': fl.get('studio_state')}
+    return out
+
+
 def report(section: str = '') -> dict:
     """MCP server_inventory: без section — сводка, риски и список разделов; section — один раздел целиком."""
     h = _host()
