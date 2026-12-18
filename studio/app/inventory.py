@@ -15,7 +15,7 @@ from . import config, db, n8n, n8nlint, vault
 
 log = logging.getLogger('studio.inventory')
 HOST_SECTIONS = ('host', 'docker', 'compose', 'n8n', 'postgres', 'caddy', 'ports', 'schedule', 'security', 'files')
-OWN_SECTIONS = ('logins', 'workflows', 'tables', 'services', 'risks')
+OWN_SECTIONS = ('logins', 'workflows', 'tables', 'services', 'risks', 'watch')   # watch — сторож сервера (18.12, задача 62)
 STALE_H = 13          # опись пишется раз в 6 ч; старше 13 ч — что-то не так с update.sh
 OK_PORTS = {'80', '443'}
 # что ищем в типе или имени входа n8n / в имени переменной → внешний сервис и зачем он студии
@@ -304,6 +304,10 @@ def report(section: str = '') -> dict:
         return {'section': section, 'data': tables(h)}
     if section == 'risks':
         return {'section': section, 'data': risks(h)}
+    if section == 'watch':   # 18.12 (задача 62): сторож сервера deploy/security_watch.py — входы SSH, атакующие с странами, fail2ban, целостность
+        w = db.get_setting('host:security_watch', None) or {}
+        return {'section': section, 'at': w.get('at'), 'data': w or None,
+                'studio_logins': db.get_setting('sec:login_seen', None), 'note': '' if w else 'сторож ещё не запускался (update.sh раз в 5 минут)'}
     if section:
         return {'error': 'нет раздела «%s»' % section, 'sections': list(HOST_SECTIONS + OWN_SECTIONS)}
     out = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'host': summary(h), 'risks': risks(h),

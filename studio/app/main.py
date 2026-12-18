@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, backup, catalog, hostbackup, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
+from . import alerts, analyst, apify, auth, backup, catalog, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -115,6 +115,9 @@ async def security_headers(request: Request, call_next):
                                                           "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
     if request.url.path.startswith('/api/'):
         resp.headers.setdefault('Cache-Control', 'no-store')
+    if config.COOKIE_SECURE:   # 18.12 (задача 62): браузер ходит в Студию только по HTTPS
+        resp.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
+    resp.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()')
     return resp
 
 
@@ -143,7 +146,7 @@ def health():
 async def login(request: Request):
     ip = request.headers.get('x-forwarded-for', request.client.host if request.client else '?').split(',')[0].strip()
     if auth.too_many_attempts(ip):
-        raise HTTPException(429, 'Слишком много попыток. Подожди 5 минут.')
+        raise HTTPException(429, 'Слишком много попыток. Подожди час.')
     try:
         body = await request.json()
     except ValueError:
@@ -152,8 +155,11 @@ async def login(request: Request):
     if not u:
         auth.note_failure(ip)
         db.audit(str(body.get('login', ''))[:60], 'login_failed', {'ip': ip})
+        if auth.too_many_attempts(ip):   # 18.12 (задача 62): упёрся в лимит — сообщение (раз в 6 ч на адрес)
+            loginwatch.background(loginwatch.check_brute, ip, str(body.get('login', '')), auth.failures(ip))
         raise HTTPException(401, 'Неверный логин или пароль')
     db.audit(u['login'], 'login', {'ip': ip})
+    loginwatch.background(loginwatch.check_login, u['login'], ip, request.headers.get('user-agent', '')[:300], u['workspace_id'])   # вход из нового места
     resp = JSONResponse({'ok': True, 'user': {'login': u['login'], 'name': u['name'], 'role': u['role']}})
     resp.set_cookie(auth.COOKIE, auth.make_cookie(u['id']), max_age=auth.MAX_AGE, httponly=True, secure=config.COOKIE_SECURE, samesite='lax')
     return resp

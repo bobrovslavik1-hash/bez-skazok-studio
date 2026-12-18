@@ -161,6 +161,79 @@ if [ ! -f "$SEC" ]; then
     fi
   fi
 fi
+# ---------- защита сервера, версия 2 (18.12, задача 62, Алекс: «максимум защиты, бесплатно, без моих действий») ----------
+# 1) fail2ban строже: 5 неверных паролей за час — бан на час, у повторщиков бан растёт вдвое до недели; «рецидив» (3 бана за сутки) —
+#    бан на неделю на все порты. 2) SSH: 3 попытки за соединение, 30 с на вход, без X11, отваливание мёртвых соединений.
+#    Вход по паролю и root НЕ трогаем: SSH-ключа у Алекса пока нет — иначе можно остаться без доступа (есть ещё консоль провайдера).
+# Перед правкой — отметка для сторожа (.security-expected), после — проверка: sshd -t, fail2ban-client status. Не вышло — откат.
+SEC2=$DIR/.host-security-v2
+if [ -f "$SEC" ] && [ ! -f "$SEC2" ]; then
+  printf '/etc/ssh/sshd_config.d/\n' >> "$DIR/.security-expected"
+  SSHD_DROP=/etc/ssh/sshd_config.d/00-studio-hardening.conf
+  printf '# Студия «Без сказок» (18.12, задача 62): защита входа по SSH. Пароль и root не трогаем (SSH-ключа у Алекса пока нет).\nMaxAuthTries 3\nLoginGraceTime 30\nMaxStartups 10:30:60\nX11Forwarding no\nPermitEmptyPasswords no\nClientAliveInterval 300\nClientAliveCountMax 2\n' > "$SSHD_DROP"
+  if sshd -t >>"$LOG" 2>&1; then
+    systemctl reload ssh >>"$LOG" 2>&1 || systemctl reload sshd >>"$LOG" 2>&1 || true
+    log "SSH: 3 попытки на соединение, 30 с на вход, без X11 (00-studio-hardening.conf)"
+  else
+    rm -f "$SSHD_DROP"; log "SSH: проверка настроек не прошла — убрал свой файл, всё как было"
+  fi
+  F2B=/etc/fail2ban/jail.d/studio-sshd.local
+  cp -a "$F2B" "$F2B.v1" 2>/dev/null
+  printf '# Студия «Без сказок» (18.12, задача 62): защита SSH от подбора пароля, версия 2\n[DEFAULT]\nbantime.increment = true\nbantime.factor = 2\nbantime.maxtime = 1w\n\n[sshd]\nenabled = true\nbackend = systemd\nmaxretry = 5\nfindtime = 1h\nbantime = 1h\nignoreip = 127.0.0.1/8 ::1\n\n[recidive]\nenabled = true\nbackend = polling\nlogpath = /var/log/fail2ban.log\nbanaction = %%(banaction_allports)s\nbantime = 1w\nfindtime = 1d\nmaxretry = 3\n' > "$F2B"
+  fail2ban-client reload >>"$LOG" 2>&1; sleep 3
+  if fail2ban-client status sshd >/dev/null 2>&1; then
+    if ! fail2ban-client status recidive >/dev/null 2>&1; then   # «рецидив» не завёлся — без него
+      sed -i '/^\[recidive\]/,$d' "$F2B"; fail2ban-client reload >>"$LOG" 2>&1; sleep 2
+      log "fail2ban: «рецидив» не завёлся — оставил только SSH"
+    fi
+    touch "$SEC2"; rm -f "$DIR/.host-inventory-at"
+    log "fail2ban v2: 5 неверных за час — бан на час, у повторщиков вдвое дольше до недели; рецидив — неделя на все порты"
+  else
+    [ -f "$F2B.v1" ] && cp -a "$F2B.v1" "$F2B"; fail2ban-client reload >>"$LOG" 2>&1
+    log "fail2ban v2 не завёлся — вернул прежние настройки"
+    touch "$SEC2"
+  fi
+fi
+# ---------- файервол ufw (18.12, задача 62) ----------
+# Снаружи — только 22 (SSH), 80 и 443 (сайты). Всё остальное входящее закрыто (сейчас больше ничего и не слушает — это защита
+# на будущее). Docker сам открывает свои 80/443. После включения — самопроверка: контейнеры выходят в интернет, Студия видит n8n,
+# сайт открывается снаружи. Хоть что-то не так — файервол сразу выключается, сообщение в Telegram. Не во время монтажа.
+FW=$DIR/.host-firewall-v1
+if [ -f "$SEC2" ] && [ ! -f "$FW" ] && command -v ufw >/dev/null 2>&1; then
+  FWBUSY=$(printf "SELECT count(*) FROM k_episodes WHERE status IN ('recording', 'rendering', 'publishing', 'publish_requested', 'redo') AND updated_at > now() - interval '3 hours';\n" |
+    ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
+  if [ "${FWBUSY:-1}" = 0 ]; then
+    touch "$FW"
+    FWHOST=$(grep -oE '[a-z0-9.-]+\.sslip\.io' "$DIR/Caddyfile" 2>/dev/null | grep -vE '^(media|studio)\.' | head -1)
+    ufw default deny incoming >>"$LOG" 2>&1; ufw default allow outgoing >>"$LOG" 2>&1
+    ufw allow 22/tcp comment 'SSH' >>"$LOG" 2>&1; ufw allow 80/tcp comment 'web' >>"$LOG" 2>&1; ufw allow 443/tcp comment 'web' >>"$LOG" 2>&1
+    ufw --force enable >>"$LOG" 2>&1; sleep 5
+    FWOK=1; FWWHY=""
+    ( cd "$DIR" && docker compose exec -T studio python -c "import urllib.request;urllib.request.urlopen('https://api.github.com',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не выходит в интернет;"; }
+    ( cd "$DIR" && docker compose exec -T studio python -c "import urllib.request;urllib.request.urlopen('http://n8n:5678/healthz',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не видит n8n;"; }
+    ( cd "$DIR" && docker compose exec -T worker python -c "import urllib.request;urllib.request.urlopen('https://www.googleapis.com/discovery/v1/apis',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY сервер монтажа не выходит в интернет;"; }
+    [ -n "$FWHOST" ] && { curl -fsS -m 20 "https://studio.$FWHOST/api/health" >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не открывается снаружи;"; }; }
+    ss -H -ltn 2>/dev/null | grep -q ':22 ' || { FWOK=0; FWWHY="$FWWHY SSH не слушает;"; }
+    if [ "$FWOK" = 1 ]; then
+      rm -f "$DIR/.host-inventory-at"; log "файервол ufw включён: снаружи только 22, 80, 443; самопроверка прошла"
+    else
+      ufw --force disable >>"$LOG" 2>&1; touch "$FW.failed"
+      log "файервол: самопроверка не прошла ($FWWHY) — выключил, всё как было"
+      notify "⚠️ Файервол на сервере включился, но самопроверка не прошла ($FWWHY) — сразу выключил, всё работает как раньше. Claude посмотрит."
+    fi
+  fi
+fi
+# ---------- сторож сервера (18.12, задача 62): раз в 5 минут, только чтение; в Telegram — только важное ----------
+SW=$DIR/.security-watch-at
+if [ -f "$SRC/deploy/security_watch.py" ] && command -v python3 >/dev/null 2>&1; then
+  SWS=$(sha256sum "$SRC/deploy/security_watch.py" 2>/dev/null | cut -c1-16)
+  if [ "$SWS" != "$(cat "$SW" 2>/dev/null)" ] || [ $(( $(date +%s) - $(stat -c %Y "$SW" 2>/dev/null || echo 0) )) -ge 290 ]; then
+    echo "$SWS" > "$SW"
+    cp "$SRC/deploy/security_watch.py" /tmp/studio-security-watch.py &&
+      ( cd "$DIR" && timeout 120 python3 -I /tmp/studio-security-watch.py --dir "$DIR" --pg "$PG_SERVICE" --pg-user "$PG_USER" --pg-db "$PG_DB" >>"$LOG" 2>&1 9>&- ) ||
+      log "сторож: не отработал (код $?)"
+  fi
+fi
 # ---------- перезагрузка после обновлений (18.12, Главный план 4.5, «да» Алекса) ----------
 # Система просит перезагрузку (новое ядро) → ночью 04:20–04:39 по времени сервера (05:20–05:39 по Софии), только если
 # не идёт монтаж, публикация или запись и сервер монтажа свободен. Простой 2–3 минуты. Проверка после — в начале этого файла.

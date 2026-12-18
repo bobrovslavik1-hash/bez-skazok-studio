@@ -57,11 +57,17 @@ def read_cookie(value: str | None):
 
 
 def too_many_attempts(ip: str) -> bool:
+    """8 неверных паролей за 5 минут или 15 за час с одного адреса — вход с него закрыт (до часа). 18.12 (задача 62): было только 8 за 5 минут."""
     now = time.time()
     with _lock:
-        recent = [t for t in _attempts.get(ip, []) if now - t < 300]
+        recent = [t for t in _attempts.get(ip, []) if now - t < 3600]
         _attempts[ip] = recent
-        return len(recent) >= 8
+        return sum(1 for t in recent if now - t < 300) >= 8 or len(recent) >= 15
+
+
+def failures(ip: str) -> int:
+    with _lock:
+        return len(_attempts.get(ip, []))
 
 
 def note_failure(ip: str) -> None:

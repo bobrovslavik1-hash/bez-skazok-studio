@@ -67,7 +67,9 @@ STUDIO = [
     ('error_queue_check', 'pg', [[PY, T + 'error_queue_check.py']]),   # 18.12 Главный план 3: сообщение о сбое без повторов
     ('pulse_check', 'pg', [[PY, T + 'pulse_check.py']]),   # 18.12 Главный план 3: «пульс» выпуска 16:00 / 17:00
     ('hostbackup_check', 'pg', [[PY, T + 'hostbackup_check.py']]),   # 18.12 Главный план 4.2: ключ копий, копии секретов и процессов n8n
-    ('restore_dry_check', None, [[PY, T + 'restore_dry_check.py']]),   # 18.12 Главный план 4.3: restore.sh --dry — копия → файлы по местам, новый адрес
+    ('restore_dry_check', None, [[PY, T + 'restore_dry_check.py']]),
+    ('loginwatch_check', None, [[PY, T + 'loginwatch_check.py']]),
+    ('secret_scan selftest', None, [[PY, 'ci/secret_scan.py', '--selftest']]),   # 18.12 задача 62: сторож входа в Студию, сторож сервера   # 18.12 Главный план 4.3: restore.sh --dry — копия → файлы по местам, новый адрес
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
 ]
@@ -98,7 +100,7 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
 ]
 
 LINT = [
-    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', 'deploy/inventory.py', 'deploy/hostbackup.py', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
+    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', 'deploy/inventory.py', 'deploy/hostbackup.py', 'deploy/security_watch.py', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
     # 18.12: скрипты сервера — синтаксис (сломанный update.sh остановил бы автообновление)
     ('bash -n deploy', None, [['bash', '-n', 'deploy/update.sh'], ['bash', '-n', 'deploy/install.sh'], ['bash', '-n', 'deploy/restore.sh'], ['bash', '-n', 'deploy/verify.sh']]),
     ('node --check app.js', None, [['node', '--check', 'studio/web/app.js']]),
