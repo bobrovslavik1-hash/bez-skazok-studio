@@ -86,6 +86,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('corner_check', None, [['node', N + 'corner_check.js', K5, N + 'data_2026-12-10.json.gz']]),
     ('script_align_check', None, [['node', N + 'script_align_check.js', K5, N + 'data_2026-11-30.json.gz', N + 'data_2026-12-01.json.gz', N + 'data_2026-12-10.json.gz']]),   # 18.12 Главный план 5: дубли по сценарию, главы по выравниванию   # 18.12 задача 57: вставка в углу (layout 'corner')
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
+    ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
