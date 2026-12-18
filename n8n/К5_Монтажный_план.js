@@ -201,13 +201,14 @@ const SA = (() => {
     const tailS = new Float64Array(W1); for (let q = n - 1; q >= 0; q--) tailS[q] = tailS[q + 1] + GSk[q];
     let j = 0, bv = -1e18; for (let q = 0; q <= n; q++) { const v = prev[q] + tailS[q]; if (v > bv) { bv = v; j = q; } }
     const pos = new Int32Array(m).fill(-1), jumps = [];   // слово речи → слово сценария; возвраты: [номер слова речи, куда, откуда]
+    const posAny = new Int32Array(m).fill(-1);   // то же, но и с несовпавшим словом на месте слова сценария (оговорка «мою / свою»)
     for (let i = m; i > 0 || j > 0;) {
       const b = i > 0 ? bt[i * W1 + j] : 1;
       if (i === 0) { j--; continue; }
-      if (b === 0) { if (sc(j - 1, i - 1) > 0) pos[i - 1] = j - 1; i--; j--; }
+      if (b === 0) { posAny[i - 1] = j - 1; if (sc(j - 1, i - 1) > 0) pos[i - 1] = j - 1; i--; j--; }
       else if (b === 1) j--;
       else if (b === 2) i--;
-      else { pos[i - 1] = j - 1; jumps.push([i - 1, j - 1, j - 1 + (b - 3)]); i--; j += (b - 3) - 1; }
+      else { pos[i - 1] = posAny[i - 1] = j - 1; jumps.push([i - 1, j - 1, j - 1 + (b - 3)]); i--; j += (b - 3) - 1; }
     }
     jumps.reverse();
     const lastAt = new Int32Array(n).fill(-1);   // слово сценария → где в записи оно прочитано последний раз (номер слова W)
@@ -223,14 +224,19 @@ const SA = (() => {
         if (content(q)) { a = q; hit++; miss = 0; } else if (big(q) && ++miss >= 5) break;
         if (W[P[i]].s - W[P[q]].s > 90000) break;
       }
-      let bigN = 0; for (let q = a; q < i; q++) if (big(q)) bigN++;
+      let bigN = 0, lo = 1e9, hi = -1, qa = -1, qb = -1; const cov = new Set();
+      for (let q = a; q < i; q++) { if (big(q)) bigN++; if (posAny[q] >= to) { cov.add(posAny[q]); lo = Math.min(lo, posAny[q]); hi = Math.max(hi, posAny[q]); if (qa < 0) qa = q; qb = q; } }
+      let swaps = 0; for (let q = qa + 1; q < qb; q++) if (posAny[q] < 0) swaps++;   // оговорка («мою» вместо «свою») — слово на месте слова, не пропуск
+      // брошенная попытка идёт по сценарию подряд: «может закончиться, а может и НЕ закончиться» — это не дубль (в первом
+      // заходе пропущены слова сценария), «Министр финансов предложил поднять… Министр финансов…» — дубль
+      const gaps = hi >= lo ? Math.max(0, (hi - lo + 1) - cov.size - swaps) : 0;
       let next = 0, seen = 0;   // после возврата ведущий читает сценарий: из 5 слов речи 3+ совпали (значимые)
       for (let q = i; q < m && seen < 5; q++) { seen++; if (content(q)) next++; }
       const from = W[P[a]].s, till = W[P[i]].s, sec = (till - from) / 1000;
       if (a >= i || sec <= 0.25 || sec > 60) continue;
       const dense = bigN ? hit / bigN : 0;   // брошенная попытка — это сценарий (а не свои слова, случайно совпавшие)
       const item = { from, till, p0: P[a], p1: P[i], si: sOf[to], conf: Math.min(1, (next / 5) * 0.5 + Math.min(1, dense) * 0.5) };
-      (next >= 3 && hit >= 1 && dense >= 0.6 && sec <= 30 ? saFound : saDoubt).push(item);
+      (next >= 3 && hit >= 1 && dense >= 0.6 && sec <= 30 && gaps <= (hi - lo >= 10 ? 1 : 0) ? saFound : saDoubt).push(item);
     }
     // начало сюжета по выравниванию: самое раннее из последних прочтений первых 12 слов сюжета (заголовок или первая фраза)
     const segStart = segAt.map((a, k) => { const b = Math.min(k + 1 < segAt.length ? segAt[k + 1] : n, a + 12); let best = -1;
