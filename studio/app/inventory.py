@@ -208,7 +208,14 @@ def risks(h: dict | None) -> list:
     for d in (h.get('host') or {}).get('disks') or []:
         if d.get('mount') == '/' and d.get('free_gb') is not None and d['free_gb'] < 15:
             out.append('На диске свободно %.0f ГБ — запись 4K может не поместиться.' % d['free_gb'])
-    out.append('Копии studio.env, worker.env, входов n8n и ключа шифрования вне сервера нет — пункт 4.2 (нужен пароль копий от Алекса).')
+    try:   # 18.12 (4.2): копия секретов делается каждую ночь, когда создан ключ копий
+        from . import hostbackup
+        hk = hostbackup.key_status()
+    except Exception:   # noqa — без базы (тест) считаем, что ключа нет
+        hk = {}
+    if not hk.get('set'):
+        out.append('Копия секретов (studio.env, worker.env, входы n8n, ключ шифрования) не делается: ключ копий не создан — '
+                   'Студия → Настройки → «🔐 Ключ копий» (4.2).')
     out.append('Восстановление на чистой машине ни разу не проверялось — пункт 4.4.')
     return out
 

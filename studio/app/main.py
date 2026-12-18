@@ -393,6 +393,17 @@ async def hostbackup_sent(request: Request):
         raise HTTPException(400, str(e))
 
 
+@app.get('/internal/montage_data/{eid}')
+def montage_data_internal(eid: str, request: Request):
+    """(18.12, Главный план 5) Временная сверка монтажа в n8n (ключ сервера монтажа): слова записи и сценарий выпуска — как MCP montage_data."""
+    _wkey(request)
+    from . import mcp_server
+    res = mcp_server._montage_data(eid)
+    if res.get('error'):
+        raise HTTPException(404, res['error'])
+    return res
+
+
 @app.get('/api/copies')
 def copies_status(user=Depends(auth.current_user)):
     """Настройки → «🔐 Ключ копий»: есть ли ключ, последние копии, последний запуск на сервере."""
