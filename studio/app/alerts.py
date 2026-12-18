@@ -487,13 +487,13 @@ def rule_copies(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
     from . import hostbackup
     st = hostbackup.status(ws)
     run = st.get('host_run') or {}
-    if not run:
+    if not run and not (st.get('second_place') or {}).get('first_ok_at'):
         return 0
     stale, unsent, n = float(c['copies_stale_h']), float(c['copies_unsent_h']), 0
     why = '; '.join(run.get('errors') or [])[:300]
     tail = f'\nПоследний запуск: {_ago(now, _ts(run.get("started_at"))) or "?"} назад{". Ошибка: " + why if why else ""}.\nСкажи Claude «посмотри копии».'
     names = {'workflows': 'процессов n8n', 'secrets': 'секретов'}
-    for kind in ('workflows', 'secrets'):
+    for kind in (('workflows', 'secrets') if run else ()):
         if kind == 'secrets':
             k = st['key']
             if not k.get('set') or (_ts(k.get('created_at')) or now) > now - dt.timedelta(hours=stale):
@@ -505,6 +505,14 @@ def rule_copies(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
         elif not last.get('sent_at') and at < now - dt.timedelta(hours=unsent):
             n += fire('copies', f'unsent:{kind}', f'⚠️ Копия {names[kind]} сделана, но не ушла в Telegram: процесс n8n '
                       '«💾 Копия процессов и секретов» не отправил её. Скажи Claude «посмотри копии».', now=now, ws=ws) == 'sent'
+    # 18.12 (4.2, Б2): копия на Google Диск — молчит, пока ни одна не сверилась; потом — нет сверенной больше copies_stale_h
+    gd = st.get('second_place') or {}
+    if gd.get('first_ok_at'):
+        at = _ts((gd.get('last_ok') or {}).get('at'))
+        if not at or at < now - dt.timedelta(hours=stale):
+            why = '; '.join(((gd.get('last') or {}).get('errors') or []))[:300]
+            n += fire('copies', 'stale:gdrive', f'⚠️ Копии на Google Диск не было больше {int(stale)} ч'
+                      + (f'. Последняя попытка: {why}' if why else '') + '.\nСкажи Claude «посмотри копии на Диске».', now=now, ws=ws) == 'sent'
     return n
 
 

@@ -20,7 +20,7 @@
 
 Как открыть копию на новом сервере — docs/АВАРИЯ.md («Открыть копию секретов»): age -d -i ключ.age копия.tar.gz.age
 (age спросит пароль) или `python -m app.hostbackup decrypt ключ.age копия.tar.gz.age > архив.tar.gz` в контейнере Студии.
-Второе место хранения (Б2: Google Диск или Backblaze B2) — после выбора Алекса.
+Второе место хранения (Б2, решение Алекса 18.12) — Google Диск: gdrive.py, поколения 7/4/6, сверка каждой копии.
 """
 import base64
 import datetime as dt
@@ -41,7 +41,7 @@ TZ = ZoneInfo('Europe/Sofia')
 KEY = 'backup:key'            # {recipient, identity_age_b64, created_at, created_by, sent_at, previous: [...]}
 RUN = 'host:backup_run'       # отчёт хоста о последнем запуске (deploy/hostbackup.py)
 KINDS = ('workflows', 'secrets')
-KEEP_DAYS = 3                 # в базе держим 3 дня; навсегда — в Telegram (и во втором месте после Б2)
+KEEP_DAYS = 3                 # в базе держим 3 дня; навсегда — в Telegram, поколениями 7/4/6 — на Google Диске (gdrive.py)
 MAX_BYTES = 45 * 1024 * 1024  # бот Telegram шлёт файлы до 50 МБ
 FRESH_H = 26                  # копия «за эту ночь»
 MIN_PASSWORD = 12
@@ -318,8 +318,9 @@ def status(ws: str = config.WORKSPACE) -> dict:
         last[r['kind']] = {'name': r['name'], 'at': r['created_at'].isoformat(), 'bytes': r['bytes'], 'sha256_tail': r['sha256'][-8:],
                            'encrypted': r['encrypted'], 'sent_at': r['sent_at'].isoformat() if r['sent_at'] else None,
                            **{x: m.get(x) for x in ('workflows', 'active', 'credentials', 'files', 'missing', 'n8n_version') if x in m}}
+    from . import gdrive   # второе место (Б2, 18.12): Google Диск
     return {'key': key_status(ws), 'last': last, 'host_run': db.get_setting(RUN, None, ws),
-            'kept_days': KEEP_DAYS, 'second_place': None}
+            'kept_days': KEEP_DAYS, 'second_place': gdrive.status(ws)}
 
 
 # ---------- командная строка (хост и восстановление) ----------

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, backup, catalog, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
+from . import alerts, analyst, apify, auth, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -397,6 +397,42 @@ async def hostbackup_sent(request: Request):
         return hostbackup.sent(str(b.get('id') or ''), {'message_id': b.get('message_id')})
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+# ---------- вторая копия на Google Диске (18.12, Главный план 4.2, Б2) ----------
+@app.get('/internal/gdrive/plan')
+def gdrive_plan(request: Request):
+    """n8n «💾 Копии → Google Диск» (ключ сервера монтажа): набор дня — что загрузить; todo False — уже сделано или рано."""
+    _wkey(request)
+    return gdrive.plan()
+
+
+@app.get('/internal/gdrive/file/{item}')
+def gdrive_file(item: str, request: Request):
+    _wkey(request)
+    try:
+        name, body = gdrive.file(item)
+    except (gdrive.DriveError, hostbackup.CopyError, ValueError) as e:
+        raise HTTPException(404, str(e))
+    return Response(body, media_type='application/octet-stream', headers={'Content-Disposition': f'attachment; filename="{name}"'})
+
+
+@app.post('/internal/gdrive/report')
+async def gdrive_report(request: Request):
+    """После загрузки: сверка по ответу Диска (размер, SHA-256) → что убрать по поколениям 7/4/6."""
+    _wkey(request)
+    b = await _body(request)
+    try:
+        return await run_in_threadpool(gdrive.report, b)
+    except gdrive.DriveError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post('/internal/gdrive/deleted')
+async def gdrive_deleted(request: Request):
+    _wkey(request)
+    b = await _body(request)
+    return gdrive.deleted(list(b.get('ids') or []))
 
 
 @app.get('/internal/montage_data/{eid}')

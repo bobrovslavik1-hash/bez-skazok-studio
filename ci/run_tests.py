@@ -67,7 +67,8 @@ STUDIO = [
     ('inventory_check', None, [[PY, T + 'inventory_check.py']]),   # 18.12 Главный план 4.1: опись сервера без секретов
     ('error_queue_check', 'pg', [[PY, T + 'error_queue_check.py']]),   # 18.12 Главный план 3: сообщение о сбое без повторов
     ('pulse_check', 'pg', [[PY, T + 'pulse_check.py']]),   # 18.12 Главный план 3: «пульс» выпуска 16:00 / 17:00
-    ('hostbackup_check', 'pg', [[PY, T + 'hostbackup_check.py']]),   # 18.12 Главный план 4.2: ключ копий, копии секретов и процессов n8n
+    ('hostbackup_check', 'pg', [[PY, T + 'hostbackup_check.py']]),
+    ('gdrive_check', 'pg', [[PY, T + 'gdrive_check.py']]),   # 18.12 Главный план 4.2 (Б2): копии на Google Диск, поколения 7/4/6, сверка   # 18.12 Главный план 4.2: ключ копий, копии секретов и процессов n8n
     ('restore_dry_check', None, [[PY, T + 'restore_dry_check.py']]),
     ('loginwatch_check', None, [[PY, T + 'loginwatch_check.py']]),
     ('secret_scan selftest', None, [[PY, 'ci/secret_scan.py', '--selftest']]),   # 18.12 задача 62: сторож входа в Студию, сторож сервера   # 18.12 Главный план 4.3: restore.sh --dry — копия → файлы по местам, новый адрес
