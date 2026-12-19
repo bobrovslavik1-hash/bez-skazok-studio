@@ -1583,3 +1583,30 @@ def auto(job, work, out, vf_pre='', progress=None):
     res.update({'cut_s': ed['cut_s'], 'retakes': ed['retakes'], 'raw_words': len(raw_words), 'insert_fails': fails,
                 'inserts_used': plan.get('used'), 'aligned': plan.get('aligned'), 'plan': os.path.join(work, 'v_plan.json')})
     return res
+
+
+# ---------- версия для Telegram (шаг 8): бот отправляет видео до 50 МБ ----------
+def tg_version(src, out, max_mb=48.0):
+    """Ролик ≤ max_mb: влезает — та же копия; нет — 720×1280 с битрейтом под размер (звук 128 кбит/с), не влезло — ещё раз ниже."""
+    size = os.path.getsize(src)
+    if size <= max_mb * 1024 * 1024:
+        try:
+            if os.path.exists(out):
+                os.remove(out)
+            os.link(src, out)
+        except OSError:
+            import shutil
+            shutil.copyfile(src, out)
+        return {'path': out, 'mb': round(size / 1048576, 1), 'reencoded': False}
+    dur = max(1.0, probe(src)['duration'])
+    kbps = int(max_mb * 8 * 1024 / dur * 0.92) - 128
+    for _ in range(3):
+        v = max(250, min(6000, kbps))
+        sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf', 'scale=720:1280:flags=bicubic', '-c:v', 'libx264', '-preset', 'veryfast',
+            '-b:v', f'{v}k', '-maxrate', f'{int(v * 1.3)}k', '-bufsize', f'{v * 2}k', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k',
+            '-movflags', '+faststart', out], timeout=1800)
+        size = os.path.getsize(out)
+        if size <= max_mb * 1024 * 1024:
+            return {'path': out, 'mb': round(size / 1048576, 1), 'reencoded': True, 'kbps': v}
+        kbps = int(v * max_mb * 1024 * 1024 / size * 0.95)
+    raise VerticalError(f'версия для Telegram не влезла в {max_mb:g} МБ ({size / 1048576:.0f} МБ)')

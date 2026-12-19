@@ -1640,6 +1640,28 @@ async def shorts_preset_activate(name: str, request: Request, user=Depends(auth.
     return _preset_errors(shorts.activate, name, int(b.get('version') or 0), user['login'], user['workspace_id'])
 
 
+@app.post('/api/shorts/episodes/{eid}/publish')
+async def shorts_publish(eid: str, request: Request, user=Depends(auth.current_user)):
+    """«Опубликовать» у превью коротких — в очередь КН4 (YouTube Shorts, Facebook, Telegram; Threads — никогда)."""
+    auth.require_write(request)
+    return _preset_errors(shorts.request_publish, eid, user['login'], user['workspace_id'])
+
+
+@app.post('/internal/shorts/publish')
+async def shorts_publish_internal(request: Request):
+    """КН4 после YouTube: Facebook и Telegram коротких. Ключ — тот же, что у сервера монтажа."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    b = await _body(request)
+    try:
+        return await run_in_threadpool(shorts.publish_social, str(b.get('episode_id') or ''))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post('/api/shorts/presets/{name}/check')
 async def shorts_preset_check(name: str, request: Request, user=Depends(auth.current_user)):
     """Проверка пресета без сохранения: список ошибок словами."""

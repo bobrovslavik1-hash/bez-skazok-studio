@@ -133,6 +133,10 @@ check(au and abs(float(au[0]['duration']) - 24.0) < 0.1, 'звук на всю �
 check(r['soft_cuts'] >= 3 and r['groups'] < r['segments'], 'растворения на вставки собраны', (r['soft_cuts'], r['groups'], r['segments']))
 lo = v.loudness(r['out'])
 check(lo and abs(float(lo['input_i']) + 14) <= 1.0, 'громкость −14 ± 1 LUFS', lo and lo['input_i'])
+tg = v.tg_version(r['out'], os.path.join(tmp, 'tg_same.mp4'), 48)
+check(not tg['reencoded'] and os.path.getsize(tg['path']) == os.path.getsize(r['out']), 'Telegram: влезает в 48 МБ — тот же файл без пережатия')
+tg = v.tg_version(r['out'], os.path.join(tmp, 'tg_small.mp4'), 2.0)
+check(tg['reencoded'] and os.path.getsize(tg['path']) <= 2 * 1048576 and v.probe(tg['path'])['h'] == 1280, 'Telegram: не влезает — 720×1280 под размер', tg)
 print(f'замер: {sec:.1f} с сборки на 24 с ролика — {sec / 24:.2f} с на секунду ролика (3 мин ≈ {sec / 24 * 170 / 60:.1f} мин на этой машине)')
 
 

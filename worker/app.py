@@ -5524,6 +5524,23 @@ async def vertical_card(req: Request):
     return {'path': out, 'url': pub(out)}
 
 
+@app.post('/vertical/tg_version')
+async def vertical_tg_version(req: Request):
+    """Версия ролика коротких для Telegram (бот отправляет до 50 МБ): out/final_tg.mp4 ≤ 48 МБ (КН4, шаг 8)."""
+    if vertical is None:
+        return JSONResponse({'error': 'нет модуля vertical'}, status_code=501)
+    b = await req.json()
+    ep = b.get('episode_id')
+    src = os.path.join(epdir(ep, 'out'), 'final.mp4')
+    if not os.path.isfile(src):
+        return JSONResponse({'error': 'нет out/final.mp4'}, status_code=404)
+    try:
+        r = await bg(vertical.tg_version, src, os.path.join(epdir(ep, 'out'), 'final_tg.mp4'), float(b.get('max_mb') or 48))
+    except Exception as e:  # noqa — Telegram просто пропустит, остальное опубликуется
+        return {'ok': False, 'error': str(e)[-300:]}
+    return dict(r, ok=True, url=pub(r['path']))
+
+
 @app.get('/vertical/preset')
 async def vertical_preset():
     return vertical.default_preset() if vertical is not None else JSONResponse({'error': 'нет модуля vertical'}, status_code=501)

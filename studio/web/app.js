@@ -3584,7 +3584,17 @@
     const vers = (pinfo.versions || []).map(v => `<div class="sh-ver${v.active ? ' on' : ''}"><b>v${v.version}</b>${v.active ? badge('действующая', 'ok') : `<button class="btn small" data-act="${v.version}">Вернуть</button>`}
       <span class="faint">${esc(dt(v.created_at))} · ${esc(v.created_by || '')}${v.note ? ' — ' + esc(v.note) : ''}</span></div>`).join('');
     const steps = (d.steps || []).map(s => `<tr><td>${s.n}</td><td><b>${esc(s.title)}</b><div class="faint">${esc(s.what)}</div></td><td>${badge((SH_ST[s.status] || [s.status])[0], (SH_ST[s.status] || [])[1] || '')}</td></tr>`).join('');
-    const eps = (d.episodes || []).map(e => `<div class="sh-ep"><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title || e.id)}</a><span class="faint">${esc(dt(e.created_at))} · ${esc(e.status || '')}</span></div>`).join('');
+    const SH_EST = { script_ready: 'сценарий готов', inserts_ready: 'сценарий готов', used: 'сценарий записан', recording: 'запись получена, монтирую',
+      rendering: 'монтируется', preview_ready: 'превью готово', partial: 'опубликовано частично', v_publish: 'в очереди на публикацию',
+      publishing: 'публикуется', published: 'опубликовано', error: 'ошибка', redo: 'пересборка', cancelled: 'отменён' };
+    const mmss2 = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+    const eps = (d.episodes || []).map(e => { const v = e.v || {}, rec = e.mode === 'vrec';
+      const info = rec && v.duration ? `${mmss2(v.duration)}${v.len_ok === false ? ' ⚠️ длина' : ''} · вырезано ${mmss2(v.cut_s || 0)}${v.retakes ? ' · дублей ' + v.retakes : ''}` : (rec ? '' : 'сценарий');
+      const soc = Object.entries(e.social || {}).map(([k, r]) => `${{ facebook: '📘', telegram: '✈️' }[k] || k}${r.ok ? '✓' : '✗'}`).join(' ');
+      return `<div class="sh-ep"><div><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title || e.id)}</a>
+        <div class="faint">${esc(dt(e.created_at))} · ${esc(SH_EST[e.status] || e.status || '')}${info ? ' · ' + esc(info) : ''}${e.youtube_id ? ' · ▶️ YouTube' : ''}${soc ? ' · ' + soc : ''}</div></div>
+        <div class="sh-ep-a">${e.preview_url ? `<a class="btn small" href="${esc(e.preview_url)}" target="_blank" rel="noopener">${I.ext}Смотреть</a>` : ''}
+        ${rec && ['preview_ready', 'partial'].includes(e.status) ? `<button class="btn small primary" data-pub="${esc(e.id)}">Опубликовать</button>` : ''}</div></div>`; }).join('');
     view.lastElementChild.outerHTML = `
       <div class="card"><div class="card-h"><h2>Как идёт день</h2></div><div class="card-b"><ol class="sh-flow">
         <li><b>≈ 14:00</b> сценарий длинных → сразу за ним КН1 пишет сценарий коротких из тех же сюжетов → суфлёр и файл в бот</li>
@@ -3636,6 +3646,12 @@
         toast(r.same ? 'Без изменений — версия та же' : 'Сохранено: v' + r.version); route(); }
       catch (e) { errs.innerHTML = `<div class="note warnnote">${esc(e.message)}</div>`; }
     });
+    view.querySelectorAll('[data-pub]').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('Опубликовать короткие? YouTube (Shorts), Facebook и Telegram — как включено у направления. Threads — нет.')) return;
+      b.disabled = true;
+      try { await api('/api/shorts/episodes/' + encodeURIComponent(b.dataset.pub) + '/publish', { body: {} }); toast('В очереди на публикацию'); route(); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
     view.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
       if (!confirm(`Вернуть пресет v${b.dataset.act}? Он станет действующим, текущий останется в списке.`)) return;
       try { await api('/api/shorts/presets/' + encodeURIComponent(name) + '/activate', { body: { version: Number(b.dataset.act) } }); toast('Вернул v' + b.dataset.act); route(); }

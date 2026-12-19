@@ -775,8 +775,8 @@ def _fb_version(eid: str) -> str | None:
     return p if p.startswith(root + os.sep) and os.path.isfile(p) else None
 
 
-def _fb_publish(eid: str, title: str, description: str, ws: str) -> dict:
-    did = ep_dir(eid)   # страница направления выпуска; своей нет — не публикуем (чужую не берём)
+def _fb_publish(eid: str, title: str, description: str, ws: str, did: str | None = None) -> dict:
+    did = did or ep_dir(eid)   # страница направления выпуска; своей нет — не публикуем (чужую не берём). did — короткие новости (19.12): страница старшего направления
     fb = conn('facebook', did, ws)
     page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
     if not page:

@@ -34,9 +34,9 @@ STEPS = [
     (5, 'Вставки 9:16 (КН2)', 'монтаж уже сам делает 9:16 из вставок длинных (видео по ширине на размытом фоне, фото с наездом, скрины прокруткой) и карточки 9:16; впереди — процесс КН2 и карта 9:16', 'work'),
     (6, 'Сценарий (КН1)', 'процесс КН1 готов и проверен на сценарии 18.12: Opus пишет 2:50 из сценария длинных (крючок, 5 сюжетов: факты + 2 тезиса мнения, концовка, шаблоны кадра) → суфлёр и бот. Ждёт твоего «включай»', 'wait'),
     (7, 'Монтаж (КН3)', 'процесс КН3 готов: папка Диска → расшифровка → паузы и дубли → вставки длинных по меткам и карточки 9:16 → монтажный план по правилам кадра → ролик → превью в бот. Ждёт первой настоящей записи и твоего «включай»; монтажный стол коротких в Студии — впереди', 'wait'),
-    (8, 'Публикация (КН4)', 'одна кнопка: YouTube Shorts, Facebook, Instagram Reels, Telegram', 'todo'),
+    (8, 'Публикация (КН4)', 'процесс КН4 готов: кнопка «Опубликовать» у превью → YouTube Shorts (канал «Без сказок»), Facebook (страница новостей), Telegram (видео до 48 МБ в канал); Threads — никогда. Instagram Reels — после твоего дела 6. Ждёт твоего «включай»', 'wait'),
     (9, 'Статистика и эксперименты', 'отдельная статистика коротких, сравнение с нарезками', 'todo'),
-    (10, 'Инструкция и страховка', 'JSON процессов, ВОССТАНОВЛЕНИЕ.md, тесты, копии', 'todo'),
+    (10, 'Инструкция и страховка', 'JSON процессов КН1, КН3, КН4 в n8n/, docs/КОРОТКИЕ_НОВОСТИ/ВОССТАНОВЛЕНИЕ.md, тесты в CI, пресеты — в копии базы; заставка / «Радар» для коротких — придумываем вместе', 'work'),
 ]
 
 
@@ -238,9 +238,132 @@ def overview(ws: str = config.WORKSPACE) -> dict:
     eps = []
     if dirs and db.table_exists('k_episodes'):
         eps = [{'id': r['id'], 'direction_id': r['direction_id'], 'mode': r['mode'], 'status': r['status'], 'title': r.get('title') or '',
-                'created_at': r['created_at'].isoformat() if r.get('created_at') else None, 'preview_url': r.get('preview_url')}
-               for r in db.q("SELECT id, direction_id, mode, status, created_at, preview_url, coalesce(script->>'title', '') AS title "
+                'created_at': r['created_at'].isoformat() if r.get('created_at') else None, 'preview_url': r.get('preview_url'),
+                'youtube_id': r.get('youtube_id'), 'v': r.get('v') or {}, 'social': r.get('social') or {}}
+               for r in db.q("SELECT id, direction_id, mode, status, created_at, preview_url, youtube_id, coalesce(script->>'title', '') AS title, "
+                             "meta->'v_result' AS v, meta->'social' AS social "
                              'FROM k_episodes WHERE direction_id = ANY(%s) ORDER BY created_at DESC LIMIT 20', ([d['id'] for d in dirs],))]
     return {'directions': dirs, 'presets': presets(ws), 'episodes': eps,
             'steps': [{'n': n, 'title': t, 'what': w, 'status': s} for n, t, w, s in STEPS],
             'layouts': {k: (default_preset()['layouts'][k].get('title'), default_preset()['layouts'][k].get('when')) for k in LAYOUTS}}
+
+
+# ---------- публикация коротких (шаг 8, КН4) ----------
+# Кнопка «Опубликовать» в разделе «Короткие новости» ставит выпуск в очередь (status v_publish); КН4 (n8n) берёт его, грузит на YouTube
+# (Shorts — вертикально и до 3 минут, тот же канал, что у длинных), делает версию для Telegram (до 48 МБ) на сервере монтажа и зовёт
+# /internal/shorts/publish — Facebook (загрузка видео страницы) и Telegram (видео в канал). Threads — никогда (решение Алекса 18.12).
+# Подключения — у вертикального направления свои, а если своих нет — его «старшего» горизонтального (короткие новости → news).
+PARENT = 'news'
+TG_MAX = 50 * 1024 * 1024
+OK_TO_PUBLISH = ('preview_ready', 'partial')
+
+
+def _vertical_ep(eid: str, ws: str) -> tuple:
+    ep = db.q1('SELECT id, direction_id, status, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
+    if not ep:
+        raise LookupError('Нет такого выпуска')
+    d = db.q1('SELECT * FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, ep['direction_id'])) or {}
+    if (d.get('format') or 'horizontal') != 'vertical':
+        raise ValueError('Это не выпуск коротких новостей')
+    return ep, d
+
+
+def pub_dir(did: str, kind: str, ws: str = config.WORKSPACE) -> str:
+    """Чьи подключения брать: своё у вертикального направления — его, нет — старшего горизонтального (news)."""
+    from . import meta, telegram
+    try:
+        own = meta.conn(kind, did, ws) if kind in ('facebook', 'threads', 'instagram') else telegram._conn(ws, did)
+    except Exception:  # noqa — неизвестное направление и т. п.
+        own = {}
+    return did if own else PARENT
+
+
+def request_publish(eid: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+    """«Опубликовать» у превью коротких: в очередь КН4. Без переключателя «Публикация одной кнопкой (КН4)» — ошибка словами."""
+    ep, d = _vertical_ep(eid, ws)
+    if str(d.get('fx_v_publish') or '').upper() != 'TRUE':
+        raise ValueError('Публикация коротких выключена: включи «Публикация одной кнопкой (КН4)» у направления (и процесс КН4 в n8n)')
+    if ep['status'] not in OK_TO_PUBLISH:
+        raise ValueError(f'Опубликовать можно готовое превью (сейчас: {ep["status"]})')
+    n = db.x("UPDATE k_episodes SET status = 'v_publish', updated_at = now(), meta = COALESCE(meta, '{}'::jsonb) || %s::jsonb "
+             'WHERE id = %s AND status = ANY(%s)', (json.dumps({'v_publish_by': actor}), eid, list(OK_TO_PUBLISH)))
+    db.audit(actor, 'shorts_publish', {'id': eid}, ws)
+    return {'ok': bool(n), 'status': 'v_publish'}
+
+
+def _long_link(script: dict) -> str:
+    """Ссылка на полный выпуск дня (длинные): короткие ведут туда — «полный разбор в длинном выпуске»."""
+    src = (script.get('v') or {}).get('from')
+    if not src:
+        return ''
+    r = db.q1("SELECT youtube_id FROM k_episodes WHERE mode = 'rec' AND youtube_id IS NOT NULL AND youtube_id <> '' "
+              "AND (meta->>'script_id' = %s OR id = %s) ORDER BY created_at DESC LIMIT 1", (src, src)) or {}
+    return ('https://youtu.be/' + r['youtube_id']) if r.get('youtube_id') else ''
+
+
+def _tg_video(eid: str, ws: str, did: str, title: str, body: str, link: str, tags: str) -> dict:
+    from . import telegram
+    path = telegram._out(eid, 'final_tg.mp4') or telegram._out(eid, 'final.mp4')
+    if not path:
+        return {'ok': False, 'error': 'нет файла ролика на сервере (уже убран?)'}
+    size = os.path.getsize(path)
+    if size > TG_MAX:
+        return {'ok': False, 'error': f'ролик {size // 1048576} МБ, бот отправляет до 50 МБ — версия для Telegram не сделалась'}
+    token, chat = telegram._token_chat(ws, did)
+    with open(path, 'rb') as f:
+        msg = telegram._call(token, 'sendVideo', {'chat_id': chat['id'], 'parse_mode': 'HTML', 'supports_streaming': 'true', 'width': 1080, 'height': 1920,
+                                                  'caption': telegram.compose(title, body, link, tags, telegram.CAPTION, '▶️ Полный выпуск: ')},
+                             files={'video': ('short.mp4', f, 'video/mp4')}, timeout=600)
+    return {'ok': True, 'id': msg['message_id'], 'url': telegram._msg_link(chat, msg['message_id'])}
+
+
+def publish_social(eid: str, ws: str = config.WORKSPACE) -> dict:
+    """КН4 после YouTube: Facebook (видео страницы) и Telegram (видео в канал), как включено у направления. Повторный вызов
+    безопасен: уже вышедшее второй раз не публикуется. Итог — в meta.social выпуска и сообщением в бот."""
+    from . import meta as M
+    ep, d = _vertical_ep(eid, ws)
+    on = lambda k: str(d.get(k) or '').upper() == 'TRUE'  # noqa: E731
+    s = ep.get('script') or {}
+    m = ep.get('meta') or {}
+    title = str(s.get('yt_title') or s.get('title') or eid)[:250]
+    desc = str(s.get('yt_description') or '').strip()
+    body = desc.split('\n\n#')[0].strip() if desc else ''
+    tags = ' '.join(t if t.startswith('#') else '#' + t for t in (str(d.get('hashtags') or '').split() + ['#' + x for x in (s.get('tags') or [])]))
+    tags = ' '.join(dict.fromkeys(tags.split()))[:200]
+    link = _long_link(s)
+    out, patch = {}, {}
+    if on('publish_facebook'):
+        if m.get('fb_video_id'):
+            out['facebook'] = {'ok': True, 'again': True, 'url': m.get('fb_url') or ''}
+        else:
+            text = '\n\n'.join(x for x in (body, ('▶️ Полный выпуск: ' + link) if link else '', tags) if x)
+            try:
+                r = M._fb_publish(eid, title, text, ws, did=pub_dir(ep['direction_id'], 'facebook', ws))
+            except Exception as e:  # noqa — площадка не должна ронять остальные
+                r = {'ok': False, 'error': str(e)[:300]}
+            out['facebook'] = r
+            if r.get('ok'):
+                patch.update(fb_video_id=r['id'], fb_url=r['url'])
+    if on('publish_telegram'):
+        if m.get('tg_video'):
+            out['telegram'] = {'ok': True, 'again': True, 'url': (m.get('tg_video') or {}).get('url', '')}
+        else:
+            try:
+                r = _tg_video(eid, ws, pub_dir(ep['direction_id'], 'telegram', ws), title, body, link, tags)
+            except Exception as e:  # noqa
+                r = {'ok': False, 'error': str(e)[:300]}
+            out['telegram'] = r
+            if r.get('ok'):
+                patch['tg_video'] = {'message_id': r['id'], 'url': r['url']}
+    if out:
+        soc = {k: {'ok': v['ok'], 'url': v.get('url') or '', 'error': v.get('error') or ''} for k, v in out.items()}
+        db.x("UPDATE k_episodes SET meta = jsonb_set(COALESCE(meta, '{}'::jsonb) || %s::jsonb, '{social}', COALESCE(meta->'social', '{}'::jsonb) || %s::jsonb), "
+             'updated_at = now() WHERE id = %s', (json.dumps(patch), json.dumps(soc), eid))
+    lines = []
+    for k, label in (('facebook', '📘 Facebook'), ('telegram', '✈️ Telegram')):
+        r = out.get(k)
+        if r and not r.get('again'):
+            lines.append(f"{label}: опубликовано {r.get('url') or ''}".rstrip() if r['ok'] else f"{label}: не вышло — {r.get('error')}")
+    if lines:
+        db.notify('📱 ' + title + '\n' + '\n'.join(lines), 'meta', ws)
+    return {'ok': all(v.get('ok') for v in out.values()) if out else True, 'social': out}

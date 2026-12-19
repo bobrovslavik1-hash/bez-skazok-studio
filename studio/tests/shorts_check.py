@@ -138,6 +138,44 @@ if os.path.exists(wp):
 else:
     check(False, 'нет worker/vertical_assets/preset_news916.json')
 
+# ---------- публикация (шаг 8, КН4) ----------
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script, meta) VALUES ('sd-rec-1', 'short_day', 'vrec', 'preview_ready', %s, '{}'::jsonb) "
+     "ON CONFLICT (id) DO UPDATE SET status = 'preview_ready', meta = '{}'::jsonb",
+     (json.dumps({'yt_title': 'Главное за день', 'yt_description': 'Пять новостей.\n\n#БезСказок', 'v': {'from': 'news-scr-1'}}, ensure_ascii=False),))
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, meta) VALUES ('news-rec-1', 'news', 'rec', 'published', 'LongVid1', "
+     "'{\"script_id\": \"news-scr-1\"}'::jsonb) ON CONFLICT (id) DO NOTHING")
+db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'news', 'Новости') ON CONFLICT DO NOTHING")
+directions.save('short_day', {'fx_v_publish': False}, 'alex')
+try:
+    shorts.request_publish('sd-rec-1')
+    check(False, 'без «Публикация одной кнопкой (КН4)» — отказ')
+except ValueError as e:
+    check('КН4' in str(e), 'без «Публикация одной кнопкой (КН4)» — отказ словами', e)
+try:
+    shorts.request_publish('news-rec-1')
+    check(False, 'длинный выпуск этой кнопкой не публикуется')
+except ValueError:
+    check(True, 'длинный выпуск этой кнопкой не публикуется')
+directions.save('short_day', {'fx_v_publish': True}, 'alex')
+r = shorts.request_publish('sd-rec-1', 'alex')
+st = db.q1("SELECT status FROM k_episodes WHERE id = 'sd-rec-1'")['status']
+check(r['ok'] and st == 'v_publish', '«Опубликовать» — в очередь КН4 (v_publish)', st)
+try:
+    shorts.request_publish('sd-rec-1')
+    check(False, 'второй раз из очереди — отказ')
+except ValueError:
+    check(True, 'второй раз, пока в очереди, — отказ')
+check(shorts._long_link({'v': {'from': 'news-scr-1'}}) == 'https://youtu.be/LongVid1', 'ссылка «полный выпуск» — длинный выпуск дня на YouTube')
+check(shorts.pub_dir('short_day', 'facebook') == 'news' and shorts.pub_dir('short_day', 'telegram') == 'news', 'своих подключений нет — страница и канал длинных (news)')
+db.x("UPDATE studio_directions SET publish_facebook = 'FALSE', publish_telegram = 'TRUE', publish_threads = 'TRUE' WHERE id = 'short_day'")
+out = shorts.publish_social('sd-rec-1')
+check('threads' not in out['social'] and 'facebook' not in out['social'], 'Threads — никогда, Facebook выключен — не публикуем', list(out['social']))
+check(out['social'].get('telegram', {}).get('ok') is False and out['social']['telegram'].get('error'), 'Telegram без канала — ошибка словами, а не падение', out['social'].get('telegram'))
+m = db.q1("SELECT meta FROM k_episodes WHERE id = 'sd-rec-1'")['meta']
+check((m.get('social') or {}).get('telegram', {}).get('ok') is False, 'итог площадок — в meta.social выпуска')
+db.x("UPDATE studio_directions SET publish_telegram = 'FALSE', publish_threads = 'FALSE' WHERE id = 'short_day'")
+db.x("DELETE FROM k_episodes WHERE id IN ('sd-rec-1', 'news-rec-1')")
+
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

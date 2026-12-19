@@ -2201,3 +2201,5 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .sh-steps td { padding: 8px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
 .sh-steps td:first-child { width: 28px; color: var(--faint); }
 .sh-ep { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.sh-ep { align-items: center; }
+.sh-ep-a { display: flex; gap: 6px; flex-shrink: 0; }
