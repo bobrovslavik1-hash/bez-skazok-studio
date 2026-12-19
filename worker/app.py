@@ -5253,11 +5253,19 @@ async def trim(req: Request):
             await asyncio.to_thread(shutil.rmtree, p, True)
         return {'ok': True, 'freed_mb': round(freed / 1048576), 'deleted': not os.path.exists(p)}
     if b.get('delete_raw'):
-        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'phone.mp4'):   # 06.12: выровненный телефон NODA — тоже запись
+        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'phone.mp4', 'v_raw.mp4', os.path.join('v', 'proxy.mp4')):   # 06.12: выровненный телефон NODA — тоже запись; 19.12: короткие — запись 4K и лёгкая копия
             fp = os.path.join(epdir(b.get('episode_id')), f)
             if os.path.exists(fp):
                 freed += os.path.getsize(fp)
                 os.remove(fp)
+        vw = os.path.join(MEDIA, clean(ep), 'v_work') if ep and clean(ep) == ep else ''
+        if vw and os.path.isdir(vw):   # 19.12: короткие — промежуточные куски сборки (план v_plan.json остаётся)
+            for r_, _, fs in os.walk(vw):
+                for f in fs:
+                    if os.path.splitext(f)[1].lower() in ('.mp4', '.mkv', '.m4a', '.wav'):
+                        fp = os.path.join(r_, f)
+                        freed += os.path.getsize(fp)
+                        os.remove(fp)
     if b.get('delete_fb'):  # 12.12, уборка после публикации: версия для Facebook (обложка первой секундой) после выхода в Facebook не нужна
         if not ep or clean(ep) != ep:
             return JSONResponse({'ok': False, 'error': 'bad episode_id'}, status_code=400)
@@ -5280,6 +5288,12 @@ def _store_cat(rel):
     f = os.path.basename(rel)
     if f == 'orig.mp4':
         return 'orig'
+    if rel in ('v_raw.mp4', os.path.join('v', 'proxy.mp4')):   # 19.12: короткие — запись 4K и лёгкая копия
+        return 'raw'
+    if rel.startswith('v_work' + os.sep) and os.path.splitext(f)[1].lower() in ('.mp4', '.mkv', '.m4a', '.wav'):
+        return 'chunks'
+    if rel.startswith('v_inserts' + os.sep):
+        return 'inserts'
     if f in ('raw.mp4', 'raw.mp4.light.mp4', 'phone.mp4', 'phone_src.mp4') or f.endswith('.part') or f.endswith('.part.mp4'):
         return 'raw'
     if f == 'audio.mp3':
@@ -5350,7 +5364,7 @@ def do_cleanup(days, raw_days):
             freed += size_of(p)
             shutil.rmtree(p, ignore_errors=True)
             continue
-        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3'):
+        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'v_raw.mp4'):   # 19.12: v_raw — запись коротких 4K (стол работает с лёгкой копией v/proxy.mp4)
             fp = os.path.join(p, f)
             if os.path.exists(fp) and now - os.path.getmtime(fp) > raw_days * 86400:
                 freed += os.path.getsize(fp)
