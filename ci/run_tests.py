@@ -93,6 +93,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
     ('k3_len_test_check', None, [['node', N + 'len_test_check.js']]),   # 18.12 задача 66: тест длины и мысль дня в К3 («Конфиг», «Промпт сценария», «Разбор»)   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
     ('kn1_check', None, [['node', N + 'kn1_check.js']]),   # 18.12 задача 68: короткие новости, шаг 6 — КН1, сценарий 2:50 из сценария длинных
+    ('kn3_check', None, [['node', N + 'kn3_check.js']]),   # 19.12 задача 68: короткие новости, шаг 7 — КН3, монтаж из папки (граф и код узлов)
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
@@ -103,7 +104,8 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'local_asr_model_test',   # 15.12: настоящая модель GigaAM (Hugging Face) на речи espeak-ng
     'corner_layout_test',   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
     'audio_master_test',   # 18.12 задача 65 (Главный план 6.1): звук −14 LUFS, пик ≤ −1 dBTP, видео не пережимается
-    'vertical_test')] + [   # 18.12 задача 68: короткие новости 9:16 — правила кадра, субтитры не на лице, эталонный ролик 24 с, кадры шаблонов
+    'vertical_test',   # 18.12 задача 68: короткие новости 9:16 — правила кадра, субтитры не на лице, эталонный ролик 24 с, кадры шаблонов
+    'vertical_auto_test')] + [   # 19.12 задача 68, шаг 7: паузы и дубли, вставки из длинных, монтажный план из сценария КН1
     # multicam_render берёт заготовки multicam_test из той же папки MC_TMP
     ('multicam_test + multicam_render_test', None, [[PY, W + 'multicam_test.py'], [PY, W + 'multicam_render_test.py']]),
 ]

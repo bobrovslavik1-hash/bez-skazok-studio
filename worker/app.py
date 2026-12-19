@@ -5410,9 +5410,14 @@ def do_vertical_fetch(ep, file_id):
     p = probe(raw)
     if not p['video'] or not p['audio']:
         raise RuntimeError('в файле нет видео или звука')
+    # звук для расшифровки — сразу (AssemblyAI начнёт, пока сервер делает лёгкую копию; как /audio у длинных)
+    mp3 = os.path.join(epdir(ep), 'audio.mp3')
+    sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', mp3], timeout=1800)
     prog(label='Лёгкая копия 1440×2560 и поиск лица', pct=60)
     res = vertical.prepare(raw, epdir(ep, 'v'), sdr_chain(p))
-    res['raw'] = raw
+    res.update({'raw': raw, 'audio_url': pub(mp3), 'duration_ms': int(p['duration'] * 1000)})
+    with open(os.path.join(epdir(ep, 'v'), 'prep.json'), 'w', encoding='utf-8') as f:   # /vertical/auto найдёт сам
+        json.dump(res, f, ensure_ascii=False)
     return res
 
 
@@ -5429,6 +5434,37 @@ def do_vertical_render(ep, plan):
         prog(label=f'Короткие: кадр {i} из {n}', pct=round(100.0 * i / max(1, n), 1))
     res = vertical.render(plan, work, out, vf, progress=step)
     res['url'] = pub(out)
+    return res
+
+
+def do_vertical_auto(ep, job):
+    """КН3 одним вызовом (шаг 7): слова записи (AssemblyAI) + сценарий коротких + вставки длинных → паузы и дубли → план → ролик.
+    Запись уже скачана /vertical/fetch (v/prep.json). Пути вставок длинных — их папки на этом сервере (k_inserts.path)."""
+    if vertical is None:
+        raise RuntimeError('на сервере монтажа нет модуля vertical')
+    job = json.loads(json.dumps(job or {}))
+    pj = os.path.join(epdir(ep, 'v'), 'prep.json')
+    if not job.get('prepared'):
+        if not os.path.isfile(pj):
+            raise RuntimeError('запись не подготовлена: сначала /vertical/fetch')
+        with open(pj, encoding='utf-8') as f:
+            job['prepared'] = json.load(f)
+    job['prepared']['proxy'] = _vpath(ep, job['prepared'].get('proxy'))
+    rows = []
+    for r in job.get('long_inserts') or []:   # чужие пути — мимо (вставка уйдёт в fails, на её месте ведущий)
+        try:
+            rows.append(dict(r, path=_vpath(ep, r.get('path')) if r.get('path') else ''))
+        except ValueError:
+            rows.append(dict(r, path='', status='error', note='путь вне папки монтажа'))
+    job['long_inserts'] = rows
+    out = os.path.join(epdir(ep, 'out'), 'final.mp4')
+
+    def step(i, n):
+        prog(label=f'Короткие: кадр {i} из {n}', pct=round(100.0 * i / max(1, n), 1))
+    prog(label='Короткие: паузы, дубли и монтажный план', pct=1)
+    res = vertical.auto(job, epdir(ep, 'v_work'), out, '', progress=step)
+    res['url'] = pub(out)
+    res['final_url'] = res['url']
     return res
 
 
@@ -5450,6 +5486,12 @@ async def vertical_fetch(req: Request):
 async def vertical_render(req: Request):
     b = await req.json()
     return submit(do_vertical_render, b.get('episode_id'), b.get('plan') or {}, ep=b.get('episode_id'), kind='vrender')
+
+
+@app.post('/vertical/auto')
+async def vertical_auto(req: Request):
+    b = await req.json()
+    return submit(do_vertical_auto, b.get('episode_id'), b, ep=b.get('episode_id'), kind='vauto')
 
 
 @app.post('/vertical/check')

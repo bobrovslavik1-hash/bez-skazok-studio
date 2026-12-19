@@ -24,6 +24,7 @@ card — карточка 9:16. Субтитры по шаблону и нико
 """
 import copy
 import json
+import math
 import os
 import re
 import subprocess
@@ -455,24 +456,39 @@ def card_png(path, preset, kind, data):
         size = 260 if len(num) <= 4 else 200 if len(num) <= 7 else 150
         f = pil_font(size, 'bold')
         dr.text((x0 - 6, 640), num, font=f, fill=ac, anchor='ls')
-        fl = pil_font(62, 'bold')
         y = 700
-        for ln in _wrap(d.get('label') or '', fl, W - 2 * x0, dr, 4):
+        for size in (62, 54, 46, 40):   # подпись к цифре — целиком и над субтитрами
+            fl = pil_font(size, 'bold')
+            lines = _wrap(d.get('label') or '', fl, W - 2 * x0, dr, 99)
+            if len(lines) * int(size * 1.26) <= low - y:
+                break
+        for ln in _wrap(d.get('label') or '', fl, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.26))):
             dr.text((x0, y), ln, font=fl, fill=(255, 255, 255))
-            y += 78
+            y += int(size * 1.26)
     elif kind == 'quote':
         fq = pil_font(220, 'bold')
         dr.text((x0 - 10, top + 150), '«', font=fq, fill=ac, anchor='ls')
         text = str(d.get('text') or '')
-        size = 62 if len(text) < 110 else 52 if len(text) < 190 else 44
-        ft = pil_font(size, 'bold')
-        y = top + 170
-        for ln in _wrap(text, ft, W - 2 * x0, dr, 7):
+        fa = pil_font(36, 'semi')
+        alines = _wrap(str(d.get('author') or ''), fa, W - 2 * x0, dr, 2)
+        y0 = top + 170
+        room = low - y0 - (40 + 48 * len(alines) if alines else 0)
+        for size in (62, 56, 50, 46, 42, 38, 34):   # длинная цитата — мельче, но целиком и над субтитрами
+            ft = pil_font(size, 'bold')
+            lines = _wrap(text, ft, W - 2 * x0, dr, 99)
+            if len(lines) * int(size * 1.28) <= room:
+                break
+        lines = _wrap(text, ft, W - 2 * x0, dr, max(1, room // int(size * 1.28)))
+        y = y0
+        for ln in lines:
             dr.text((x0, y), ln, font=ft, fill=(255, 255, 255))
             y += int(size * 1.28)
-        fa = pil_font(40, 'semi')
-        dr.rectangle((x0, y + 30, x0 + 70, y + 36), fill=ac)
-        dr.text((x0, y + 60), str(d.get('author') or ''), font=fa, fill=(220, 220, 220))
+        if alines:
+            dr.rectangle((x0, y + 18, x0 + 70, y + 24), fill=ac)
+            y += 40
+            for ln in alines:
+                dr.text((x0, y), ln, font=fa, fill=(220, 220, 220))
+                y += 48
     elif kind == 'post':
         dr.rounded_rectangle((x0 - 30, top, W - x0 + 30, low), radius=36, fill=(30, 30, 30))
         fc = pil_font(42, 'bold')
@@ -486,12 +502,17 @@ def card_png(path, preset, kind, data):
             dr.text((x0, y), ln, font=ft, fill=(240, 240, 240))
             y += 66
     else:
-        ft = pil_font(84, 'bold')
-        y = 520
+        title = str(d.get('title') or d.get('text') or '').upper()
         dr.rectangle((x0, 470, x0 + 120, 480), fill=ac)
-        for ln in _wrap(str(d.get('title') or d.get('text') or '').upper(), ft, W - 2 * x0, dr, 6):
+        y = 520
+        for size in (96, 84, 72, 62, 54):
+            ft = pil_font(size, 'bold')
+            lines = _wrap(title, ft, W - 2 * x0, dr, 99)
+            if len(lines) * int(size * 1.2) <= low - y:
+                break
+        for ln in _wrap(title, ft, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.2))):
             dr.text((x0, y), ln, font=ft, fill=(255, 255, 255))
-            y += 100
+            y += int(size * 1.2)
     im.save(path)
     return path
 
@@ -658,11 +679,12 @@ def check_plan(plan, preset=None):
         key = (lay, ins.get('path'))
         same_run = same_run + d if key == prev_key else d
         prev_key = key
-        if same_run > float(r.get('max_same_s', 7)) + 0.05:
+        moving = ins.get('kind') == 'video'   # видео события — движется само, правило «однородный кадр» не про него
+        if same_run > float(r.get('max_same_s', 7)) + 0.05 and not moving:
             warnings.append(f'{tag}: один и тот же кадр {same_run:.1f} с (лучше до {r.get("max_same_s", 7)} с)')
         if d < float(r.get('min_shot_s', 2)) - 0.05 and 0 < i < len(segs) - 1:
             warnings.append(f'{tag}: короткий план {d:.1f} с (норма от {r.get("min_shot_s", 2)} с)')
-        if d > float(r.get('max_shot_s', 4.5)) + 0.05 and key != ('host', None):
+        if d > float(r.get('max_shot_s', 4.5)) + (1.5 if lay == 'card' else 0) + 0.05 and key != ('host', None) and lay != 'voice':
             warnings.append(f'{tag}: длинный план {d:.1f} с (норма до {r.get("max_shot_s", 4.5)} с)')
     share = host_t / total if total else 0
     if share < float(r.get('min_host_share', 0.5)) - 1e-6:
@@ -1208,3 +1230,356 @@ def mockups(work, host_png=None, preset=None):
     sheet.save(sp)
     out['sheet'] = sp
     return out
+
+
+# ---------- монтажный план из сценария и слов (шаг 7, ядро КН3) ----------
+INSERT_S = {'split': 3.6, 'window': 3.6, 'card': 3.0, 'voice': 6.0}   # сколько держим вставку, если речь не мешает
+
+
+def wnorm(w):
+    return re.sub(r'[^0-9a-zа-я]', '', str(w).lower().replace('ё', 'е'))
+
+
+def _script_tokens(script):
+    """Слова сценария коротких по сегментам: (сегмент, слово как в сценарии, нормальное, метка после слова)."""
+    out = []
+    for si, s in enumerate(script.get('segments') or []):
+        mark = None
+        for tok in re.split(r'\s+', str(s.get('text') or '')):
+            m = re.fullmatch(r'(.*?)\[(\d+)\](.*)', tok)
+            if m:
+                pre, mark, post = m.group(1), m.group(2), m.group(3)
+                if wnorm(pre):
+                    out.append([si, pre, wnorm(pre), None])
+                if out:
+                    out[-1][3] = mark
+                tok = post
+            n = wnorm(tok)
+            if n:
+                out.append([si, tok, n, None])
+    return out
+
+
+def align_words(script, words):
+    """Сценарий ↔ сказанные слова (по порядку, difflib): номер слова сценария → номер сказанного слова."""
+    import difflib
+    toks = _script_tokens(script)
+    a = [t[2] for t in toks]
+    b = [wnorm(w[2]) for w in words]
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    m = {}
+    for blk in sm.get_matching_blocks():
+        for k in range(blk.size):
+            m[blk.a + k] = blk.b + k
+    return toks, m
+
+
+def auto_plan(script, words, inserts, total=None, preset=None):
+    """Монтажный план коротких из сценария (КН1: крючок, сюжеты, концовка, метки [n] и их шаблоны) и сказанных слов
+    (секунды ролика, после вырезанных пауз и дублей). inserts: метка → {path, kind, source, duration}.
+    Сюжет: факты — ведущий и вставки по меткам (с начала фразы, к которой метка), мнение (речь после текста сюжета до
+    следующего) — крупно, со сменой плана; правила кадра — check_plan. Слова субтитров получают регистр и знаки сценария."""
+    p = load_preset(preset)
+    r = p.get('rules') or {}
+    words = [list(w) for w in words if len(w) >= 3]
+    if not words:
+        raise VerticalError('нет слов записи')
+    total = float(total or words[-1][1] + 0.4)
+    toks, m = align_words(script, words)
+    segs_s = script.get('segments') or []
+    lay_of = ((script.get('v') or {}).get('layouts') or {})
+    # начало и конец текста каждого сегмента сценария (по сказанным словам)
+    first, last = {}, {}
+    for ti, t in enumerate(toks):
+        if ti in m:
+            si = t[0]
+            first.setdefault(si, m[ti])
+            last[si] = m[ti]
+    starts = {si: float(words[wi][0]) for si, wi in first.items()}
+    ends = {si: float(words[wi][1]) for si, wi in last.items()}
+    order = sorted(starts)
+    # субтитры: регистр и знаки сценария там, где слово совпало
+    for ti, t in enumerate(toks):
+        if ti in m:
+            raw = t[1]
+            if wnorm(raw) == wnorm(words[m[ti]][2]):
+                words[m[ti]][2] = raw
+    events = []   # (t0, t1, layout, insert)
+    used = []
+    fv_max, mins = float(r.get('max_foreign_video_s', 9)), float(r.get('min_shot_s', 2))
+    fv_run, fv_end = 0.0, -1.0   # чужое видео подряд: сколько секунд и где кончилось
+    for k, si in enumerate(order):
+        s_t0 = starts[si]
+        s_t1 = ends.get(si, s_t0)
+        nxt = starts[order[k + 1]] if k + 1 < len(order) else total
+        # вставки по меткам этого сегмента
+        cur = s_t0
+        for ti, t in enumerate(toks):
+            if t[0] != si or not t[3] or t[3] not in (inserts or {}):
+                continue
+            ins = dict(inserts[t[3]])
+            lay = lay_of.get(t[3]) or ins.get('layout') or ('split' if ins.get('kind') in ('video', 'image') else 'window')
+            if lay not in ('split', 'window', 'voice', 'card'):
+                lay = 'split'
+            # начало: с начала фразы, к которой метка (КН1 ставит метку после фразы), но не раньше конца прошлой вставки;
+            # фраза длиннее кадра — берём её конец (картинка — к словам, которые слышно)
+            j0 = ti
+            while j0 > 0 and toks[j0 - 1][0] == si and not re.search(r'[.!?…]["»”]?$', toks[j0 - 1][1]) and not toks[j0 - 1][3]:
+                j0 -= 1
+            said = [m[j] for j in range(j0, ti + 1) if j in m]
+            if not said:
+                continue
+            d = INSERT_S[lay]
+            if ins.get('kind') == 'video' and ins.get('duration'):
+                d = min(d if lay != 'voice' else float(r.get('max_foreign_video_s', 9)), max(2.0, float(ins['duration']) - float(ins.get('ss') or 0)))
+            phrase_a, phrase_b = float(words[said[0]][0]), float(words[said[-1]][1])
+            cap = d if lay == 'voice' else max(d, 6.0 if lay == 'card' else float(r.get('max_shot_s', 4.5)))   # карточку надо успеть прочитать
+            a = max(cur, s_t0, phrase_a if phrase_b - phrase_a <= cap else phrase_b - cap)
+            d = max(d, min(cap, phrase_b + 0.3 - a))
+            foreign = ins.get('kind') == 'video' and not ins.get('own')
+            run = fv_run if a - fv_end < mins - 0.05 else 0.0
+            if foreign and run + d > fv_max:          # чужое видео подряд дольше 9 с — сначала ведущий
+                a = max(a, fv_end + mins)
+                run = 0.0
+            b = min(a + d, max(s_t1 + 0.3, a + mins), nxt)
+            if b - a < mins - 0.05:
+                continue
+            fv_run, fv_end = (run + (b - a), b) if foreign else (0.0, fv_end)
+            events.append((a, b, lay, {k2: v for k2, v in ins.items() if k2 in ('path', 'kind', 'source', 'ss', 'own', 'mute')}))
+            used.append(t[3])
+            cur = b
+    events.sort()
+    # каркас: от 0 до конца — вставки, между ними ведущий; мнение — крупно; длинный кусок ведущего — смена плана
+    stories = [(starts[si], ends.get(si, starts[si]), (starts[order[k + 1]] if k + 1 < len(order) else total), si)
+               for k, si in enumerate(order) if (segs_s[si].get('rubric') or '') not in ('hook', 'outro')]
+    op_spans = [(e, n) for (_, e, n, _) in stories if n - e > 1.5]
+
+    def host_fill(a, b, out):
+        """Ведущий от a до b, раздельно по границам мнений: мнение — крупно/обычно по очереди, факты — ведущий и ещё раз
+        фото сюжета; куски ≤ max_shot_s, обрезки короче min_shot_s — к соседу."""
+        cuts = sorted({a, b} | {x for sp in op_spans for x in sp if a + 1e-3 < x < b - 1e-3})
+        parts = [[x, y] for x, y in zip(cuts, cuts[1:])]
+        mins_ = float(r.get('min_shot_s', 2))
+        i = 0
+        while i < len(parts) and len(parts) > 1:
+            if parts[i][1] - parts[i][0] < mins_ - 0.05:
+                if i + 1 < len(parts):
+                    parts[i + 1][0] = parts[i][0]
+                else:
+                    parts[i - 1][1] = parts[i][1]
+                parts.pop(i)
+                continue
+            i += 1
+        for x, y in parts:
+            _fill(x, y, out)
+
+    def _fill(a, b, out):
+        if b - a <= 1e-3:
+            return
+        in_op = any(oa - 0.05 <= a and b <= ob + 0.05 for oa, ob in op_spans) or any(oa <= (a + b) / 2 < ob for oa, ob in op_spans)
+        mx = float(r.get('max_shot_s', 4.5))
+        n = max(1, int(math.ceil((b - a) / mx - 1e-6)))
+        if (b - a) / n < float(r.get('min_shot_s', 2)) and n > 1:
+            n -= 1
+        cyc = ('close', 'host') if in_op else ('host', 'close')
+        if out and not out[-1].get('insert') and out[-1]['layout'] == cyc[0]:   # тот же план встык — начинаем с другого
+            cyc = (cyc[1], cyc[0])
+        again = None
+        if not in_op and n > 1:   # факты: вместо крупного плана — ещё раз фото или скрин этого сюжета (крупно — только мнение)
+            st0 = max([x[0] for x in stories if x[0] <= a + 1e-3] or [0.0])
+            prev = [x for x in out if x.get('insert') and x['t1'] >= st0 - 1e-3 and x['insert'].get('kind') in ('image', 'screenshot')]
+            if prev:
+                again = prev[-1]
+        step = (b - a) / n
+        for i in range(n):
+            seg_ = {'t0': round(a + i * step, 3), 't1': round(a + (i + 1) * step, 3), 'layout': cyc[i % 2]}
+            if again is not None and i % 2:
+                seg_.update(layout=again['layout'] if again['layout'] in ('split', 'window') else 'split', insert=dict(again['insert']))
+            out.append(seg_)
+
+    out, t = [], 0.0
+    for a, b, lay, ins in events:
+        if a - t >= float(r.get('min_shot_s', 2)) - 0.05:
+            host_fill(t, a, out)
+        elif out:            # маленькая дырка — продлеваем прошлый кадр
+            out[-1]['t1'] = round(a, 3)
+        else:
+            a = 0.0
+        out.append({'t0': round(a, 3), 't1': round(b, 3), 'layout': lay, 'insert': ins})
+        t = b
+    if total - t >= float(r.get('min_shot_s', 2)) - 0.05 or not out:
+        host_fill(t, total, out)
+    else:
+        out[-1]['t1'] = round(total, 3)
+    # склейки без дыр и наложений
+    for i in range(1, len(out)):
+        out[i]['t0'] = out[i - 1]['t1']
+    out = [s for s in out if s['t1'] - s['t0'] > 1e-3]
+    plan = {'segments': out, 'words': words, 'preset': p,
+            'stories': [{'t0': round(a, 3), 'title': segs_s[si].get('heading') or ''} for a, _, _, si in stories]}
+    # правила: чужое видео подряд, «голос» и лицо ≥ половины — чиним заменой шаблона (не выкидываем вставку)
+    for _ in range(3):
+        chk = check_plan(plan, p)
+        if chk['ok']:
+            break
+        for s in out:
+            if s['layout'] == 'voice':
+                s['layout'] = 'split'
+            elif s['layout'] == 'card' and chk['stats'].get('host_share', 1) < float(r.get('min_host_share', .5)):
+                s['window'] = True
+    plan['check'] = check_plan(plan, p)
+    plan['aligned'] = round(len(m) / max(1, len(toks)), 3)
+    plan['used'] = sorted(set(used), key=lambda x: int(x))
+    return plan
+
+
+# ---------- паузы и дубли (шаг 7): что оставить из записи ----------
+SHORT_W = {'и', 'в', 'на', 'не', 'что', 'это', 'а', 'но', 'с', 'по', 'к', 'у', 'за', 'из', 'о', 'же', 'то', 'как', 'так', 'вот', 'ну', 'э', 'эм'}
+
+
+def _strong(tri):
+    """Тройка слов годится для поиска дубля: не одни служебные слова и не меньше 9 букв всего."""
+    return sum(len(w) for w in tri) >= 9 and sum(1 for w in tri if w not in SHORT_W) >= 2
+
+
+def edit_keep(words, pause_cut=0.6, pause_keep=0.12, retakes=True, lead=0.15, tail=0.35, max_back=30):
+    """Слова записи (секунды записи) → что оставить: дубли и паузы вырезаны.
+    Дубль: та же тройка значимых слов сказана снова не дальше max_back слов назад — оставляем последний раз (как у длинных:
+    «сбился — повтори фразу»), всё от начала прошлой попытки до новой — в вырез. Работает и для мнения своими словами
+    (сценарий не нужен). Пауза длиннее pause_cut — сжимаем до pause_keep с каждой стороны.
+    Возвращает keep (секунды записи), слова во времени ролика, сколько вырезано и сколько дублей."""
+    ws = [[float(w[0]), float(w[1]), str(w[2])] for w in words if len(w) >= 3 and str(w[2]).strip()]
+    if not ws:
+        return {'keep': [], 'words': [], 'retakes': 0, 'cut_s': 0.0, 'total': 0.0}
+    n = [wnorm(w[2]) for w in ws]
+    drop = [False] * len(ws)
+    retake_n = 0
+    if retakes:
+        seen = {}   # тройка слов → где она начиналась (среди не вырезанного)
+        for i in range(len(ws) - 2):
+            tri = tuple(n[i:i + 3])
+            j = seen.get(tri)
+            if j is not None and _strong(tri) and 0 < i - j <= max_back and not drop[j]:
+                for k in range(j, i):          # прошлая попытка — целиком до новой
+                    drop[k] = True
+                retake_n += 1
+                seen = {t: x for t, x in seen.items() if x < j}
+            seen[tri] = i
+    kept = [w for w, d in zip(ws, drop) if not d]
+    keep = []
+    for w in kept:
+        a, b = max(0.0, w[0] - pause_keep), w[1] + pause_keep
+        if keep and a - keep[-1][1] <= pause_cut - 2 * pause_keep:
+            keep[-1][1] = max(keep[-1][1], b)
+        elif keep and a <= keep[-1][1]:
+            keep[-1][1] = max(keep[-1][1], b)
+        else:
+            keep.append([a, b])
+    keep[0][0] = max(0.0, kept[0][0] - lead)
+    keep[-1][1] = kept[-1][1] + tail
+    # слова во времени ролика: та же сетка кадров, что у cut()
+    out, off = [], 0.0
+    spans = []
+    for a, b in keep:
+        fa, fb = frames(grid(a)), frames(grid(b))
+        spans.append((grid(a), grid(b), off))
+        off += (fb - fa) / FPS
+    for w in kept:
+        for a, b, o in spans:
+            if a - 1e-6 <= w[0] < b + 1e-6:
+                out.append([round(o + max(0.0, w[0] - a), 3), round(o + min(b, w[1]) - a, 3), w[2]])
+                break
+    raw = ws[-1][1] + tail - max(0.0, ws[0][0] - lead)
+    return {'keep': [[round(a, 3), round(b, 3)] for a, b in keep], 'words': out, 'retakes': retake_n,
+            'cut_s': round(max(0.0, raw - off), 2), 'total': round(off, 3)}
+
+
+# ---------- вставки коротких из вставок длинных (шаг 5/7) ----------
+VIDEO_EXT = ('.mp4', '.mov', '.webm', '.mkv', '.m4v')
+CARD_KINDS = ('quote', 'number', 'callout')
+
+
+def inserts_from_long(script, rows, work, preset=None):
+    """Метки сценария коротких → файлы вставок: фото и видео — те же файлы, что у длинных (k_inserts.path), цитаты и цифры —
+    новые карточки 9:16 (с данными из сценария). Нет файла или вставка у длинных не получилась — метка без вставки
+    (на этом месте останется ведущий), в fails — почему."""
+    p = load_preset(preset)
+    byrow = {str(r.get('marker')): r for r in rows or [] if isinstance(r, dict)}
+    out, fails = {}, []
+    os.makedirs(work, exist_ok=True)
+    for ins in script.get('inserts') or []:
+        mk = str(ins.get('marker') or '')
+        if not mk:
+            continue
+        kind = str(ins.get('kind') or '')
+        lay = ins.get('v_layout') or ((script.get('v') or {}).get('layouts') or {}).get(mk)
+        src = str(ins.get('source_name') or ins.get('channel') or '').strip()
+        if kind in CARD_KINDS:
+            if kind == 'number' and str(ins.get('number') or '').strip():
+                data = {'value': str(ins.get('number')), 'label': ins.get('label') or ins.get('sub') or '', 'source': src}
+                ck = 'number'
+            elif str(ins.get('quote') or '').strip():
+                data = {'text': ins.get('quote'), 'author': ins.get('label') or ins.get('person') or '', 'source': src}
+                ck = 'quote'
+            else:
+                data = {'title': ins.get('label') or ins.get('sub') or ins.get('anchor') or '', 'source': src}
+                ck = 'text'
+            path = os.path.join(work, f'card_{mk}.png')
+            card_png(path, p, ck, data)
+            out[mk] = {'path': path, 'kind': 'card', 'layout': 'card' if lay in (None, 'card') else lay}
+            continue
+        r = byrow.get(mk) or {}
+        path = str(r.get('path') or '')
+        if str(r.get('status') or 'ok') not in ('ok', 'done') or not path or not os.path.exists(path):
+            fails.append({'marker': mk, 'kind': kind, 'why': (r.get('note') or ('у длинных вставка ' + str(r.get('status') or 'не найдена')))[:160]})
+            continue
+        info = probe(path)
+        ext = os.path.splitext(path)[1].lower()
+        if ext in VIDEO_EXT and info.get('duration', 0) > 0.5:
+            own = kind in ('card', 'map', 'chart', 'diagram')   # своя графика длинных (анимация) — не «чужое видео»
+            out[mk] = {'path': path, 'kind': 'video', 'source': '' if own else src, 'own': own, 'mute': own,
+                       'duration': info['duration'], 'ss': 0.0, 'layout': lay}
+        else:
+            out[mk] = {'path': path, 'kind': 'screenshot' if kind in ('screenshot', 'post') else 'image',
+                       'source': '' if kind in ('card', 'map') else src, 'layout': lay}
+    return out, fails
+
+
+def aai_words(transcript):
+    """Ответ AssemblyAI (слова {start, end, text} в мс) или список [нач, конец, слово] → [[с, с, слово]].
+    Список: единицы — по всему списку (конец последнего слова > 1000 — миллисекунды), не по слову."""
+    ws = transcript.get('words') if isinstance(transcript, dict) else transcript
+    out = []
+    lists = [w for w in ws or [] if isinstance(w, (list, tuple)) and len(w) >= 3]
+    k = 1000.0 if lists and max(float(w[1]) for w in lists) > 1000 else 1.0
+    for w in ws or []:
+        if isinstance(w, dict):
+            out.append([float(w.get('start', 0)) / 1000.0, float(w.get('end', 0)) / 1000.0, str(w.get('text') or '')])
+        elif isinstance(w, (list, tuple)) and len(w) >= 3:
+            out.append([float(w[0]) / k, float(w[1]) / k, str(w[2])])
+    return [w for w in out if w[2].strip()]
+
+
+def auto(job, work, out, vf_pre='', progress=None):
+    """КН3 целиком на сервере монтажа: запись (уже скачана /vertical/fetch) + слова + сценарий коротких + вставки длинных →
+    паузы и дубли → монтажный план → ролик. job: {prepared: {proxy, face}, words|transcript, script, long_inserts, preset, flags,
+    direction: {pause_cut_ms, pause_keep_ms, cut_pauses, cut_retakes}}. Итог: ролик, план (v_plan.json), что вырезано, проверка."""
+    p = load_preset(job.get('preset'))
+    d = job.get('direction') or {}
+    on = lambda k, dv=True: str(d.get(k, dv)).upper() in ('TRUE', '1') if not isinstance(d.get(k, dv), bool) else d.get(k, dv)  # noqa: E731
+    raw_words = aai_words(job.get('words') or job.get('transcript') or [])
+    if len(raw_words) < 20:
+        raise VerticalError(f'в расшифровке {len(raw_words)} слов — это не запись коротких')
+    ed = edit_keep(raw_words, pause_cut=(float(d.get('pause_cut_ms') or 600) / 1000.0) if on('cut_pauses') else 99.0,
+                   pause_keep=float(d.get('pause_keep_ms') or 120) / 1000.0, retakes=on('cut_retakes'))
+    ins, fails = inserts_from_long(job.get('script') or {}, job.get('long_inserts') or [], os.path.join(work, 'inserts'), p)
+    plan = auto_plan(job.get('script') or {}, ed['words'], ins, ed['total'], p)
+    prep = job.get('prepared') or {}
+    plan.update({'keep': ed['keep'], 'prepared': prep, 'host': prep.get('proxy') or job.get('host'), 'face': prep.get('face'),
+                 'flags': job.get('flags') or {}})
+    with open(os.path.join(work, 'v_plan.json'), 'w', encoding='utf-8') as f:
+        json.dump(plan, f, ensure_ascii=False)
+    res = render(plan, work, out, vf_pre, progress)
+    res.update({'cut_s': ed['cut_s'], 'retakes': ed['retakes'], 'raw_words': len(raw_words), 'insert_fails': fails,
+                'inserts_used': plan.get('used'), 'aligned': plan.get('aligned'), 'plan': os.path.join(work, 'v_plan.json')})
+    return res
