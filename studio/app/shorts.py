@@ -35,7 +35,7 @@ STEPS = [
     (6, 'Сценарий (КН1)', 'процесс КН1 готов и проверен на сценарии 18.12: Opus пишет 2:50 из сценария длинных (крючок, 5 сюжетов: факты + 2 тезиса мнения, концовка, шаблоны кадра) → суфлёр и бот. Ждёт твоего «включай»', 'wait'),
     (7, 'Монтаж (КН3)', 'процесс КН3 готов: папка Диска → расшифровка → паузы и дубли → вставки длинных по меткам и карточки 9:16 → монтажный план по правилам кадра → ролик → превью в бот. Ждёт первой настоящей записи и твоего «включай»; монтажный стол коротких в Студии — впереди', 'wait'),
     (8, 'Публикация (КН4)', 'процесс КН4 готов: кнопка «Опубликовать» у превью → YouTube Shorts (канал «Без сказок»), Facebook (страница новостей), Telegram (видео до 48 МБ в канал); Threads — никогда. Instagram Reels — после твоего дела 6. Ждёт твоего «включай»', 'wait'),
-    (9, 'Статистика и эксперименты', 'отдельная статистика коротких, сравнение с нарезками', 'todo'),
+    (9, 'Статистика и эксперименты', 'вкладка «Статистика»: просмотры по площадкам и на 7-й день, % досмотра YouTube и Facebook, подписки, переходы в длинный (YouTube «ссылки из шортсов»; /go/ — переключатель «Считать переходы»), ранние просмотры против нарезок из длинных, заготовки экспериментов (окно против сплита, 3:30 на Facebook). Цифры появятся с первыми опубликованными роликами', 'done'),
     (10, 'Инструкция и страховка', 'JSON процессов КН1, КН3, КН4 в n8n/, docs/КОРОТКИЕ_НОВОСТИ/ВОССТАНОВЛЕНИЕ.md, тесты в CI, пресеты — в копии базы; заставка / «Радар» для коротких — придумываем вместе', 'work'),
 ]
 
@@ -331,12 +331,14 @@ def publish_social(eid: str, ws: str = config.WORKSPACE) -> dict:
     tags = ' '.join(t if t.startswith('#') else '#' + t for t in (str(d.get('hashtags') or '').split() + ['#' + x for x in (s.get('tags') or [])]))
     tags = ' '.join(dict.fromkeys(tags.split()))[:200]
     link = _long_link(s)
+    go = (lambda plat: go_link(eid, ep['direction_id'], plat, link, ws)) if on('fx_v_go') else (lambda plat: link)  # noqa: E731 — шаг 9: счёт переходов
     out, patch = {}, {}
     if on('publish_facebook'):
         if m.get('fb_video_id'):
             out['facebook'] = {'ok': True, 'again': True, 'url': m.get('fb_url') or ''}
         else:
-            text = '\n\n'.join(x for x in (body, ('▶️ Полный выпуск: ' + link) if link else '', tags) if x)
+            fl = go('facebook')
+            text = '\n\n'.join(x for x in (body, ('▶️ Полный выпуск: ' + fl) if fl else '', tags) if x)
             try:
                 r = M._fb_publish(eid, title, text, ws, did=pub_dir(ep['direction_id'], 'facebook', ws))
             except Exception as e:  # noqa — площадка не должна ронять остальные
@@ -349,7 +351,7 @@ def publish_social(eid: str, ws: str = config.WORKSPACE) -> dict:
             out['telegram'] = {'ok': True, 'again': True, 'url': (m.get('tg_video') or {}).get('url', '')}
         else:
             try:
-                r = _tg_video(eid, ws, pub_dir(ep['direction_id'], 'telegram', ws), title, body, link, tags)
+                r = _tg_video(eid, ws, pub_dir(ep['direction_id'], 'telegram', ws), title, body, go('telegram'), tags)
             except Exception as e:  # noqa
                 r = {'ok': False, 'error': str(e)[:300]}
             out['telegram'] = r
@@ -367,3 +369,201 @@ def publish_social(eid: str, ws: str = config.WORKSPACE) -> dict:
     if lines:
         db.notify('📱 ' + title + '\n' + '\n'.join(lines), 'meta', ws)
     return {'ok': all(v.get('ok') for v in out.values()) if out else True, 'social': out}
+
+
+# ---------- переходы в длинный выпуск (шаг 9): ссылка «полный выпуск» через /go/ Студии ----------
+# Выключено по умолчанию (fx_v_go): в подписи зритель увидит адрес Студии вместо youtu.be. Включил — у каждого ролика и площадки
+# своя короткая ссылка (fb-kn-…, tg-kn-…), переходы видны в статистике коротких. Ведёт туда же — на длинный выпуск дня.
+GO_PREFIX = {'facebook': 'fb', 'telegram': 'tg', 'instagram': 'ig', 'youtube': 'yt'}
+
+
+def go_code(eid: str, platform: str) -> str:
+    import re
+    tail = re.sub(r'[^a-z0-9_-]', '', str(eid or '').lower().split('-', 1)[-1])[-40:] or 'x'
+    return f"{GO_PREFIX.get(platform, 'site')}-kn-{tail}"[:64]
+
+
+def go_link(eid: str, did: str, platform: str, url: str, ws: str = config.WORKSPACE) -> str:
+    """Короткая ссылка Студии на длинный выпуск (своя на площадку). Не вышло (нет адреса Студии, ошибка) — сама ссылка, как было."""
+    from . import funnel, tgdeep
+    if not url or not config.PUBLIC_URL:
+        return url
+    code = go_code(eid, platform)
+    try:
+        funnel.ensure()
+        r = db.q1('SELECT url FROM studio_go_links WHERE workspace_id = %s AND code = %s', (ws, code))
+        if not r:
+            # счёт переходов идёт, только если у направления ссылки включена воронка: своё — если включено, иначе старшее (news)
+            own = did if tgdeep.flag_on(did, ws) else PARENT
+            funnel.create_link(code, url, own, platform, eid, 'короткие → полный выпуск', False, 'claude', ws)
+        elif r['url'] != url:
+            return url
+        return funnel.link_url(code)
+    except Exception:  # noqa — ссылка без счёта лучше, чем публикация без ссылки
+        return url
+
+
+# ---------- статистика коротких (шаг 9, 19.12) ----------
+# Что видно (раздел «Короткие новости» → «Статистика»):
+# - каждый ролик: просмотры по площадкам (Threads у коротких нет), на 7-й день (studio_stats_daily), % досмотра YouTube
+#   (К8: avg_pct) и Facebook (средний просмотр / длина ролика), подписки с ролика (YouTube), переходы в длинный (/go/);
+# - ранние просмотры YouTube (К8-Б: 1, 3, 6, 24 ч, 7 дней) против нынешних нарезок из длинных (шортсы выпусков news) —
+#   медианы ровесников: решать, выключать ли нарезки, когда короткие заработают (слово Алекса);
+# - длинные выпуски: сколько просмотров пришло «по ссылкам из шортсов» (YouTube, SHORTS_CONTENT_LINKS у длинного ролика);
+# - эксперименты коротких (журнал studio_experiments) и готовые заготовки: окно против сплита, 3:30 на Facebook.
+EXP_TEMPLATES = {
+    'window_vs_split': {'code': 'KN-WS', 'title': 'Короткие: окно против сплита',
+                        'hypothesis': 'Факты окном (вставка на весь экран + круглое окно ведущего) удерживают лучше, чем сплит (вставка сверху, ведущий снизу)',
+                        'change': 'основной шаблон фактов — window вместо split: пресет кадра новой версией (старую можно вернуть); выпуски метить «вариант / база»',
+                        'metric': '% досмотра YouTube на 7-й день', 'metric_key': 'yt_d7_avg_pct', 'threshold': '+5 п. п. к базе на 5+ роликах в каждой группе',
+                        'mode': 'marks', 'rollback': 'вернуть прежнюю версию пресета (Короткие новости → Пресет раскладок: версии → «Вернуть»)'},
+    'fb_330': {'code': 'KN-FB', 'title': 'Короткие: 3:30 на Facebook',
+               'hypothesis': 'Facebook не ограничивает длину: версия 3:30 даст больше минут просмотра без потери охвата',
+               'change': 'отдельная версия 3:30 только для Facebook (остальные площадки — 2:50)',
+               'metric': 'Facebook: просмотры на 7-й день', 'metric_key': 'fb_d7_views', 'threshold': 'просмотры не ниже −10 %, минуты просмотра +20 %',
+               'mode': 'marks', 'rollback': 'публиковать на Facebook тот же файл 2:50'},
+}
+SHORT_PLATS = ('youtube', 'facebook', 'instagram', 'telegram')
+
+
+def _med(xs):
+    import statistics
+    xs = [x for x in xs if isinstance(x, (int, float))]
+    return round(statistics.median(xs), 1) if xs else None
+
+
+def _d7(eid: str, pub, ws: str) -> dict | None:
+    """Просмотры на 7-й день по площадкам (последний снимок дня не позже публикации + 7). Ролику меньше 7 дней — None."""
+    import datetime as _dt
+    if not pub or not db.table_exists('studio_stats_daily'):
+        return None
+    if _dt.datetime.now(_dt.timezone.utc) - pub < _dt.timedelta(days=7):
+        return None
+    day = (pub + _dt.timedelta(days=7)).date()
+    out = {}
+    for r in db.q('SELECT DISTINCT ON (platform) platform, views FROM studio_stats_daily WHERE workspace_id = %s AND episode_id = %s AND day <= %s '
+                  'ORDER BY platform, day DESC', (ws, eid, day)):
+        if r['platform'] in SHORT_PLATS and isinstance(r.get('views'), int):
+            out[r['platform']] = r['views']
+    return out or None
+
+
+def _clicks(eids: list, ws: str) -> dict:
+    """Переходы по ссылкам /go/ коротких: {выпуск: {всего, людей, по площадкам}} — без превью ботов соцсетей."""
+    if not eids or not db.table_exists('studio_go_hits'):
+        return {}
+    out: dict = {}
+    for r in db.q('SELECT l.episode_id, l.platform, count(*)::int AS n, count(DISTINCT h.visitor)::int AS u FROM studio_go_links l '
+                  'JOIN studio_go_hits h ON h.workspace_id = l.workspace_id AND h.code = l.code AND NOT h.bot '
+                  'WHERE l.workspace_id = %s AND l.episode_id = ANY(%s) GROUP BY 1, 2', (ws, eids)):
+        x = out.setdefault(r['episode_id'], {'n': 0, 'people': 0, 'by': {}})
+        x['n'] += r['n']
+        x['people'] += r['u']
+        x['by'][r['platform']] = r['u']
+    return out
+
+
+def _long_from_shorts(ws: str, limit: int = 14) -> list:
+    """Длинные выпуски: сколько просмотров YouTube пришло по ссылкам из шортсов (последний замер трафика К8-Р)."""
+    if not db.table_exists('studio_stats_yt'):
+        return []
+    rows = db.q("SELECT DISTINCT ON (y.video_id) y.video_id, y.episode_id, y.day, y.data FROM studio_stats_yt y "
+                "WHERE y.workspace_id = %s AND y.kind = 'traffic' AND y.day > current_date - 45 ORDER BY y.video_id, y.day DESC", (ws,))
+    out = []
+    for r in rows:
+        src = (r.get('data') or {}).get('sources') or {}
+        tot = sum(int((v or [0])[0] or 0) for v in src.values())
+        sl = int((src.get('SHORTS_CONTENT_LINKS') or [0])[0] or 0)
+        feed = int((src.get('SHORTS') or [0])[0] or 0)
+        e = db.q1("SELECT direction_id, coalesce(script->>'yt_title', script->>'title', id) AS title FROM k_episodes WHERE id = %s",
+                  (r.get('episode_id') or '',)) if db.table_exists('k_episodes') and r.get('episode_id') else None
+        if e and (e.get('direction_id') or 'news') != PARENT:
+            continue
+        out.append({'video_id': r['video_id'], 'episode_id': r.get('episode_id') or '', 'title': (e or {}).get('title') or r['video_id'],
+                    'day': r['day'].isoformat(), 'views': tot, 'from_shorts': sl, 'shorts_feed': feed,
+                    'share': round(sl / tot, 3) if tot else None})
+    out.sort(key=lambda x: x['day'], reverse=True)
+    return out[:limit]
+
+
+def _vs_cut(vdirs: list, ws: str) -> list:
+    """Ранние просмотры YouTube: короткие (свои ролики) против нарезок из длинных (шортсы выпусков news) — медианы ровесников."""
+    from . import peers
+    sh_eps = [e for d in vdirs for e, _t in peers._episodes(d, ws)][:30]
+    cut_eps = [e for e, _t in peers._episodes(PARENT, ws)][:20]
+    sh = peers._series(sh_eps, 'youtube', ws)
+    cut = peers._series(cut_eps, 'youtube_short', ws)
+    out = []
+    for key, age in peers.AGES:
+        a = [v for v in (peers.value_at(p, age) for p in sh.values()) if v is not None]
+        b = [v for v in (peers.value_at(p, age) for p in cut.values()) if v is not None]
+        ma, mb = _med(a), _med(b)
+        out.append({'age': key, 'label': peers.AGE_RU[key], 'short_med': ma, 'short_n': len(a), 'cut_med': mb, 'cut_n': len(b),
+                    'ratio': round(ma / mb, 2) if ma is not None and mb else None})
+    return out
+
+
+def stats_page(ws: str = config.WORKSPACE) -> dict:
+    from . import directions as D, monthpack, peers
+    from . import stats as S
+    vd = [d for d in D.list_(ws) if (d.get('format') or 'horizontal') == 'vertical']
+    vids = [d['id'] for d in vd]
+    nums = S._nums(ws)
+    pub = [it for it in S._published(ws) if (it['row'].get('direction_id') or '') in vids]
+    eids = [it['row']['id'] for it in pub]
+    clicks = _clicks(eids, ws)
+    early = peers._series(eids, 'youtube', ws) if eids else {}
+    eps = []
+    import datetime as _dt
+    now = _dt.datetime.now(_dt.timezone.utc)
+    for it in pub:
+        r = it['row']
+        eid, m = r['id'], r.get('meta') or {}
+        n = nums.get(eid) or {}
+        plats = [p for p in S._ep_platforms(it['dests'], n) if p['platform'] in SHORT_PLATS]
+        pubt = peers._pub_of(m, r.get('updated_at'))
+        dur = ((m.get('v_result') or {}).get('duration')) or None
+        yt = (n.get('youtube') or {}).get('extra') or {}
+        fb = (n.get('facebook') or {}).get('extra') or {}
+        pts = [p for (e, _i), p in early.items() if e == eid]
+        eps.append({'id': eid, 'title': S._title(r), 'direction_id': r.get('direction_id'), 'status': r.get('status'),
+                    'published_at': pubt.isoformat() if pubt else None, 'age_h': round((now - pubt).total_seconds() / 3600, 1) if pubt else None,
+                    'duration': dur, 'platforms': plats,
+                    'views': sum(p['views'] for p in plats if isinstance(p.get('views'), int)),
+                    'views_d7': _d7(eid, pubt, ws),
+                    'yt_pct': yt.get('avg_pct'), 'yt_avg_s': yt.get('avg_s'), 'subs': yt.get('subs'),
+                    'fb_pct': round(100.0 * fb['avg_s'] / dur, 1) if isinstance(fb.get('avg_s'), (int, float)) and dur else None,
+                    'clicks': clicks.get(eid) or {'n': 0, 'people': 0, 'by': {}},
+                    'early': {k: peers.value_at(pts[0], a) if pts else None for k, a in peers.AGES}})
+    d7 = [sum(e['views_d7'].values()) for e in eps if e['views_d7']]
+    views = sum(e['views'] for e in eps)
+    people = sum(e['clicks']['people'] for e in eps)
+    summary = {'n': len(eps), 'views': views, 'views_d7_med': _med(d7), 'd7_n': len(d7), 'yt_pct_med': _med([e['yt_pct'] for e in eps]),
+               'fb_pct_med': _med([e['fb_pct'] for e in eps]), 'subs': sum(e['subs'] for e in eps if isinstance(e['subs'], int)),
+               'clicks': people, 'clicks_per_1000': round(1000.0 * people / views, 2) if views else None}
+    exps = []
+    for d in vids:
+        try:
+            exps += monthpack.exp_list(d, ws)
+        except Exception:  # noqa — журнал экспериментов не мешает статистике
+            pass
+    return {'directions': [{'id': d['id'], 'name': d['name'], 'go': bool(d.get('fx_v_go'))} for d in vd],
+            'episodes': eps, 'summary': summary, 'vs_cut': _vs_cut(vids, ws) if vids else [], 'long_from_shorts': _long_from_shorts(ws),
+            'experiments': exps, 'templates': [{'key': k, 'title': v['title'], 'hypothesis': v['hypothesis'], 'metric': v['metric']}
+                                               for k, v in EXP_TEMPLATES.items()],
+            'public_url': bool(config.PUBLIC_URL)}
+
+
+def exp_from_template(key: str, did: str = 'short_day', actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+    """Заготовка эксперимента коротких → журнал экспериментов (статус «запланирован»; начать — в журнале, когда готов)."""
+    from . import monthpack
+    t = EXP_TEMPLATES.get(key)
+    if not t:
+        raise LookupError('Нет такой заготовки')
+    if db.q1('SELECT 1 AS x FROM studio_directions WHERE workspace_id = %s AND id = %s AND format = %s', (ws, did, 'vertical')) is None:
+        raise ValueError('Это не вертикальное направление')
+    have = db.q1("SELECT id FROM studio_experiments WHERE workspace_id = %s AND direction_id = %s AND code = %s AND status IN ('planned', 'running')",
+                 (ws, did, t['code'])) if db.table_exists('studio_experiments') else None
+    if have:
+        return {'id': have['id'], 'same': True}
+    return monthpack.exp_save(dict(t, direction_id=did, status='planned'), actor, ws)

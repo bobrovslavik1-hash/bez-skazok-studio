@@ -2203,3 +2203,12 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .sh-ep { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .sh-ep { align-items: center; }
 .sh-ep-a { display: flex; gap: 6px; flex-shrink: 0; }
+/* (19.12) короткие новости: вкладки, статистика (шаг 9) */
+.sh-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.sh-tile { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--panel-2); }
+.sh-tile b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.sh-tile span { font-size: 13px; }
+.sh-tile i { font-style: normal; font-size: 12px; }
+.sh-st td, .sh-st th { padding: 7px 8px; vertical-align: top; white-space: nowrap; }
+.sh-st td:first-child { white-space: normal; min-width: 220px; }
+.sh-pl a { margin-right: 8px; }

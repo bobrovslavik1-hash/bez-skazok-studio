@@ -3529,6 +3529,7 @@
     ['fx_v_len_check', 'Проверка длины', 'готовый ролик сверяется с длиной ± 5 с; не попал — в превью предупреждение, не публикуется молча'],
     ['fx_v_face', 'Кадр по лицу', 'глаза ведущего на высоте из пресета: сервер находит лицо на записи (YuNet) и ставит кадр; выключи — по центру'],
     ['fx_v_intro', 'Заставка в начале', 'быстрая заставка или «Радар» для коротких — придумываем вместе (шаг 10), пока выключено'],
+    ['fx_v_go', 'Считать переходы в длинный', 'ссылка «Полный выпуск» в подписи Facebook и Telegram идёт через Студию (/go/…) — видно, сколько людей перешло. Зритель увидит адрес Студии вместо youtu.be'],
   ];
   const SH_ST = { done: ['сделано', 'ok'], wait: ['ждёт тебя', 'warn'], todo: ['впереди', ''], work: ['в работе', 'info'] };
   // схема шаблона из пресета: холст 1080×1920 в масштабе, ведущий, вставка, окно, субтитры и опасные зоны площадок
@@ -3555,8 +3556,14 @@
       <rect x="${1080 - (s.right || 150)}" y="${low - 420}" width="${s.right || 150}" height="420" fill="#E53935" fill-opacity=".12"/>
       <rect x="780" y="${s.top + 12}" width="270" height="58" rx="29" fill="#111" fill-opacity=".85"/><circle cx="815" cy="${s.top + 41}" r="12" fill="#E53935"/></svg>`;
   }
+  // (19.12) вкладки раздела: обзор (направления, пресет, шаги, выпуски) · статистика коротких (шаг 9) · монтажный стол коротких
+  const shTabs = cur => `<nav class="seg-tabs sh-tabs">${[['', 'Обзор'], ['stats', '📊 Статистика'], ['desk', '🎛 Монтажный стол']].map(([k, t]) =>
+    `<a href="#/shorts${k ? '?tab=' + k : ''}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   async function pageShorts(view, params) {
-    view.innerHTML = head('Короткие новости', 'Вертикальный выпуск «главное за день», 2:50 ± 5 с: своя запись, свой монтаж, свои процессы КН1–КН4. Длинные новости этот раздел не трогает') + loading();
+    const tab = params.get('tab') || '';
+    if (tab === 'stats') return pageShortsStats(view);
+    if (tab === 'desk') return pageShortsDesk(view, params);
+    view.innerHTML = head('Короткие новости', 'Вертикальный выпуск «главное за день», 2:50 ± 5 с: своя запись, свой монтаж, свои процессы КН1–КН4. Длинные новости этот раздел не трогает', shTabs('')) + loading();
     let d, pr;
     try { d = await api('/api/shorts'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const name = ((d.directions || [])[0] || {}).v_preset || 'news916';
@@ -3594,6 +3601,7 @@
       return `<div class="sh-ep"><div><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title || e.id)}</a>
         <div class="faint">${esc(dt(e.created_at))} · ${esc(SH_EST[e.status] || e.status || '')}${info ? ' · ' + esc(info) : ''}${e.youtube_id ? ' · ▶️ YouTube' : ''}${soc ? ' · ' + soc : ''}</div></div>
         <div class="sh-ep-a">${e.preview_url ? `<a class="btn small" href="${esc(e.preview_url)}" target="_blank" rel="noopener">${I.ext}Смотреть</a>` : ''}
+        ${rec && e.v && e.v.plan ? `<a class="btn small" href="#/shorts?tab=desk&ep=${encodeURIComponent(e.id)}">🎛 Стол</a>` : ''}
         ${rec && ['preview_ready', 'partial'].includes(e.status) ? `<button class="btn small primary" data-pub="${esc(e.id)}">Опубликовать</button>` : ''}</div></div>`; }).join('');
     view.lastElementChild.outerHTML = `
       <div class="card"><div class="card-h"><h2>Как идёт день</h2></div><div class="card-b"><ol class="sh-flow">
@@ -3657,6 +3665,64 @@
       try { await api('/api/shorts/presets/' + encodeURIComponent(name) + '/activate', { body: { version: Number(b.dataset.act) } }); toast('Вернул v' + b.dataset.act); route(); }
       catch (e) { toast(e.message, true); }
     }));
+  }
+
+  // ---------- статистика коротких (шаг 9, 19.12): ролики по площадкам, 7-й день, % досмотра, подписки, переходы в длинный,
+  // ранние просмотры против нарезок из длинных, «ссылки из шортсов» у длинных выпусков, заготовки экспериментов ----------
+  async function pageShortsStats(view) {
+    view.innerHTML = head('Короткие новости · статистика', 'Сколько набирают короткие и ведут ли они в длинный выпуск', shTabs('stats')) + loading();
+    let d;
+    try { d = await api('/api/shorts/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const nf = n => n == null ? '—' : Number(n).toLocaleString('ru-RU');
+    const pct = n => n == null ? '—' : String(Math.round(n * 10) / 10).replace('.', ',') + '%';
+    const S = d.summary || {}, eps = d.episodes || [];
+    const PL = { youtube: '▶️', facebook: '📘', instagram: '📸', telegram: '✈️' };
+    const tile = (v, t, h) => `<div class="sh-tile"><b>${v}</b><span>${t}</span>${h ? `<i class="faint">${h}</i>` : ''}</div>`;
+    const goOn = (d.directions || []).some(x => x.go);
+    const tiles = `<div class="sh-tiles">${tile(nf(S.n), 'роликов опубликовано')}${tile(nf(S.views), 'просмотров всего', 'без Threads — у коротких его нет')}
+      ${tile(nf(S.views_d7_med), 'медиана на 7-й день', S.d7_n ? `по ${S.d7_n} роликам` : 'нужны ролики старше 7 дней')}
+      ${tile(pct(S.yt_pct_med), '% досмотра YouTube', 'медиана; ориентир 60–70%')}${tile(pct(S.fb_pct_med), '% досмотра Facebook', 'средний просмотр / длина')}
+      ${tile(nf(S.subs), 'подписок с роликов', 'YouTube')}${tile(goOn ? nf(S.clicks) : '—', 'перешли в длинный', goOn ? (S.clicks_per_1000 != null ? `${String(S.clicks_per_1000).replace('.', ',')} на 1000 просмотров` : '') : 'включи «Считать переходы»')}</div>`;
+    const row = e => { const pl = (e.platforms || []).map(p => `<a href="${esc(p.url || '#')}" target="_blank" rel="noopener" title="${esc(p.label)}">${PL[p.platform] || ''} ${nf(p.views)}</a>`).join(' ');
+      const d7 = e.views_d7 ? nf(Object.values(e.views_d7).reduce((a, b) => a + b, 0)) : (e.age_h != null && e.age_h < 168 ? `<span class="faint">через ${Math.ceil((168 - e.age_h) / 24)} дн</span>` : '—');
+      return `<tr><td><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title)}</a><div class="faint">${esc(dt(e.published_at))}${e.duration ? ' · ' + Math.floor(e.duration / 60) + ':' + String(Math.round(e.duration % 60)).padStart(2, '0') : ''}</div></td>
+        <td class="sh-pl">${pl || '<span class="faint">ещё нет чисел</span>'}</td><td>${d7}</td><td>${pct(e.yt_pct)}</td><td>${pct(e.fb_pct)}</td><td>${nf(e.subs)}</td>
+        <td>${goOn ? nf((e.clicks || {}).people) : '—'}</td></tr>`; };
+    const table = eps.length ? `<div class="tbl-wrap"><table class="tbl sh-st"><thead><tr><th>Ролик</th><th>Просмотры по площадкам</th><th>7-й день</th><th>% досм. YT</th><th>% досм. FB</th><th>Подписки</th><th>В длинный</th></tr></thead>
+      <tbody>${eps.map(row).join('')}</tbody></table></div>` : `<div class="empty"><b>Опубликованных коротких пока нет</b>Числа появятся сами: YouTube — каждый час (К8), Facebook и Telegram — Студия. Первый ролик — после «включай КН1/КН3/КН4».</div>`;
+    const vs = (d.vs_cut || []).map(a => `<tr><td>${esc(a.label)}</td><td>${nf(a.short_med)} <span class="faint">(${a.short_n})</span></td><td>${nf(a.cut_med)} <span class="faint">(${a.cut_n})</span></td>
+      <td>${a.ratio == null ? '—' : '×' + String(a.ratio).replace('.', ',')}</td></tr>`).join('');
+    const lf = (d.long_from_shorts || []).map(x => `<tr><td>${esc(x.title)}<div class="faint">замер ${esc(x.day)}</div></td><td>${nf(x.views)}</td><td>${nf(x.from_shorts)}</td>
+      <td>${x.share == null ? '—' : pct(x.share * 100)}</td></tr>`).join('');
+    const EXS = { planned: ['запланирован', ''], running: ['идёт', 'info'], done: ['закончен', 'ok'], dropped: ['отменён', ''] };
+    const exps = (d.experiments || []).map(x => `<div class="sh-ver"><b>${esc(x.code || '')}</b> ${esc(x.title)} ${badge((EXS[x.status] || [x.status])[0], (EXS[x.status] || [])[1] || '')}
+      <span class="faint">${esc(x.metric || '')}${x.threshold ? ' · порог: ' + esc(x.threshold) : ''}</span></div>`).join('');
+    const have = new Set((d.experiments || []).filter(x => ['planned', 'running'].includes(x.status)).map(x => x.title));
+    const tpl = (d.templates || []).map(t => `<div class="sh-ver"><b>${esc(t.title)}</b><span class="faint">${esc(t.hypothesis)} · метрика: ${esc(t.metric)}</span>
+      ${have.has(t.title) ? badge('в журнале', 'ok') : `<button class="btn small" data-tpl="${esc(t.key)}">Завести</button>`}</div>`).join('');
+    view.lastElementChild.outerHTML = `
+      <div class="card"><div class="card-h"><h2>Итог</h2></div><div class="card-b">${tiles}</div></div>
+      <div class="card"><div class="card-h"><h2>Ролики</h2></div><div class="card-b">${table}
+        <div class="faint" style="margin-top:8px">% досмотра YouTube и подписки — из YouTube Analytics (К8, раз в час, отстаёт на 1–2 дня). «В длинный» — люди, которые нажали ссылку «Полный выпуск» в подписи Facebook и Telegram${goOn ? '' : ' (сейчас не считаем: переключатель «Считать переходы в длинный» выключен — в подписи тогда адрес Студии вместо youtu.be)'}.</div></div></div>
+      <div class="card"><div class="card-h"><h2>Против нарезок из длинных</h2><span class="faint">YouTube, медианы ровесников</span></div><div class="card-b">
+        <table class="tbl"><thead><tr><th>Возраст</th><th>Короткие (роликов)</th><th>Нарезки (шортсов)</th><th>Короткие / нарезки</th></tr></thead><tbody>${vs}</tbody></table>
+        <div class="faint" style="margin-top:8px">Нарезки — 3 шортса, которые сейчас режутся из длинного выпуска. Когда короткие стабильно обгоняют — их можно выключить (только твоим словом).</div></div></div>
+      <div class="card"><div class="card-h"><h2>Длинные выпуски: пришли из шортсов</h2><span class="faint">YouTube, источник «Ссылки из шортсов»</span></div><div class="card-b">
+        ${lf ? `<table class="tbl"><thead><tr><th>Выпуск</th><th>Просмотров (Analytics)</th><th>Из шортсов</th><th>Доля</th></tr></thead><tbody>${lf}</tbody></table>` : '<span class="faint">Трафика YouTube по длинным выпускам пока нет (К8-Р собирает раз в сутки)</span>'}
+        <div class="faint" style="margin-top:8px">Чтобы шортс вёл на длинный, в YouTube Studio у шортса выбирается «Связанное видео» — через API этого не сделать, только вручную.</div></div></div>
+      <div class="card"><div class="card-h"><h2>Эксперименты коротких</h2><a class="btn small" href="#/stats?month=1&dir=short_day">Журнал экспериментов</a></div><div class="card-b">
+        ${exps || '<span class="faint">В журнале пока нет экспериментов коротких</span>'}<h3 style="margin:12px 0 6px">Заготовки</h3>${tpl}
+        <div class="faint" style="margin-top:8px">Менять одну вещь за раз. «Завести» кладёт эксперимент в журнал как запланированный — ничего в монтаже не меняет.</div></div></div>`;
+    view.querySelectorAll('[data-tpl]').forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { await api('/api/shorts/experiments', { body: { key: b.dataset.tpl, direction: ((d.directions || [])[0] || {}).id || 'short_day' } }); toast('В журнале экспериментов'); route(); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+  }
+
+  // монтажный стол коротких — ниже заменяется полной версией (19.12)
+  async function pageShortsDesk(view) {
+    view.innerHTML = head('Короткие новости · монтажный стол', 'Скоро', shTabs('desk'));
   }
 
   async function pageDirections(view) {

@@ -1662,6 +1662,20 @@ async def shorts_publish_internal(request: Request):
         raise HTTPException(400, str(e))
 
 
+@app.get('/api/shorts/stats')
+def shorts_stats(user=Depends(auth.current_user)):
+    """(19.12, шаг 9) Статистика коротких: ролики по площадкам, 7-й день, % досмотра, подписки, переходы в длинный, против нарезок."""
+    return shorts.stats_page(user['workspace_id'])
+
+
+@app.post('/api/shorts/experiments')
+async def shorts_experiment(request: Request, user=Depends(auth.current_user)):
+    """Заготовка эксперимента коротких → журнал экспериментов (запланирован)."""
+    auth.require_write(request)
+    b = await _body(request)
+    return _preset_errors(shorts.exp_from_template, str(b.get('key') or ''), str(b.get('direction') or 'short_day'), user['login'], user['workspace_id'])
+
+
 @app.post('/api/shorts/presets/{name}/check')
 async def shorts_preset_check(name: str, request: Request, user=Depends(auth.current_user)):
     """Проверка пресета без сохранения: список ошибок словами."""

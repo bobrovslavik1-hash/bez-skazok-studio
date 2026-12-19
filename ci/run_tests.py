@@ -75,7 +75,7 @@ STUDIO = [
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
     ('threads_hook_check', None, [[PY, T + 'threads_hook_check.py']]),   # 18.12 задача 64: Threads — крючок под обложкой, ссылка в последнем
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
-    ('shorts_check', 'pg', [[PY, T + 'shorts_check.py']]),   # 18.12 задача 68: короткие новости, шаг 1 — вертикальное направление, пресеты с версиями, К5 не берёт вертикаль
+    ('shorts_check', 'pg', [[PY, T + 'shorts_check.py']]),   # 18.12 задача 68: короткие новости, шаг 1 — вертикальное направление, пресеты с версиями, К5 не берёт вертикаль; 19.12 шаг 9 — статистика коротких
 ]
 
 N8N = [(n, None, [['node', N + n + '.js']]) for n in (

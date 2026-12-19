@@ -1,4 +1,4 @@
-"""Короткие новости, шаг 1 (18.12, задача 68; docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md) — на Postgres «как на сервере».
+"""Короткие новости, шаги 1, 8, 9 (18–19.12, задача 68; docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md) — на Postgres «как на сервере».
 Ждём: старт Студии (shorts.ensure) создал вертикальное направление short_day (format = vertical, папка на Диске, процессы КН1–КН4 выключены),
 горизонтальные остались horizontal; пресет по умолчанию — v1 и действующий; проверка пресета ловит лицо под субтитрами,
 вставку под кнопками и битый JSON; «Сохранить» — новая версия и действующая, тот же пресет — без новой версии;
@@ -175,6 +175,87 @@ m = db.q1("SELECT meta FROM k_episodes WHERE id = 'sd-rec-1'")['meta']
 check((m.get('social') or {}).get('telegram', {}).get('ok') is False, 'итог площадок — в meta.social выпуска')
 db.x("UPDATE studio_directions SET publish_telegram = 'FALSE', publish_threads = 'FALSE' WHERE id = 'short_day'")
 db.x("DELETE FROM k_episodes WHERE id IN ('sd-rec-1', 'news-rec-1')")
+
+# ---------- статистика коротких (шаг 9, 19.12) ----------
+import datetime as _dt  # noqa: E402
+from app import config as _cfg, funnel, peers, stats  # noqa: E402
+now = _dt.datetime.now(_dt.timezone.utc)
+pub8 = (now - _dt.timedelta(days=8)).isoformat()
+pub1 = (now - _dt.timedelta(hours=26)).isoformat()
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, script, meta, created_at, updated_at) VALUES "
+     "('short_day-20261210-1900-va', 'short_day', 'vrec', 'published', 'ShortA', %s, %s, now() - interval '8 days', now() - interval '8 days'), "
+     "('short_day-20261218-1900-vb', 'short_day', 'vrec', 'published', 'ShortB', %s, %s, now() - interval '26 hours', now() - interval '26 hours') "
+     "ON CONFLICT (id) DO NOTHING",
+     (json.dumps({'yt_title': 'Короткие A'}), json.dumps({'timeline': [{'s': 'published', 'at': pub8}], 'fb_video_id': 'FbA',
+                                                          'tg_video': {'message_id': 77, 'url': 'https://t.me/bezskazok/77'},
+                                                          'v_result': {'duration': 170.0}}),
+      json.dumps({'yt_title': 'Короткие B'}), json.dumps({'timeline': [{'s': 'published', 'at': pub1}], 'v_result': {'duration': 168.0}})))
+# нарезки из длинных: шортсы выпуска news (К8-Б, youtube_short)
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, meta, updated_at) VALUES ('news-20261215-1500-rx', 'news', 'rec', 'published', 'LongX', %s, now() - interval '4 days') "
+     "ON CONFLICT (id) DO NOTHING", (json.dumps({'timeline': [{'s': 'published', 'at': (now - _dt.timedelta(days=4)).isoformat()}], 'yt_shorts': {'s1': 'CutA', 's2': 'CutB'}}),))
+st_rows = [('short_day-20261210-1900-va', 'youtube', 2400, {'avg_pct': 64.5, 'avg_s': 110, 'subs': 7}),
+           ('short_day-20261210-1900-va', 'facebook', 900, {'avg_s': 85.0}),
+           ('short_day-20261210-1900-va', 'threads', 5000, {}),
+           ('short_day-20261218-1900-vb', 'youtube', 800, {'avg_pct': 58.0, 'subs': 2})]
+for eid, plat, v, ex in st_rows:
+    db.x("INSERT INTO studio_stats (workspace_id, episode_id, platform, views, likes, comments, extra, checked_at) VALUES ('main', %s, %s, %s, 1, 0, %s, now()) "
+         "ON CONFLICT (workspace_id, episode_id, platform) DO UPDATE SET views = EXCLUDED.views, extra = EXCLUDED.extra", (eid, plat, v, json.dumps(ex)))
+day7 = (now - _dt.timedelta(days=1)).date()
+db.x("INSERT INTO studio_stats_daily (workspace_id, day, episode_id, platform, views) VALUES ('main', %s, 'short_day-20261210-1900-va', 'youtube', 2000), "
+     "('main', %s, 'short_day-20261210-1900-va', 'facebook', 700), ('main', %s, 'short_day-20261210-1900-va', 'youtube', 2400) ON CONFLICT DO NOTHING",
+     (day7, day7, now.date()))
+peers.ensure()
+for eid, plat, item, pts in (('short_day-20261210-1900-va', 'youtube', '', [(60, 300), (180, 900), (360, 1300), (1440, 2000)]),
+                             ('short_day-20261218-1900-vb', 'youtube', '', [(60, 100), (180, 400), (360, 600)]),
+                             ('news-20261215-1500-rx', 'youtube_short', 's1', [(60, 150), (180, 450), (360, 700)]),
+                             ('news-20261215-1500-rx', 'youtube_short', 's2', [(60, 50), (180, 150), (360, 300)])):
+    for a, v in pts:
+        db.x("INSERT INTO studio_stats_early (workspace_id, episode_id, platform, item, age_min, views) VALUES ('main', %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+             (eid, plat, item, a, v))
+# переходы по /go/ (включено «Считать переходы»): люди, а не превью ботов
+_cfg.PUBLIC_URL = _cfg.PUBLIC_URL or 'https://studio.test'
+directions.save('short_day', {'fx_v_go': True}, 'alex')
+check(directions.get('short_day')['fx_v_go'] is True, 'переключатель «Считать переходы в длинный» сохраняется')
+gl = shorts.go_link('short_day-20261210-1900-va', 'short_day', 'facebook', 'https://youtu.be/LongVid1')
+check(gl.endswith('/go/fb-kn-20261210-1900-va'), 'ссылка «полный выпуск» через /go/ — своя на площадку', gl)
+check(shorts.go_link('short_day-20261210-1900-va', 'short_day', 'facebook', 'https://youtu.be/LongVid1') == gl, 'второй раз — та же ссылка, не новая')
+check(shorts.go_link('x', 'short_day', 'telegram', '') == '', 'нет длинного выпуска — ссылки нет (без /go/ в пустоту)')
+db.x("UPDATE studio_directions SET fx_tg_stats = 'TRUE' WHERE id IN ('news', 'short_day')")
+funnel.go('fb-kn-20261210-1900-va', 'Mozilla/5.0 (iPhone)', '1.1.1.1')
+funnel.go('fb-kn-20261210-1900-va', 'Mozilla/5.0 (iPhone)', '1.1.1.1')
+funnel.go('fb-kn-20261210-1900-va', 'Mozilla/5.0 (Android)', '2.2.2.2')
+funnel.go('fb-kn-20261210-1900-va', 'facebookexternalhit/1.1', '3.3.3.3')
+# YouTube-трафик длинного: «Ссылки из шортсов»
+db.x("INSERT INTO studio_stats_yt (workspace_id, video_id, kind, day, episode_id, data) VALUES ('main', 'LongX', 'traffic', current_date, 'news-20261215-1500-rx', %s) "
+     "ON CONFLICT DO NOTHING", (json.dumps({'sources': {'RELATED_VIDEO': [300, 900], 'SHORTS_CONTENT_LINKS': [100, 400], 'YT_SEARCH': [100, 200]}}),))
+check(stats._dests({'meta': {'tg_video': {'message_id': 77, 'url': 'https://t.me/bezskazok/77'}}}).get('telegram', {}).get('id') == '77',
+      'видео коротких в Telegram (tg_video) попадает в сбор просмотров с t.me/s/')
+sp = shorts.stats_page()
+by = {e['id']: e for e in sp['episodes']}
+a, b = by.get('short_day-20261210-1900-va'), by.get('short_day-20261218-1900-vb')
+check(a and b and 'news-20261215-1500-rx' not in by, 'в статистике коротких — только вертикальные ролики', list(by))
+check(a['views'] == 3300 and all(p['platform'] != 'threads' for p in a['platforms']), 'просмотры — YouTube + Facebook, Threads у коротких не считаем', a['views'])
+check(a['views_d7'] == {'youtube': 2000, 'facebook': 700}, 'на 7-й день — снимок дня публикация + 7, не сегодняшний', a['views_d7'])
+check(b['views_d7'] is None, 'ролику меньше 7 дней — «7-й день» пусто')
+check(a['yt_pct'] == 64.5 and a['subs'] == 7 and a['fb_pct'] == 50.0, '% досмотра YouTube, подписки, % досмотра Facebook (85 с из 170)', (a['yt_pct'], a['subs'], a['fb_pct']))
+check(a['clicks']['people'] == 2 and a['clicks']['n'] == 3, 'переходы: 2 человека, 3 нажатия, бот соцсети не считается', a['clicks'])
+check(a['early']['h3'] == 900, 'ранние просмотры YouTube (3 ч)', a['early'])
+S = sp['summary']
+check(S['n'] == 2 and S['views'] == 4100 and S['subs'] == 9 and S['clicks'] == 2 and S['views_d7_med'] == 2700, 'итог: роликов, просмотров, подписок, переходов, медиана 7-го дня', S)
+vs = {x['age']: x for x in sp['vs_cut']}
+check(vs['h3']['short_med'] == 650 and vs['h3']['cut_med'] == 300 and vs['h3']['ratio'] == 2.17, 'против нарезок: медианы ровесников в 3 ч', vs['h3'])
+lf = [x for x in sp['long_from_shorts'] if x['video_id'] == 'LongX']
+check(lf and lf[0]['from_shorts'] == 100 and lf[0]['share'] == 0.2, 'длинный выпуск: 100 из 500 просмотров — по ссылкам из шортсов', lf)
+r1 = shorts.exp_from_template('window_vs_split', 'short_day', 'alex')
+r2 = shorts.exp_from_template('window_vs_split', 'short_day', 'alex')
+check(r1.get('status') == 'planned' and r1.get('code') == 'KN-WS' and r2.get('same'), 'заготовка эксперимента: запланирован, второй раз не дублируется', (r1.get('status'), r2))
+try:
+    shorts.exp_from_template('fb_330', 'news')
+    check(False, 'заготовка коротких — только вертикальному направлению')
+except ValueError:
+    check(True, 'заготовка коротких — только вертикальному направлению')
+check(any(x['code'] == 'KN-WS' for x in shorts.stats_page()['experiments']), 'эксперимент виден в статистике коротких')
+check([s_ for s_ in shorts.STEPS if s_[0] == 9][0][3] == 'done', 'шаг 9 отмечен в разделе Студии')
 
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')

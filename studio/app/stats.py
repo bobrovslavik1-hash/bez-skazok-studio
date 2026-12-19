@@ -53,7 +53,7 @@ def _dests(r: dict) -> dict:
     reels = [v for v in (m.get('ig_reels') or {}).values() if isinstance(v, dict) and v.get('id')]
     if reels:  # (04.12) Instagram: Reels из шортсов — числа складываем по всем
         out['instagram'] = {'id': str(reels[0]['id']), 'url': reels[0].get('url') or m.get('ig_url') or '', 'reels': [str(v['id']) for v in reels]}
-    tp = m.get('tg_post') or {}
+    tp = m.get('tg_post') or m.get('tg_video') or {}   # (19.12) tg_video — ролик коротких новостей видео в канал (КН4)
     if tp.get('message_id'):
         out['telegram'] = {'id': str(tp['message_id']), 'url': tp.get('url') or '',
                            'shorts': [str(x.get('message_id')) for x in (m.get('tg_shorts') or {}).values()
