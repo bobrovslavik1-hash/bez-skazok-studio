@@ -145,6 +145,7 @@ def validate(p) -> list:
     _num(r, 'lufs', -24, -9, 'rules', errs)
     _num(r, 'target_s', 15, 600, 'rules', errs)
     _num(r, 'tolerance_s', 0, 60, 'rules', errs)
+    _num(r, 'max_total_s', 30, 600, 'rules', errs, required=False)   # 19.12: предел длины ролика с заставкой (Shorts — до 3:00)
     if not errs and r.get('min_shot_s', 0) > r.get('max_shot_s', 99):
         errs.append('rules: min_shot_s больше max_shot_s')
     return errs

@@ -1258,6 +1258,10 @@ def render(plan, work, out, vf_pre='', progress=None):
     a_info = build_audio(plan, ctx, total, audio)
     ic = intro_cfg(plan, preset)
     intro_res = None
+    max_total = float((preset.get('rules') or {}).get('max_total_s', 179))   # YouTube Shorts — до 3:00; запись 2:55 + обложка 1 с проходит
+    if ic and ic['style'] in ('stamp', 'cover') and total + frames(float(ic.get('cover_s' if ic['style'] == 'cover' else 'stamp_s') or 0.8)) / FPS > max_total:
+        intro_res = {'style': ic['style'], 'skipped': f'ролик {total:.1f} с — с заставкой вышло бы длиннее {max_total:.0f} с'}
+        ic = None
     if ic and ic['style'] in ('stamp', 'cover'):   # штамп дня / обложка до первого кадра: видео склейкой без пережатия, звук — писк + голос
         ss_ = frames(float(ic.get('cover_s' if ic['style'] == 'cover' else 'stamp_s') or 0.8)) / FPS
         try:
@@ -1289,9 +1293,10 @@ def render(plan, work, out, vf_pre='', progress=None):
     fin = probe(out)
     tgt = float((preset.get('rules') or {}).get('target_s', 170))
     tol = float((preset.get('rules') or {}).get('tolerance_s', 5))
+    body = fin['duration'] - float((intro_res or {}).get('seconds') or 0 if (intro_res or {}).get('style') in ('stamp', 'cover') else 0)   # длину сюжетов судим без заставки
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
-            'len_ok': abs(fin['duration'] - tgt) <= tol + 1e-6 if on('fx_v_len_check') else None,
+            'len_ok': (abs(body - tgt) <= tol + 1e-6 and fin['duration'] <= max_total + 0.05) if on('fx_v_len_check') else None,
             'face': ctx['face'], 'intro': intro_res, 'seconds': round(time.time() - t_start, 1)}
 
 

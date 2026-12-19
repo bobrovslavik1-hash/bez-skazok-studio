@@ -85,7 +85,6 @@ check(s03[:, :, :].mean() < 45 and s03[900:1100, 100:980].max() > 200, 'stamp: �
 check(s12.mean() > s03.mean() + 20, 'stamp: после 0,8 с — ведущий', round(float(s12.mean()), 1))
 
 # картинки: две ровные строки
-from PIL import ImageDraw  # noqa: E402
 png = os.path.join(tmp, 'st.png')
 v.intro_png(png, pr, {'title': 'Главное за день', 'date': '19 декабря'}, full=True)
 from PIL import Image  # noqa: E402
@@ -112,6 +111,18 @@ check(v._cover_lines({'stories': [{'t0': 3, 'title': 'Крымский мост:
       'строки обложки без КН1: заголовок первого сюжета до двоеточия + «Главное за день»')
 ph = v._cover_photo(p, a['host'], tmp)
 check(ph == a['photo'], 'фото обложки — первое фото сюжета', ph)
+
+# предел длины (19.12): Алекс снимает 2:55 — обложка 1 с даёт 2:56 (Shorts до 3:00); если с заставкой вышло бы длиннее max_total_s — без неё
+p = v.sample_plan(a)
+p['flags'] = {'fx_v_intro': True, 'fx_v_len_check': True}
+p['cover_lines'] = ['192 дрона за ночь', 'Главное за день']
+p['preset']['rules'] = dict(p['preset'].get('rules') or {}, max_total_s=24.5, target_s=24, tolerance_s=1)
+out = os.path.join(tmp, 'cover_long.mp4')
+r = v.render(p, os.path.join(tmp, 'w_cover_long'), out)
+check(abs(r['duration'] - 24.0) < 0.06 and r['intro'].get('skipped') and r['len_ok'] is True, 'длиннее предела с заставкой — ролик без неё, причина в итоге', (r['duration'], r['intro'], r['len_ok']))
+p['preset']['rules']['max_total_s'] = 179
+r = v.render(p, os.path.join(tmp, 'w_cover_ok'), os.path.join(tmp, 'cover_ok.mp4'))
+check(abs(r['duration'] - 25.0) < 0.06 and r['len_ok'] is True, 'длина сюжетов судится без обложки (25 с ролик = 24 с сюжетов, норма 24 ± 1)', (r['duration'], r['len_ok']))
 
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)
