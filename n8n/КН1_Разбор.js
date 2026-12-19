@@ -80,9 +80,9 @@ const script = {
   v: { from: P.long_id, seconds: P.seconds, wpm: P.wpm, words: W, target_words: T, est_seconds: estS, theses: nOp,
        layouts, stories: vstories, warnings: warn.slice(0, 20) },
 };
-const now = new Date();
-const part = t => new Intl.DateTimeFormat('en-GB', Object.assign({ timeZone: 'Europe/Sofia', hourCycle: 'h23' }, t)).format(now);
-const stamp = part({ year: 'numeric' }) + part({ month: '2-digit' }) + part({ day: '2-digit' }) + '-' + part({ hour: '2-digit' }) + part({ minute: '2-digit' });
+// время по Софии ГГГГММДДЧЧММСС (sv-SE даёт нули впереди; Intl с одной «minute» нуль не ставит: 12:07 → «127», 19.12)
+const st = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' }).replace(/\D/g, '');
+const stamp = st.slice(0, 8) + '-' + st.slice(8, 12);
 const id = 'short-' + stamp + '-' + Math.random().toString(36).slice(2, 5);
 const b64 = Buffer.from(JSON.stringify(script), 'utf8').toString('base64');
 const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
