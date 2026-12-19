@@ -169,6 +169,12 @@ def ensure(ws: str = config.WORKSPACE) -> None:
                   'FALSE', 'FALSE', 'FALSE', 'private', 'TRUE', 600, 120, 'TRUE', 'opinion', 'TRUE', 'vertical', 170, 'news916',
                   '#БезСказок #новости', 'claude') ON CONFLICT DO NOTHING""", (ws, SHORT_DAY_FOLDER, SHORT_DAY_STYLE))
         db.set_setting('mig:short_day_1812', True, ws)
+    if db.table_exists('studio_directions') and not db.get_setting('mig:short_day_stats_1912', None, ws):
+        # (19.12, шаг 9) статистика коротких: просмотры первых суток (К8-Б — сравнение с нарезками) и YouTube подробно (К8-Р — удержание,
+        # трафик). Только сбор чисел; пока коротких на YouTube нет — ничего не происходит. Один раз: выключишь — не включится снова
+        db.x("UPDATE studio_directions SET fx_early_stats = 'TRUE', fx_yt_deep = 'TRUE', updated_at = now(), updated_by = 'claude' "
+             "WHERE workspace_id = %s AND id = 'short_day'", (ws,))
+        db.set_setting('mig:short_day_stats_1912', True, ws)
     if not db.table_exists('studio_layout_presets'):
         return
     p = default_preset()

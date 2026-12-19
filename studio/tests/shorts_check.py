@@ -39,6 +39,7 @@ check(d['drive_folder_id'] == '1pZuibWWIZow-UfDuDVSv1uO_iB7PoSQw', 'у short_day
 check(d['v_seconds'] == 170 and d['v_preset'] == 'news916', 'длина 2:50 и пресет news916', (d['v_seconds'], d['v_preset']))
 check(not any(d[k] for k in ('fx_v_script', 'fx_v_inserts', 'fx_v_montage', 'fx_v_publish')), 'процессы КН1–КН4 выключены')
 check(d['fx_v_word_hl'] and d['fx_v_plates'] and d['fx_v_len_check'], 'оформление по умолчанию включено')
+check(d.get('fx_early_stats') is True and d.get('fx_yt_deep') is True, 'статистика коротких: просмотры первых суток и YouTube подробно — включены (только сбор чисел)')
 check(not d['publish_youtube'] and not d['publish_facebook'] and not d['publish_threads'], 'публикация выключена (Threads — никогда)')
 db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'hz', 'Горизонт') ON CONFLICT DO NOTHING")
 check(directions.get('hz')['format'] == 'horizontal', 'новое направление по умолчанию горизонтальное')
