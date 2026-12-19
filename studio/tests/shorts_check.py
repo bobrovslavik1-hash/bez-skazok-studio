@@ -43,6 +43,7 @@ check(d['fx_comments'] and d['fx_retention_plus'] and d['fx_month_stats'], 'ст
 check('провокация' in d['style_prompt'] and 'самоирони' in d['style_prompt'], 'стиль коротких: мнение с провокацией и самоиронией (Алекс 19.12)')
 check(d['fx_v_word_hl'] and d['fx_v_plates'] and d['fx_v_len_check'], 'оформление по умолчанию включено')
 check(d.get('fx_early_stats') is True and d.get('fx_yt_deep') is True, 'статистика коротких: просмотры первых суток и YouTube подробно — включены (только сбор чисел)')
+check(d['hashtags'] == '#БезСказок #ГлавноеЗаДень #новости', 'хэштеги коротких: + #ГлавноеЗаДень (19.12)', d['hashtags'])
 db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'hz', 'Горизонт') ON CONFLICT DO NOTHING")
 check(directions.get('hz')['format'] == 'horizontal', 'новое направление по умолчанию горизонтальное')
 # повторный старт не создаёт направление заново, если его удалили
@@ -260,6 +261,7 @@ except ValueError:
     check(True, 'заготовка коротких — только вертикальному направлению')
 check(any(x['code'] == 'KN-WS' for x in shorts.stats_page()['experiments']), 'эксперимент виден в статистике коротких')
 check([s_ for s_ in shorts.STEPS if s_[0] == 9][0][3] == 'done', 'шаг 9 отмечен в разделе Студии')
+check([s_ for s_ in shorts.STEPS if s_[0] == 10][0][3] == 'done', 'шаг 10: заставка выбрана — сделан')
 
 # ---------- длинные и короткие рядом (19.12) ----------
 pd = (now - _dt.timedelta(days=2))

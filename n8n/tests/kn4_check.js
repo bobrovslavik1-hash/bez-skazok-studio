@@ -32,6 +32,16 @@ ok(W.title.length <= 100 && W.title.endsWith('#Shorts'), 'заголовок с 
 ok(W.description.includes('#Украина') && (W.description.match(/#БезСказок/g) || []).length === 1, 'хэштеги направления — без повторов', W.description);
 const W2 = run('Что публикуем', one({ id: 'x', youtube_id: 'AbC', script: {}, publish_youtube: 'TRUE', youtube_privacy: 'weird' }), () => null)[0].json;
 ok(!W2.youtube && W2.done_before === 'AbC' && W2.privacy === 'private', 'уже на YouTube — второй раз не грузим; непонятный доступ — закрытый');
+// (19.12, авария: ≈285 сообщений «опубликованы · undefined») пустая очередь: Postgres на UPDATE … RETURNING без строк отдаёт {success:true} —
+// процесс должен молча закончиться: ни публикации, ни сообщения в бот
+ok(run('Что публикуем', one({ success: true }), () => null).length === 0, 'пустая очередь ({success:true}) — дальше не идём, сообщения нет');
+ok(run('Итог', one({}), n => ({ 'Что публикуем': one({}) })[n]).length === 0, 'итог без выпуска — ничего не пишем в бот');
+// (19.12) хэштеги шортса: тема в заголовке перед #Shorts, ссылка на длинный выпуск в описании, теги YouTube
+const W3 = run('Что публикуем', one({ id: 'y', direction_id: 'short_day', youtube_id: '', publish_youtube: 'TRUE', hashtags: '#БезСказок #новости', long_yt: 'LongId1',
+  script: { yt_title: 'Удар по мосту', yt_description: 'Пять новостей.\nПолный разбор — в длинном выпуске: ссылка\n#БезСказок #КрымскийМост #Бронирование', tags: ['Крымский мост'] } }), () => null)[0].json;
+ok(/#КрымскийМост #Shorts$/.test(W3.title), 'тема — в заголовке перед #Shorts', W3.title);
+ok(W3.description.includes('youtu.be/LongId1') && !/ссылка/.test(W3.description) && /^#БезСказок/m.test(W3.description.split('\n\n').pop()), 'ссылка на длинный, без слова-заглушки, #БезСказок первым', W3.description);
+ok(W3.yt_tags.split(',').includes('Крымский мост') && W3.yt_tags.includes('Без сказок'), 'теги YouTube заполнены', W3.yt_tags);
 const I = (w, yt, soc) => run('Итог', one({}), n => ({ 'Что публикуем': one(w), 'YouTube: шортс': one(yt), 'Facebook и Telegram': one({ social: soc }) })[n])[0].json;
 let R = I(W, { uploadId: 'Vid123' }, { facebook: { ok: true, url: 'fb' }, telegram: { ok: true, url: 'tg' } });
 ok(R.status === 'published' && R.youtube_id === 'Vid123' && /shorts\/Vid123/.test(R.text) && /unlisted/.test(R.text), 'всё вышло — published, ссылка на Shorts', R.text);
