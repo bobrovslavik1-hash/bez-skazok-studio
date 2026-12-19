@@ -363,6 +363,17 @@ try:
 except (ValueError, LookupError):
     check(True, 'длинный выпуск — не на стол коротких')
 
+# ---------- заставка в пресете (19.12) ----------
+pi = shorts.default_preset()
+check(pi.get('intro', {}).get('style') == 'overlay' and not shorts.validate(pi), 'в пресете заставка «плашка дня», пресет годится')
+for bad, why in (({'style': 'radar', 'title': 'x'}, 'style'), ({'style': 'stamp', 'title': ''}, 'title'), ({'style': 'stamp', 'title': 'x', 'stamp_s': 3}, 'stamp_s')):
+    q = copy.deepcopy(pi)
+    q['intro'] = bad
+    check(any(why in e for e in shorts.validate(q)), 'заставка: неправильное ' + why + ' не пройдёт', shorts.validate(q))
+q = copy.deepcopy(pi)
+q.pop('intro')
+check(not shorts.validate(q), 'пресет без заставки (v1 в базе) тоже годится — сервер монтажа возьмёт свою')
+
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

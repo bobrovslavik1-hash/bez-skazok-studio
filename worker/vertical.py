@@ -375,6 +375,94 @@ def plate_png(path, preset, n, total, title):
     return w, h
 
 
+# ---------- заставка коротких (19.12, fx_v_intro; стиль — preset.intro.style) ----------
+# overlay — «плашка дня» поверх крючка: ведущий уже говорит, ролик не длиннее (въезд слева 0,3 с, держится ~2 с, растворение);
+# stamp — «штамп дня» 0,8 с до первого кадра: тёмный экран, «ГЛАВНОЕ ЗА ДЕНЬ», дата, тихий писк — ролик длиннее на 0,8 с.
+INTRO_STYLES = ('overlay', 'stamp')
+INTRO_DEF = {'style': 'overlay', 'title': 'Главное за день', 'overlay_s': 2.2, 'stamp_s': 0.8}
+MONTHS_GEN = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
+
+
+def intro_cfg(plan, preset):
+    """Заставка этого ролика или None: переключатель fx_v_intro в плане, стиль и текст — из пресета (preset.intro)."""
+    if not (plan.get('flags') or {}).get('fx_v_intro'):
+        return None
+    c = dict(INTRO_DEF, **{k: v for k, v in (preset.get('intro') or {}).items() if v not in (None, '')})
+    if c.get('style') not in INTRO_STYLES:
+        return None
+    d = plan.get('date')
+    if not d:
+        import datetime
+        try:
+            from zoneinfo import ZoneInfo
+            now = datetime.datetime.now(ZoneInfo('Europe/Sofia'))
+        except Exception:  # noqa
+            now = datetime.datetime.now()
+        d = f'{now.day} {MONTHS_GEN[now.month - 1]}'
+    c['date'] = str(d)
+    return c
+
+
+def intro_png(path, preset, cfg, full=False):
+    """overlay — плашка 1000 px поверх кадра (у верхней безопасной линии); full — штамп на весь экран 1080×1920."""
+    from PIL import ImageDraw
+    st = preset.get('style') or {}
+    ac = hx(st.get('accent'))
+    logo = str(st.get('logo') or 'БЕЗ СКАЗОК')
+    title = str(cfg.get('title') or INTRO_DEF['title']).upper()
+    date = str(cfg.get('date') or '').upper()
+    ss = 2
+    if not full:
+        w = W - 80
+        f1, f2 = pil_font(58 * ss, 'bold'), pil_font(30 * ss, 'bold')
+        dr = ImageDraw.Draw(_canvas(10, 10, ss))
+        lines = _wrap(title, f1, (w - 80) * ss, dr, max_lines=2)
+        h = 64 * len(lines) + 92
+        im = _canvas(w, h, ss)
+        dr = ImageDraw.Draw(im)
+        dr.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=24 * ss, fill=(14, 14, 14, 232))
+        dr.rounded_rectangle((0, 0, 12 * ss, h * ss - 1), radius=6 * ss, fill=ac + (255,))
+        y = 30
+        for ln in lines:
+            dr.text((44 * ss, int((y + 30) * ss)), ln, font=f1, fill=(255, 255, 255, 255), anchor='lm')
+            y += 64
+        dr.ellipse((44 * ss, (y + 12) * ss, 60 * ss, (y + 28) * ss), fill=ac + (255,))
+        dr.text((72 * ss, int((y + 20) * ss)), (date + '  ·  ' if date else '') + logo, font=f2,
+                fill=hx(st.get('hilite'), '#FFC83D') + (255,), anchor='lm')
+        _down(im, w, h).save(path)
+        return w, h
+    from PIL import Image
+    im = Image.new('RGBA', (W * ss, H * ss), hx(st.get('bg'), '#111111') + (255,))
+    dr = ImageDraw.Draw(im)
+    f0, f1, f2 = pil_font(40 * ss, 'bold'), pil_font(128 * ss, 'bold'), pil_font(56 * ss, 'bold')
+    dr.ellipse(((W / 2 - 150) * ss, 606 * ss, (W / 2 - 126) * ss, 630 * ss), fill=ac + (255,))
+    dr.text(((W / 2 - 110) * ss, 618 * ss), logo, font=f0, fill=(255, 255, 255, 220), anchor='lm')
+    lines = _wrap(title, f1, (W - 120) * ss, dr, max_lines=3)
+    tw_ = title.split()
+    if len(lines) == 2 and len(tw_) >= 2:   # две строки поровнее: «ГЛАВНОЕ / ЗА ДЕНЬ», а не «ГЛАВНОЕ ЗА / ДЕНЬ»
+        best = min(((max(dr.textlength(' '.join(tw_[:k]), font=f1), dr.textlength(' '.join(tw_[k:]), font=f1)), k) for k in range(1, len(tw_))))
+        if best[0] <= (W - 120) * ss:
+            lines = [' '.join(tw_[:best[1]]), ' '.join(tw_[best[1]:])]
+    y = 960 - 70 * (len(lines) - 1)
+    for ln in lines:
+        dr.text((W / 2 * ss, y * ss), ln, font=f1, fill=(255, 255, 255, 255), anchor='mm')
+        y += 140
+    dr.rounded_rectangle(((W / 2 - 60) * ss, (y - 40) * ss, (W / 2 + 60) * ss, (y - 30) * ss), radius=5 * ss, fill=ac + (255,))
+    if date:
+        dr.text((W / 2 * ss, (y + 40) * ss), date, font=f2, fill=ac + (255,), anchor='mm')
+    _down(im, W, H).convert('RGB').save(path)
+    return W, H
+
+
+def intro_stamp(png, secs, out):
+    """Штамп дня: картинка на secs с лёгким наездом 3 %, тот же кодек, что у сегментов (склейка без пережатия)."""
+    n = frames(secs)
+    sh(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % (secs + 0.2), '-i', png, '-filter_complex',
+        f"scale={2 * W}:{2 * H}:flags=bicubic,zoompan=z='1+0.03*on/{n}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={FPS},"
+        f"setsar=1,format=yuv420p", '-frames:v', str(n), '-an', *VENC, out])
+    return out
+
+
 def source_png(path, preset, text):
     """«Источник: …» — подпись чужого кадра (правило: у чужого видео и фото всегда видно, откуда)."""
     from PIL import ImageDraw
@@ -808,7 +896,11 @@ def seg_cmd(seg, ctx, L, out):
             fade += f",fade=t=in:st={ov['a']:.3f}:d=0.2:alpha=1" if ov['a'] >= 0 else ''
             fade += f",fade=t=out:st={max(0.0, ov['b'] - 0.2):.3f}:d=0.2:alpha=1" if ov['b'] < L else ''
         en = f":enable='between(t,{max(0.0, ov['a']):.3f},{min(L, ov['b']):.3f})'"
-        chains.append(f"[{oi}:v]format=rgba{fade}[o{k}];[{cur}][o{k}]overlay={ov['x']}:{ov['y']}{en}[c{k}]")
+        ox = ov['x']
+        if ov.get('slide'):   # заставка overlay: въезд слева за 0,3 с (плавно), потом стоит
+            a0 = max(0.0, ov['a'])
+            ox = f"'if(lt(t,{a0 + 0.3:.3f}),-w+({ov['x']}+w)*(1-pow(1-(t-{a0:.3f})/0.3,3)),{ov['x']})'"
+        chains.append(f"[{oi}:v]format=rgba{fade}[o{k}];[{cur}][o{k}]overlay={ox}:{ov['y']}{en}[c{k}]")
         cur, k = f'c{k}', k + 1
     ass = out[:-4] + '.ass'
     n_ev = seg_ass(ass, p, lay_key, ctx['cues'], t0, t0 + L, ctx['word_hl'])
@@ -839,6 +931,13 @@ def build_assets(plan, preset, work):
         a['stories'].append({'t0': float(s['t0']), 'plate': pp, 'pw': pw, 'ph': ph, 'chip': cp, 'cw': cw})
     cp = os.path.join(work, 'chip_0.png')
     a['chip0'], a['chip0_w'] = cp, chip_png(cp, preset, '')[0]
+    ic = intro_cfg(plan, preset)
+    a['intro'] = None
+    if ic and ic['style'] == 'overlay':   # плашка дня поверх крючка — до первой плашки сюжета
+        ip = os.path.join(work, 'intro_overlay.png')
+        intro_png(ip, preset, ic)
+        first = min([float(s['t0']) for s in stories] or [99.0])
+        a['intro'] = {'png': ip, 'end': max(0.8, min(float(ic.get('overlay_s') or 2.2), first - 0.1))}
     a['sources'] = {}
     for s in plan.get('segments') or []:
         src = str((s.get('insert') or {}).get('source') or '').strip()
@@ -864,8 +963,11 @@ def overlays_fn(plan, preset, assets, plates_on=True):
                 cur = s
         return cur
 
+    intro = assets.get('intro') if plates_on else None
+    i_end = float(intro['end']) if intro else 0.0
+
     def in_plate(t):
-        return any(s['t0'] - 1e-6 <= t < s['t0'] + story_s for s in stories)
+        return t < i_end or any(s['t0'] - 1e-6 <= t < s['t0'] + story_s for s in stories)
 
     def fn(seg, L):
         out = []
@@ -891,8 +993,11 @@ def overlays_fn(plan, preset, assets, plates_on=True):
             a, b = st['t0'] - t0, st['t0'] + story_s - t0
             if b > 0 and a < L:
                 out.append({'png': st['plate'], 'x': 40, 'y': sty, 'a': a, 'b': b, 'fade': True})
+        if intro and t0 < i_end:   # плашка дня (заставка overlay): въезд слева в первом сегменте, уход растворением
+            out.append({'png': intro['png'], 'x': 40, 'y': sty, 'a': -t0, 'b': i_end - t0, 'fade': True, 'slide': t0 < 0.05})
         # значок: куски сегмента между началами сюжетов и концами плашек
-        cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L})
+        cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L}
+                      | ({i_end - t0} if 0 < i_end - t0 < L else set()))
         runs = []
         for a, b in zip(cuts, cuts[1:]):
             mid = t0 + (a + b) / 2
@@ -1042,6 +1147,31 @@ def render(plan, work, out, vf_pre='', progress=None):
     sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', video])
     audio = os.path.join(work, 'audio.m4a')
     a_info = build_audio(plan, ctx, total, audio)
+    ic = intro_cfg(plan, preset)
+    intro_res = None
+    if ic and ic['style'] == 'stamp':   # штамп дня до первого кадра: видео склейкой без пережатия, звук — писк + голос
+        ss_ = frames(float(ic.get('stamp_s') or 0.8)) / FPS
+        try:
+            png = os.path.join(work, 'gfx', 'intro_stamp.png')
+            intro_png(png, preset, ic, full=True)
+            stamp = intro_stamp(png, ss_, os.path.join(work, 'intro_stamp.mp4'))
+            lst2 = os.path.join(work, 'concat_intro.txt')
+            with open(lst2, 'w') as f:
+                f.write("file '%s'\nfile '%s'\n" % (stamp.replace("'", "'\\''"), video.replace("'", "'\\''")))
+            video2 = os.path.join(work, 'video_intro.mp4')
+            sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst2, '-c', 'copy', video2])
+            audio2 = os.path.join(work, 'audio_intro.m4a')
+            sh(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-t', '%.3f' % ss_, '-i',
+                f'sine=frequency=1250:sample_rate=48000:duration={ss_:.3f},volume=0.22,afade=t=out:st=0.03:d={max(0.1, ss_ - 0.2):.3f},'
+                f'apad=whole_dur={ss_:.3f},aformat=channel_layouts=stereo', '-i', audio,
+                '-filter_complex', '[0:a]aformat=sample_rates=48000:channel_layouts=stereo[a0];[1:a]aformat=sample_rates=48000:channel_layouts=stereo[a1];'
+                '[a0][a1]concat=n=2:v=0:a=1[a]', '-map', '[a]', '-c:a', 'aac', '-b:a', '192k', audio2])
+            video, audio, total = video2, audio2, total + ss_
+            intro_res = {'style': 'stamp', 'seconds': round(ss_, 3)}
+        except Exception as e:  # noqa — штамп не собрался: ролик без него, причина в итоге
+            intro_res = {'style': 'stamp', 'error': str(e)[-200:]}
+    elif ic:
+        intro_res = {'style': 'overlay', 'seconds': round(float((assets.get('intro') or {}).get('end') or 0), 3)}
     sh(['ffmpeg', '-y', '-v', 'error', '-i', video, '-i', audio, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', '%.3f' % total,
         '-movflags', '+faststart', out])
     fin = probe(out)
@@ -1050,7 +1180,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
             'len_ok': abs(fin['duration'] - tgt) <= tol + 1e-6 if on('fx_v_len_check') else None,
-            'face': ctx['face'], 'seconds': round(time.time() - t_start, 1)}
+            'face': ctx['face'], 'intro': intro_res, 'seconds': round(time.time() - t_start, 1)}
 
 
 def _cue_args(preset):

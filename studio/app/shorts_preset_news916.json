@@ -22,6 +22,7 @@
   },
   "plates": {"story_s": 2.6, "story_y": 300, "counter": true, "logo": true, "source_prefix": "Источник: "},
   "transitions": {"insert_in": "fade", "d": 0.25},
+  "intro": {"style": "overlay", "title": "Главное за день", "overlay_s": 2.2, "stamp_s": 0.8},
   "rules": {"min_shot_s": 2.0, "max_shot_s": 4.5, "max_same_s": 7.0, "max_foreign_video_s": 9.0, "min_host_share": 0.5,
     "foreign_db": -22, "lufs": -14, "target_s": 170, "tolerance_s": 5}
 }

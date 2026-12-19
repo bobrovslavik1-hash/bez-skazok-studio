@@ -42,7 +42,7 @@ ok(WF.nodes.filter(n => n.type === 'n8n-nodes-base.httpRequest' && /worker:8080/
 const run = (name, $input, $) => new Function('$input', '$', N[name].parameters.jsCode)($input, $);
 const items = a => ({ all: () => a.map(j => ({ json: j })), first: () => ({ json: a[0] }), last: () => ({ json: a[a.length - 1] }),
   itemMatching: i => ({ json: a[i] }) });
-const dirs = [{ id: 'short_day', folder_id: 'F', fx_v_word_hl: 'TRUE', fx_v_plates: 'TRUE', fx_v_transitions: 'FALSE', fx_v_len_check: 'TRUE', fx_v_face: 'TRUE',
+const dirs = [{ id: 'short_day', folder_id: 'F', fx_v_word_hl: 'TRUE', fx_v_plates: 'TRUE', fx_v_transitions: 'FALSE', fx_v_len_check: 'TRUE', fx_v_face: 'TRUE', fx_v_intro: 'TRUE',
   cut_pauses: 'TRUE', cut_retakes: 'TRUE', pause_cut_ms: 600, pause_keep_ms: 120, preset: JSON.stringify({ name: 'news916', rules: { target_s: 170 } }) }];
 const files = { files: [{ id: 'v2', name: 'b.MOV', mimeType: 'video/quicktime', size: 5e8, createdTime: '2026-12-19T15:02:00Z' },
   { id: 'v1', name: 'a.MOV', mimeType: 'video/quicktime', size: 4e8, createdTime: '2026-12-19T15:00:00Z' },
@@ -64,6 +64,7 @@ ok(B.episode_id === E.episode_id && B.words.length === 2 && B.words[0].start ===
   'задание: слова AssemblyAI в мс (последний ответ), без лишнего');
 ok(B.script.v.from === 'news-20261219-1300-x' && B.long_inserts.length === 1 && B.preset.name === 'news916', 'задание: сценарий, вставки длинных (пустые — мимо), пресет из базы');
 ok(B.flags.fx_v_word_hl === true && B.flags.fx_v_transitions === false && B.direction.pause_cut_ms === 600, 'задание: переключатели и паузы направления');
+ok(B.flags.fx_v_intro === true && /d\.fx_v_intro/.test(N['Короткие: направления'].parameters.query), 'задание: заставка (fx_v_intro) доходит до монтажа (19.12)');
 const res = { status: 'done', result: { duration: 168.4, len_ok: false, cut_s: 41.2, retakes: 3, segments: 52, soft_cuts: 9, inserts_used: ['1', '3', '5'],
   insert_fails: [{ marker: '27', why: 'видео не скачалось' }], aligned: 0.97, seconds: 312, final_url: 'https://media/x/final.mp4',
   check: { warnings: ['длина 168.4 с — норма 170 ± 5 с'], stats: { host_share: 0.71 } } } };
