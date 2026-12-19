@@ -734,13 +734,15 @@ def theme_seed(ep):  # у каждого выпуска своя стартов�
     return sum(str(ep or '').encode()) % len(GFX_THEMES)
 
 
-async def shoot(page_html, seconds, folder, transparent=False, full=False):
+async def shoot(page_html, seconds, folder, transparent=False, full=False, size=None):
     """Кадры анимации страницы, 30 к/с. full=False — только пока идёт анимация (дальше монтаж держит последний кадр).
-    Время анимации выставляем на каждый кадр сами — результат одинаковый при любой загрузке сервера."""
+    Время анимации выставляем на каждый кадр сами — результат одинаковый при любой загрузке сервера.
+    size=(1080, 1920) — кадр 9:16 (карта коротких новостей, 19.12); без size — 1920×1080, как было."""
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder, exist_ok=True)
+    vw, vh = size or (W, H)
     async with SHOT:
-        ctx = await (await browser()).new_context(viewport={'width': W, 'height': H})
+        ctx = await (await browser()).new_context(viewport={'width': vw, 'height': vh})
         try:
             page = await ctx.new_page()
             await page.route('**/*', block_all)   # графика собирается без интернета
@@ -5450,6 +5452,15 @@ def do_vertical_auto(ep, job):
         with open(pj, encoding='utf-8') as f:
             job['prepared'] = json.load(f)
     job['prepared']['proxy'] = _vpath(ep, job['prepared'].get('proxy'))
+    v = (job.get('script') or {}).get('v') or {}
+    if isinstance(v.get('ready'), dict):   # (19.12) готовое от КН2 — только файлы внутри папки монтажа
+        good = {}
+        for mk, r in v['ready'].items():
+            try:
+                good[str(mk)] = dict(r, path=_vpath(ep, r.get('path'))) if isinstance(r, dict) and r.get('path') else None
+            except ValueError:
+                good[str(mk)] = None
+        v['ready'] = {k: x for k, x in good.items() if x}
     rows = []
     for r in job.get('long_inserts') or []:   # чужие пути — мимо (вставка уйдёт в fails, на её месте ведущий)
         try:
@@ -5465,6 +5476,39 @@ def do_vertical_auto(ep, job):
     res = vertical.auto(job, epdir(ep, 'v_work'), out, '', progress=step)
     res['url'] = pub(out)
     res['final_url'] = res['url']
+    return res
+
+
+def _map916(loop, ep, marker, spec):
+    """Карта-локатор сразу 9:16 (КН2): та же подробная карта, что у длинных, кадр 1080×1920, карточка под точкой."""
+    geo = geo_from(spec) or geocode(spec.get('place'))
+    if not geo:
+        raise RuntimeError('место не нашлось: ' + str(spec.get('place') or '')[:60])
+    secs = 8.0
+    page_html = gfx.locator_map(spec, geo, {'accent_color': spec.get('accent_color') or '#E53935'}, secs,
+                                style=MAP_STYLE if MAP_STYLE != 'old' else 'light', canvas=(1080, 1920))
+    folder = os.path.join(epdir(ep, 'v_inserts'), '_f_map_' + clean(marker, 20))
+    out = os.path.join(epdir(ep, 'v_inserts'), 'map916_' + clean(marker, 20) + '.mp4')
+    n = asyncio.run_coroutine_threadsafe(shoot(page_html, secs, folder, size=(1080, 1920)), loop).result(timeout=600)
+    encode_frames(folder, n, secs, out)
+    return out
+
+
+def do_vertical_inserts(ep, job, loop):
+    """КН2 (шаг 5): вставки коротких до записи — файлы длинных, карточки 9:16 и карта 9:16 в папку сценария коротких."""
+    if vertical is None:
+        raise RuntimeError('на сервере монтажа нет модуля vertical')
+    rows = []
+    for r in (job or {}).get('long_inserts') or []:
+        try:
+            rows.append(dict(r, path=_vpath(ep, r.get('path')) if r.get('path') else ''))
+        except ValueError:
+            rows.append(dict(r, path='', status='error', note='путь вне папки монтажа'))
+    prog(label='Короткие: вставки 9:16', pct=5)
+    res = vertical.prepare_inserts((job or {}).get('script') or {}, rows, epdir(ep, 'v_inserts'), (job or {}).get('preset'),
+                                   (lambda mk, spec: _map916(loop, ep, mk, spec)) if (job or {}).get('maps', True) else None)
+    res['ready_n'] = len(res['ready'])
+    res['urls'] = {mk: pub(r['path']) for mk, r in res['ready'].items()}
     return res
 
 
@@ -5492,6 +5536,13 @@ async def vertical_render(req: Request):
 async def vertical_auto(req: Request):
     b = await req.json()
     return submit(do_vertical_auto, b.get('episode_id'), b, ep=b.get('episode_id'), kind='vauto')
+
+
+@app.post('/vertical/inserts')
+async def vertical_inserts(req: Request):
+    """КН2: вставки коротких до записи (episode_id — сценарий коротких). Итог — ready для script.v.ready, что не встало и почему."""
+    b = await req.json()
+    return submit(do_vertical_inserts, b.get('episode_id'), b, asyncio.get_running_loop(), ep=b.get('episode_id'), kind='vinserts')
 
 
 @app.post('/vertical/check')
@@ -5553,7 +5604,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
-           (('vertical',) if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
+           (('vertical', 'vertical_kn2', 'map916') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
 def features():

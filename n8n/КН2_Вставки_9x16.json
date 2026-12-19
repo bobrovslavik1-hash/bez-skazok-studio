@@ -1,0 +1,458 @@
+{
+ "name": "КН2 · 📱 Вставки 9:16 для коротких новостей",
+ "nodes": [
+  {
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -300,
+    -380
+   ],
+   "parameters": {
+    "content": "## 📱 КН2 · Вставки 9:16 для коротких новостей (19.12, задача 68, шаг 5)\nКаждые 5 минут: сценарий коротких (КН1) за 36 ч, у которого вставки ещё не готовились, — если у направления включено\n«Вставки 9:16 (КН2)». Ждёт фабрику вставок длинных (К4; через 3 ч — без неё) → сервер монтажа `/vertical/inserts`:\nфото и видео — файлы длинных, цитаты и цифры — карточки 9:16, карта — сразу 9:16 (не вышла — карта длинных) →\nготовое в сценарий коротких (`script.v.ready`), монтаж КН3 берёт оттуда → в бот: сколько готово, что не встало.\nБез КН2 монтаж делает то же сам во время монтажа (карта — от длинных). Создан ВЫКЛЮЧЕННЫМ: включать по слову Алекса.\nКарта: docs/КОРОТКИЕ_НОВОСТИ/КАРТА.md",
+    "height": 300,
+    "width": 780,
+    "color": 5
+   },
+   "id": "816fd9fa-b97d-4f82-a8ec-605c25badd89"
+  },
+  {
+   "name": "Каждые 5 минут",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "*/5 * * * *"
+      }
+     ]
+    }
+   },
+   "id": "d661250f-5c60-4da2-85c0-e724cc51e9d1"
+  },
+  {
+   "name": "Сценарий коротких без вставок",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- КН2 (19.12, задача 68, шаг 5): сценарий коротких за 36 ч, у которого вставки 9:16 ещё не готовились, — если у его\n-- вертикального направления включено «Вставки 9:16 (КН2)». Ждём фабрику вставок длинных (К4): длинный выпуск уже «ждёт запись»\n-- или дальше; через 3 ч после сценария коротких — всё равно (карточки и карта 9:16 от длинных не зависят). Не больше 2 попыток.\nSELECT e.id, e.direction_id, e.script, e.script->'v'->>'from' AS long_id,\n       (SELECT p.data FROM studio_layout_presets p WHERE p.workspace_id = d.workspace_id AND p.name = d.v_preset AND p.active) AS preset\nFROM k_episodes e\nJOIN studio_directions d ON d.workspace_id = 'main' AND d.id = e.direction_id\nWHERE d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_inserts = 'TRUE'\n  AND e.mode = 'sources' AND e.status IN ('script_ready', 'inserts_ready') AND jsonb_typeof(e.script->'inserts') = 'array'\n  AND e.created_at > now() - interval '36 hours' AND e.script->'v'->'kn2' IS NULL\n  AND coalesce((e.meta->>'kn2_tries')::int, 0) < 2\n  AND (e.created_at < now() - interval '3 hours' OR EXISTS (SELECT 1 FROM k_episodes l WHERE l.id = e.script->'v'->>'from'\n       AND l.status IN ('inserts_ready', 'used', 'recording', 'rendering', 'preview_ready', 'publish_requested', 'publishing', 'published', 'partial')))\nORDER BY e.created_at DESC LIMIT 1",
+    "options": {}
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   },
+   "alwaysOutputData": false,
+   "notes": "Нет строки — процесс тихо заканчивается",
+   "id": "0f5c7141-878d-4bdc-93c7-40e93ee94f74"
+  },
+  {
+   "name": "Попытка",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    440,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- попытка — до сервера монтажа: если процесс упадёт, один сценарий не гоняем больше 2 раз\nUPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('kn2_tries', coalesce((meta->>'kn2_tries')::int, 0) + 1)\nWHERE id = $1 RETURNING id",
+    "options": {
+     "queryReplacement": "={{ [ $json.id ] }}"
+    }
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   },
+   "id": "00e9b606-0ce4-47a2-b67a-94fbd8693acb"
+  },
+  {
+   "name": "Вставки длинных",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    660,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT marker, kind, path, status, note, spec FROM k_inserts WHERE episode_id = $1",
+    "options": {
+     "queryReplacement": "={{ [ $('Сценарий коротких без вставок').first().json.long_id || '' ] }}"
+    }
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   },
+   "alwaysOutputData": true,
+   "id": "c8dbcdf6-058b-4283-a0db-bc087dc2bfa9"
+  },
+  {
+   "name": "Задание КН2",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    880,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Задание для /vertical/inserts: сценарий коротких, вставки длинных (с данными карты — spec), действующий пресет кадра\nconst e = $('Сценарий коротких без вставок').first().json;\nlet script = e.script;\nif (typeof script === 'string') { try { script = JSON.parse(script); } catch (x) { script = {}; } }\nlet preset = e.preset;\nif (typeof preset === 'string') { try { preset = JSON.parse(preset); } catch (x) { preset = null; } }\nconst rows = $('Вставки длинных').all().map(i => i.json).filter(r => r && r.marker).map(r => {\n  let spec = r.spec;\n  if (typeof spec === 'string') { try { spec = JSON.parse(spec); } catch (x) { spec = {}; } }\n  return { marker: String(r.marker), kind: r.kind || '', path: r.path || '', status: r.status || '', note: r.note || '', spec: spec || {} };\n});\nconst marks = (script.inserts || []).filter(i => i && i.marker).length;\nreturn [{ json: { marks, long_n: rows.length, body: { episode_id: e.id, script, long_inserts: rows, preset: preset || null, maps: true } } }];"
+   },
+   "id": "5776dab0-9d26-402c-a099-97cf119c14fb"
+  },
+  {
+   "name": "Вставки 9:16",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    1100,
+    0
+   ],
+   "parameters": {
+    "url": "http://worker:8080/vertical/inserts",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 120000
+    },
+    "method": "POST",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ $('Задание КН2').first().json.body }}"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   },
+   "id": "5e85c963-6fd9-4cf8-9dc7-2cae506326fe"
+  },
+  {
+   "name": "Ждём КН2",
+   "type": "n8n-nodes-base.wait",
+   "typeVersion": 1.1,
+   "position": [
+    1320,
+    0
+   ],
+   "parameters": {
+    "amount": 20
+   },
+   "id": "3bdc5801-9520-48d7-91f0-ba6bb9706559"
+  },
+  {
+   "name": "Статус КН2",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    1540,
+    0
+   ],
+   "parameters": {
+    "url": "=http://worker:8080/jobs/{{ $('Вставки 9:16').first().json.job_id }}",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 30000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "id": "e56a3613-859b-4c3d-b4e6-23b3bde621be"
+  },
+  {
+   "name": "Готово КН2?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    1760,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "50b5895e-5285-4ba3-b919-983b114672a5",
+       "leftValue": "={{ $json.status }}",
+       "operator": {
+        "operation": "equals",
+        "type": "string"
+       },
+       "rightValue": "done"
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   },
+   "id": "19b25f8a-5830-4b0b-ae34-200838ec0261"
+  },
+  {
+   "name": "Сбой КН2?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    1760,
+    220
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "or",
+     "conditions": [
+      {
+       "id": "3a9da590-1917-42a8-b127-d359de0f2500",
+       "leftValue": "={{ $json.status }}",
+       "operator": {
+        "operation": "equals",
+        "type": "string"
+       },
+       "rightValue": "error"
+      },
+      {
+       "id": "201988ba-24cb-4889-9ecd-c2949f90c2be",
+       "leftValue": "={{ $runIndex }}",
+       "operator": {
+        "operation": "gt",
+        "type": "number"
+       },
+       "rightValue": 60
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   },
+   "id": "cab8bbe4-8383-4708-977f-f132b596b184"
+  },
+  {
+   "name": "Ошибка КН2",
+   "type": "n8n-nodes-base.stopAndError",
+   "typeVersion": 1,
+   "position": [
+    1980,
+    360
+   ],
+   "parameters": {
+    "errorMessage": "={{ 'Короткие: вставки 9:16 не приготовились — ' + ($json.error ? String($json.error).slice(0, 500) : 'дольше 20 минут') + '. Монтаж сделает их сам' }}"
+   },
+   "id": "18512444-a10c-4657-b9f7-12c57d266a29"
+  },
+  {
+   "name": "Итог КН2",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1980,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Итог КН2: готовое → script.v.ready, сводка → script.v.kn2, сообщение в бот (сколько готово, какие не встали и почему)\nconst e = $('Сценарий коротких без вставок').first().json;\nconst r = $('Статус КН2').last().json.result || {};\nconst ready = r.ready || {};\nconst fails = (r.fails || []).concat(r.map_fails || []);\nconst n = Object.keys(ready).length, total = r.total || n;\nconst maps = r.maps || 0;\nconst kinds = {};\nfor (const x of Object.values(ready)) { const k = x.map916 ? 'карта 9:16' : (x.kind === 'card' ? 'карточка' : (x.kind === 'video' ? 'видео' : 'фото/скрин')); kinds[k] = (kinds[k] || 0) + 1; }\nlet t = '📱 Короткие новости: вставки 9:16 готовы до записи · ' + e.id + '\\n'\n  + '🖼 ' + n + ' из ' + total + (Object.keys(kinds).length ? ' (' + Object.entries(kinds).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + '\\n';\nconst bad = (r.fails || []);\nif (bad.length) t += '⚠️ Не встали (на их месте будет ведущий): ' + bad.slice(0, 5).map(f => '[' + f.marker + '] ' + f.why).join('; ') + '\\n';\nif ((r.map_fails || []).length) t += '🗺 Карта 9:16 не нарисовалась — будет карта длинных: ' + r.map_fails.slice(0, 3).map(f => '[' + f.marker + '] ' + f.why).join('; ') + '\\n';\nt += 'Записывай: монтаж (КН3) возьмёт готовое.';\nconst kn2 = { at: new Date().toISOString(), ready_n: n, total, maps, fails: fails.slice(0, 20) };\nreturn [{ json: { id: e.id, ready: JSON.stringify(ready), kn2: JSON.stringify(kn2), text: t } }];"
+   },
+   "id": "3f7b56ff-389f-4b69-a3bd-32aeb53f9214"
+  },
+  {
+   "name": "Сохранить готовое",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    2200,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- готовое — в сценарий коротких (script.v.ready): монтаж КН3 возьмёт оттуда и не будет делать второй раз, итог — script.v.kn2\nUPDATE k_episodes SET script = jsonb_set(jsonb_set(script, '{v,ready}', $2::jsonb, true), '{v,kn2}', $3::jsonb, true), updated_at = now()\nWHERE id = $1;\nINSERT INTO studio_outbox (text, kind) VALUES ($4, 'episode')",
+    "options": {
+     "queryReplacement": "={{ [ $json.id, $json.ready, $json.kn2, $json.text ] }}"
+    }
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   },
+   "id": "28d17913-3c50-40be-81db-0545527571b6"
+  }
+ ],
+ "connections": {
+  "Каждые 5 минут": {
+   "main": [
+    [
+     {
+      "node": "Сценарий коротких без вставок",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Сценарий коротких без вставок": {
+   "main": [
+    [
+     {
+      "node": "Попытка",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Попытка": {
+   "main": [
+    [
+     {
+      "node": "Вставки длинных",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Вставки длинных": {
+   "main": [
+    [
+     {
+      "node": "Задание КН2",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Задание КН2": {
+   "main": [
+    [
+     {
+      "node": "Вставки 9:16",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Вставки 9:16": {
+   "main": [
+    [
+     {
+      "node": "Ждём КН2",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ждём КН2": {
+   "main": [
+    [
+     {
+      "node": "Статус КН2",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Статус КН2": {
+   "main": [
+    [
+     {
+      "node": "Готово КН2?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Готово КН2?": {
+   "main": [
+    [
+     {
+      "node": "Итог КН2",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Сбой КН2?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Сбой КН2?": {
+   "main": [
+    [
+     {
+      "node": "Ошибка КН2",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Ждём КН2",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Итог КН2": {
+   "main": [
+    [
+     {
+      "node": "Сохранить готовое",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

@@ -5,6 +5,7 @@
 import os, re, json, html, math
 
 W, H = 1920, 1080
+_GW, _GH = W, H   # (19.12) locator_map(canvas=…) рисует и 9:16; без canvas — эти
 FONT = "'Montserrat','Noto Sans','DejaVu Sans',sans-serif"
 THEMES = ('dark', 'bold', 'light', 'contrast')
 HILITE = '#FFC83D'  # второй акцент — жёлтый, для контрастной темы
@@ -1292,10 +1293,15 @@ def _coords(lat, lon):
                                 ('%.2f' % abs(lon)).replace('.', ','), 'в. д.' if lon >= 0 else 'з. д.')
 
 
-def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=True, inset=True):
+def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=True, inset=True, canvas=None):
     """Карта-локатор (05.12, вместо пустой карты «Канев»): страна → наезд к области. Подсвечена область, видны все области,
     реки и водохранилища, крупные дороги, все заметные города (без наложений), соседние страны и моря, масштаб, координаты,
-    «≈ N км от столицы» с пунктиром, врезка «где это в стране». style: dark / light / tactical. mode: region / country."""
+    «≈ N км от столицы» с пунктиром, врезка «где это в стране». style: dark / light / tactical. mode: region / country.
+    canvas=(1080, 1920) — сразу 9:16 для коротких новостей (19.12): точка по центру выше середины, карточка под ней, врезка,
+    масштаб и подписи — только в безопасной зоне площадок (y 300–1240). Без canvas — как было, 1920×1080."""
+    W, H = canvas if canvas else (_GW, _GH)
+    vert = H > W
+    ylo, yhi = (300, 1240) if vert else (20, H - 20)
     adm, hyd = _load_geo()
     if not adm:
         raise RuntimeError('нет data/admin1.json')
@@ -1326,6 +1332,8 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
         else:
             end_span = 6.0
         cxl, cyl = lon + end_span * (0.5 - 0.40), my
+    if vert:   # 9:16: точка по центру по ширине и на 0,38 высоты — под ней карточка
+        cxl, cyl = lon, my - 0.12 * H * end_span / W
     start_span = min(90.0, max(end_span * 2.4, (hx1 - hx0) * 1.35))
     scx, scy = (hx0 + hx1) / 2, (_my(hy0) + _my(hy1)) / 2
 
@@ -1373,21 +1381,29 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
              for r_ in hyd.get('roads', []) if end_span < 16 and any(near(l, ex0 - 2, ex1 + 2) for l in r_['l'])]
     # --- подписи без наложений: занятые прямоугольники ---
     boxes = []
-    left_card = px > W * 0.58
+    left_card = px > W * 0.58 and not vert
     cl = px + 70
     if reg is not None and not left_card:
         rr = to_px(_bbox(reg)[2], lat)[0] + 40
         if rr > cl and rr + 640 < W:
             cl = rr
     cardw = 720
-    boxes.append((px - cardw - 80, py - 220, px - 40, py + 220) if left_card else (cl - 20, py - 220, cl + cardw, py + 220))
-    if inset and mode != 'country':
-        boxes.append((W - 500, 0, W, 350))
-    boxes.append((px - 90, py - 90, px + 90, py + 90))
-    boxes.append((0, H - 110, 420, H))   # масштаб
+    if vert:
+        cardw = W - 120
+        boxes.append((40, py + 110, W - 40, py + 470))
+        if inset and mode != 'country':
+            boxes.append((W - 480, ylo - 10, W, ylo + 310))
+        boxes.append((px - 90, py - 90, px + 90, py + 90))
+        boxes.append((0, ylo, 460, ylo + 90))   # масштаб — слева сверху (врезка справа)
+    else:
+        boxes.append((px - cardw - 80, py - 220, px - 40, py + 220) if left_card else (cl - 20, py - 220, cl + cardw, py + 220))
+        if inset and mode != 'country':
+            boxes.append((W - 500, 0, W, 350))
+        boxes.append((px - 90, py - 90, px + 90, py + 90))
+        boxes.append((0, H - 110, 420, H))   # масштаб
 
     def put(x0, y0, x1, y1, pad=14):
-        if x0 < 24 or x1 > W - 24 or y0 < 20 or y1 > H - 20:
+        if x0 < 24 or x1 > W - 24 or y0 < ylo or y1 > yhi:
             return False
         for a0, b0, a1, b1 in boxes:
             if x0 - pad < a1 and a0 < x1 + pad and y0 - pad < b1 and b0 < y1 + pad:
@@ -1406,7 +1422,7 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
             km_n = '{:,}'.format(int(round(km / 10.0) * 10)).replace(',', ' ') if km >= 100 else str(int(round(km / 5.0) * 5))
             dist_html = f"<div class=dt>{e('≈ %s км от %s' % (km_n, gen) if gen else '≈ %s км от столицы' % km_n)}</div>"
             cxp, cyp = to_px(capt[1], capt[2])
-            if 40 < cxp < W - 200 and 40 < cyp < H - 40:
+            if 40 < cxp < W - (40 if vert else 200) and ylo < cyp < yhi:
                 dist_svg = f"<path class=ds d='M{cxp:.1f} {cyp:.1f} L{px:.1f} {py:.1f}'/>"
     seen = set()
     order = sorted(towns(), key=lambda t: (-t[4], -t[3]))
@@ -1468,6 +1484,8 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
     zoom_end = min(2.6, S * .4)
     fs = size_for(name, [(9, 112), (14, 92), (22, 72), (999, 58)])
     cardpos = (f"right:{W - px + 70:.0f}px" if left_card else f"left:{cl:.0f}px") + f";top:{py:.0f}px"
+    if vert:
+        cardpos = f"left:60px;right:60px;top:{py + 130:.0f}px"
     inset_html = ''
     if inset and mode != 'country':
         IW, IH = 420, 280
@@ -1532,6 +1550,9 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
            f"@keyframes pop{{from{{opacity:0;transform:scale(.2)}}to{{opacity:1;transform:scale(1)}}}}"
            f"@keyframes ring{{0%{{opacity:.9;transform:scale(.3)}}100%{{opacity:0;transform:scale(1.7)}}}}"
            f"@keyframes cin{{from{{opacity:0;transform:translate({'30px' if left_card else '-30px'},-50%)}}to{{opacity:1;transform:translate(0,-50%)}}}}")
+    if vert:   # 9:16: карточка под точкой по центру, врезка и масштаб — внутри безопасной зоны площадок
+        css += (f".card{{transform:none;text-align:center;max-width:none;animation-name:cinv}}.ins{{top:{ylo}px}}"
+                f".sc{{bottom:auto;top:{ylo + 24}px}}@keyframes cinv{{from{{opacity:0;transform:translateY(30px)}}to{{opacity:1;transform:none}}}}")
     step = 1 if end_span < 14 else 2
     grid = ''.join("<path class=gr d='M%d,%.3f L%d,%.3f'/>" % (int(lon) - 90, -_my(gy), int(lon) + 90, -_my(gy))
                    for gy in range(int(lat) - 40, int(lat) + 41, step) if -80 < gy < 80) + \

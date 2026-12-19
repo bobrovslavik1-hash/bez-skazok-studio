@@ -1505,11 +1505,16 @@ def inserts_from_long(script, rows, work, preset=None):
     (на этом месте останется ведущий), в fails — почему."""
     p = load_preset(preset)
     byrow = {str(r.get('marker')): r for r in rows or [] if isinstance(r, dict)}
+    ready = (script.get('v') or {}).get('ready') or {}   # (19.12) КН2 приготовил до записи: карта 9:16, карточки, файлы длинных
     out, fails = {}, []
     os.makedirs(work, exist_ok=True)
     for ins in script.get('inserts') or []:
         mk = str(ins.get('marker') or '')
         if not mk:
+            continue
+        rd = ready.get(mk)
+        if isinstance(rd, dict) and rd.get('path') and os.path.exists(str(rd['path'])):
+            out[mk] = {k: rd[k] for k in ('path', 'kind', 'layout', 'source', 'own', 'mute', 'duration', 'ss') if k in rd}
             continue
         kind = str(ins.get('kind') or '')
         lay = ins.get('v_layout') or ((script.get('v') or {}).get('layouts') or {}).get(mk)
@@ -1543,6 +1548,39 @@ def inserts_from_long(script, rows, work, preset=None):
             out[mk] = {'path': path, 'kind': 'screenshot' if kind in ('screenshot', 'post') else 'image',
                        'source': '' if kind in ('card', 'map') else src, 'layout': lay}
     return out, fails
+
+
+def prepare_inserts(script, rows, work, preset=None, map_fn=None):
+    """КН2 (шаг 5, 19.12): вставки коротких до записи — то же, что inserts_from_long делает в монтаже, но заранее, и карта
+    сразу 9:16. map_fn(marker, spec) → путь ролика карты 9:16 (рисует сервер монтажа; не вышло — исключение, тогда остаётся
+    карта длинных). Итог: {ready: {метка: вставка}, fails: [...], maps: n} — ready кладётся в сценарий коротких (script.v.ready),
+    монтаж (КН3) берёт оттуда готовое и не делает второй раз."""
+    ready, fails = inserts_from_long(dict(script, v=dict(script.get('v') or {}, ready={})), rows, work, preset)
+    byrow = {str(r.get('marker')): r for r in rows or [] if isinstance(r, dict)}
+    maps, map_fails = 0, []
+    for ins in script.get('inserts') or []:
+        mk = str(ins.get('marker') or '')
+        if not mk or str(ins.get('kind') or (byrow.get(mk) or {}).get('kind') or '') != 'map' or map_fn is None:
+            continue
+        spec = dict((byrow.get(mk) or {}).get('spec') or {})
+        for k in ('place', 'lat', 'lon', 'region', 'country', 'label', 'from_lat', 'from_lon', 'strike'):
+            if ins.get(k) not in (None, '') and k not in spec:
+                spec[k] = ins[k]
+        if not (spec.get('place') or (spec.get('lat') and spec.get('lon'))):
+            continue
+        try:
+            path = map_fn(mk, spec)
+        except Exception as e:  # noqa — карта 9:16 не нарисовалась: остаётся карта длинных (или ведущий)
+            map_fails.append({'marker': mk, 'why': ('карта 9:16: ' + str(e))[:160]})
+            continue
+        if path and os.path.exists(path):
+            info = probe(path)
+            ready[mk] = {'path': path, 'kind': 'video' if info.get('duration', 0) > 0.5 else 'card', 'own': True, 'mute': True,
+                         'source': '', 'layout': 'card', 'duration': info.get('duration', 0), 'ss': 0.0, 'map916': True}
+            fails = [f for f in fails if f.get('marker') != mk]
+            maps += 1
+    total = len([i for i in script.get('inserts') or [] if str(i.get('marker') or '')])
+    return {'ready': ready, 'fails': fails, 'map_fails': map_fails, 'maps': maps, 'total': total}
 
 
 def aai_words(transcript):
