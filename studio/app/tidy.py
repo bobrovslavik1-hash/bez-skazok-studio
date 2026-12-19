@@ -103,6 +103,14 @@ def run_after() -> list:
                 busy = db.q1("""SELECT count(*)::int AS n FROM k_episodes WHERE meta->>'script_id' = %s AND NOT (status = ANY(%s))""",
                              (sid, list(SCRIPT_BUSY)))
                 st = db.q1('SELECT status, mode FROM k_episodes WHERE id = %s', (sid,))
+                # (19.12) вставки длинных нужны коротким новостям того же дня (КН3 и стол коротких берут те же файлы): папка сценария
+                # длинных ждёт, пока короткие по нему (за 48 ч) не опубликованы и не отменены. Коротких нет — как раньше
+                short = db.q1("""SELECT count(*)::int AS n FROM k_episodes s WHERE s.mode = 'sources' AND s.script->'v'->>'from' = %s
+                    AND s.status <> 'superseded' AND s.created_at > now() - interval '48 hours'
+                    AND NOT EXISTS (SELECT 1 FROM k_episodes r WHERE r.meta->>'script_id' = s.id AND r.status = ANY(%s))""",
+                              (sid, ['published', 'cancelled', 'deleted']))
+                if short and short['n']:
+                    busy = short
                 if st and st.get('mode') in SCRIPT_MODES and not (busy and busy['n']):
                     freed += _trim({'episode_id': sid, 'delete_all': True})
                     parts.append(sid)

@@ -100,6 +100,21 @@ def after_checks():
     CALLS.clear()
     tidy.run_after()
     check(not [c for c in CALLS if c['episode_id'] in ('news-t-pub', 'news-t-pub2')], 'второй проход опубликованные не трогает')
+    # (19.12) короткие новости того же дня берут файлы вставок длинных — папка сценария длинных ждёт, пока короткие не опубликованы
+    psql("""INSERT INTO k_episodes (id, direction_id, mode, status, meta, updated_at) VALUES
+      ('news-t-s3', 'news', 'sources', 'used', '{}', now() - interval '5 hours'),
+      ('news-t-pub3', 'news', 'rec', 'published', '{"script_id": "news-t-s3", "tidy_at": "x", "social": {"facebook": {"ok": true}}}', now() - interval '10 min');
+    INSERT INTO k_episodes (id, direction_id, mode, status, script, meta) VALUES
+      ('sd-t-scr', 'short_day', 'sources', 'used', '{"v": {"from": "news-t-s3"}}', '{}'),
+      ('sd-t-rec', 'short_day', 'vrec', 'preview_ready', NULL, '{"script_id": "sd-t-scr"}')""")
+    scripts('news-t-s3')
+    tidy.run_after()
+    check(has('news-t-s3') and not lc.q1("SELECT meta->>'tidy2_at' AS a FROM k_episodes WHERE id = 'news-t-pub3'")['a'],
+          'короткие по этому сценарию ещё не опубликованы → вставки длинных остались (монтаж и стол коротких берут их файлы)')
+    psql("UPDATE k_episodes SET status = 'published' WHERE id = 'sd-t-rec'")
+    tidy.run_after()
+    check(not has('news-t-s3') and lc.q1("SELECT meta->>'tidy2_at' AS a FROM k_episodes WHERE id = 'news-t-pub3'")['a'],
+          'короткие опубликованы → папка сценария длинных убрана, выпуск отмечен')
 
 
 def main():
@@ -141,6 +156,7 @@ def main():
     check(tidy.run_once() == [] and not CALLS, 'второй проход ничего не делает')
     after_checks()
     psql("DELETE FROM k_episodes WHERE id LIKE '%-t-%'")
+    psql("DELETE FROM k_episodes WHERE id LIKE 'sd-t-%'")
     shutil.rmtree(MEDIA, ignore_errors=True)
     print('всё в порядке')
 
