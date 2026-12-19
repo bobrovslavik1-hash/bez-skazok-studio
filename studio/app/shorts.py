@@ -24,6 +24,7 @@ PRESET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shorts_p
 LAYOUTS = ('host', 'close', 'split', 'window', 'voice', 'card')
 ANCHORS = ('bottom', 'center', 'top')
 FITS = ('width', 'cover_blur', 'width_blur', 'native', 'cover')
+MONTHS_GEN = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
 PLATE_STYLES = ('dark', 'red', 'white')   # (19.12, v3) плашки сюжета: тёмная / красные ленты как у BBC / белая коробка; rotate — по дням
 CARD_THEMES = ('dark', 'mix', 'red', 'white')
 INTRO_VARIANTS = ('photo', 'brand')
@@ -713,6 +714,100 @@ def _asset_url(path: str) -> str:
     if not p.startswith(root + os.sep) or not os.path.isfile(p):
         return ''
     return '/api/shorts/asset?p=' + urllib.parse.quote(os.path.relpath(p, root))
+
+
+# ---------- вид коротких (19.12, вкладка «🎨 Вид»): что по дням и как выглядит на фото выпуска ----------
+LOOK_LABEL = {'red': 'красная', 'white': 'белая', 'dark': 'тёмная', 'photo': 'фото сюжета', 'brand': 'фирменная', 'mix': 'mix'}
+IMG_EXT = ('.jpg', '.jpeg', '.png', '.webp')
+
+
+def _look_for(p: dict, day) -> dict:
+    """Тот же выбор, что у сервера монтажа (vertical.look): rotate — по дням по кругу (номер дня от 1 января 1 года)."""
+    di = day.toordinal()
+
+    def pick(sec, key, allowed, default):
+        d = p.get(sec) or {}
+        v = d.get(key)
+        if v == 'rotate':
+            r = [x for x in (d.get('rotate') or allowed) if x in allowed] or list(allowed)
+            return r[di % len(r)]
+        return v if v in allowed else default
+    return {'plates': pick('plates', 'style', PLATE_STYLES, 'dark'), 'cards': pick('cards', 'theme', CARD_THEMES, 'dark'),
+            'intro': pick('intro', 'variant', INTRO_VARIANTS, 'photo')}
+
+
+def _short_dir(ws: str) -> dict:
+    from . import directions
+    try:
+        return directions.get('short_day', ws) or {}
+    except Exception:  # noqa — нет направления коротких
+        return {}
+
+
+def _active_preset(ws: str) -> dict:
+    d = _short_dir(ws)
+    name = (d or {}).get('v_preset') or 'news916'
+    try:
+        return preset(name, ws=ws)
+    except LookupError:
+        return {'name': name, 'version': 0, 'data': default_preset()}
+
+
+def looks_calendar(days: int = 7, ws: str = config.WORKSPACE) -> dict:
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    pr = _active_preset(ws)
+    today = _dt.datetime.now(ZoneInfo('Europe/Sofia')).date()
+    out = []
+    for i in range(max(1, min(21, int(days)))):
+        day = today + _dt.timedelta(days=i)
+        lk = _look_for(pr['data'], day)
+        out.append(dict(lk, day=day.isoformat(), plates_label=LOOK_LABEL.get(lk['plates'], lk['plates']),
+                        intro_label=LOOK_LABEL.get(lk['intro'], lk['intro'])))
+    intro_on = bool(_short_dir(ws).get('fx_v_intro'))
+    return {'preset': {'name': pr['name'], 'version': pr['version'], 'title': (pr['data'] or {}).get('title') or ''},
+            'days': out, 'intro_on': intro_on, 'last': db.get_setting('vlooks:last', None, ws)}
+
+
+def _looks_source(ws: str) -> dict:
+    """Фото для превью: снимок последнего длинного выпуска новостей (как у обложек: фото и видео источников) и сюжет, к которому он стоит."""
+    from . import cover
+    rows = db.q("SELECT * FROM k_episodes WHERE direction_id = 'news' AND mode = 'sources' ORDER BY created_at DESC LIMIT 6", ())
+    for r in rows:
+        try:
+            cands = cover.candidates(r)
+        except Exception:  # noqa
+            cands = []
+        cands = sorted(cands, key=lambda c: (os.path.splitext(str(c.get('path') or ''))[1].lower() not in IMG_EXT, 0))
+        for c in cands:
+            if os.path.isfile(_media(c.get('path') or '')):
+                title = str(((r.get('script') or {}).get('title') if isinstance(r.get('script'), dict) else '') or '')
+                return {'episode': r['id'], 'path': c['path'], 'story': str(c.get('story') or ''), 'title': title}
+    return {}
+
+
+def looks_preview(ws: str = config.WORKSPACE) -> dict:
+    """Лист «как будут выглядеть короткие» на фото последнего длинного выпуска (сервер монтажа /vertical/looks); выпуски не меняет."""
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    pr = _active_preset(ws)
+    src = _looks_source(ws)
+    sc = db.q1("SELECT script FROM k_episodes WHERE direction_id = 'short_day' AND mode = 'sources' ORDER BY created_at DESC LIMIT 1", ())
+    cov = [str(x) for x in ((((sc or {}).get('script') or {}).get('v') or {}).get('cover') or []) if str(x or '').strip()][:2] if sc else []
+    story = (src.get('story') or '').split(':')[0].strip()
+    lines = cov or [x for x in (story or (src.get('title') or '').split(',')[0].strip(), 'Главное за день') if x]
+    now = _dt.datetime.now(ZoneInfo('Europe/Sofia'))
+    body = {'preset': pr['data'], 'photo': src.get('path') or '', 'lines': lines, 'title': story or (lines[0] if lines else ''),
+            'date': f'{now.day} {MONTHS_GEN[now.month - 1]}'}
+    from . import montage
+    r = montage._worker('POST', '/vertical/looks', timeout=180, json=body)
+    url = _asset_url(r.get('sheet') or '')
+    if not url:
+        raise ValueError('сервер монтажа нарисовал лист, но Студия его не видит (папка vlooks)')
+    res = {'url': url + '&t=' + str(int(time.time())), 'episode': src.get('episode') or '', 'story': story, 'lines': lines,
+           'photo': bool(r.get('photo')), 'at': now.isoformat(timespec='minutes'), 'preset_version': pr['version']}
+    db.set_setting('vlooks:last', res, ws)
+    return res
 
 
 def _desk_get(eid: str, ws: str) -> dict:

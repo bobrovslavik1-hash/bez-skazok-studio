@@ -162,5 +162,13 @@ check(w2 <= v.W - 2 * sx and wim.getpixel((40, 54 + 30))[:3] == (255, 255, 255),
 check(v._story_place({'inserts': [{'marker': '4', 'kind': 'map', 'place': 'Херсон, Украина'}]}, {'text': 'удар [4] по городу'}) == 'Херсон',
       'место сюжета для метки — из карты вставки')
 
+# вид коротких на фото выпуска (вкладка Студии «🎨 Вид», /vertical/looks)
+lr = v.looks(os.path.join(tmp, 'looks'), pr, a['photo'], ['Удар по мосту', 'Главное за день'], '19 декабря', 'Крымский мост')
+check(lr['has_photo'] and all(os.path.exists(lr[k]) for k in ('photo', 'brand', 'red', 'white', 'dark', 'sheet')) and Image.open(lr['sheet']).size == (18 + 5 * 378, 640 + 36 + 56),
+      'вид: лист — две заставки и три плашки на фото выпуска', Image.open(lr['sheet']).size)
+lv = v.looks(os.path.join(tmp, 'looks_v'), pr, a['video'], [], '', '')
+check(lv['has_photo'] and os.path.exists(os.path.join(tmp, 'looks_v', 'looks_frame.jpg')), 'вид: у видео — кадр на 1-й секунде')
+check(v.looks(os.path.join(tmp, 'looks_0'), pr, None)['has_photo'] is False, 'вид: без фото — фирменный фон, не падает')
+
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

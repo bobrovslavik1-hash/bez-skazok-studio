@@ -5589,6 +5589,27 @@ async def vertical_card(req: Request):
     return {'path': out, 'url': pub(out)}
 
 
+@app.post('/vertical/looks')
+async def vertical_looks(req: Request):
+    """(19.12) Вид коротких на фото выпуска для Студии («🎨 Вид»): обе заставки и три стиля плашки — лист PNG в MEDIA/vlooks/v_inserts.
+    Выпуски не трогает. photo — фото или видео вставки (только внутри MEDIA)."""
+    if vertical is None:
+        return JSONResponse({'error': 'нет модуля vertical'}, status_code=501)
+    b = await req.json()
+    try:
+        photo = _vpath('vlooks', b.get('photo')) if b.get('photo') else ''
+    except ValueError as e:
+        return JSONResponse({'error': str(e)}, status_code=400)
+    if photo and not os.path.isfile(photo):
+        photo = ''
+    try:
+        r = await bg(vertical.looks, epdir('vlooks', 'v_inserts'), b.get('preset'), photo or None, [str(x) for x in (b.get('lines') or [])][:2],
+                     str(b.get('date') or ''), str(b.get('title') or '')[:80])
+    except Exception as e:  # noqa — превью не собралось: причина словами
+        return JSONResponse({'error': 'превью вида не собралось: ' + str(e)[-200:]}, status_code=500)
+    return {'sheet': r['sheet'], 'url': pub(r['sheet']), 'photo': r['has_photo'], 'files': {k: v for k, v in r.items() if isinstance(v, str)}}
+
+
 @app.post('/vertical/tg_version')
 async def vertical_tg_version(req: Request):
     """Версия ролика коротких для Telegram (бот отправляет до 50 МБ): out/final_tg.mp4 ≤ 48 МБ (КН4, шаг 8)."""
@@ -5618,7 +5639,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
-           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
+           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
 def features():

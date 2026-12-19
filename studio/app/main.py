@@ -1702,6 +1702,19 @@ def shorts_stats(user=Depends(auth.current_user)):
     return shorts.stats_page(user['workspace_id'])
 
 
+@app.get('/api/shorts/looks')
+def shorts_looks(user=Depends(auth.current_user)):
+    """(19.12) Вид коротких по дням (плашки, заставка, карточки — из действующего пресета) и последнее превью."""
+    return shorts.looks_calendar(7, user['workspace_id'])
+
+
+@app.post('/api/shorts/looks/preview')
+async def shorts_looks_preview(request: Request, user=Depends(auth.current_user)):
+    """Превью вида на фото последнего длинного выпуска — лист PNG от сервера монтажа; выпуски не меняет."""
+    auth.require_write(request)
+    return await run_in_threadpool(_desk_errors, shorts.looks_preview, user['workspace_id'])
+
+
 @app.get('/api/shorts/compare')
 def shorts_compare(days: int = 30, user=Depends(auth.current_user)):
     """(19.12) Новости: длинный и короткий выпуск того же дня рядом — реакции и комментарии на 1000 просмотров, досмотр."""

@@ -1533,6 +1533,71 @@ def still(plan, work, t, out_png):
     return out_png
 
 
+# ---------- вид коротких на настоящем фото (19.12, вкладка Студии «🎨 Вид») ----------
+LOOK_NAMES = {'photo': 'Заставка: фото сюжета', 'brand': 'Заставка: фирменная', 'red': 'Плашка: красная', 'white': 'Плашка: белая',
+              'dark': 'Плашка: тёмная'}
+
+
+def _photo_frame(photo, work):
+    """Картинка для превью: фото как есть, у видео — кадр на 1-й секунде."""
+    if os.path.splitext(str(photo or ''))[1].lower() in VIDEO_EXT:
+        out = os.path.join(work, 'looks_frame.jpg')
+        sh(['ffmpeg', '-y', '-v', 'error', '-ss', '1.0', '-i', photo, '-frames:v', '1', '-q:v', '3', out], timeout=120)
+        return out
+    return photo
+
+
+def looks(work, preset=None, photo=None, lines=None, date='', title=''):
+    """Лист «как будут выглядеть короткие» на фото выпуска: обе заставки и три стиля плашки сюжета (поверх того же фото, со
+    значком «● БЕЗ СКАЗОК 1/5»). Ничего не публикует и выпуски не трогает — только картинки в work."""
+    from PIL import Image, ImageDraw, ImageEnhance
+    p = load_preset(preset)
+    os.makedirs(work, exist_ok=True)
+    ph = _photo_frame(photo, work) if photo and os.path.exists(photo) else None
+    cfg = dict(INTRO_DEF, **{k: v for k, v in (p.get('intro') or {}).items() if v not in (None, '')})
+    cfg['date'] = str(date or date_text({}))
+    ln = [str(x).upper() for x in (lines or []) if str(x or '').strip()][:2] or [str(cfg.get('title') or INTRO_DEF['title']).upper()]
+    out = {}
+    for var in INTRO_VARIANTS:
+        fp = os.path.join(work, f'look_cover_{var}.png')
+        cover_png(fp, p, dict(cfg, variant=var), ln, ph if var == 'photo' else None)
+        out[var] = fp
+    if ph:
+        bg = Image.open(ph).convert('RGB')
+        k = max(W / bg.width, H / bg.height)
+        bg = bg.resize((int(bg.width * k) + 1, int(bg.height * k) + 1), Image.LANCZOS)
+        x0, y0 = (bg.width - W) // 2, max(0, (bg.height - H) // 3)
+        bg = ImageEnhance.Brightness(bg.crop((x0, y0, x0 + W, y0 + H))).enhance(0.8)
+    else:
+        bg = Image.open(out['brand']).convert('RGB')
+    sx = side_x(p)
+    top = int((p.get('safe') or {}).get('top', 288))
+    sty = int((p.get('plates') or {}).get('story_y', top + 12))
+    head = str(title or ln[0]).strip()
+    for st in PLATE_STYLES:   # плашка первого сюжета поверх фото (в ролике она висит первые 2,6 с сюжета)
+        im = bg.copy().convert('RGBA')
+        pp = os.path.join(work, f'look_plate_{st}.png')
+        plate_png(pp, p, 1, 5, head[:60], st, str(cfg['date']).upper())
+        im.alpha_composite(Image.open(pp).convert('RGBA'), (sx, sty))
+        fp = os.path.join(work, f'look_plate_{st}_frame.png')
+        im.convert('RGB').save(fp)
+        out[st] = fp
+    # лист: пять кадров в ряд с подписями
+    tw, th, pad = 360, 640, 18
+    order = list(INTRO_VARIANTS) + list(PLATE_STYLES)
+    sheet = Image.new('RGB', (pad + len(order) * (tw + pad), th + 2 * pad + 56), (24, 24, 24))
+    dr = ImageDraw.Draw(sheet)
+    for i, key in enumerate(order):
+        x = pad + i * (tw + pad)
+        sheet.paste(Image.open(out[key]).convert('RGB').resize((tw, th), Image.LANCZOS), (x, pad))
+        dr.text((x, pad + th + 14), LOOK_NAMES[key], font=pil_font(24, 'bold'), fill=(255, 255, 255))
+    sp = os.path.join(work, 'looks_sheet.png')
+    sheet.save(sp)
+    out['sheet'] = sp
+    out['has_photo'] = bool(ph)
+    return out
+
+
 # ---------- пример: эталонный ролик и макеты без настоящей записи ----------
 def sample_assets(work, host_png=None, seconds=24.0):
     """Заготовки для эталонного ролика и макетов: «ведущий» (картинка-заглушка или кадр Алекса — host_png), фото 16:9,

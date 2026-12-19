@@ -464,6 +464,43 @@ q = copy.deepcopy(pi)
 q.pop('intro')
 check(not shorts.validate(q), 'пресет без заставки (v1 в базе) тоже годится — сервер монтажа возьмёт свою')
 
+# ---------- вид коротких (19.12, «🎨 Вид»): по дням из действующего пресета и превью на фото последнего длинного ----------
+import datetime as _dt2  # noqa: E402
+from zoneinfo import ZoneInfo as _ZI  # noqa: E402
+cal = shorts.looks_calendar(7)
+t0 = _dt2.datetime.now(_ZI('Europe/Sofia')).date()
+check(len(cal['days']) == 7 and cal['days'][0]['day'] == t0.isoformat() and cal['preset']['version'] == 3, 'вид: 7 дней от сегодня по Софии, пресет v3', cal['preset'])
+check(cal['days'][0]['plates'] == ['red', 'white', 'dark'][t0.toordinal() % 3] and cal['days'][0]['intro'] == ['photo', 'brand'][t0.toordinal() % 2],
+      'вид: тот же круг, что у сервера монтажа (номер дня % длина списка)', cal['days'][0])
+check(len({x['plates'] for x in cal['days'][:3]}) == 3 and all(x['cards'] == 'mix' for x in cal['days']), 'вид: за 3 дня — все три плашки, карточки mix')
+LK = 'news-20261219-1400-lk'
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script, created_at) VALUES (%s, 'news', 'sources', 'used', %s, now() + interval '1 hour') ON CONFLICT (id) DO NOTHING",
+     (LK, json.dumps({'title': 'Удар по мосту, Германия', 'segments': [{'heading': 'Крымский мост: удар', 'text': 'Ночью снова удар [7].'}],
+                      'inserts': [{'marker': '7', 'kind': 'source_media'}]})))
+os.makedirs(os.path.join(_cfg.MEDIA_DIR, LK, 'inserts'), exist_ok=True)
+phf = os.path.join(_cfg.MEDIA_DIR, LK, 'inserts', '7.jpg')
+open(phf, 'wb').write(b'x')
+db.x("INSERT INTO k_inserts (episode_id, marker, kind, spec, path, status) VALUES (%s, '7', 'source_media', '{}', %s, 'ok')", (LK, phf))
+os.makedirs(os.path.join(_cfg.MEDIA_DIR, 'vlooks', 'v_inserts'), exist_ok=True)
+sheet = os.path.join(_cfg.MEDIA_DIR, 'vlooks', 'v_inserts', 'looks_sheet.png')
+open(sheet, 'wb').write(b'png')
+lcalls = []
+
+
+def fake_looks(method, path, timeout=60, **kw):
+    lcalls.append((path, kw.get('json')))
+    return {'sheet': sheet, 'photo': True}
+
+
+montage._worker = fake_looks
+pv = shorts.looks_preview()
+lb = lcalls[-1][1]
+check(lcalls[-1][0] == '/vertical/looks' and lb['photo'] == phf and lb['title'] == 'Крымский мост' and lb['preset']['safe']['side'] == 70,
+      'превью вида: фото вставки последнего длинного, сюжет — заголовок до двоеточия, действующий пресет', {k: lb[k] for k in ('photo', 'title', 'lines')})
+check(pv['url'].startswith('/api/shorts/asset?p=vlooks') and shorts.asset_path('vlooks/v_inserts/looks_sheet.png') == os.path.realpath(sheet),
+      'превью вида: лист — через Студию (папка vlooks)', pv['url'])
+check(shorts.looks_calendar(7)['last']['episode'] == LK, 'последнее превью видно во вкладке')
+
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

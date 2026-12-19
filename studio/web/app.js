@@ -3562,12 +3562,13 @@
       <rect x="780" y="${s.top + 12}" width="270" height="58" rx="29" fill="#111" fill-opacity=".85"/><circle cx="815" cy="${s.top + 41}" r="12" fill="#E53935"/></svg>`;
   }
   // (19.12) вкладки раздела: обзор (направления, пресет, шаги, выпуски) · статистика коротких (шаг 9) · монтажный стол коротких
-  const shTabs = cur => `<nav class="seg-tabs sh-tabs">${[['', 'Обзор'], ['stats', '📊 Статистика'], ['desk', '🎛 Монтажный стол']].map(([k, t]) =>
+  const shTabs = cur => `<nav class="seg-tabs sh-tabs">${[['', 'Обзор'], ['stats', '📊 Статистика'], ['desk', '🎛 Монтажный стол'], ['looks', '🎨 Вид']].map(([k, t]) =>
     `<a href="#/shorts${k ? '?tab=' + k : ''}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   async function pageShorts(view, params) {
     const tab = params.get('tab') || '';
     if (tab === 'stats') return pageShortsStats(view);
     if (tab === 'desk') return pageShortsDesk(view, params);
+    if (tab === 'looks') return pageShortsLooks(view);
     view.innerHTML = head('Короткие новости', 'Вертикальный выпуск «главное за день», 2:50 ± 5 с: своя запись, свой монтаж, свои процессы КН1–КН4. Длинные новости этот раздел не трогает', shTabs('')) + loading();
     let d, pr;
     try { d = await api('/api/shorts'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
@@ -3705,6 +3706,35 @@
 
   // ---------- статистика коротких (шаг 9, 19.12): ролики по площадкам, 7-й день, % досмотра, подписки, переходы в длинный,
   // ранние просмотры против нарезок из длинных, «ссылки из шортсов» у длинных выпусков, заготовки экспериментов ----------
+  // ---------- (19.12) вид коротких: плашки и заставка по дням (тест) и превью на фото последнего длинного выпуска ----------
+  async function pageShortsLooks(view) {
+    view.innerHTML = head('Короткие новости · вид', 'Какие плашки и заставка будут в какой день и как они выглядят на настоящем фото выпуска', shTabs('looks')) + loading();
+    let d;
+    try { d = await api('/api/shorts/looks'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const wd = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+    const rows = (d.days || []).map((x, i) => { const dt_ = new Date(x.day + 'T12:00:00');
+      return `<tr class="${i === 0 ? 'lk-today' : ''}"><td class="vd-t">${i === 0 ? '<b>сегодня</b>' : wd[dt_.getDay()]} ${esc(x.day.slice(8, 10) + '.' + x.day.slice(5, 7))}</td>
+        <td class="lk-pl"><span class="lk-sw lk-${esc(x.plates)}"></span>${esc(x.plates_label)}</td><td>${d.intro_on ? esc(x.intro_label) : '<span class="faint">выключена</span>'}</td></tr>`; }).join('');
+    const last = d.last;
+    const prev = last && last.url ? `<img class="lk-sheet" src="${esc(last.url)}" alt="вид коротких">
+      <div class="faint" style="margin-top:6px">Фото — из выпуска ${esc(last.episode || '—')}${last.story ? ' («' + esc(last.story) + '»)' : ''}${last.photo ? '' : ' (фото не нашлось — фирменный фон)'} · ${esc(dt(last.at))} · пресет v${esc(last.preset_version)}</div>`
+      : '<div class="empty"><b>Превью ещё не делали</b>Кнопка ниже нарисует обе заставки и три плашки на фото последнего длинного выпуска (выпуски не меняются).</div>';
+    view.lastElementChild.outerHTML = `
+      <div class="card"><div class="card-h"><h2>По дням</h2><span class="faint">пресет ${esc(d.preset.name)} v${esc(d.preset.version)}</span></div><div class="card-b">
+        <div class="tbl-wrap"><table class="tbl lk-cal"><thead><tr><th>День</th><th>Плашка сюжета</th><th>Заставка</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="faint" style="margin-top:8px">Стиль меняется по дням по кругу — так видно, какой собирает больше досмотра и реакций (эксперименты KN-PL и KN-IN в «Статистике»). Закрепить один стиль — в пресете: <code>plates.style</code> = red, white или dark; <code>intro.variant</code> = photo или brand.</div></div></div>
+      <div class="card"><div class="card-h"><h2>Как выглядит на фото выпуска</h2></div><div class="card-b" id="lk-prev">${prev}
+        <button class="btn" id="lk-go" style="margin-top:10px">${last && last.url ? 'Нарисовать заново' : 'Показать на фото выпуска'}</button></div></div>`;
+    view.querySelector('#lk-go').addEventListener('click', async ev => {
+      const b = ev.currentTarget;
+      b.disabled = true; b.textContent = 'Рисую… (до минуты)';
+      try {
+        await api('/api/shorts/looks/preview', { method: 'POST', body: {} });
+        return pageShortsLooks(view);
+      } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Показать на фото выпуска'; }
+    });
+  }
+
   async function pageShortsStats(view) {
     view.innerHTML = head('Короткие новости · статистика', 'Сколько набирают короткие и ведут ли они в длинный выпуск', shTabs('stats')) + loading();
     let d;

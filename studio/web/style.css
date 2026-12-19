@@ -2255,3 +2255,10 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
   .cmp-sum td[data-l]::before, .cmp-days td[data-l]::before { content: attr(data-l); color: var(--faint); font-size: 12px; }
   .cmp-sum td.cmp-h, .cmp-days td.vd-t { font-weight: 600; padding-bottom: 4px; }
 }
+
+/* (19.12) вид коротких: календарь плашек и лист превью */
+.lk-cal tr.lk-today td { background: var(--hi); }
+.lk-sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 8px; vertical-align: -2px; border: 1px solid var(--line); }
+.lk-sw.lk-red { background: #E53935; } .lk-sw.lk-white { background: #fff; } .lk-sw.lk-dark { background: #111; }
+.lk-pl { white-space: nowrap; }
+.lk-sheet { width: 100%; height: auto; border-radius: 10px; display: block; }
