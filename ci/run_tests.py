@@ -92,6 +92,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
     ('k3_len_test_check', None, [['node', N + 'len_test_check.js']]),   # 18.12 задача 66: тест длины и мысль дня в К3 («Конфиг», «Промпт сценария», «Разбор»)   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
+    ('kn1_check', None, [['node', N + 'kn1_check.js']]),   # 18.12 задача 68: короткие новости, шаг 6 — КН1, сценарий 2:50 из сценария длинных
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
