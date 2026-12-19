@@ -350,6 +350,18 @@ for bad, why in (({'segments': [{'i': 0, 'layout': 'split'}]}, 'без вста�
         check(False, 'отказ: ' + why)
     except shorts.DeskError as e:
         check(True, 'отказ словами: ' + why, e)
+# (19.12) вид этого ролика вручную: плашки и заставка — для теста на настоящем ролике
+nl, k1 = shorts.desk_build(PLAN, {'look': {'plates': 'red', 'intro': 'brand'}})
+check(k1 == 1 and nl['look'] == {'plates': 'red', 'intro': 'brand'} and 'look' not in PLAN, 'стол: вид ролика вручную — одна правка, исходный план не тронут', nl.get('look'))
+nl2, k2 = shorts.desk_build(nl, {'look': {'plates': '', 'intro': 'brand'}})
+check(k2 == 1 and nl2['look'] == {'intro': 'brand'}, 'стол: «по дням» убирает выбор плашек', nl2.get('look'))
+nl3, k3 = shorts.desk_build(nl2, {'look': {'plates': '', 'intro': ''}})
+check(k3 == 1 and 'look' not in nl3 and shorts.desk_build(nl3, {'look': {'plates': ''}})[1] == 0, 'стол: всё «по дням» — как в пресете; без изменений — 0 правок')
+try:
+    shorts.desk_build(PLAN, {'look': {'plates': 'green'}})
+    check(False, 'стол: незнакомый вид — отказ')
+except shorts.DeskError as e:
+    check(True, 'стол: незнакомый вид — отказ словами', e)
 r = shorts.desk_apply(DE, {'segments': [{'i': 1, 'layout': 'card'}], 'check_only': True})
 check(r['ok'] and r['changes'] == 1 and not any(c[1] == '/vertical/render' for c in calls), '«Проверить» — правила без сборки')
 try:

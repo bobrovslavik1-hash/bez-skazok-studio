@@ -631,5 +631,21 @@
   "card": "карточка"
  },
  "job": null,
- "target_s": 175
+ "target_s": 175,
+ "look": {
+  "plates": "red"
+ },
+ "look_made": {
+  "plates": "white",
+  "cards": "mix",
+  "intro": "brand"
+ },
+ "look_labels": {
+  "red": "красная",
+  "white": "белая",
+  "dark": "тёмная",
+  "photo": "фото сюжета",
+  "brand": "фирменная",
+  "mix": "mix"
+ }
 }

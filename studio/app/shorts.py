@@ -911,6 +911,7 @@ def desk_view(eid: str, ws: str = config.WORKSPACE) -> dict:
             'stories': [{'i': i, 't0': float(x.get('t0') or 0), 'title': str(x.get('title') or '')} for i, x in enumerate((plan or {}).get('stories') or [])],
             'duration': float(segs[-1]['t1']) if segs else 0.0, 'words_n': len(words), 'edited': bool(v.get('cur')) and v.get('cur') != auto,
             'check': res.get('check') or {}, 'len_ok': res.get('len_ok'), 'layouts': LAYOUT_RU, 'job': job,
+            'look': (plan or {}).get('look') or {}, 'look_made': res.get('look') or {}, 'look_labels': LOOK_LABEL,
             'target_s': int(d.get('v_seconds') or 170)}
 
 
@@ -974,6 +975,25 @@ def desk_build(plan: dict, body: dict) -> tuple:
         if not k:
             raise DeskError(f'В субтитрах нет слова «{str(ch.get("from") or "")[:30]}»')
         n += k
+    lk = body.get('look')   # (19.12) вид этого ролика: плашки и заставка вручную ('' — по дням, как в пресете)
+    if isinstance(lk, dict):
+        cur = dict(new.get('look') or {})
+        for key, allowed in (('plates', PLATE_STYLES), ('intro', INTRO_VARIANTS)):
+            if key not in lk:
+                continue
+            v = str(lk.get(key) or '')
+            if v and v not in allowed:
+                raise DeskError(f'Вид: «{v}» — можно ' + ', '.join(LOOK_LABEL.get(x, x) for x in allowed))
+            if v:
+                cur[key] = v
+            else:
+                cur.pop(key, None)
+        if cur != (new.get('look') or {}):
+            n += 1
+        if cur:
+            new['look'] = cur
+        else:
+            new.pop('look', None)
     return new, n
 
 

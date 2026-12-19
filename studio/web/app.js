@@ -3812,7 +3812,7 @@
     let d;
     try { d = await api('/api/shorts/episodes/' + encodeURIComponent(eid) + '/desk'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const segs = d.segments || [], total = d.duration || 1, L = d.layouts || {};
-    const ch = { segments: {}, stories: {}, words: [] };
+    const ch = { segments: {}, stories: {}, words: [], look: null };
     const fmt = t => Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0').replace('.', ',');
     const job = d.job || {};
     const jobNote = job.status === 'running' ? `<div class="note">⏳ Пересобираю с правками (${esc(job.changes || 0)}) — с ${esc(dt(job.at))}. Обнови страницу через пару минут.</div>`
@@ -3839,7 +3839,10 @@
           ${(chk.warnings || []).length ? `<details class="vd-warn"><summary>Предупреждения правил кадра (${chk.warnings.length})</summary><ul>${chk.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
         </div></div>
         <div class="vd-side">
-          <div class="card"><div class="card-h"><h2>Плашки сюжетов</h2></div><div class="card-b">${stories || '<span class="faint">Сюжетов в плане нет</span>'}</div></div>
+          <div class="card"><div class="card-h"><h2>Плашки сюжетов</h2></div><div class="card-b">${stories || '<span class="faint">Сюжетов в плане нет</span>'}
+            <div class="vd-look"><label>Вид плашек <select class="input" data-look="plates" ${d.can_edit ? '' : 'disabled'}>${['', 'red', 'white', 'dark'].map(v => `<option value="${v}" ${((d.look || {}).plates || '') === v ? 'selected' : ''}>${v ? esc((d.look_labels || {})[v] || v) : 'по дням'}</option>`).join('')}</select></label>
+              <label>Заставка <select class="input" data-look="intro" ${d.can_edit ? '' : 'disabled'}>${['', 'photo', 'brand'].map(v => `<option value="${v}" ${((d.look || {}).intro || '') === v ? 'selected' : ''}>${v ? esc((d.look_labels || {})[v] || v) : 'по дням'}</option>`).join('')}</select></label>
+              ${(d.look_made || {}).plates ? `<span class="faint">сейчас в ролике: ${esc((d.look_labels || {})[d.look_made.plates] || d.look_made.plates)}, заставка — ${esc((d.look_labels || {})[d.look_made.intro] || d.look_made.intro || '—')}</span>` : ''}</div></div></div>
           <div class="card"><div class="card-h"><h2>Слово в субтитрах</h2></div><div class="card-b">
             <div class="vd-wf"><input class="input" data-wf-from placeholder="было (одно слово)" ${d.can_edit ? '' : 'disabled'}><span>→</span><input class="input" data-wf-to placeholder="стало" ${d.can_edit ? '' : 'disabled'}>
               <button class="btn small" data-wf-add ${d.can_edit ? '' : 'disabled'}>Добавить</button></div><div class="vd-wfl" data-wf-list></div>
@@ -3855,10 +3858,15 @@
         <div class="tbl-wrap"><table class="tbl vd-tbl"><thead><tr><th></th><th>Время</th><th>Шаблон</th><th>Вставка</th><th>Что звучит</th></tr></thead><tbody>${rows}</tbody></table></div></div></div>`;
     const vid = view.querySelector('.vd-player video');
     view.querySelectorAll('[data-seek]').forEach(b => b.addEventListener('click', () => { if (vid) { vid.currentTime = Number(b.dataset.seek) + 0.05; vid.play().catch(() => {}); vid.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }));
-    const count = () => Object.keys(ch.segments).length + Object.keys(ch.stories).length + ch.words.length;
+    const count = () => Object.keys(ch.segments).length + Object.keys(ch.stories).length + ch.words.length + (ch.look ? 1 : 0);
     const showN = () => { view.querySelector('[data-n]').textContent = 'Правок: ' + count(); };
     const body = () => ({ segments: Object.entries(ch.segments).map(([i, x]) => ({ i: Number(i), ...x })),
-      stories: Object.entries(ch.stories).map(([i, t]) => ({ i: Number(i), title: t })), words: ch.words });
+      stories: Object.entries(ch.stories).map(([i, t]) => ({ i: Number(i), title: t })), words: ch.words, ...(ch.look ? { look: ch.look } : {}) });
+    view.querySelectorAll('[data-look]').forEach(sel => sel.addEventListener('change', () => {
+      const lk = {}; let diff = false;
+      view.querySelectorAll('[data-look]').forEach(x => { lk[x.dataset.look] = x.value; if (x.value !== ((d.look || {})[x.dataset.look] || '')) diff = true; });
+      ch.look = diff ? lk : null; showN();
+    }));
     view.querySelectorAll('[data-lay]').forEach(sel => sel.addEventListener('change', () => {
       const i = sel.dataset.lay, s = segs[Number(i)];
       if (sel.value === s.layout) { if (ch.segments[i] && !ch.segments[i].remove) delete ch.segments[i]; } else ch.segments[i] = { layout: sel.value };
