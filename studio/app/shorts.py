@@ -636,6 +636,9 @@ def stats_page(ws: str = config.WORKSPACE) -> dict:
                     'yt_pct': yt.get('avg_pct'), 'yt_avg_s': yt.get('avg_s'), 'subs': yt.get('subs'),
                     'fb_pct': round(100.0 * fb['avg_s'] / dur, 1) if isinstance(fb.get('avg_s'), (int, float)) and dur else None,
                     'clicks': clicks.get(eid) or {'n': 0, 'people': 0, 'by': {}},
+                    'look': ((m.get('v_result') or {}).get('look') or None),
+                    'react': sum(int(p.get('likes') or 0) + int(p.get('comments') or 0) + int((p.get('extra') or {}).get('shares') or 0) for p in plats),
+                    'coms': sum(int(p.get('comments') or 0) for p in plats),
                     'early': {k: peers.value_at(pts[0], a) if pts else None for k, a in peers.AGES}})
     d7 = [sum(e['views_d7'].values()) for e in eps if e['views_d7']]
     views = sum(e['views'] for e in eps)
@@ -653,7 +656,25 @@ def stats_page(ws: str = config.WORKSPACE) -> dict:
             'episodes': eps, 'summary': summary, 'vs_cut': _vs_cut(vids, ws) if vids else [], 'long_from_shorts': _long_from_shorts(ws),
             'experiments': exps, 'templates': [{'key': k, 'title': v['title'], 'hypothesis': v['hypothesis'], 'metric': v['metric']}
                                                for k, v in EXP_TEMPLATES.items()],
-            'public_url': bool(config.PUBLIC_URL)}
+            'by_look': by_look(eps), 'public_url': bool(config.PUBLIC_URL)}
+
+
+def by_look(eps: list) -> list:
+    """(19.12, эксперименты KN-PL и KN-IN) Ролики по виду: плашки и заставка — сколько роликов, медиана % досмотра YouTube,
+    реакции и комментарии на 1000 просмотров (все площадки, кроме Threads). Ролики до пресета v3 (без look) — не считаются."""
+    out = []
+    for key, names in (('plates', {'red': 'Плашки: красные', 'white': 'Плашки: белые', 'dark': 'Плашки: тёмные'}),
+                       ('intro', {'photo': 'Заставка: фото сюжета', 'brand': 'Заставка: фирменная'})):
+        for val, label in names.items():
+            g = [e for e in eps if isinstance(e.get('look'), dict) and e['look'].get(key) == val]
+            if not g:
+                continue
+            v = sum(e['views'] for e in g)
+            out.append({'key': key, 'value': val, 'label': label, 'n': len(g), 'views_med': _med([e['views'] for e in g]),
+                        'yt_pct_med': _med([e['yt_pct'] for e in g]),
+                        'react_1000': round(1000.0 * sum(e['react'] for e in g) / v, 1) if v else None,
+                        'com_1000': round(1000.0 * sum(e['coms'] for e in g) / v, 1) if v else None})
+    return out
 
 
 def exp_from_template(key: str, did: str = 'short_day', actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:

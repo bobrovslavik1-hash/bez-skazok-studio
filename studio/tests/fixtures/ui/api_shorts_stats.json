@@ -233,5 +233,27 @@
    "metric": "Facebook: просмотры на 7-й день"
   }
  ],
- "public_url": false
+ "public_url": false,
+ "by_look": [
+  {
+   "key": "plates",
+   "value": "red",
+   "label": "Плашки: красные",
+   "n": 2,
+   "views_med": 2000,
+   "yt_pct_med": 65.0,
+   "react_1000": 15.0,
+   "com_1000": 3.0
+  },
+  {
+   "key": "intro",
+   "value": "photo",
+   "label": "Заставка: фото сюжета",
+   "n": 2,
+   "views_med": 750,
+   "yt_pct_med": 60.0,
+   "react_1000": 23.3,
+   "com_1000": 6.7
+  }
+ ]
 }

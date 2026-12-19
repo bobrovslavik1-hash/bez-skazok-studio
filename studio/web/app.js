@@ -3770,6 +3770,11 @@
       <div class="card"><div class="card-h"><h2>Итог</h2></div><div class="card-b">${tiles}</div></div>
       <div class="card"><div class="card-h"><h2>Ролики</h2></div><div class="card-b">${table}
         <div class="faint" style="margin-top:8px">% досмотра YouTube и подписки — из YouTube Analytics (К8, раз в час, отстаёт на 1–2 дня). «В длинный» — люди, которые нажали ссылку «Полный выпуск» в подписи Facebook и Telegram${goOn ? '' : ' (сейчас не считаем: переключатель «Считать переходы в длинный» выключен — в подписи тогда адрес Студии вместо youtu.be)'}.</div></div></div>
+      <div class="card"><div class="card-h"><h2>По виду: плашки и заставка</h2><span class="faint">эксперименты KN-PL и KN-IN</span></div><div class="card-b">
+        ${(d.by_look || []).length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Вид</th><th>Роликов</th><th>Просмотры (медиана)</th><th>% досм. YT</th><th>Реакции на 1000</th><th>Комм. на 1000</th></tr></thead><tbody>
+          ${d.by_look.map(x => `<tr><td>${esc(x.label)}</td><td>${nf(x.n)}</td><td>${nf(x.views_med)}</td><td>${pct(x.yt_pct_med)}</td><td>${x.react_1000 == null ? '—' : String(x.react_1000).replace('.', ',')}</td><td>${x.com_1000 == null ? '—' : String(x.com_1000).replace('.', ',')}</td></tr>`).join('')}</tbody></table></div>`
+          : '<span class="faint">Появится с первыми роликами пресета v3: у каждого записано, какие были плашки и заставка (по дням по кругу — «🎨 Вид»).</span>'}
+        <div class="faint" style="margin-top:8px">Вывод — когда у каждого вида 4+ роликов; сравнивать роликов одного возраста (7-й день).</div></div></div>
       <div class="card"><div class="card-h"><h2>Против нарезок из длинных</h2><span class="faint">YouTube, медианы ровесников</span></div><div class="card-b">
         <table class="tbl"><thead><tr><th>Возраст</th><th>Короткие (роликов)</th><th>Нарезки (шортсов)</th><th>Короткие / нарезки</th></tr></thead><tbody>${vs}</tbody></table>
         <div class="faint" style="margin-top:8px">Нарезки — 3 шортса, которые сейчас режутся из длинного выпуска. Когда короткие стабильно обгоняют — их можно выключить (только твоим словом).</div></div></div>

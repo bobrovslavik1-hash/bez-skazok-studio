@@ -464,6 +464,16 @@ q = copy.deepcopy(pi)
 q.pop('intro')
 check(not shorts.validate(q), 'пресет без заставки (v1 в базе) тоже годится — сервер монтажа возьмёт свою')
 
+# по виду (KN-PL, KN-IN): ролики с look из итога монтажа
+bl = shorts.by_look([{'look': {'plates': 'red', 'intro': 'photo'}, 'views': 1000, 'yt_pct': 60.0, 'react': 30, 'coms': 10},
+                     {'look': {'plates': 'red', 'intro': 'brand'}, 'views': 3000, 'yt_pct': 70.0, 'react': 30, 'coms': 2},
+                     {'look': {'plates': 'white', 'intro': 'photo'}, 'views': 500, 'yt_pct': None, 'react': 5, 'coms': 0},
+                     {'look': None, 'views': 9999, 'yt_pct': 1.0, 'react': 0, 'coms': 0}])
+rd = next(x for x in bl if x['value'] == 'red')
+check(rd['n'] == 2 and rd['yt_pct_med'] == 65.0 and rd['react_1000'] == 15.0 and rd['com_1000'] == 3.0 and not any(x['value'] == 'dark' for x in bl)
+      and next(x for x in bl if x['value'] == 'photo')['n'] == 2, 'по виду: медианы и реакции на 1000 по плашкам и заставкам, ролики без look — мимо', bl)
+check('by_look' in shorts.stats_page(), 'по виду — в статистике коротких')
+
 # ---------- вид коротких (19.12, «🎨 Вид»): по дням из действующего пресета и превью на фото последнего длинного ----------
 import datetime as _dt2  # noqa: E402
 from zoneinfo import ZoneInfo as _ZI  # noqa: E402
