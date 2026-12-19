@@ -44,6 +44,12 @@ ok(S.format === 'vertical' && S.v.from === LONG.id, 'script.v.from — сцен�
 ok(S.segments.length === 7 && S.segments[0].rubric === 'hook' && S.segments[6].rubric === 'outro', 'крючок + 5 сюжетов + концовка — свои сегменты суфлёра');
 ok(!/\[77\]/.test(JSON.stringify(S.segments)) && R.warnings.some(w => /\[77\]/.test(w)), 'чужая метка [77] убрана с предупреждением');
 ok(S.v.layouts['3'] === 'card' && S.v.layouts['12'] === 'window' && S.v.layouts['8'] === 'voice' && S.v.layouts['1'] === 'split', 'шаблоны меток — как выбрал Claude', S.v.layouts);
+// (19.12) строки обложки-заставки: в промпте есть, в ответе — до 2 строк; старый ответ без них — пусто (монтаж возьмёт заголовок сюжета)
+ok(/"cover":\[/.test(sys) && Array.isArray(S.v.cover) && S.v.cover.length === 0, 'cover: в промпте есть; ответ без cover — пусто, не падает');
+const Acv = JSON.parse(answer); Acv.cover = ['192 дрона за ночь', 'Правила брони меняют', 'лишняя'];
+const Rcv = run(parse, { input: { first: () => ({ json: { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(Acv) }] } }) }, $ })[0].json;
+const Scv = JSON.parse(Buffer.from(Rcv.script_b64, 'base64').toString('utf8'));
+ok(JSON.stringify(Scv.v.cover) === JSON.stringify(['192 дрона за ночь', 'Правила брони меняют']), 'cover: две строки в script.v.cover', Scv.v.cover);
 const st2 = S.v.stories[1];
 ok(st2.markers.join() === '8,9,12' && st2.from === 2, 'сюжет 2: метки 8, 9, 12 и откуда (сюжет 2 длинных)');
 ok(S.segments.slice(1, 6).every(s => s.opinion.length === 2), 'у каждого сюжета 2 тезиса мнения');

@@ -78,7 +78,9 @@ const script = {
   claims: Ls.claims || [],
   sources: Ls.sources || {},
   v: { from: P.long_id, seconds: P.seconds, wpm: P.wpm, words: W, target_words: T, est_seconds: estS, theses: nOp,
-       layouts, stories: vstories, warnings: warn.slice(0, 20) },
+       layouts, stories: vstories, warnings: warn.slice(0, 20),
+       // строки обложки-заставки (19.12): до 2 строк по 22 знака; нет — монтаж возьмёт заголовок первого сюжета
+       cover: (Array.isArray(J.cover) ? J.cover : []).map(x => String(x || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 2).map(x => x.slice(0, 28)) },
 };
 // время по Софии ГГГГММДДЧЧММСС (sv-SE даёт нули впереди; Intl с одной «minute» нуль не ставит: 12:07 → «127», 19.12)
 const st = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' }).replace(/\D/g, '');

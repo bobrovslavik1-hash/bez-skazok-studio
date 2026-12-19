@@ -40,6 +40,7 @@ check(d['v_seconds'] == 170 and d['v_preset'] == 'news916', 'длина 2:50 и 
 check(all(d[k] for k in ('fx_v_script', 'fx_v_inserts', 'fx_v_montage', 'fx_v_publish')), 'процессы КН1–КН4 включены (Алекс 19.12: «включай»)')
 check(d['publish_youtube'] and d['publish_facebook'] and d['publish_telegram'] and not d['publish_threads'], 'публикация: YouTube, Facebook, Telegram; Threads — никогда')
 check(d['fx_comments'] and d['fx_retention_plus'] and d['fx_month_stats'], 'статистика как у длинных: комментарии, удержание подробно, месяц и эксперименты')
+check('провокация' in d['style_prompt'] and 'самоирони' in d['style_prompt'], 'стиль коротких: мнение с провокацией и самоиронией (Алекс 19.12)')
 check(d['fx_v_word_hl'] and d['fx_v_plates'] and d['fx_v_len_check'], 'оформление по умолчанию включено')
 check(d.get('fx_early_stats') is True and d.get('fx_yt_deep') is True, 'статистика коротких: просмотры первых суток и YouTube подробно — включены (только сбор чисел)')
 db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'hz', 'Горизонт') ON CONFLICT DO NOTHING")
