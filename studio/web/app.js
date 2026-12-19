@@ -3683,18 +3683,18 @@
     const dec = n => n == null ? '—' : String(Math.round(n * 10) / 10).replace('.', ',');
     const pct = n => n == null ? '—' : dec(n) + '%';
     const x = n => n == null ? '' : ` <span class="${n >= 1 ? 'okc' : 'warnc'}">×${dec(n)}</span>`;
-    const sum = (d.summary || []).map(r => `<tr><td><b>${PLN[r.platform] || r.platform}</b></td>
-      <td>${nf(r.long.views)} <span class="faint">/ ${nf(r.short.views)}</span></td>
-      <td>${dec(r.long.react_1000)} <span class="faint">/</span> ${dec(r.short.react_1000)}${x(r.react_x)}</td>
-      <td>${dec(r.long.com_1000)} <span class="faint">/</span> ${dec(r.short.com_1000)}${x(r.com_x)}</td>
-      <td>${pct(r.long.pct)} <span class="faint">/ ${pct(r.short.pct)}</span></td><td class="faint">${r.long.n} / ${r.short.n}</td></tr>`).join('');
-    const cell = (e, kind) => { if (!e) return '<td class="faint">—</td>';
+    const sum = (d.summary || []).map(r => `<tr><td class="cmp-h"><b>${PLN[r.platform] || r.platform}</b></td>
+      <td data-l="Просмотры"><span>${nf(r.long.views)} <span class="faint">/ ${nf(r.short.views)}</span></span></td>
+      <td data-l="Реакции на 1000"><span>${dec(r.long.react_1000)} <span class="faint">/</span> ${dec(r.short.react_1000)}${x(r.react_x)}</span></td>
+      <td data-l="Комментарии на 1000"><span>${dec(r.long.com_1000)} <span class="faint">/</span> ${dec(r.short.com_1000)}${x(r.com_x)}</span></td>
+      <td data-l="% досмотра"><span>${pct(r.long.pct)} <span class="faint">/ ${pct(r.short.pct)}</span></span></td><td class="faint" data-l="Роликов (длинн. / коротк.)"><span>${r.long.n} / ${r.short.n}</span></td></tr>`).join('');
+    const cell = (e, kind) => { const L = kind === 'long' ? 'Длинный' : '📱 Короткий'; if (!e) return `<td class="faint" data-l="${L}">—</td>`;
       const pl = Object.entries(e.plats || {}).map(([p, v]) => `<div class="cmp-pl"><span>${(PLN[p] || p).split(' ')[0]}</span> ${nf(v.views)} · ♥💬↻ ${dec(v.react_1000)}/1000${v.com_1000 ? ' · 💬 ' + dec(v.com_1000) : ''}${v.pct != null ? ' · ' + pct(v.pct) : ''}</div>`).join('');
-      return `<td><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title)}</a>${pl || '<div class="faint">ещё нет чисел</div>'}</td>`; };
+      return `<td data-l="${L}"><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title)}</a>${pl || '<div class="faint">ещё нет чисел</div>'}</td>`; };
     const rows = (d.days || []).map(r => `<tr><td class="vd-t">${esc(r.day.split('-').reverse().slice(0, 2).join('.'))}</td>${cell(r.long, 'long')}${cell(r.short, 'short')}</tr>`).join('');
     view.lastElementChild.outerHTML = `
       <div class="card"><div class="card-h"><h2>Длинные / короткие — медианы за ${d.period_days} дней</h2><span class="faint">дней с обоими: ${d.both_days}</span></div><div class="card-b">
-        ${sum ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Площадка</th><th>Просмотры</th><th>Реакции на 1000</th><th>Комментарии на 1000</th><th>% досмотра</th><th>Роликов</th></tr></thead><tbody>${sum}</tbody></table></div>`
+        ${sum ? `<div class="tbl-wrap"><table class="tbl cmp-sum"><thead><tr><th>Площадка</th><th>Просмотры</th><th>Реакции на 1000</th><th>Комментарии на 1000</th><th>% досмотра</th><th>Роликов</th></tr></thead><tbody>${sum}</tbody></table></div>`
           : '<div class="empty"><b>Пока нечего сравнивать</b>Сравнение появится, когда выйдут первые короткие — пары «длинный + короткий» по дню публикации.</div>'}
         <div class="faint" style="margin-top:8px">Слева — длинный выпуск, справа — короткий. Реакции — лайки + комментарии + репосты на 1000 просмотров: так ролики с разными просмотрами сравнимы. ×N — во сколько раз у коротких больше (зелёным) или меньше. Threads не считаем — у коротких его нет.</div></div></div>
       <div class="card"><div class="card-h"><h2>Что улучшать</h2></div><div class="card-b"><ul class="cmp-hints">${(d.hints || []).map(h => `<li>${esc(h)}</li>`).join('')}</ul>

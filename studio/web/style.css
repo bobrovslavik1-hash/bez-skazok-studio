@@ -2245,3 +2245,13 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .cmp-pl span { display: inline-block; min-width: 18px; }
 .cmp-hints { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 6px; }
 .okc { color: var(--ok); font-weight: 600; } .warnc { color: var(--warn, #d97706); font-weight: 600; }
+@media (max-width: 700px) {   /* на телефоне строки таблиц сравнения — карточки: подпись над значением, без прокрутки вбок */
+  .cmp-sum thead, .cmp-days thead { display: none; }
+  table.cmp-sum, table.cmp-days, .cmp-sum tbody, .cmp-days tbody { display: block; width: 100%; }
+  .cmp-sum tr, .cmp-days tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line-2); }
+  .cmp-sum td, .cmp-days td { display: block; min-width: 0; padding: 3px 0; border: 0; }
+  .cmp-sum td[data-l], .cmp-days td[data-l] { display: grid; grid-template-columns: 42% 1fr; gap: 8px; }
+  .cmp-days td[data-l] { grid-template-columns: 1fr; gap: 2px; }
+  .cmp-sum td[data-l]::before, .cmp-days td[data-l]::before { content: attr(data-l); color: var(--faint); font-size: 12px; }
+  .cmp-sum td.cmp-h, .cmp-days td.vd-t { font-weight: 600; padding-bottom: 4px; }
+}
