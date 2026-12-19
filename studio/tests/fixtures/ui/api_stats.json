@@ -11,7 +11,22 @@
    "last": "2026-12-03T19:05:36+00:00",
    "has_counts": true,
    "views_threads": 39166,
-   "shares": 3
+   "shares": 3,
+   "format": "horizontal"
+  },
+  {
+   "id": "short_day",
+   "name": "Короткие новости — главное за день",
+   "color": "#E53935",
+   "format": "vertical",
+   "episodes_n": 3,
+   "views": 8100,
+   "views_threads": 0,
+   "likes": 93,
+   "comments": 27,
+   "shares": 3,
+   "last": "2026-12-18T10:54:15.695346+02:00",
+   "has_counts": true
   }
  ],
  "platforms": []

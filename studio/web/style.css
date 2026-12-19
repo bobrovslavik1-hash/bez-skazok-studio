@@ -2238,3 +2238,10 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .vd-warn summary { cursor: pointer; font-size: 13px; margin-top: 6px; }
 .tbl-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
 @media (max-width: 600px) { .vd-txt { min-width: 160px; } .vd-tbl select.input { min-width: 130px; } }
+/* (19.12) длинные и короткие рядом */
+.cmp-days td { vertical-align: top; padding: 7px 8px; min-width: 240px; }
+.cmp-days td.vd-t { min-width: 0; }
+.cmp-pl { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cmp-pl span { display: inline-block; min-width: 18px; }
+.cmp-hints { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 6px; }
+.okc { color: var(--ok); font-weight: 600; } .warnc { color: var(--warn, #d97706); font-weight: 600; }

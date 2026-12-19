@@ -180,13 +180,14 @@ def directions(ws: str = config.WORKSPACE) -> dict:
     """Список направлений, у которых есть опубликованные выпуски, с итогами по числам."""
     pub = _published(ws)
     nums = _nums(ws)
-    names = {r['id']: (r['name'], r.get('accent_color') or '')
-             for r in db.q('SELECT id, name, accent_color FROM studio_directions WHERE workspace_id = %s', (ws,))} \
+    names = {r['id']: (r['name'], r.get('accent_color') or '', r.get('format') or 'horizontal')   # (19.12) format — «Новости · короткие» рядом с длинными
+             for r in db.q("SELECT id, name, accent_color, to_jsonb(studio_directions)->>'format' AS format FROM studio_directions WHERE workspace_id = %s", (ws,))} \
         if db.table_exists('studio_directions') else {}
     by: dict = {}
     for item in pub:
         did = item['row']['direction_id'] or '—'
         g = by.setdefault(did, {'id': did, 'name': (names.get(did) or (did,))[0], 'color': (names.get(did) or ('', ''))[1],
+                               'format': (names.get(did) or ('', '', 'horizontal'))[2],
                                'episodes_n': 0, 'views': 0, 'views_threads': 0, 'likes': 0, 'comments': 0, 'shares': 0, 'last': None, 'has_counts': False})
         g['episodes_n'] += 1
         up = item['row'].get('updated_at')
@@ -209,7 +210,8 @@ def directions(ws: str = config.WORKSPACE) -> dict:
         if db.table_exists('studio_directions') else []
     for r in rows:
         if r['id'] not in by and r.get('enabled') == 'TRUE':
-            by[r['id']] = {'id': r['id'], 'name': r['name'], 'color': r.get('accent_color') or '', 'episodes_n': 0, 'views': 0, 'views_threads': 0, 'likes': 0,
+            by[r['id']] = {'id': r['id'], 'name': r['name'], 'color': r.get('accent_color') or '', 'format': (names.get(r['id']) or ('', '', 'horizontal'))[2],
+                           'episodes_n': 0, 'views': 0, 'views_threads': 0, 'likes': 0,
                            'comments': 0, 'shares': 0, 'last': None, 'has_counts': False}
     order = {r['id']: i for i, r in enumerate(rows)}
     dirs = sorted(by.values(), key=lambda g: order.get(g['id'], 999))

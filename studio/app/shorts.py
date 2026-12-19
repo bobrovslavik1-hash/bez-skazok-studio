@@ -915,3 +915,94 @@ def desk_loop() -> None:
         except Exception as e:  # noqa — цикл не должен умирать
             log.warning('стол коротких: %s', e)
         time.sleep(15)
+
+
+# ---------- длинные и короткие рядом (19.12, Алекс: «новости — длинный выпуск, короткий выпуск и статистика; Facebook один,
+# по коротким поймём, где больше реагируют и пишут комментарии») ----------
+# Студия → «Статистика» → «⚖️ Длинные и короткие» (/api/shorts/compare). Пары по дню публикации (по Софии): длинный выпуск
+# новостей и короткие того же дня. По каждой площадке: просмотры, реакции (лайки + комментарии + репосты) и комментарии на 1000
+# просмотров, % досмотра (YouTube — Analytics, Facebook — средний просмотр / длина). Итог — медианы и «короткие / длинные».
+CMP_PLATS = ('youtube', 'facebook', 'telegram', 'instagram')
+
+
+def _ep_nums(st: dict, dur) -> dict:
+    v, lk, cm = st.get('views'), st.get('likes'), st.get('comments')
+    ex = st.get('extra') or {}
+    sh_ = sum(int(ex.get(k) or 0) for k in ('shares', 'reposts', 'quotes') if isinstance(ex.get(k), (int, float)))
+    out = {'views': v, 'likes': lk, 'comments': cm, 'shares': sh_ or None}
+    if isinstance(v, int) and v > 0:
+        react = sum(x for x in (lk, cm, sh_) if isinstance(x, int))
+        out['react_1000'] = round(1000.0 * react / v, 1)
+        out['com_1000'] = round(1000.0 * cm / v, 1) if isinstance(cm, int) else None
+    pct = ex.get('avg_pct')
+    if pct is None and isinstance(ex.get('avg_s'), (int, float)) and dur:
+        pct = 100.0 * float(ex['avg_s']) / float(dur)
+    out['pct'] = round(float(pct), 1) if isinstance(pct, (int, float)) else None
+    return out
+
+
+def compare(days: int = 30, ws: str = config.WORKSPACE) -> dict:
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    from . import directions as D, peers
+    from . import stats as S
+    vd = [d['id'] for d in D.list_(ws) if (d.get('format') or 'horizontal') == 'vertical']
+    nums = S._nums(ws)
+    tz = ZoneInfo('Europe/Sofia')
+    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=int(days))
+    by_day: dict = {}
+    for it in S._published(ws):
+        r = it['row']
+        did = r.get('direction_id') or PARENT
+        kind = 'short' if did in vd else ('long' if did == PARENT else None)
+        if not kind:
+            continue
+        m = r.get('meta') or {}
+        pubt = peers._pub_of(m, r.get('updated_at')) or r.get('updated_at')
+        if not pubt or pubt < since:
+            continue
+        day = pubt.astimezone(tz).date().isoformat()
+        dur = ((m.get('v_result') or {}).get('duration') if kind == 'short' else ((m.get('stats') or {}).get('total_ms') or 0) / 1000.0) or None
+        n = nums.get(r['id']) or {}
+        plats = {p: _ep_nums(n.get(p) or {}, dur) for p in CMP_PLATS if p in it['dests']}
+        x = by_day.setdefault(day, {'day': day, 'long': None, 'short': None})
+        if x[kind] is None:   # за день — один (последний опубликованный: _published — новые сверху)
+            x[kind] = {'id': r['id'], 'title': S._title(r), 'duration': round(dur) if dur else None, 'plats': plats}
+    rows = sorted(by_day.values(), key=lambda x: x['day'], reverse=True)
+    summary = []
+    for p in CMP_PLATS:
+        row = {'platform': p}
+        for kind in ('long', 'short'):
+            vals = [x[kind]['plats'][p] for x in rows if x[kind] and p in x[kind]['plats']]
+            row[kind] = {'n': len(vals), **{k: _med([v.get(k) for v in vals]) for k in ('views', 'react_1000', 'com_1000', 'pct')}}
+        if row['long']['n'] or row['short']['n']:
+            a, b = row['short'].get('react_1000'), row['long'].get('react_1000')
+            row['react_x'] = round(a / b, 2) if a is not None and b else None
+            a, b = row['short'].get('com_1000'), row['long'].get('com_1000')
+            row['com_x'] = round(a / b, 2) if a is not None and b else None
+            summary.append(row)
+    return {'days': rows, 'summary': summary, 'hints': cmp_hints(summary), 'period_days': int(days),
+            'both_days': sum(1 for x in rows if x['long'] and x['short'])}
+
+
+def cmp_hints(summary: list) -> list:
+    """Что улучшать — простые правила по медианам (решает Алекс; меняем одну вещь за раз)."""
+    out = []
+    by = {r['platform']: r for r in summary}
+    yt = by.get('youtube') or {}
+    s = yt.get('short') or {}
+    if s.get('n', 0) >= 3 and s.get('pct') is not None:
+        if s['pct'] < 50:
+            out.append(f"Короткие на YouTube досматривают {s['pct']:.0f}% — ниже 50%: сильнее крючок и обложка первой секунды, сюжеты короче.")
+        elif s['pct'] >= 70:
+            out.append(f"Короткие на YouTube досматривают {s['pct']:.0f}% — хорошо: можно пробовать 3:00 на Facebook (заготовка KN-FB).")
+    for p, name in (('facebook', 'Facebook'), ('youtube', 'YouTube')):
+        r = by.get(p) or {}
+        if (r.get('short') or {}).get('n', 0) >= 3 and (r.get('long') or {}).get('n', 0) >= 3 and r.get('com_x') is not None:
+            if r['com_x'] >= 1.5:
+                out.append(f'{name}: на коротких комментариев на 1000 просмотров в {r["com_x"]:.1f} раза больше — провокация в мнении работает (эксперимент KN-PR).')
+            elif r['com_x'] < 1:
+                out.append(f'{name}: на коротких комментариев меньше, чем на длинных — вопрос зрителю в конце сюжета прямее, тезис острее.')
+    if not out:
+        out.append('Мало данных: выводы — с 3+ пар «длинный + короткий» на площадке (лучше 7+).')
+    return out

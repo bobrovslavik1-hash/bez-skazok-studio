@@ -2267,7 +2267,7 @@
 
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
   // (09.12) третья половина — «YouTube подробно»: CTR обложки, удержание, откуда пришли зрители (этап 3 плана)
-  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['tg', '#/stats?tg=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📣 Telegram и воронка'], ['comp', '#/stats?comp=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🥊 Конкуренты'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц']].map(([k, h, t]) =>
+  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['tg', '#/stats?tg=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📣 Telegram и воронка'], ['comp', '#/stats?comp=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🥊 Конкуренты'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц'], ['cmp', '#/stats?cmp=1', '⚖️ Длинные и короткие']].map(([k, h, t]) =>
     `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
   async function pageStats(view, params) {
@@ -2276,18 +2276,23 @@
     if (params.get('month') != null) return pageMonth(view, params);   // (10.12, этап 4) месячный пакет и журнал экспериментов
     if (params.get('tg') != null) return pageTgFunnel(view, params);   // (11.12, Аналитик шаг 7) Telegram-канал подробно и воронка
     if (params.get('comp') != null) return pageComp(view, params);   // (11.12, Аналитик шаг 8) чужие каналы
+    if (params.get('cmp') != null) return pageStatsCmp(view);   // (19.12) новости: длинный и короткий выпуск того же дня рядом
     view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
     let d;
     let spP = null;  // разбор речи — строкой у каждого выпуска (если есть), по направлению вкладки
     try { d = await api('/api/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
-    const dirs = d.directions || [];
+    // (19.12) короткие (вертикаль) — рядом с длинными: «Новости · длинные», «📱 Новости · короткие»
+    const hasV = (d.directions || []).some(x => x.format === 'vertical');
+    const dirs = (d.directions || []).filter(x => x.format !== 'vertical').reduce((a, x) => a.concat([x], x.id === 'news' ? (d.directions || []).filter(y => y.format === 'vertical') : []), [])
+      .concat((d.directions || []).filter(x => x.format === 'vertical' && !(d.directions || []).some(y => y.id === 'news')));
+    const dname = x => x.format === 'vertical' ? '📱 ' + (x.id === 'short_day' ? 'Новости · короткие' : x.name) : (x.id === 'news' && hasV ? 'Новости · длинные' : x.name);
     bindRefresh(view);
     if (!dirs.length) { view.lastElementChild.outerHTML = emptyStats(); return; }
     const did = params.get('dir') && dirs.some(g => g.id === params.get('dir')) ? params.get('dir') : dirs[0].id;
     spP = api('/api/speech?direction=' + encodeURIComponent(did)).catch(() => null);
     const g = dirs.find(x => x.id === did);
     const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(x => `<a href="#/stats?dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}"
-        style="--dc:${esc(x.color || 'var(--faint)')}"><i class="sd-dot"></i>${esc(x.name)}</a>`).join('')}</nav>
+        style="--dc:${esc(x.color || 'var(--faint)')}"><i class="sd-dot"></i>${esc(dname(x))}</a>`).join('')}</nav>
 </div>`;
     const kpi = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v == null ? '—' : fmtN(v)}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
     view.lastElementChild.outerHTML = tabs + `<div class="st-kpis">${kpi('Выпусков', g.episodes_n, g.last ? 'последний ' + dt(g.last) : '')}
@@ -3666,6 +3671,36 @@
       try { await api('/api/shorts/presets/' + encodeURIComponent(name) + '/activate', { body: { version: Number(b.dataset.act) } }); toast('Вернул v' + b.dataset.act); route(); }
       catch (e) { toast(e.message, true); }
     }));
+  }
+
+  // ---------- новости: длинный и короткий выпуск рядом (19.12): реакции и комментарии на 1000 просмотров, досмотр — по площадкам ----------
+  async function pageStatsCmp(view) {
+    view.innerHTML = head('Статистика', 'Новости: длинный выпуск и короткий того же дня — где больше реагируют и пишут', statModes('cmp')) + loading();
+    let d;
+    try { d = await api('/api/shorts/compare?days=30'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const PLN = { youtube: '▶️ YouTube', facebook: '📘 Facebook', telegram: '✈️ Telegram', instagram: '📸 Instagram' };
+    const nf = n => n == null ? '—' : Number(n).toLocaleString('ru-RU');
+    const dec = n => n == null ? '—' : String(Math.round(n * 10) / 10).replace('.', ',');
+    const pct = n => n == null ? '—' : dec(n) + '%';
+    const x = n => n == null ? '' : ` <span class="${n >= 1 ? 'okc' : 'warnc'}">×${dec(n)}</span>`;
+    const sum = (d.summary || []).map(r => `<tr><td><b>${PLN[r.platform] || r.platform}</b></td>
+      <td>${nf(r.long.views)} <span class="faint">/ ${nf(r.short.views)}</span></td>
+      <td>${dec(r.long.react_1000)} <span class="faint">/</span> ${dec(r.short.react_1000)}${x(r.react_x)}</td>
+      <td>${dec(r.long.com_1000)} <span class="faint">/</span> ${dec(r.short.com_1000)}${x(r.com_x)}</td>
+      <td>${pct(r.long.pct)} <span class="faint">/ ${pct(r.short.pct)}</span></td><td class="faint">${r.long.n} / ${r.short.n}</td></tr>`).join('');
+    const cell = (e, kind) => { if (!e) return '<td class="faint">—</td>';
+      const pl = Object.entries(e.plats || {}).map(([p, v]) => `<div class="cmp-pl"><span>${(PLN[p] || p).split(' ')[0]}</span> ${nf(v.views)} · ♥💬↻ ${dec(v.react_1000)}/1000${v.com_1000 ? ' · 💬 ' + dec(v.com_1000) : ''}${v.pct != null ? ' · ' + pct(v.pct) : ''}</div>`).join('');
+      return `<td><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title)}</a>${pl || '<div class="faint">ещё нет чисел</div>'}</td>`; };
+    const rows = (d.days || []).map(r => `<tr><td class="vd-t">${esc(r.day.split('-').reverse().slice(0, 2).join('.'))}</td>${cell(r.long, 'long')}${cell(r.short, 'short')}</tr>`).join('');
+    view.lastElementChild.outerHTML = `
+      <div class="card"><div class="card-h"><h2>Длинные / короткие — медианы за ${d.period_days} дней</h2><span class="faint">дней с обоими: ${d.both_days}</span></div><div class="card-b">
+        ${sum ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Площадка</th><th>Просмотры</th><th>Реакции на 1000</th><th>Комментарии на 1000</th><th>% досмотра</th><th>Роликов</th></tr></thead><tbody>${sum}</tbody></table></div>`
+          : '<div class="empty"><b>Пока нечего сравнивать</b>Сравнение появится, когда выйдут первые короткие — пары «длинный + короткий» по дню публикации.</div>'}
+        <div class="faint" style="margin-top:8px">Слева — длинный выпуск, справа — короткий. Реакции — лайки + комментарии + репосты на 1000 просмотров: так ролики с разными просмотрами сравнимы. ×N — во сколько раз у коротких больше (зелёным) или меньше. Threads не считаем — у коротких его нет.</div></div></div>
+      <div class="card"><div class="card-h"><h2>Что улучшать</h2></div><div class="card-b"><ul class="cmp-hints">${(d.hints || []).map(h => `<li>${esc(h)}</li>`).join('')}</ul>
+        <div class="faint">Менять одну вещь за раз; эксперименты коротких — <a href="#/shorts?tab=stats">Короткие новости → Статистика</a> (мнение с провокацией — KN-PR).</div></div></div>
+      <div class="card"><div class="card-h"><h2>По дням</h2></div><div class="card-b">
+        ${rows ? `<div class="tbl-wrap"><table class="tbl cmp-days"><thead><tr><th>День</th><th>Длинный выпуск</th><th>📱 Короткий</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<span class="faint">Опубликованных выпусков за 30 дней нет</span>'}</div></div>`;
   }
 
   // ---------- статистика коротких (шаг 9, 19.12): ролики по площадкам, 7-й день, % досмотра, подписки, переходы в длинный,

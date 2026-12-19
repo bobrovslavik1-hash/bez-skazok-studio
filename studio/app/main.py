@@ -1702,6 +1702,12 @@ def shorts_stats(user=Depends(auth.current_user)):
     return shorts.stats_page(user['workspace_id'])
 
 
+@app.get('/api/shorts/compare')
+def shorts_compare(days: int = 30, user=Depends(auth.current_user)):
+    """(19.12) Новости: длинный и короткий выпуск того же дня рядом — реакции и комментарии на 1000 просмотров, досмотр."""
+    return shorts.compare(max(7, min(120, int(days))), user['workspace_id'])
+
+
 @app.post('/api/shorts/experiments')
 async def shorts_experiment(request: Request, user=Depends(auth.current_user)):
     """Заготовка эксперимента коротких → журнал экспериментов (запланирован)."""

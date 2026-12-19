@@ -261,6 +261,33 @@ except ValueError:
 check(any(x['code'] == 'KN-WS' for x in shorts.stats_page()['experiments']), 'эксперимент виден в статистике коротких')
 check([s_ for s_ in shorts.STEPS if s_[0] == 9][0][3] == 'done', 'шаг 9 отмечен в разделе Студии')
 
+# ---------- длинные и короткие рядом (19.12) ----------
+pd = (now - _dt.timedelta(days=2))
+for eid, did, mode, vr in (('news-20261217-1500-pl', 'news', 'rec', {}), ('short_day-20261217-1900-ps', 'short_day', 'vrec', {'duration': 170.0})):
+    db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, script, meta, updated_at) VALUES (%s, %s, %s, 'published', %s, %s, %s, %s) "
+         "ON CONFLICT (id) DO NOTHING", (eid, did, mode, 'Y' + eid[-2:], json.dumps({'yt_title': eid}),
+                                         json.dumps({'timeline': [{'s': 'published', 'at': pd.isoformat()}], 'fb_video_id': 'F' + eid[-2:], 'v_result': vr,
+                                                     'stats': {'total_ms': 1200000} if mode == 'rec' else {}}), pd))
+for eid, plat, v, lk, cm, ex in (('news-20261217-1500-pl', 'youtube', 1000, 10, 2, {'avg_pct': 31.0}), ('news-20261217-1500-pl', 'facebook', 2000, 20, 4, {'shares': 6, 'avg_s': 120}),
+                                 ('short_day-20261217-1900-ps', 'youtube', 3000, 60, 15, {'avg_pct': 66.0}), ('short_day-20261217-1900-ps', 'facebook', 1000, 30, 12, {'shares': 3, 'avg_s': 85})):
+    db.x("INSERT INTO studio_stats (workspace_id, episode_id, platform, views, likes, comments, extra, checked_at) VALUES ('main', %s, %s, %s, %s, %s, %s, now()) "
+         "ON CONFLICT (workspace_id, episode_id, platform) DO UPDATE SET views = EXCLUDED.views, likes = EXCLUDED.likes, comments = EXCLUDED.comments, extra = EXCLUDED.extra",
+         (eid, plat, v, lk, cm, json.dumps(ex)))
+cmpd = shorts.compare(30)
+day = pd.astimezone(__import__('zoneinfo').ZoneInfo('Europe/Sofia')).date().isoformat()
+row = next((x for x in cmpd['days'] if x['day'] == day), None)
+check(row and row['long'] and row['long']['id'] == 'news-20261217-1500-pl' and row['short'] and row['short']['id'] == 'short_day-20261217-1900-ps',
+      'сравнение: длинный и короткий одного дня — одной строкой', row and (row['long'] or {}).get('id'))
+fbl, fbs = row['long']['plats']['facebook'], row['short']['plats']['facebook']
+check(fbl['react_1000'] == 15.0 and fbs['react_1000'] == 45.0 and fbs['com_1000'] == 12.0 and fbl['com_1000'] == 2.0,
+      'Facebook: реакции и комментарии на 1000 просмотров (длинный 15 и 2, короткий 45 и 12)', (fbl, fbs))
+check(fbl['pct'] == 10.0 and fbs['pct'] == 50.0 and row['short']['plats']['youtube']['pct'] == 66.0, '% досмотра: Facebook — средний просмотр / длина, YouTube — Analytics')
+fbsum = next(r for r in cmpd['summary'] if r['platform'] == 'facebook')
+check(fbsum['long']['n'] >= 1 and fbsum['short']['n'] >= 1 and fbsum.get('react_x') is not None, 'итог по площадке: медианы и «короткие / длинные»', fbsum)
+check(cmpd['both_days'] >= 1 and cmpd['hints'], 'есть подсказки, что улучшать', cmpd['hints'][:1])
+sd = {g['id']: g for g in stats.directions()['directions']}
+check(sd.get('short_day', {}).get('format') == 'vertical' and sd.get('news', {}).get('format') == 'horizontal', 'статистика: у направления виден формат (вкладка «Новости · короткие» рядом с длинными)')
+
 # ---------- монтажный стол коротких (19.12) ----------
 import tempfile  # noqa: E402
 from app import montage  # noqa: E402

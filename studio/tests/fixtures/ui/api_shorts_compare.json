@@ -1,0 +1,195 @@
+{
+ "days": [
+  {
+   "day": "2026-12-18",
+   "long": null,
+   "short": {
+    "id": "short_day-20261218-1900-vb",
+    "title": "Короткие B",
+    "duration": 168,
+    "plats": {
+     "youtube": {
+      "views": 800,
+      "likes": 1,
+      "comments": 0,
+      "shares": null,
+      "react_1000": 1.2,
+      "com_1000": 0.0,
+      "pct": 58.0
+     }
+    }
+   }
+  },
+  {
+   "day": "2026-12-17",
+   "long": {
+    "id": "news-20261217-1500-pl",
+    "title": "news-20261217-1500-pl",
+    "duration": 1200,
+    "plats": {
+     "youtube": {
+      "views": 1000,
+      "likes": 10,
+      "comments": 2,
+      "shares": null,
+      "react_1000": 12.0,
+      "com_1000": 2.0,
+      "pct": 31.0
+     },
+     "facebook": {
+      "views": 2000,
+      "likes": 20,
+      "comments": 4,
+      "shares": 6,
+      "react_1000": 15.0,
+      "com_1000": 2.0,
+      "pct": 10.0
+     }
+    }
+   },
+   "short": {
+    "id": "short_day-20261217-1900-ps",
+    "title": "short_day-20261217-1900-ps",
+    "duration": 170,
+    "plats": {
+     "youtube": {
+      "views": 3000,
+      "likes": 60,
+      "comments": 15,
+      "shares": null,
+      "react_1000": 25.0,
+      "com_1000": 5.0,
+      "pct": 66.0
+     },
+     "facebook": {
+      "views": 1000,
+      "likes": 30,
+      "comments": 12,
+      "shares": 3,
+      "react_1000": 45.0,
+      "com_1000": 12.0,
+      "pct": 50.0
+     }
+    }
+   }
+  },
+  {
+   "day": "2026-12-15",
+   "long": {
+    "id": "news-20261215-1500-rx",
+    "title": "news-20261215-1500-rx",
+    "duration": null,
+    "plats": {
+     "youtube": {
+      "views": null,
+      "likes": null,
+      "comments": null,
+      "shares": null,
+      "pct": null
+     }
+    }
+   },
+   "short": null
+  },
+  {
+   "day": "2026-12-11",
+   "long": null,
+   "short": {
+    "id": "short_day-20261210-1900-va",
+    "title": "Короткие A",
+    "duration": 170,
+    "plats": {
+     "youtube": {
+      "views": 2400,
+      "likes": 1,
+      "comments": 0,
+      "shares": null,
+      "react_1000": 0.4,
+      "com_1000": 0.0,
+      "pct": 64.5
+     },
+     "facebook": {
+      "views": 900,
+      "likes": 1,
+      "comments": 0,
+      "shares": null,
+      "react_1000": 1.1,
+      "com_1000": 0.0,
+      "pct": 50.0
+     },
+     "telegram": {
+      "views": null,
+      "likes": null,
+      "comments": null,
+      "shares": null,
+      "pct": null
+     }
+    }
+   }
+  }
+ ],
+ "summary": [
+  {
+   "platform": "youtube",
+   "long": {
+    "n": 2,
+    "views": 1000,
+    "react_1000": 12.0,
+    "com_1000": 2.0,
+    "pct": 31.0
+   },
+   "short": {
+    "n": 3,
+    "views": 2400,
+    "react_1000": 1.2,
+    "com_1000": 0.0,
+    "pct": 64.5
+   },
+   "react_x": 0.1,
+   "com_x": 0.0
+  },
+  {
+   "platform": "facebook",
+   "long": {
+    "n": 1,
+    "views": 2000,
+    "react_1000": 15.0,
+    "com_1000": 2.0,
+    "pct": 10.0
+   },
+   "short": {
+    "n": 2,
+    "views": 950.0,
+    "react_1000": 23.1,
+    "com_1000": 6.0,
+    "pct": 50.0
+   },
+   "react_x": 1.54,
+   "com_x": 3.0
+  },
+  {
+   "platform": "telegram",
+   "long": {
+    "n": 0,
+    "views": null,
+    "react_1000": null,
+    "com_1000": null,
+    "pct": null
+   },
+   "short": {
+    "n": 1,
+    "views": null,
+    "react_1000": null,
+    "com_1000": null,
+    "pct": null
+   },
+   "react_x": null,
+   "com_x": null
+  }
+ ],
+ "hints": [
+  "Мало данных: выводы — с 3+ пар «длинный + короткий» на площадке (лучше 7+)."
+ ],
+ "period_days": 30,
+ "both_days": 1
+}
