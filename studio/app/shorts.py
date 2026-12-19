@@ -24,6 +24,9 @@ PRESET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shorts_p
 LAYOUTS = ('host', 'close', 'split', 'window', 'voice', 'card')
 ANCHORS = ('bottom', 'center', 'top')
 FITS = ('width', 'cover_blur', 'width_blur', 'native', 'cover')
+PLATE_STYLES = ('dark', 'red', 'white')   # (19.12, v3) плашки сюжета: тёмная / красные ленты как у BBC / белая коробка; rotate — по дням
+CARD_THEMES = ('dark', 'mix', 'red', 'white')
+INTRO_VARIANTS = ('photo', 'brand')
 INTRO_STYLES = ('overlay', 'stamp', 'cover')   # заставка: плашка дня поверх крючка / штамп дня 0,8 с / обложка 1 с, как у длинных (сервер монтажа vertical.INTRO_STYLES)
 SAFE_BOTTOM_Y = 1920 - 672   # ниже — подписи и кнопки площадок
 
@@ -49,6 +52,18 @@ class PresetError(ValueError):
 def default_preset() -> dict:
     with open(PRESET_FILE, encoding='utf-8') as f:
         return json.load(f)
+
+
+def _choice(d, key, allowed, where, errs):
+    """Необязательный выбор из списка или «rotate» (по дням, со списком в <where>.rotate)."""
+    v = d.get(key) if isinstance(d, dict) else None
+    if v is None:
+        return
+    if v != 'rotate' and v not in allowed:
+        errs.append(f'{where}.{key}: ' + ', '.join(allowed) + ' или rotate')
+    rot = d.get('rotate')
+    if rot is not None and not (isinstance(rot, list) and rot and all(x in allowed for x in rot)):
+        errs.append(f'{where}.rotate: список из ' + ', '.join(allowed))
 
 
 def _num(d, key, lo, hi, where, errs, required=True):
@@ -135,6 +150,12 @@ def validate(p) -> list:
             _num(it, 'overlay_s', 1.0, 4.0, 'intro', errs, required=False)
             _num(it, 'stamp_s', 0.4, 1.5, 'intro', errs, required=False)
             _num(it, 'cover_s', 0.5, 2.0, 'intro', errs, required=False)
+            _choice(it, 'variant', INTRO_VARIANTS, 'intro', errs)
+            if it.get('badge') not in (None, 'band', 'pill'):
+                errs.append('intro.badge: band или pill')
+    _num(safe, 'side', 0, 150, 'safe', errs, required=False)   # (19.12, v3) поле с боков: телефоны 19,5:9 режут по ~54 px
+    _choice(p.get('plates') or {}, 'style', PLATE_STYLES, 'plates', errs)
+    _choice(p.get('cards') or {}, 'theme', CARD_THEMES, 'cards', errs)
     r = p.get('rules') or {}
     _num(r, 'min_shot_s', 0.8, 6, 'rules', errs)
     _num(r, 'max_shot_s', 2, 12, 'rules', errs)
@@ -206,6 +227,7 @@ def ensure(ws: str = config.WORKSPACE) -> None:
              'VALUES (%s, %s, 1, %s, TRUE, %s, %s) ON CONFLICT DO NOTHING',
              (ws, p['name'], json.dumps(p, ensure_ascii=False), 'первая версия: 6 шаблонов по плану 18.12', 'claude'))
         db.set_setting('mig:preset_v2_1912', True, ws)   # новая база сразу с этим файлом — переносить нечего
+        db.set_setting('mig:preset_v3_1912', True, ws)
     if not db.get_setting('mig:preset_v2_1912', None, ws):
         # (19.12, Алекс: «субтитры с самого низу — сейчас на груди», «заставка как обложки длинных») — действующий пресет первой версии
         # (не правленый руками) → новая версия из файла: субтитры внизу (низ 1500, левее кнопок), заставка-обложка. Вернуть — «Вернуть v1»
@@ -218,6 +240,20 @@ def ensure(ws: str = config.WORKSPACE) -> None:
                 pass
         db.x("UPDATE studio_directions SET fx_v_intro = 'TRUE', updated_at = now(), updated_by = 'claude' WHERE workspace_id = %s AND id = 'short_day'", (ws,))
         db.set_setting('mig:preset_v2_1912', True, ws)
+    if not db.get_setting('mig:preset_v3_1912', None, ws):
+        # (19.12, скрины Алекса Shorts / Reels / Facebook) — действующий пресет v2 из файла (не правленый руками) → v3: субтитры ниже
+        # (1590 — выше подписи Instagram), поля 70 px с боков, плашки и карточки в цветах (по дням для теста), заставка v2 с пилюлей
+        # «● БЕЗ СКАЗОК» и датой. Вернуть — «Вернуть v2» в «Короткие новости → Обзор → пресет»
+        cur = db.q1('SELECT data FROM studio_layout_presets WHERE workspace_id = %s AND name = %s AND active', (ws, p['name']))
+        cd = (cur or {}).get('data') or {}
+        if (cd.get('safe') or {}).get('bottom') == 400 and (((cd.get('layouts') or {}).get('host') or {}).get('subs') or {}).get('y') == 1500 \
+                and 'side' not in (cd.get('safe') or {}):
+            try:
+                save(p['name'], p, 'v3: зоны Shorts, Reels и Facebook по скринам (субтитры 1590, поля 70), плашки red/white/dark и карточки mix, '
+                     'заставка v2: «● БЕЗ СКАЗОК» с датой, фото или фирменный фон по дням (Алекс 19.12)', 'claude', ws)
+            except PresetError:
+                pass
+        db.set_setting('mig:preset_v3_1912', True, ws)
 
 
 def _ver(r: dict) -> dict:
@@ -475,6 +511,18 @@ EXP_TEMPLATES = {
                'change': 'отдельная версия 3:30 только для Facebook (остальные площадки — 2:50)',
                'metric': 'Facebook: просмотры на 7-й день', 'metric_key': 'fb_d7_views', 'threshold': 'просмотры не ниже −10 %, минуты просмотра +20 %',
                'mode': 'marks', 'rollback': 'публиковать на Facebook тот же файл 2:50'},
+    'look_plates': {'code': 'KN-PL', 'title': 'Короткие: цвет плашек (красная / белая / тёмная)',
+                    'hypothesis': 'Плашки в стиле BBC (белый текст на красной ленте, белая коробка) держат внимание лучше тёмной: выше досмотр и реакции',
+                    'change': 'пресет v3: plates.style = rotate — стиль меняется по дням по кругу; какой был у ролика — в итоге монтажа (look)',
+                    'metric': '% досмотра YouTube и реакции на 1000 просмотров по стилям', 'metric_key': 'yt_d7_avg_pct',
+                    'threshold': 'лучший стиль: +3 п. п. досмотра или +20 % реакций на 4+ роликах каждого', 'mode': 'marks',
+                    'rollback': 'plates.style = dark (или вернуть v2 пресета)'},
+    'look_intro': {'code': 'KN-IN', 'title': 'Короткие: заставка — фото сюжета против фирменной',
+                   'hypothesis': 'Первая секунда с фото главного сюжета удерживает лучше фирменной (число дня крупно)',
+                   'change': 'пресет v3: intro.variant = rotate — фото и фирменная по дням; вариант ролика — в итоге монтажа',
+                   'metric': 'удержание YouTube на 3-й секунде и % досмотра', 'metric_key': 'yt_d7_avg_pct',
+                   'threshold': '+3 п. п. удержания на 3-й секунде на 4+ роликах каждого', 'mode': 'marks',
+                   'rollback': 'intro.variant = photo (или выключить заставку)'},
 }
 SHORT_PLATS = ('youtube', 'facebook', 'instagram', 'telegram')
 

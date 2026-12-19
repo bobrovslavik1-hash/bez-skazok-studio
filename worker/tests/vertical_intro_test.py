@@ -68,7 +68,8 @@ out, r = res['overlay']
 check(abs(r['duration'] - 24.0) < 0.05 and r['intro'] == {'style': 'overlay', 'seconds': 2.2}, 'overlay: длина та же (24 с), заставка 2,2 с', (r['duration'], r['intro']))
 f12, f26 = frame(out, 1.2), frame(out, 2.6)
 band = f12[320:440, 700:1000].mean()   # фон плашки правее текста
-red = f12[310:400, 40:50].reshape(-1, 3).mean(0)
+sx = v.side_x(pr)   # v3: поле 70 px (телефоны режут края)
+red = f12[310:400, sx:sx + 10].reshape(-1, 3).mean(0)
 check(band < 40, 'overlay: в 1,2 с у верхней линии — тёмная плашка дня', round(float(band), 1))
 check(red[0] > 150 and red[1] < 90, 'overlay: красная полоса слева', red.round(0).tolist())
 chip12 = f12[318:360, 1000:1040].mean()
@@ -91,21 +92,27 @@ from PIL import Image  # noqa: E402
 im = Image.open(png)
 check(im.size == (v.W, v.H), 'штамп 1080×1920')
 w, h = v.intro_png(os.path.join(tmp, 'ov.png'), pr, {'title': 'Главное за день', 'date': '19 декабря'})
-check(w == v.W - 80 and 100 < h < 260, 'плашка дня — ширина 1000, одна-две строки', (w, h))
+check(w == v.W - 2 * sx and 100 < h < 260, 'плашка дня — во всю ширину внутри полей, одна-две строки', (w, h))
 
 # cover — обложка как у длинных: первая секунда — фото сюжета, плашка канала с датой, крючок на красной ленте
 p = v.sample_plan(a)
 p['flags'] = {'fx_v_intro': True}
 p['date'] = '19 декабря'
 p['cover_lines'] = ['192 дрона за ночь', 'Главное за день']
+p['look'] = {'intro': 'photo'}
 out = os.path.join(tmp, 'cover.mp4')
 r = v.render(p, os.path.join(tmp, 'w_cover'), out)
 check(abs(r['duration'] - 25.0) < 0.06 and r['intro']['style'] == 'cover' and not r['intro'].get('error'), 'cover: обложка 1 с до первого кадра', (r['duration'], r['intro']))
 c03 = frame(out, 0.3)
-red = c03[1100:1500, 40:120].reshape(-1, 3)
+red = c03[1100:1560, sx:sx + 80].reshape(-1, 3)
 check(((red[:, 0] > 180) & (red[:, 1] < 90)).mean() > 0.1, 'cover: красная лента с крючком внизу', round(float(((red[:, 0] > 180) & (red[:, 1] < 90)).mean()), 2))
-badge = c03[300:400, 600:1050].reshape(-1, 3)
-check(((badge[:, 0] > 180) & (badge[:, 1] < 90)).mean() > 0.05 and (badge.sum(1) < 60).mean() > 0.05, 'cover: плашка «БЕЗ СКАЗОК | дата» под линией интерфейса')
+pill = c03[312:376, 760:1000].reshape(-1, 3)
+dot = c03[306:382, 600:1000].reshape(-1, 3)
+lab = c03[400:444, 860:1005].reshape(-1, 3)
+check((pill.sum(1) < 90).mean() > 0.3 and ((dot[:, 0] > 180) & (dot[:, 1] < 90)).mean() > 0.003 and (lab.min(1) > 220).mean() > 0.3,
+      'cover v2: пилюля «● БЕЗ СКАЗОК» с красной точкой, под ней дата белой меткой (Алекс 19.12)',
+      (round(float((pill.sum(1) < 90).mean()), 2), round(float((lab.min(1) > 220).mean()), 2)))
+check(c03[:, 1026:].mean() < 200 and r['intro'].get('variant') == 'photo' and r['look']['intro'] == 'photo', 'cover v2: вариант «фото», в итоге монтажа look')
 check(abs(c03.astype(int).mean() - frame(out, 1.5).astype(int).mean()) > 3, 'cover: после 1 с — ведущий')
 check(v._cover_lines({'stories': [{'t0': 3, 'title': 'Крымский мост: удар'}]}, {'title': 'Главное за день'}) == ['КРЫМСКИЙ МОСТ', 'ГЛАВНОЕ ЗА ДЕНЬ'],
       'строки обложки без КН1: заголовок первого сюжета до двоеточия + «Главное за день»')
@@ -123,6 +130,37 @@ check(abs(r['duration'] - 24.0) < 0.06 and r['intro'].get('skipped') and r['len_
 p['preset']['rules']['max_total_s'] = 179
 r = v.render(p, os.path.join(tmp, 'w_cover_ok'), os.path.join(tmp, 'cover_ok.mp4'))
 check(abs(r['duration'] - 25.0) < 0.06 and r['len_ok'] is True, 'длина сюжетов судится без обложки (25 с ролик = 24 с сюжетов, норма 24 ± 1)', (r['duration'], r['len_ok']))
+
+# v3 (19.12): фирменный вариант без фото, вид по дням, плашки и карточки в цветах
+p = v.sample_plan(a)
+p['flags'] = {'fx_v_intro': True}
+p['date'] = '19 декабря'
+p['look'] = {'intro': 'brand', 'plates': 'red'}
+out = os.path.join(tmp, 'brand.mp4')
+r = v.render(p, os.path.join(tmp, 'w_brand'), out)
+b03 = frame(out, 0.3)
+redpx = b03[400:1000, 200:900].reshape(-1, 3)
+check(r['intro'].get('variant') == 'brand' and ((redpx[:, 0] > 180) & (redpx[:, 1] < 90)).mean() > 0.01 and b03[400:1000].mean() < 80,
+      'заставка brand: тёмный фон и число дня контуром цвета канала, без фото', (r['intro'].get('variant'), round(float(b03[400:1000].mean()), 1)))
+check(r['look']['plates'] == 'red', 'look: плашки — как выбраны в плане')
+f4 = frame(out, 4.0 + 1.0)
+pl = f4[300 + 64:300 + 64 + 84, 80:500].reshape(-1, 3)
+check(((pl[:, 0] > 180) & (pl[:, 1] < 90)).mean() > 0.4, 'плашка red: заголовок на красной ленте', round(float(((pl[:, 0] > 180) & (pl[:, 1] < 90)).mean()), 2))
+lk1, lk2 = v.look({'day': '2026-12-19'}, pr), v.look({'day': '2026-12-20'}, pr)
+check(lk1['plates'] != lk2['plates'] and lk1['intro'] != lk2['intro'] and v.look({'day': '2026-12-22'}, pr)['plates'] == lk1['plates'],
+      'rotate: плашки по кругу из трёх, заставка — из двух, по дням', (lk1, lk2))
+check(v.look({}, {'plates': {'style': 'green'}})['plates'] == 'dark' and v.look({}, {})['intro'] == 'photo', 'незнакомое или без пресета — как было (dark, photo)')
+for kind, want in (('number', (190, 40, 40)), ('quote', (243, 240, 234)), ('text', (17, 17, 17))):
+    cp = os.path.join(tmp, f'c_{kind}.png')
+    v.card_png(cp, pr, kind, {'value': '192', 'label': 'дрона', 'text': 'Цитата', 'author': 'Кто', 'title': 'Заголовок'}, 'mix')
+    px = Image.open(cp).convert('RGB').getpixel((45, 1800))
+    check(sum(abs(a_ - b_) for a_, b_ in zip(px, want)) < 60, f'карточки mix: {kind} — свой цвет фона', px)
+pp = os.path.join(tmp, 'pl_white.png')
+w2, h2 = v.plate_png(pp, pr, 2, 5, 'Удар по Крымскому мосту', 'white', 'Крым')
+wim = Image.open(pp).convert('RGBA')
+check(w2 <= v.W - 2 * sx and wim.getpixel((40, 54 + 30))[:3] == (255, 255, 255), 'плашка white: белая коробка, не шире полей', (w2, h2))
+check(v._story_place({'inserts': [{'marker': '4', 'kind': 'map', 'place': 'Херсон, Украина'}]}, {'text': 'удар [4] по городу'}) == 'Херсон',
+      'место сюжета для метки — из карты вставки')
 
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

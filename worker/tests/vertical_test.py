@@ -81,7 +81,7 @@ ass = os.path.join(tmp, 'x.ass')
 n = v.seg_ass(ass, P, 'host', cs, 0, 3, True)
 body = [ln for ln in open(ass, encoding='utf-8') if ln.startswith('Dialogue:')]
 check(n > 0 and all(ln.count('\\c&H3DC8FF&') == 1 for ln in body), 'подсветка: ровно одно слово в событии', n)
-check(all('\\pos(505,1500)' in ln for ln in body), 'ведущий: субтитры внизу (низ 1500, левее кнопок — центр 505; пресет v2, 19.12)')
+check(all('\\pos(505,1590)' in ln for ln in body), 'ведущий: субтитры внизу (низ 1590 — над подписью Instagram, центр 505 — левее кнопок; пресет v3, 19.12)')
 v.seg_ass(ass, P, 'split', cs, 3, 6, True)
 check(all('\\an5\\pos(540,905)' in ln for ln in open(ass, encoding='utf-8') if ln.startswith('Dialogue:')), 'сплит: субтитры на стыке (центр 905)')
 v.seg_ass(ass, P, 'voice', cs, 6, 9, False)

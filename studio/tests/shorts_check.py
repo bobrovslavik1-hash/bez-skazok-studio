@@ -413,11 +413,45 @@ db.x("UPDATE studio_directions SET fx_v_intro = 'FALSE' WHERE id = 'short_day'")
 db.x("DELETE FROM studio_settings WHERE key = 'mig:preset_v2_1912'")
 shorts.ensure()
 act = shorts.preset('news916')
-check(act['version'] == 2 and act['data']['safe']['bottom'] == 400 and act['data']['layouts']['host']['subs']['y'] == 1500 and act['data']['intro']['style'] == 'cover',
-      'живая база: v1 → v2 (субтитры внизу, заставка-обложка), v1 можно вернуть', (act['version'], act['note']))
+check(act['version'] == 2 and act['data']['layouts']['host']['subs']['y'] == shorts.default_preset()['layouts']['host']['subs']['y'] and act['data']['intro']['style'] == 'cover',
+      'живая база: v1 → новая версия из файла (субтитры внизу, заставка-обложка), v1 можно вернуть', (act['version'], act['note']))
 check(directions.get('short_day')['fx_v_intro'] is True, 'заставка у коротких включена')
 shorts.ensure()
 check(shorts.preset('news916')['version'] == 2, 'повторный старт новую версию не делает')
+
+# ---------- пресет v3 (19.12, скрины Shorts / Reels / Facebook): живой v2 из файла → v3 ----------
+db.x("DELETE FROM studio_layout_presets WHERE name = 'news916'")
+v2 = shorts.default_preset()
+v2['safe'] = {'top': 288, 'bottom': 400, 'right': 150}
+for k in ('host', 'close', 'window', 'voice', 'card'):
+    v2['layouts'][k]['subs']['y'] = 1500
+v2['layouts']['window']['window']['x'] = 40
+for k in ('cards',):
+    v2.pop(k, None)
+v2['plates'].pop('style', None); v2['plates'].pop('rotate', None)
+for k in ('variant', 'rotate', 'badge'):
+    v2['intro'].pop(k, None)
+check(not shorts.validate(v2), 'пресет v2 (без новых ключей) по-прежнему годится', shorts.validate(v2))
+db.x("INSERT INTO studio_layout_presets (workspace_id, name, version, data, active, note, created_by) VALUES ('main', 'news916', 2, %s, TRUE, 'v2', 'claude')",
+     (json.dumps(v2, ensure_ascii=False),))
+db.x("DELETE FROM studio_settings WHERE key = 'mig:preset_v3_1912'")
+shorts.ensure()
+act = shorts.preset('news916')
+d3 = act['data']
+check(act['version'] == 3 and d3['safe'].get('side') == 70 and d3['layouts']['host']['subs']['y'] == 1590 and d3['layouts']['window']['window']['x'] == 70,
+      'живая база: v2 → v3 (субтитры 1590 над подписью Instagram, поля 70 px — телефоны режут края)', (act['version'], d3['safe']))
+check(d3['plates'].get('style') == 'rotate' and d3['cards'].get('theme') == 'mix' and d3['intro'].get('badge') == 'pill' and d3['intro'].get('variant') == 'rotate',
+      'v3: плашки и заставка по дням для теста, карточки mix, плашка «● БЕЗ СКАЗОК» с датой')
+shorts.ensure()
+check(shorts.preset('news916')['version'] == 3, 'v3: повторный старт новую версию не делает')
+for key, bad, why in ((('plates',), {'style': 'green'}, 'plates.style'), (('cards',), {'theme': 'pink'}, 'cards.theme'),
+                      (('plates',), {'style': 'rotate', 'rotate': ['red', 'blue']}, 'plates.rotate'), (('safe',), {'top': 288, 'bottom': 330, 'side': 400}, 'safe')):
+    q = copy.deepcopy(d3)
+    q[key[0]] = dict(q.get(key[0]) or {}, **bad)
+    check(any(why in e for e in shorts.validate(q)), 'v3: неправильное ' + why + ' не пройдёт', shorts.validate(q))
+q = copy.deepcopy(d3)
+q['intro']['badge'] = 'star'
+check(any('intro.badge' in e for e in shorts.validate(q)), 'v3: неправильная плашка заставки не пройдёт')
 
 # ---------- заставка в пресете (19.12) ----------
 pi = shorts.default_preset()

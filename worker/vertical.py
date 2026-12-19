@@ -349,11 +349,112 @@ def chip_png(path, preset, counter=''):
     return w, h
 
 
-def plate_png(path, preset, n, total, title):
-    """Плашка-заголовок сюжета (2–3 с в начале сюжета): номер «2/5» цветом канала и заголовок до двух строк."""
+PLATE_STYLES = ('dark', 'red', 'white')   # (19.12, Алекс: «вставки разных цветов, как у BBC») — dark как было; red — белый текст на красных
+# лентах и белая метка «2/5 | место или дата»; white — белая коробка с чёрным текстом и красной тенью; rotate — по дням для теста
+CARD_THEMES = ('dark', 'mix', 'red', 'white')   # mix: цифра — красная, цитата — белая, остальное — тёмная
+INTRO_VARIANTS = ('photo', 'brand')           # заставка-обложка: фото сюжета на весь экран / фирменный фон без фото
+
+
+def side_x(preset, old=40):
+    """Поле с боков: на телефонах 19,5:9 (iPhone) Shorts, Reels и Facebook обрезают ролик по ~54 px с каждого края (скрины Алекса 19.12).
+    В пресете v3 — safe.side = 70; без него — старые места (old)."""
+    v = (preset.get('safe') or {}).get('side')
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else old
+
+
+def _day_index(plan):
+    import datetime
+    d = str(plan.get('day') or '')
+    try:
+        return datetime.date.fromisoformat(d[:10]).toordinal()
+    except Exception:  # noqa
+        try:
+            from zoneinfo import ZoneInfo
+            return datetime.datetime.now(ZoneInfo('Europe/Sofia')).date().toordinal()
+        except Exception:  # noqa
+            return datetime.date.today().toordinal()
+
+
+def look(plan, preset):
+    """Внешний вид ролика: стиль плашек, тема карточек, вариант заставки. «rotate» в пресете — по дням по кругу (тест: какой
+    вид собирает больше реакций и досмотра); plan.look — явный выбор (стол, проверка). Записывается в итог монтажа."""
+    want = plan.get('look') or {}
+    pl = preset.get('plates') or {}
+    it = preset.get('intro') or {}
+    cd = preset.get('cards') or {}
+    di = _day_index(plan)
+
+    def pick(v, allowed, rot, default):
+        if v == 'rotate':
+            r = [x for x in (rot or allowed) if x in allowed] or list(allowed)
+            return r[di % len(r)]
+        return v if v in allowed else default
+    return {'plates': pick(want.get('plates') or pl.get('style'), PLATE_STYLES, pl.get('rotate'), 'dark'),
+            'cards': pick(want.get('cards') or cd.get('theme'), CARD_THEMES, cd.get('rotate'), 'dark'),
+            'intro': pick(want.get('intro') or it.get('variant'), INTRO_VARIANTS, it.get('rotate'), 'photo')}
+
+
+def plate_png_alt(path, preset, n, total, title, style, label=''):
+    """Плашка сюжета red / white (19.12). red — метка «2/5 | Херсон» белым с чёрным текстом, под ней строки заголовка — каждая
+    на своей красной ленте, белым; white — белая коробка с чёрным текстом и красной тенью со сдвигом, метка — красная."""
     from PIL import ImageDraw
     st = preset.get('style') or {}
-    ss, w = 2, W - 80
+    ac = hx(st.get('accent'))
+    sx = side_x(preset)
+    maxw = W - 2 * sx - 20
+    ss = 2
+    fl = pil_font(34 * ss, 'bold')
+    ft = pil_font((64 if style == 'red' else 58) * ss, 'bold')   # крупно, как у BBC: читается на телефоне с первого взгляда
+    probe_ = ImageDraw.Draw(_canvas(10, 10, ss))
+    num = f'{n}/{total}' if total else str(n)
+    lab = num + (f'  |  {label}' if label else '')
+    lw = int(probe_.textlength(lab, font=fl) / ss) + 32
+    lh = 54
+    text = str(title or '').strip()
+    if style == 'white':
+        text = text.upper()
+    lines = _wrap(text, ft, (maxw - 60) * ss, probe_, max_lines=2) or ['']
+    tws = [int(probe_.textlength(ln, font=ft) / ss) for ln in lines]
+    th = 84 if style == 'red' else 78
+    if style == 'red':
+        w = max(lw, max(tws) + 44)
+        h = lh + 10 + th * len(lines) + 6 * (len(lines) - 1)
+        im = _canvas(w, h, ss)
+        dr = ImageDraw.Draw(im)
+        dr.rectangle((0, 0, lw * ss, lh * ss), fill=(255, 255, 255, 255))
+        dr.text((16 * ss, lh * ss // 2), lab, font=fl, fill=(17, 17, 17, 255), anchor='lm')
+        y = lh + 10
+        for ln, tw_ in zip(lines, tws):
+            dr.rectangle((0, y * ss, (tw_ + 44) * ss, (y + th) * ss), fill=ac + (255,))
+            dr.text((22 * ss, (y + th / 2) * ss), ln, font=ft, fill=(255, 255, 255, 255), anchor='lm')
+            y += th + 6
+    else:   # white
+        off = 12
+        bw = max(tws) + 56
+        bh = th * len(lines) + 24
+        w = max(lw, bw + off)
+        h = lh + bh + off
+        im = _canvas(w, h, ss)
+        dr = ImageDraw.Draw(im)
+        dr.rectangle((0, 0, lw * ss, lh * ss), fill=ac + (255,))
+        dr.text((16 * ss, lh * ss // 2), lab, font=fl, fill=(255, 255, 255, 255), anchor='lm')
+        dr.rectangle((off * ss, (lh + off) * ss, (bw + off) * ss, (lh + bh + off) * ss), fill=ac + (255,))
+        dr.rectangle((0, lh * ss, bw * ss, (lh + bh) * ss), fill=(255, 255, 255, 255))
+        y = lh + 12
+        for ln in lines:
+            dr.text((28 * ss, (y + th / 2) * ss), ln, font=ft, fill=(17, 17, 17, 255), anchor='lm')
+            y += th
+    _down(im, w, h).save(path)
+    return w, h
+
+
+def plate_png(path, preset, n, total, title, style='dark', label=''):
+    """Плашка-заголовок сюжета (2–3 с в начале сюжета): номер «2/5» цветом канала и заголовок до двух строк."""
+    from PIL import ImageDraw
+    if style in ('red', 'white'):
+        return plate_png_alt(path, preset, n, total, title, style, label)
+    st = preset.get('style') or {}
+    ss, w = 2, W - 2 * side_x(preset)
     f_t = pil_font(50 * ss, 'bold')
     f_n = pil_font(40 * ss, 'bold')
     dr = ImageDraw.Draw(_canvas(10, 10, ss))
@@ -394,6 +495,13 @@ def intro_cfg(plan, preset):
     c = dict(INTRO_DEF, **{k: v for k, v in (preset.get('intro') or {}).items() if v not in (None, '')})
     if c.get('style') not in INTRO_STYLES:
         return None
+    c['date'] = date_text(plan)
+    c['variant'] = look(plan, preset)['intro']
+    return c
+
+
+def date_text(plan):
+    """«19 декабря»: plan.date или сегодня по Софии."""
     d = plan.get('date')
     if not d:
         import datetime
@@ -403,8 +511,7 @@ def intro_cfg(plan, preset):
         except Exception:  # noqa
             now = datetime.datetime.now()
         d = f'{now.day} {MONTHS_GEN[now.month - 1]}'
-    c['date'] = str(d)
-    return c
+    return str(d)
 
 
 def intro_png(path, preset, cfg, full=False):
@@ -417,7 +524,7 @@ def intro_png(path, preset, cfg, full=False):
     date = str(cfg.get('date') or '').upper()
     ss = 2
     if not full:
-        w = W - 80
+        w = W - 2 * side_x(preset)
         f1, f2 = pil_font(58 * ss, 'bold'), pil_font(30 * ss, 'bold')
         dr = ImageDraw.Draw(_canvas(10, 10, ss))
         lines = _wrap(title, f1, (w - 80) * ss, dr, max_lines=2)
@@ -469,49 +576,117 @@ def _cover_lines(plan, cfg):
     return [x.upper() for x in lines] or [str(cfg.get('title') or INTRO_DEF['title']).upper()]
 
 
+def _brand_bg(preset, cfg):
+    """Фирменный фон заставки без фото (вариант brand, 19.12): тёмный градиент, сетка как у карточек, красное свечение снизу слева
+    и большое число дня контуром — «выпуск за 19-е»."""
+    from PIL import Image, ImageDraw, ImageFilter
+    st = preset.get('style') or {}
+    ac = hx(st.get('accent'))
+    g = Image.new('L', (1, H))
+    for y in range(H):
+        g.putpixel((0, y), int(26 - 14 * y / H))
+    im = Image.merge('RGB', [g.resize((W, H))] * 3)
+    dr = ImageDraw.Draw(im)
+    for x in range(0, W, 90):
+        dr.line((x, 0, x, H), fill=(36, 36, 36), width=1)
+    glow = Image.new('L', (W, H), 0)
+    ImageDraw.Draw(glow).ellipse((-420, 980, 760, 2240), fill=120)
+    glow = glow.filter(ImageFilter.GaussianBlur(190))
+    im.paste(Image.new('RGB', (W, H), ac), (0, 0), glow)
+    dr = ImageDraw.Draw(im)
+    date = str(cfg.get('date') or '')
+    day = date.split()[0] if date.split() and date.split()[0].isdigit() else ''
+    if day:
+        f = pil_font(560, 'black')
+        dr.text((W / 2, 720), day, font=f, fill=(20, 20, 20), anchor='mm', stroke_width=6, stroke_fill=ac)
+        mon = ' '.join(date.split()[1:]).upper()
+        if mon:
+            dr.text((W / 2, 1040), mon, font=pil_font(70, 'black'), fill=(235, 235, 235), anchor='mm')
+    return im
+
+
+def _pill_badge(im, preset, cfg, top):
+    """Плашка-пилюля «● БЕЗ СКАЗОК» (как значок в ролике, Алекс 19.12: «круглая с красной точкой — нравится больше»), под ней —
+    дата белой меткой. Справа, под линией интерфейса, в поле side."""
+    from PIL import ImageDraw
+    st = preset.get('style') or {}
+    ac = hx(st.get('accent'))
+    sx = side_x(preset, 36)
+    dr = ImageDraw.Draw(im, 'RGBA')
+    logo = str(st.get('logo') or 'БЕЗ СКАЗОК').upper()
+    f = pil_font(36, 'bold')
+    h = 76
+    tw = dr.textlength(logo, font=f)
+    w = int(30 + 18 + 16 + tw + 32)
+    x1, y0 = W - sx, top + 18
+    x0 = x1 - w
+    dr.rounded_rectangle((x0, y0, x1, y0 + h), radius=h // 2, fill=(17, 17, 17, 222))
+    dr.ellipse((x0 + 30, y0 + h / 2 - 10, x0 + 50, y0 + h / 2 + 10), fill=ac + (255,))
+    dr.text((x0 + 64, y0 + h / 2), logo, font=f, fill=(255, 255, 255, 255), anchor='lm')
+    date = str(cfg.get('date') or '').upper()
+    if date:
+        fd = pil_font(32, 'bold')
+        dw = int(dr.textlength(date, font=fd) + 36)
+        dy = y0 + h + 12
+        dr.rectangle((x1 - dw, dy, x1, dy + 54), fill=(255, 255, 255, 255))
+        dr.text((x1 - dw / 2, dy + 27), date, font=fd, fill=(17, 17, 17, 255), anchor='mm')
+
+
 def cover_png(path, preset, cfg, lines, photo=None):
-    """Обложка 9:16 (заставка cover): фото на весь кадр с затемнением, плашка канала с датой под линией 288, крючок на ленте цвета
-    канала (наклон −10°, как у длинных), вторая строка — белая с чёрной обводкой; текст — в нижней безопасной зоне."""
-    from PIL import Image, ImageDraw, ImageEnhance
+    """Обложка 9:16 (заставка cover): фото на весь кадр с затемнением (вариант photo) или фирменный фон (brand, и когда фото нет),
+    плашка канала с датой под линией 288 (intro.badge: pill — «● БЕЗ СКАЗОК» и дата под ней, band — лента как у длинных),
+    крючок на ленте цвета канала (наклон −10°, как у длинных), вторая строка — белая с чёрной обводкой; текст — в нижней безопасной зоне."""
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
     st = preset.get('style') or {}
     ac = hx(st.get('accent'))
     safe = preset.get('safe') or {}
     top, low = int(safe.get('top', 288)), H - int(safe.get('bottom', 672))
-    if photo and os.path.exists(photo):
+    sx = side_x(preset, 50)
+    use_photo = photo and os.path.exists(photo) and cfg.get('variant', 'photo') != 'brand'
+    if use_photo:
         im = Image.open(photo).convert('RGB')
         k = max(W / im.width, H / im.height)
         im = im.resize((int(im.width * k) + 1, int(im.height * k) + 1), Image.LANCZOS)
         x0, y0 = (im.width - W) // 2, max(0, min(im.height - H, int((im.height - H) * 0.35)))
         im = im.crop((x0, y0, x0 + W, y0 + H))
+        if k > 1.6:   # фото маленькое или горизонтальное (растянуто) — чуть резкости, чтобы на весь экран не было «мыла»
+            im = im.filter(ImageFilter.UnsharpMask(radius=2.2, percent=70, threshold=2))
         im = ImageEnhance.Contrast(ImageEnhance.Color(im).enhance(1.12)).enhance(1.08)
+    elif cfg.get('variant') == 'brand' or (preset.get('intro') or {}).get('badge') == 'pill':
+        im = _brand_bg(preset, cfg)
     else:
         im = Image.new('RGB', (W, H), hx(st.get('bg'), '#111111'))
     # затемнение: снизу (под текст) и сверху (под плашку)
     sh_ = Image.new('L', (1, H))
     for y in range(H):
-        b = max(0.0, (y - H * 0.40) / (H * 0.60)) ** 1.15 * 0.92
+        b = max(0.0, (y - H * 0.40) / (H * 0.60)) ** 1.15 * (0.92 if use_photo else 0.55)
         t = max(0.0, 1 - y / (H * 0.28)) * 0.55
         sh_.putpixel((0, y), int(255 * min(0.95, max(b, t))))
     im = Image.composite(Image.new('RGB', (W, H), (0, 0, 0)), im, sh_.resize((W, H)))
     dr = ImageDraw.Draw(im)
     sk = 0.176   # tan 10°
-    # плашка «БЕЗ СКАЗОК | ДАТА» справа сверху, под линией интерфейса
-    fb = pil_font(46, 'black')
-    logo = str(st.get('logo') or 'БЕЗ СКАЗОК').upper()
-    date = str(cfg.get('date') or '').upper()
-    bh = 64
-    wl, wd = dr.textlength(logo, font=fb) + 36, (dr.textlength(date, font=fb) + 36 if date else 0)
-    bx1, by0 = W - 36, top + 22
-    bx0 = bx1 - wl - wd
+
     def band(x0, x1, y0, h, color):
         dr.polygon([(x0 + h * sk, y0), (x1 + h * sk, y0), (x1, y0 + h), (x0, y0 + h)], fill=color)
-    band(bx0, bx0 + wl, by0, bh, (13, 13, 13))
-    dr.text((bx0 + wl / 2 + bh * sk / 2, by0 + bh / 2), logo, font=fb, fill=(255, 255, 255), anchor='mm')
-    if date:
-        band(bx0 + wl, bx1, by0, bh, ac)
-        dr.text((bx0 + wl + wd / 2 + bh * sk / 2, by0 + bh / 2), date, font=fb, fill=(255, 255, 255), anchor='mm')
+    if (preset.get('intro') or {}).get('badge') == 'pill':
+        _pill_badge(im, preset, cfg, top)
+        dr = ImageDraw.Draw(im)
+    else:
+        # плашка «БЕЗ СКАЗОК | ДАТА» справа сверху, под линией интерфейса
+        fb = pil_font(46, 'black')
+        logo = str(st.get('logo') or 'БЕЗ СКАЗОК').upper()
+        date = str(cfg.get('date') or '').upper()
+        bh = 64
+        wl, wd = dr.textlength(logo, font=fb) + 36, (dr.textlength(date, font=fb) + 36 if date else 0)
+        bx1, by0 = W - side_x(preset, 36), top + 22
+        bx0 = bx1 - wl - wd
+        band(bx0, bx0 + wl, by0, bh, (13, 13, 13))
+        dr.text((bx0 + wl / 2 + bh * sk / 2, by0 + bh / 2), logo, font=fb, fill=(255, 255, 255), anchor='mm')
+        if date:
+            band(bx0 + wl, bx1, by0, bh, ac)
+            dr.text((bx0 + wl + wd / 2 + bh * sk / 2, by0 + bh / 2), date, font=fb, fill=(255, 255, 255), anchor='mm')
     # строки: крючок на ленте, вторая — белая с обводкой; снизу вверх от нижней безопасной линии
-    maxw = W - 100
+    maxw = W - 2 * sx
     def fit(text, size, smin):
         while size > smin:
             f = pil_font(size, 'black')
@@ -527,19 +702,20 @@ def cover_png(path, preset, cfg, lines, photo=None):
     y = low - 30 - h2 * len(l2) - (24 if l2 else 0) - h1 * len(l1)
     for ln in l1:
         tw = dr.textlength(ln, font=f1)
-        band(50, 50 + tw + 56, y, h1 + 6, ac)
-        dr.text((50 + 28 + (h1 + 6) * sk / 2, y + (h1 + 6) / 2), ln, font=f1, fill=(255, 255, 255), anchor='lm')
+        band(sx, sx + tw + 56, y, h1 + 6, ac)
+        dr.text((sx + 28 + (h1 + 6) * sk / 2, y + (h1 + 6) / 2), ln, font=f1, fill=(255, 255, 255), anchor='lm')
         y += h1 + 14
     y += 10
     for ln in l2:
-        dr.text((58, y + h2 / 2), ln, font=f2, fill=(255, 255, 255), anchor='lm', stroke_width=7, stroke_fill=(0, 0, 0))
+        dr.text((sx + 8, y + h2 / 2), ln, font=f2, fill=(255, 255, 255), anchor='lm', stroke_width=7, stroke_fill=(0, 0, 0))
         y += h2
     im.save(path)
     return path
 
 
-def _cover_photo(plan, host, work):
-    """Фото для обложки: первое фото сюжета (не карточка, не своя графика) → кадр первого чужого видео → кадр ведущего."""
+def _cover_photo(plan, host, work, host_ok=True):
+    """Фото для обложки: первое фото сюжета (не карточка, не своя графика) → кадр первого чужого видео → кадр ведущего
+    (host_ok; в пресете v3 вместо кадра ведущего — фирменный фон)."""
     segs = sorted(plan.get('segments') or [], key=lambda s: float(s.get('t0') or 0))
     for want in ('image', 'video'):
         for s in segs:
@@ -555,6 +731,8 @@ def _cover_photo(plan, host, work):
                 return out
             except Exception:  # noqa
                 continue
+    if not host_ok:
+        return None
     out = os.path.join(work, 'cover_host.jpg')
     try:
         sh(['ffmpeg', '-y', '-v', 'error', '-ss', '1.0', '-i', host, '-frames:v', '1', '-q:v', '3', out], timeout=120)
@@ -625,29 +803,49 @@ def ring_png(path, d, ring, color):
     return pad
 
 
-def card_png(path, preset, kind, data):
-    """Карточка сразу 9:16 (шаблон «Карточка»): quote — цитата, number — цифра, post — пост канала, text — заголовок.
-    Тёмный фон и красный акцент, как у длинных; текст в безопасной зоне (288…1248)."""
-    from PIL import Image, ImageDraw
+def card_pal(preset, kind, theme=None):
+    """Цвета карточки по теме (19.12): dark — как было; red — красный фон, белый текст; white — светлый фон, чёрный текст, красный
+    акцент; mix — цифра красная, цитата белая, остальное тёмное; rotate — по дням (look)."""
     st = preset.get('style') or {}
     ac = hx(st.get('accent'))
     bg = hx(st.get('bg'), '#111111')
+    t = theme or look({}, preset)['cards']
+    if t == 'mix':
+        t = {'number': 'red', 'quote': 'white'}.get(kind, 'dark')
+    if t == 'red':
+        b = tuple(int(c * 0.84) for c in ac)
+        return {'theme': t, 'bg': b, 'ink': (255, 255, 255), 'sub': (255, 222, 222), 'author': (255, 236, 236), 'accent': (255, 255, 255),
+                'glow': ((0, 0, 0), 60), 'grid': tuple(min(255, c + 14) for c in b), 'box': tuple(int(c * 0.78) for c in b),
+                'box_ink': (255, 255, 255), 'when': (255, 210, 210), 'dot': (17, 17, 17)}
+    if t == 'white':
+        return {'theme': t, 'bg': (243, 240, 234), 'ink': (17, 17, 17), 'sub': (110, 110, 110), 'author': (70, 70, 70), 'accent': ac,
+                'glow': (ac, 36), 'grid': (230, 226, 219), 'box': (255, 255, 255), 'box_ink': (25, 25, 25), 'when': (120, 120, 120), 'dot': ac}
+    return {'theme': 'dark', 'bg': bg, 'ink': (255, 255, 255), 'sub': (175, 175, 175), 'author': (220, 220, 220), 'accent': ac,
+            'glow': (ac, 70), 'grid': tuple(min(255, c + 10) for c in bg), 'box': (30, 30, 30), 'box_ink': (240, 240, 240), 'when': (160, 160, 160), 'dot': ac}
+
+
+def card_png(path, preset, kind, data, theme=None):
+    """Карточка сразу 9:16 (шаблон «Карточка»): quote — цитата, number — цифра, post — пост канала, text — заголовок.
+    Тёмный фон и красный акцент, как у длинных; текст в безопасной зоне (288…1248)."""
+    from PIL import Image, ImageDraw
+    pal = card_pal(preset, kind, theme)
+    ac, bg, ink = pal['accent'], pal['bg'], pal['ink']
     im = Image.new('RGB', (W, H), bg)
     dr = ImageDraw.Draw(im)
     # мягкое пятно цвета канала сверху и сетка — карточка не «пустая»
     glow = Image.new('L', (W, H), 0)
-    ImageDraw.Draw(glow).ellipse((-300, -200, W + 300, 900), fill=70)
+    ImageDraw.Draw(glow).ellipse((-300, -200, W + 300, 900), fill=pal['glow'][1])
     from PIL import ImageFilter
     glow = glow.filter(ImageFilter.GaussianBlur(160))
-    im.paste(Image.new('RGB', (W, H), ac), (0, 0), glow)
+    im.paste(Image.new('RGB', (W, H), pal['glow'][0]), (0, 0), glow)
     dr = ImageDraw.Draw(im)
     for x in range(0, W, 90):
-        dr.line((x, 0, x, H), fill=tuple(min(255, c + 10) for c in bg), width=1)
+        dr.line((x, 0, x, H), fill=pal['grid'], width=1)
     x0, top, low = 90, 420, 1030   # низ — над субтитрами шаблона (1086…1236)
     d = data or {}
     src = str(d.get('source') or '')
     if src:   # источник — сверху маленькой строкой: внизу его закрыли бы субтитры
-        dr.text((x0, 350), ((preset.get('plates') or {}).get('source_prefix', 'Источник: ') + src).upper(), font=pil_font(30, 'semi'), fill=(175, 175, 175))
+        dr.text((x0, 350), ((preset.get('plates') or {}).get('source_prefix', 'Источник: ') + src).upper(), font=pil_font(30, 'semi'), fill=pal['sub'])
     if kind == 'number':
         num = str(d.get('value') or d.get('number') or '—')
         size = 260 if len(num) <= 4 else 200 if len(num) <= 7 else 150
@@ -660,7 +858,7 @@ def card_png(path, preset, kind, data):
             if len(lines) * int(size * 1.26) <= low - y:
                 break
         for ln in _wrap(d.get('label') or '', fl, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.26))):
-            dr.text((x0, y), ln, font=fl, fill=(255, 255, 255))
+            dr.text((x0, y), ln, font=fl, fill=ink)
             y += int(size * 1.26)
     elif kind == 'quote':
         fq = pil_font(220, 'bold')
@@ -678,25 +876,25 @@ def card_png(path, preset, kind, data):
         lines = _wrap(text, ft, W - 2 * x0, dr, max(1, room // int(size * 1.28)))
         y = y0
         for ln in lines:
-            dr.text((x0, y), ln, font=ft, fill=(255, 255, 255))
+            dr.text((x0, y), ln, font=ft, fill=ink)
             y += int(size * 1.28)
         if alines:
             dr.rectangle((x0, y + 18, x0 + 70, y + 24), fill=ac)
             y += 40
             for ln in alines:
-                dr.text((x0, y), ln, font=fa, fill=(220, 220, 220))
+                dr.text((x0, y), ln, font=fa, fill=pal['author'])
                 y += 48
     elif kind == 'post':
-        dr.rounded_rectangle((x0 - 30, top, W - x0 + 30, low), radius=36, fill=(30, 30, 30))
+        dr.rounded_rectangle((x0 - 30, top, W - x0 + 30, low), radius=36, fill=pal['box'])
         fc = pil_font(42, 'bold')
-        dr.ellipse((x0, top + 40, x0 + 84, top + 124), fill=ac)
+        dr.ellipse((x0, top + 40, x0 + 84, top + 124), fill=pal['dot'])
         dr.text((x0 + 42, top + 82), (str(d.get('channel') or '?')[:1]).upper(), font=fc, fill=(255, 255, 255), anchor='mm')
-        dr.text((x0 + 108, top + 60), str(d.get('channel') or ''), font=fc, fill=(255, 255, 255))
-        dr.text((x0 + 108, top + 112), str(d.get('when') or ''), font=pil_font(30, 'semi'), fill=(160, 160, 160))
+        dr.text((x0 + 108, top + 60), str(d.get('channel') or ''), font=fc, fill=ink)
+        dr.text((x0 + 108, top + 112), str(d.get('when') or ''), font=pil_font(30, 'semi'), fill=pal['when'])
         ft = pil_font(46, 'semi')
         y = top + 190
         for ln in _wrap(d.get('text') or '', ft, W - 2 * x0 - 20, dr, 6):
-            dr.text((x0, y), ln, font=ft, fill=(240, 240, 240))
+            dr.text((x0, y), ln, font=ft, fill=pal['box_ink'])
             y += 66
     else:
         title = str(d.get('title') or d.get('text') or '').upper()
@@ -708,7 +906,7 @@ def card_png(path, preset, kind, data):
             if len(lines) * int(size * 1.2) <= low - y:
                 break
         for ln in _wrap(title, ft, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.2))):
-            dr.text((x0, y), ln, font=ft, fill=(255, 255, 255))
+            dr.text((x0, y), ln, font=ft, fill=ink)
             y += int(size * 1.2)
     im.save(path)
     return path
@@ -1032,9 +1230,11 @@ def build_assets(plan, preset, work):
     stories = sorted(plan.get('stories') or [], key=lambda s: float(s['t0']))
     a['stories'] = []
     total = len(stories)
+    lk = look(plan, preset)
+    day = date_text(plan).upper()
     for i, s in enumerate(stories):
         pp = os.path.join(work, f'plate_{i + 1}.png')
-        pw, ph = plate_png(pp, preset, i + 1, total, s.get('title') or '')
+        pw, ph = plate_png(pp, preset, i + 1, total, s.get('title') or '', lk['plates'], str(s.get('place') or '').strip() or day)
         cp = os.path.join(work, f'chip_{i + 1}.png')
         cw, chh = chip_png(cp, preset, f'{i + 1}/{total}' if (preset.get('plates') or {}).get('counter', True) else '')
         a['stories'].append({'t0': float(s['t0']), 'plate': pp, 'pw': pw, 'ph': ph, 'chip': cp, 'cw': cw})
@@ -1061,6 +1261,7 @@ def overlays_fn(plan, preset, assets, plates_on=True):
     значок «логотип + n/N» справа сверху — всё время, кроме плашки (в ней тот же номер). Времена — от начала сегмента."""
     safe = preset.get('safe') or {}
     top = int(safe.get('top', 288))
+    sx = side_x(preset)   # 40 как было; v3 — 70 (телефоны режут края)
     story_s = float((preset.get('plates') or {}).get('story_s', 2.6))
     sty = int((preset.get('plates') or {}).get('story_y', top + 12))
     stories = assets['stories']
@@ -1085,10 +1286,10 @@ def overlays_fn(plan, preset, assets, plates_on=True):
         if src in assets['sources']:
             sp, _, sh_ = assets['sources'][src]
             if lay == 'split':
-                xy = (24, int((preset['layouts']['split'].get('insert') or {}).get('y', 300)) + 18)
+                xy = (side_x(preset, 24), int((preset['layouts']['split'].get('insert') or {}).get('y', 300)) + 18)
             else:
                 sy = int((preset['layouts'][lay].get('subs') or {}).get('y', 1236))
-                xy = (40, sy - 2 * int((preset.get('subs') or {}).get('line_px', 80)) - 24 - sh_)
+                xy = (sx, sy - 2 * int((preset.get('subs') or {}).get('line_px', 80)) - 24 - sh_)
             if lay == 'split' and plates_on:   # в сплите подпись под плашкой сюжета — пока висит плашка, подписи нет
                 cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L})
                 for a, b in zip(cuts, cuts[1:]):
@@ -1101,9 +1302,9 @@ def overlays_fn(plan, preset, assets, plates_on=True):
         for st in stories:
             a, b = st['t0'] - t0, st['t0'] + story_s - t0
             if b > 0 and a < L:
-                out.append({'png': st['plate'], 'x': 40, 'y': sty, 'a': a, 'b': b, 'fade': True})
+                out.append({'png': st['plate'], 'x': sx, 'y': sty, 'a': a, 'b': b, 'fade': True})
         if intro and t0 < i_end:   # плашка дня (заставка overlay): въезд слева в первом сегменте, уход растворением
-            out.append({'png': intro['png'], 'x': 40, 'y': sty, 'a': -t0, 'b': i_end - t0, 'fade': True, 'slide': t0 < 0.05})
+            out.append({'png': intro['png'], 'x': sx, 'y': sty, 'a': -t0, 'b': i_end - t0, 'fade': True, 'slide': t0 < 0.05})
         # значок: куски сегмента между началами сюжетов и концами плашек
         cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L}
                       | ({i_end - t0} if 0 < i_end - t0 < L else set()))
@@ -1117,7 +1318,7 @@ def overlays_fn(plan, preset, assets, plates_on=True):
             if runs and runs[-1]['png'] == png and abs(runs[-1]['b'] - a) < 1e-6:
                 runs[-1]['b'] = b
             else:
-                runs.append({'png': png, 'x': W - 30 - cw, 'y': top + 12, 'a': a, 'b': b})
+                runs.append({'png': png, 'x': W - side_x(preset, 30) - cw, 'y': top + 12, 'a': a, 'b': b})
         return out + runs
     return fn
 
@@ -1267,7 +1468,10 @@ def render(plan, work, out, vf_pre='', progress=None):
         try:
             png = os.path.join(work, 'gfx', 'intro_stamp.png')
             if ic['style'] == 'cover':
-                cover_png(png, preset, ic, _cover_lines(plan, ic), _cover_photo(plan, host, os.path.join(work, 'gfx')))
+                ph = None if ic.get('variant') == 'brand' else _cover_photo(plan, host, os.path.join(work, 'gfx'),
+                                                                            host_ok=(preset.get('intro') or {}).get('badge') != 'pill')
+                cover_png(png, preset, ic, _cover_lines(plan, ic), ph)
+                ic['variant'] = 'photo' if ph else 'brand'
             else:
                 intro_png(png, preset, ic, full=True)
             stamp = intro_stamp(png, ss_, os.path.join(work, 'intro_stamp.mp4'))
@@ -1283,7 +1487,7 @@ def render(plan, work, out, vf_pre='', progress=None):
                 '-filter_complex', '[0:a]aformat=sample_rates=48000:channel_layouts=stereo[a0];[1:a]aformat=sample_rates=48000:channel_layouts=stereo[a1];'
                 '[a0][a1]concat=n=2:v=0:a=1[a]', '-map', '[a]', '-c:a', 'aac', '-b:a', '192k', audio2])
             video, audio, total = video2, audio2, total + ss_
-            intro_res = {'style': ic['style'], 'seconds': round(ss_, 3), 'png': png}
+            intro_res = {'style': ic['style'], 'seconds': round(ss_, 3), 'png': png, 'variant': ic.get('variant')}
         except Exception as e:  # noqa — штамп не собрался: ролик без него, причина в итоге
             intro_res = {'style': ic['style'], 'error': str(e)[-200:]}
     elif ic:
@@ -1297,7 +1501,8 @@ def render(plan, work, out, vf_pre='', progress=None):
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
             'len_ok': (abs(body - tgt) <= tol + 1e-6 and fin['duration'] <= max_total + 0.05) if on('fx_v_len_check') else None,
-            'face': ctx['face'], 'intro': intro_res, 'seconds': round(time.time() - t_start, 1)}
+            'face': ctx['face'], 'intro': intro_res, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
+            'seconds': round(time.time() - t_start, 1)}
 
 
 def _cue_args(preset):
@@ -1432,7 +1637,7 @@ def sample_plan(a, seconds=24.0):
     preset['rules']['target_s'], preset['rules']['tolerance_s'] = seconds, 1
     return {'host_cut': a['host'], 'face': a['face'], 'segments': segs, 'words': words,
             'stories': [{'t0': 3.0, 'title': 'Удар по Крымскому мосту'}, {'t0': 12.5, 'title': 'Гражданство Германии'}],
-            'preset': preset, 'flags': {}}
+            'preset': preset, 'flags': {}, 'day': '2026-12-19'}   # день — постоянный: вид «по дням» (look) у эталона не меняется
 
 
 MOCKUP_AT = {'host': 1.6, 'split': 4.2, 'voice': 8.0, 'window': 11.0, 'card': 17.0, 'close': 20.0}
@@ -1519,6 +1724,15 @@ def align_words(script, words):
         for k in range(blk.size):
             m[blk.a + k] = blk.b + k
     return toks, m
+
+
+def _story_place(script, seg):
+    """Место сюжета для метки плашки «2/5 | Херсон» (19.12): у вставок сюжета (метки [n] в тексте) — place карты; нет — пусто."""
+    mks = set(re.findall(r'\[(\d+)\]', str(seg.get('text') or '')))
+    for ins in script.get('inserts') or []:
+        if str(ins.get('marker') or '') in mks and str(ins.get('place') or '').strip():
+            return str(ins['place']).split(',')[0].strip()[:28]
+    return ''
 
 
 def auto_plan(script, words, inserts, total=None, preset=None):
@@ -1663,7 +1877,8 @@ def auto_plan(script, words, inserts, total=None, preset=None):
         out[i]['t0'] = out[i - 1]['t1']
     out = [s for s in out if s['t1'] - s['t0'] > 1e-3]
     plan = {'segments': out, 'words': words, 'preset': p,
-            'stories': [{'t0': round(a, 3), 'title': segs_s[si].get('heading') or ''} for a, _, _, si in stories]}
+            'stories': [dict({'t0': round(a, 3), 'title': segs_s[si].get('heading') or ''},
+                             **({'place': _story_place(script, segs_s[si])} if _story_place(script, segs_s[si]) else {})) for a, _, _, si in stories]}
     # правила: чужое видео подряд, «голос» и лицо ≥ половины — чиним заменой шаблона (не выкидываем вставку)
     for _ in range(3):
         chk = check_plan(plan, p)

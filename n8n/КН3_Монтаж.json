@@ -1,1278 +1,1278 @@
 {
- "name": "КН3 · 📱 Монтаж коротких новостей (папка → превью)",
- "nodes": [
-  {
-   "id": "a02c5155-0901-4da8-89b9-d31b63fdf10e",
-   "name": "Что делает",
-   "type": "n8n-nodes-base.stickyNote",
-   "typeVersion": 1,
-   "position": [
-    -300,
-    -380
-   ],
-   "parameters": {
-    "content": "## 📱 КН3 · Монтаж коротких новостей (19.12, задача 68, шаг 7)\nКаждые 2 минуты: вертикальные направления с переключателем «Монтаж из папки (КН3)» → новая запись в их папке на Диске →\nсервер монтажа `/vertical/fetch` (лёгкая копия 1440×2560, лицо, звук) → AssemblyAI → `/vertical/auto` (паузы и дубли, вставки\nдлинных по меткам сценария, карточки 9:16, монтажный план по правилам кадра, ролик 1080×1920, −14 LUFS) → превью в бот и Студию.\nДлинные (К5) эти папки не смотрят. Упал — обработчик К5 помечает выпуск «Ошибка» (временный сбой — пересобирает сам один раз).\nСоздан ВЫКЛЮЧЕННЫМ: включать по слову Алекса (и переключатель у направления). Карта: docs/КОРОТКИЕ_НОВОСТИ/КАРТА.md",
-    "height": 300,
-    "width": 760,
-    "color": 5
-   }
-  },
-  {
-   "id": "dc22b643-b9b1-41e3-b19b-20cefa4b8270",
-   "name": "Каждые 2 минуты",
-   "type": "n8n-nodes-base.scheduleTrigger",
-   "typeVersion": 1.3,
-   "position": [
-    0,
-    0
-   ],
-   "parameters": {
-    "rule": {
-     "interval": [
-      {
-       "field": "cronExpression",
-       "expression": "*/2 * * * *"
+  "name": "КН3 · 📱 Монтаж коротких новостей (папка → превью)",
+  "nodes": [
+    {
+      "id": "a02c5155-0901-4da8-89b9-d31b63fdf10e",
+      "name": "Что делает",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -380
+      ],
+      "parameters": {
+        "content": "## 📱 КН3 · Монтаж коротких новостей (19.12, задача 68, шаг 7)\nКаждые 2 минуты: вертикальные направления с переключателем «Монтаж из папки (КН3)» → новая запись в их папке на Диске →\nсервер монтажа `/vertical/fetch` (лёгкая копия 1440×2560, лицо, звук) → AssemblyAI → `/vertical/auto` (паузы и дубли, вставки\nдлинных по меткам сценария, карточки 9:16, монтажный план по правилам кадра, ролик 1080×1920, −14 LUFS) → превью в бот и Студию.\nДлинные (К5) эти папки не смотрят. Упал — обработчик К5 помечает выпуск «Ошибка» (временный сбой — пересобирает сам один раз).\nСоздан ВЫКЛЮЧЕННЫМ: включать по слову Алекса (и переключатель у направления). Карта: docs/КОРОТКИЕ_НОВОСТИ/КАРТА.md",
+        "height": 300,
+        "width": 760,
+        "color": 5
       }
-     ]
-    }
-   }
-  },
-  {
-   "id": "7c8d5c96-7e7b-4a57-a17a-1e952b6cae0f",
-   "name": "Монтаж занят?",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    220,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "SELECT count(*)::int AS n FROM k_episodes WHERE status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours'",
-    "options": {}
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   }
-  },
-  {
-   "id": "dc368324-446d-405d-9663-870e5e479d91",
-   "name": "Сервер свободен?",
-   "type": "n8n-nodes-base.if",
-   "typeVersion": 2.3,
-   "position": [
-    440,
-    0
-   ],
-   "parameters": {
-    "conditions": {
-     "combinator": "and",
-     "conditions": [
-      {
-       "id": "83a184a5-22d6-435e-93e5-3a6b0a7b9d5c",
-       "leftValue": "={{ $json.n }}",
-       "operator": {
-        "operation": "equals",
-        "type": "number"
-       },
-       "rightValue": 0
+    },
+    {
+      "id": "dc22b643-b9b1-41e3-b19b-20cefa4b8270",
+      "name": "Каждые 2 минуты",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/2 * * * *"
+            }
+          ]
+        }
       }
-     ],
-     "options": {
-      "caseSensitive": true,
-      "leftValue": "",
-      "typeValidation": "loose",
-      "version": 2
-     }
     },
-    "options": {}
-   }
-  },
-  {
-   "id": "dad8deda-4461-4c61-a61c-2474d1e5a923",
-   "name": "Короткие: направления",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    660,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "SELECT d.id, d.drive_folder_id AS folder_id, d.v_preset, d.v_seconds, d.pause_cut_ms, d.pause_keep_ms, d.cut_pauses, d.cut_retakes, d.fx_v_word_hl, d.fx_v_plates, d.fx_v_transitions, d.fx_v_len_check, d.fx_v_face, d.fx_v_intro, (SELECT p.data FROM studio_layout_presets p WHERE p.workspace_id = d.workspace_id AND p.name = d.v_preset AND p.active) AS preset FROM studio_directions d WHERE d.workspace_id = 'main' AND d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_montage = 'TRUE' AND coalesce(d.drive_folder_id, '') <> '' ORDER BY d.sort, d.id",
-    "options": {}
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   },
-   "notes": "Только вертикальные направления с переключателем «Монтаж из папки (КН3)»"
-  },
-  {
-   "id": "e5bd1346-3d8a-4ce3-8dab-13edd5a30f78",
-   "name": "Новые файлы в папке",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    880,
-    0
-   ],
-   "parameters": {
-    "url": "http://worker:8080/drive/list",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 60000
-    },
-    "method": "POST",
-    "sendBody": true,
-    "specifyBody": "json",
-    "jsonBody": "={{ { folder_id: $json.folder_id, subfolders: false } }}"
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "iIalyrDIP0hwQiM2",
-     "name": "Конвейер — ключ сервера монтажа"
-    }
-   },
-   "onError": "continueRegularOutput"
-  },
-  {
-   "id": "4872171e-82e1-485c-a301-2270c51bf947",
-   "name": "Видео в папках",
-   "type": "n8n-nodes-base.code",
-   "typeVersion": 2,
-   "position": [
-    1100,
-    0
-   ],
-   "parameters": {
-    "jsCode": "// Видео из папок коротких одним списком (старые сначала) — тот же ответ /drive/list, что у К5\nconst out = [];\n$input.all().forEach((it, i) => {\n  let d; try { d = $('Короткие: направления').itemMatching(i).json; } catch (e) { return; }\n  for (const x of (it.json.files || [])) {\n    if (!/^video\\//.test(x.mimeType || '') || Number(x.size || 0) < 1e6) continue;\n    out.push({ json: { direction_id: d.id, file_id: x.id, name: x.name, size: Number(x.size || 0), created: x.createdTime || '' } });\n  }\n});\nout.sort((a, b) => String(a.json.created).localeCompare(String(b.json.created)));\nreturn out;\n"
-   }
-  },
-  {
-   "id": "536aeec9-f262-4981-98fc-09a0f9e0c12e",
-   "name": "Уже видели?",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    1320,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "SELECT drive_file_id FROM k_files WHERE drive_file_id = ANY(string_to_array($1, ','))",
-    "options": {
-     "queryReplacement": "={{ [ $('Видео в папках').all().map(i => i.json.file_id).join(',') ] }}"
-    }
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   },
-   "alwaysOutputData": true,
-   "executeOnce": true
-  },
-  {
-   "id": "b0d51dc4-4b18-4146-838a-e71a6e665f59",
-   "name": "Новая запись",
-   "type": "n8n-nodes-base.code",
-   "typeVersion": 2,
-   "position": [
-    1540,
-    0
-   ],
-   "parameters": {
-    "jsCode": "// Одна новая запись за раз: сервер монтажа не собирает два ролика одновременно\nconst seen = new Set($input.all().map(i => i.json && i.json.drive_file_id).filter(Boolean));\nconst fresh = $('Видео в папках').all().map(i => i.json).filter(f => !seen.has(f.file_id));\nreturn fresh.length ? [{ json: fresh[0] }] : [];\n"
-   }
-  },
-  {
-   "id": "951b5193-9167-4406-9229-88e819a8ab25",
-   "name": "Отметить файл",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    1760,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "INSERT INTO k_files (drive_file_id, direction_id, name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-    "options": {
-     "queryReplacement": "={{ [ $json.file_id, $json.direction_id, $json.name ] }}"
-    }
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   }
-  },
-  {
-   "id": "6bf2346e-a028-434e-a47d-6527344fe62b",
-   "name": "Сценарий коротких",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    1980,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "SELECT id, script FROM k_episodes WHERE direction_id = $1 AND mode = 'sources' AND script IS NOT NULL AND status IN ('script_ready', 'inserts_ready', 'used') AND created_at > now() - interval '36 hours' ORDER BY created_at DESC LIMIT 1",
-    "options": {
-     "queryReplacement": "={{ [ $('Новая запись').first().json.direction_id ] }}"
-    }
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   },
-   "alwaysOutputData": true,
-   "executeOnce": true,
-   "notes": "Последний сценарий коротких за 36 ч (КН1). Нет — монтаж без сценария: ведущий, субтитры, паузы и дубли"
-  },
-  {
-   "id": "5391e57c-5d30-44fd-9d26-30138ee4081d",
-   "name": "Эпизод",
-   "type": "n8n-nodes-base.code",
-   "typeVersion": 2,
-   "position": [
-    2200,
-    0
-   ],
-   "parameters": {
-    "jsCode": "// Свой номер у каждой записи; сценарий — ссылка (script_id). Перезаписал — новый номер, сценарий тот же\nconst f = $('Новая запись').first().json;\nconst sc = ($input.first() && $input.first().json && $input.first().json.id) ? $input.first().json : null;\nconst st = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' }).replace(/\\D/g, '');\nconst id = f.direction_id + '-' + st.slice(0, 8) + '-' + st.slice(8, 12) + '-v' + Math.random().toString(36).slice(2, 5);\nreturn [{ json: { episode_id: id, script_id: sc ? String(sc.id) : '', has_script: !!sc, direction_id: f.direction_id,\n  file_id: f.file_id, file_name: f.name, size_mb: Math.round(f.size / 1e6) } }];\n"
-   }
-  },
-  {
-   "id": "56ac3236-104a-457f-8f4b-d0aa61d24efc",
-   "name": "Статус: запись получена",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    2420,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "INSERT INTO k_episodes (id, direction_id, mode, status, drive_file_id, script, meta, updated_at) VALUES ($1, $2, 'vrec', 'recording', $3, (SELECT script FROM k_episodes WHERE id = NULLIF($4::text, '')), jsonb_build_object('script_id', NULLIF($4::text, ''), 'file_name', $5::text, 'format', 'vertical'), now()) ON CONFLICT (id) DO NOTHING; UPDATE k_files SET episode_id = $1 WHERE drive_file_id = $3; INSERT INTO studio_outbox (text, kind) VALUES ('📱 Короткие: запись получена — ' || $5::text || CASE WHEN $4::text = '' THEN E'\\n⚠️ Сценария коротких за 36 ч нет — смонтирую без вставок (ведущий, субтитры, паузы и дубли).' ELSE '' END || E'\\nМонтирую, превью пришлю (обычно 6–15 мин).', 'episode')",
-    "options": {
-     "queryReplacement": "={{ [ $json.episode_id, $json.direction_id, $json.file_id, $json.script_id || '', $json.file_name || '' ] }}"
-    }
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   }
-  },
-  {
-   "id": "aa8614e5-46e4-4cc4-99d0-371f3c210aa6",
-   "name": "Скачать на сервер",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    2640,
-    0
-   ],
-   "parameters": {
-    "url": "http://worker:8080/vertical/fetch",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 120000
-    },
-    "method": "POST",
-    "sendBody": true,
-    "specifyBody": "json",
-    "jsonBody": "={{ { episode_id: $('Эпизод').first().json.episode_id, file_id: $('Эпизод').first().json.file_id } }}"
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "iIalyrDIP0hwQiM2",
-     "name": "Конвейер — ключ сервера монтажа"
-    }
-   }
-  },
-  {
-   "id": "1e135047-0729-42fc-83a5-9d9a0f70c2c5",
-   "name": "Ждём: загрузка",
-   "type": "n8n-nodes-base.wait",
-   "typeVersion": 1.1,
-   "position": [
-    2860,
-    0
-   ],
-   "parameters": {
-    "amount": 20
-   }
-  },
-  {
-   "id": "1e1a4f73-2594-4168-8df2-27a5ef806275",
-   "name": "Статус: загрузка",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    3080,
-    0
-   ],
-   "parameters": {
-    "url": "=http://worker:8080/jobs/{{ $('Скачать на сервер').first().json.job_id }}",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 30000
-    }
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "iIalyrDIP0hwQiM2",
-     "name": "Конвейер — ключ сервера монтажа"
-    }
-   },
-   "retryOnFail": true,
-   "maxTries": 3,
-   "waitBetweenTries": 5000
-  },
-  {
-   "id": "882348fa-85c7-497d-9983-ba83869a71eb",
-   "name": "Готово: загрузка?",
-   "type": "n8n-nodes-base.if",
-   "typeVersion": 2.3,
-   "position": [
-    3300,
-    0
-   ],
-   "parameters": {
-    "conditions": {
-     "combinator": "and",
-     "conditions": [
-      {
-       "id": "af9e81b9-d878-4e3a-b768-4f2bfcaf7803",
-       "leftValue": "={{ $json.status }}",
-       "operator": {
-        "operation": "equals",
-        "type": "string"
-       },
-       "rightValue": "done"
-      }
-     ],
-     "options": {
-      "caseSensitive": true,
-      "leftValue": "",
-      "typeValidation": "loose",
-      "version": 2
-     }
-    },
-    "options": {}
-   }
-  },
-  {
-   "id": "e5f57f55-8fed-48be-b240-9d4fa73a7180",
-   "name": "Сбой: загрузка?",
-   "type": "n8n-nodes-base.if",
-   "typeVersion": 2.3,
-   "position": [
-    3300,
-    220
-   ],
-   "parameters": {
-    "conditions": {
-     "combinator": "or",
-     "conditions": [
-      {
-       "id": "3e1cbdfc-e7bd-408d-bacc-2d0c6a6face6",
-       "leftValue": "={{ $json.status }}",
-       "operator": {
-        "operation": "equals",
-        "type": "string"
-       },
-       "rightValue": "error"
+    {
+      "id": "7c8d5c96-7e7b-4a57-a17a-1e952b6cae0f",
+      "name": "Монтаж занят?",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT count(*)::int AS n FROM k_episodes WHERE status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours'",
+        "options": {}
       },
-      {
-       "id": "dbf599b7-5abf-4313-88dd-c9bc625fd806",
-       "leftValue": "={{ $runIndex }}",
-       "operator": {
-        "operation": "gt",
-        "type": "number"
-       },
-       "rightValue": 200
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
       }
-     ],
-     "options": {
-      "caseSensitive": true,
-      "leftValue": "",
-      "typeValidation": "loose",
-      "version": 2
-     }
     },
-    "options": {}
-   }
-  },
-  {
-   "id": "18010190-9ffd-4a78-8330-9d15b0f08721",
-   "name": "Ошибка: загрузка",
-   "type": "n8n-nodes-base.stopAndError",
-   "typeVersion": 1,
-   "position": [
-    3520,
-    360
-   ],
-   "parameters": {
-    "errorMessage": "={{ 'Короткие: запись не скачалась — ' + ($json.error ? String($json.error).slice(0, 500) : 'нет результата больше часа') }}"
-   }
-  },
-  {
-   "id": "222ac30b-c81f-4148-97f5-6a8a7f0d41d6",
-   "name": "AssemblyAI: старт",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    3520,
-    0
-   ],
-   "parameters": {
-    "url": "https://api.assemblyai.com/v2/transcript",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 60000
-    },
-    "method": "POST",
-    "sendBody": true,
-    "specifyBody": "json",
-    "jsonBody": "={{ { audio_url: ($json.result || {}).audio_url, language_code: 'ru', punctuate: true, format_text: true } }}"
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "xZlWQcnrPE01XPnx",
-     "name": "AssemblyAI — расшифровка"
-    }
-   },
-   "retryOnFail": true,
-   "maxTries": 3,
-   "waitBetweenTries": 5000
-  },
-  {
-   "id": "ecf3a558-7a7f-42b4-8131-99f45702c24a",
-   "name": "Ждём расшифровку",
-   "type": "n8n-nodes-base.wait",
-   "typeVersion": 1.1,
-   "position": [
-    3740,
-    0
-   ],
-   "parameters": {
-    "amount": 15
-   }
-  },
-  {
-   "id": "91c75dc9-3f38-4892-9ef7-8597e163bc0a",
-   "name": "AssemblyAI: статус",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    3960,
-    0
-   ],
-   "parameters": {
-    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 60000
-    }
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "xZlWQcnrPE01XPnx",
-     "name": "AssemblyAI — расшифровка"
-    }
-   },
-   "retryOnFail": true,
-   "maxTries": 3,
-   "waitBetweenTries": 5000
-  },
-  {
-   "id": "797fd439-d1db-4bf3-94db-a40c0c7e198b",
-   "name": "Расшифровано?",
-   "type": "n8n-nodes-base.if",
-   "typeVersion": 2.3,
-   "position": [
-    4180,
-    0
-   ],
-   "parameters": {
-    "conditions": {
-     "combinator": "and",
-     "conditions": [
-      {
-       "id": "6139e859-3ff8-45fb-9bb2-42ac61df3248",
-       "leftValue": "={{ $json.status }}",
-       "operator": {
-        "operation": "equals",
-        "type": "string"
-       },
-       "rightValue": "completed"
+    {
+      "id": "dc368324-446d-405d-9663-870e5e479d91",
+      "name": "Сервер свободен?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "83a184a5-22d6-435e-93e5-3a6b0a7b9d5c",
+              "leftValue": "={{ $json.n }}",
+              "operator": {
+                "operation": "equals",
+                "type": "number"
+              },
+              "rightValue": 0
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
       }
-     ],
-     "options": {
-      "caseSensitive": true,
-      "leftValue": "",
-      "typeValidation": "loose",
-      "version": 2
-     }
     },
-    "options": {}
-   }
-  },
-  {
-   "id": "75d832e8-f589-4a02-a041-2522c8d5a962",
-   "name": "Сбой расшифровки?",
-   "type": "n8n-nodes-base.if",
-   "typeVersion": 2.3,
-   "position": [
-    4180,
-    220
-   ],
-   "parameters": {
-    "conditions": {
-     "combinator": "or",
-     "conditions": [
-      {
-       "id": "083eae88-b0ab-4686-b94b-7abaf71a18a9",
-       "leftValue": "={{ $json.status }}",
-       "operator": {
-        "operation": "equals",
-        "type": "string"
-       },
-       "rightValue": "error"
+    {
+      "id": "dad8deda-4461-4c61-a61c-2474d1e5a923",
+      "name": "Короткие: направления",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT d.id, d.drive_folder_id AS folder_id, d.v_preset, d.v_seconds, d.pause_cut_ms, d.pause_keep_ms, d.cut_pauses, d.cut_retakes, d.fx_v_word_hl, d.fx_v_plates, d.fx_v_transitions, d.fx_v_len_check, d.fx_v_face, d.fx_v_intro, (SELECT p.data FROM studio_layout_presets p WHERE p.workspace_id = d.workspace_id AND p.name = d.v_preset AND p.active) AS preset FROM studio_directions d WHERE d.workspace_id = 'main' AND d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_montage = 'TRUE' AND coalesce(d.drive_folder_id, '') <> '' ORDER BY d.sort, d.id",
+        "options": {}
       },
-      {
-       "id": "f8358d1b-6996-4e5b-a2a6-11d2409535ae",
-       "leftValue": "={{ $runIndex }}",
-       "operator": {
-        "operation": "gt",
-        "type": "number"
-       },
-       "rightValue": 120
-      }
-     ],
-     "options": {
-      "caseSensitive": true,
-      "leftValue": "",
-      "typeValidation": "loose",
-      "version": 2
-     }
-    },
-    "options": {}
-   }
-  },
-  {
-   "id": "3857e7c2-2c68-4b0e-845b-0b89a63a6e0a",
-   "name": "Ошибка: расшифровка",
-   "type": "n8n-nodes-base.stopAndError",
-   "typeVersion": 1,
-   "position": [
-    4400,
-    360
-   ],
-   "parameters": {
-    "errorMessage": "={{ 'Короткие: AssemblyAI не расшифровал запись — ' + String($json.error || 'дольше 30 минут').slice(0, 300) }}"
-   }
-  },
-  {
-   "id": "a030dcbd-ec8f-4e6b-b7cb-0a379289b25e",
-   "name": "Вставки длинных",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    4400,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "SELECT marker, kind, path, status, note FROM k_inserts WHERE episode_id = $1",
-    "options": {
-     "queryReplacement": "={{ [ (() => { try { const s = $('Сценарий коротких').first().json.script; const o = typeof s === 'string' ? JSON.parse(s) : s; return (o && o.v && o.v.from) || '-'; } catch (e) { return '-'; } })() ] }}"
-    }
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   },
-   "alwaysOutputData": true,
-   "executeOnce": true,
-   "notes": "Файлы вставок длинного выпуска, из которого КН1 написал сценарий (script.v.from)"
-  },
-  {
-   "id": "b9272a29-619a-4f34-bf16-691a96dd85df",
-   "name": "Задание монтажа",
-   "type": "n8n-nodes-base.code",
-   "typeVersion": 2,
-   "position": [
-    4620,
-    0
-   ],
-   "parameters": {
-    "jsCode": "// Всё для /vertical/auto: слова AssemblyAI (мс), сценарий коротких, вставки длинных, действующий пресет, переключатели\nconst e = $('Эпизод').first().json;\nconst d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {};\nlet script = {};\ntry { const s = $('Сценарий коротких').first().json.script; script = (typeof s === 'string' ? JSON.parse(s) : s) || {}; } catch (x) { script = {}; }\nconst a = $('AssemblyAI: статус').last().json || {};\nconst words = (a.words || []).map(w => ({ start: w.start, end: w.end, text: w.text }));\nconst rows = $('Вставки длинных').all().map(i => i.json).filter(r => r && r.marker);\nlet preset = d.preset;\nif (typeof preset === 'string') { try { preset = JSON.parse(preset); } catch (x) { preset = null; } }\nconst on = k => String(d[k] || '').toUpperCase() === 'TRUE';\nreturn [{ json: { words_n: words.length, has_script: !!(script.segments || []).length, body: {\n  episode_id: e.episode_id, words, script, long_inserts: rows, preset: preset || null,\n  flags: { fx_v_word_hl: on('fx_v_word_hl'), fx_v_plates: on('fx_v_plates'), fx_v_transitions: on('fx_v_transitions'),\n           fx_v_len_check: on('fx_v_len_check'), fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro') },\n  direction: { cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, pause_cut_ms: d.pause_cut_ms, pause_keep_ms: d.pause_keep_ms } } } }];\n"
-   }
-  },
-  {
-   "id": "cd80aa83-13e0-4d03-a7f4-14e7fe2fc201",
-   "name": "Статус: монтаж",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    4840,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "UPDATE k_episodes SET status = 'rendering', updated_at = now() WHERE id = $1",
-    "options": {
-     "queryReplacement": "={{ [ $('Эпизод').first().json.episode_id ] }}"
-    }
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   }
-  },
-  {
-   "id": "e6ae6b81-7bf7-48bc-b11d-009d541675b4",
-   "name": "Монтаж коротких",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    5060,
-    0
-   ],
-   "parameters": {
-    "url": "http://worker:8080/vertical/auto",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 120000
-    },
-    "method": "POST",
-    "sendBody": true,
-    "specifyBody": "json",
-    "jsonBody": "={{ $('Задание монтажа').first().json.body }}"
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "iIalyrDIP0hwQiM2",
-     "name": "Конвейер — ключ сервера монтажа"
-    }
-   }
-  },
-  {
-   "id": "8bd8c74c-03f1-4afa-b759-c14704dccb51",
-   "name": "Ждём: монтаж",
-   "type": "n8n-nodes-base.wait",
-   "typeVersion": 1.1,
-   "position": [
-    5280,
-    0
-   ],
-   "parameters": {
-    "amount": 30
-   }
-  },
-  {
-   "id": "81690a1a-17f9-4ace-a82a-5a940db74505",
-   "name": "Статус: монтаж (задача)",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    5500,
-    0
-   ],
-   "parameters": {
-    "url": "=http://worker:8080/jobs/{{ $('Монтаж коротких').first().json.job_id }}",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 30000
-    }
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "iIalyrDIP0hwQiM2",
-     "name": "Конвейер — ключ сервера монтажа"
-    }
-   },
-   "retryOnFail": true,
-   "maxTries": 3,
-   "waitBetweenTries": 5000
-  },
-  {
-   "id": "2b6e9916-4454-400a-bdd5-879865cbb171",
-   "name": "Готово: монтаж?",
-   "type": "n8n-nodes-base.if",
-   "typeVersion": 2.3,
-   "position": [
-    5720,
-    0
-   ],
-   "parameters": {
-    "conditions": {
-     "combinator": "and",
-     "conditions": [
-      {
-       "id": "2ac6022a-3cf1-4ed3-97f5-d4dcaefc49fd",
-       "leftValue": "={{ $json.status }}",
-       "operator": {
-        "operation": "equals",
-        "type": "string"
-       },
-       "rightValue": "done"
-      }
-     ],
-     "options": {
-      "caseSensitive": true,
-      "leftValue": "",
-      "typeValidation": "loose",
-      "version": 2
-     }
-    },
-    "options": {}
-   }
-  },
-  {
-   "id": "f5e58b1a-7077-45e5-b5a7-60789bf9733a",
-   "name": "Сбой: монтаж?",
-   "type": "n8n-nodes-base.if",
-   "typeVersion": 2.3,
-   "position": [
-    5720,
-    220
-   ],
-   "parameters": {
-    "conditions": {
-     "combinator": "or",
-     "conditions": [
-      {
-       "id": "c1bc70aa-cd4b-4e3b-a940-f4790f601783",
-       "leftValue": "={{ $json.status }}",
-       "operator": {
-        "operation": "equals",
-        "type": "string"
-       },
-       "rightValue": "error"
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
       },
-      {
-       "id": "f8ea8c2a-55f1-4dcc-9371-754cd5d41af7",
-       "leftValue": "={{ $runIndex }}",
-       "operator": {
-        "operation": "gt",
-        "type": "number"
-       },
-       "rightValue": 80
+      "notes": "Только вертикальные направления с переключателем «Монтаж из папки (КН3)»"
+    },
+    {
+      "id": "e5bd1346-3d8a-4ce3-8dab-13edd5a30f78",
+      "name": "Новые файлы в папке",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "url": "http://worker:8080/drive/list",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { folder_id: $json.folder_id, subfolders: false } }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "iIalyrDIP0hwQiM2",
+          "name": "Конвейер — ключ сервера монтажа"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4872171e-82e1-485c-a301-2270c51bf947",
+      "name": "Видео в папках",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Видео из папок коротких одним списком (старые сначала) — тот же ответ /drive/list, что у К5\nconst out = [];\n$input.all().forEach((it, i) => {\n  let d; try { d = $('Короткие: направления').itemMatching(i).json; } catch (e) { return; }\n  for (const x of (it.json.files || [])) {\n    if (!/^video\\//.test(x.mimeType || '') || Number(x.size || 0) < 1e6) continue;\n    out.push({ json: { direction_id: d.id, file_id: x.id, name: x.name, size: Number(x.size || 0), created: x.createdTime || '' } });\n  }\n});\nout.sort((a, b) => String(a.json.created).localeCompare(String(b.json.created)));\nreturn out;\n"
       }
-     ],
-     "options": {
-      "caseSensitive": true,
-      "leftValue": "",
-      "typeValidation": "loose",
-      "version": 2
-     }
     },
-    "options": {}
-   }
-  },
-  {
-   "id": "092b52a5-1951-43af-b5af-4acf49013897",
-   "name": "Ошибка: монтаж",
-   "type": "n8n-nodes-base.stopAndError",
-   "typeVersion": 1,
-   "position": [
-    5940,
-    360
-   ],
-   "parameters": {
-    "errorMessage": "={{ 'Короткие: монтаж не собрался — ' + ($json.error ? String($json.error).slice(0, 500) : 'дольше 40 минут') }}"
-   }
-  },
-  {
-   "id": "cfaa46d7-d592-4eab-ab83-983627718268",
-   "name": "AssemblyAI: удалить расшифровку",
-   "type": "n8n-nodes-base.httpRequest",
-   "typeVersion": 4.4,
-   "position": [
-    5940,
-    0
-   ],
-   "parameters": {
-    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
-    "authentication": "genericCredentialType",
-    "genericAuthType": "httpHeaderAuth",
-    "options": {
-     "timeout": 30000
+    {
+      "id": "536aeec9-f262-4981-98fc-09a0f9e0c12e",
+      "name": "Уже видели?",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT drive_file_id FROM k_files WHERE drive_file_id = ANY(string_to_array($1, ','))",
+        "options": {
+          "queryReplacement": "={{ [ $('Видео в папках').all().map(i => i.json.file_id).join(',') ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true
     },
-    "method": "DELETE"
-   },
-   "credentials": {
-    "httpHeaderAuth": {
-     "id": "xZlWQcnrPE01XPnx",
-     "name": "AssemblyAI — расшифровка"
+    {
+      "id": "b0d51dc4-4b18-4146-838a-e71a6e665f59",
+      "name": "Новая запись",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Одна новая запись за раз: сервер монтажа не собирает два ролика одновременно\nconst seen = new Set($input.all().map(i => i.json && i.json.drive_file_id).filter(Boolean));\nconst fresh = $('Видео в папках').all().map(i => i.json).filter(f => !seen.has(f.file_id));\nreturn fresh.length ? [{ json: fresh[0] }] : [];\n"
+      }
+    },
+    {
+      "id": "951b5193-9167-4406-9229-88e819a8ab25",
+      "name": "Отметить файл",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO k_files (drive_file_id, direction_id, name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        "options": {
+          "queryReplacement": "={{ [ $json.file_id, $json.direction_id, $json.name ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
+      }
+    },
+    {
+      "id": "6bf2346e-a028-434e-a47d-6527344fe62b",
+      "name": "Сценарий коротких",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, script FROM k_episodes WHERE direction_id = $1 AND mode = 'sources' AND script IS NOT NULL AND status IN ('script_ready', 'inserts_ready', 'used') AND created_at > now() - interval '36 hours' ORDER BY created_at DESC LIMIT 1",
+        "options": {
+          "queryReplacement": "={{ [ $('Новая запись').first().json.direction_id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "notes": "Последний сценарий коротких за 36 ч (КН1). Нет — монтаж без сценария: ведущий, субтитры, паузы и дубли"
+    },
+    {
+      "id": "5391e57c-5d30-44fd-9d26-30138ee4081d",
+      "name": "Эпизод",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Свой номер у каждой записи; сценарий — ссылка (script_id). Перезаписал — новый номер, сценарий тот же\nconst f = $('Новая запись').first().json;\nconst sc = ($input.first() && $input.first().json && $input.first().json.id) ? $input.first().json : null;\nconst st = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' }).replace(/\\D/g, '');\nconst id = f.direction_id + '-' + st.slice(0, 8) + '-' + st.slice(8, 12) + '-v' + Math.random().toString(36).slice(2, 5);\nreturn [{ json: { episode_id: id, script_id: sc ? String(sc.id) : '', has_script: !!sc, direction_id: f.direction_id,\n  file_id: f.file_id, file_name: f.name, size_mb: Math.round(f.size / 1e6) } }];\n"
+      }
+    },
+    {
+      "id": "56ac3236-104a-457f-8f4b-d0aa61d24efc",
+      "name": "Статус: запись получена",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO k_episodes (id, direction_id, mode, status, drive_file_id, script, meta, updated_at) VALUES ($1, $2, 'vrec', 'recording', $3, (SELECT script FROM k_episodes WHERE id = NULLIF($4::text, '')), jsonb_build_object('script_id', NULLIF($4::text, ''), 'file_name', $5::text, 'format', 'vertical'), now()) ON CONFLICT (id) DO NOTHING; UPDATE k_files SET episode_id = $1 WHERE drive_file_id = $3; INSERT INTO studio_outbox (text, kind) VALUES ('📱 Короткие: запись получена — ' || $5::text || CASE WHEN $4::text = '' THEN E'\\n⚠️ Сценария коротких за 36 ч нет — смонтирую без вставок (ведущий, субтитры, паузы и дубли).' ELSE '' END || E'\\nМонтирую, превью пришлю (обычно 6–15 мин).', 'episode')",
+        "options": {
+          "queryReplacement": "={{ [ $json.episode_id, $json.direction_id, $json.file_id, $json.script_id || '', $json.file_name || '' ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
+      }
+    },
+    {
+      "id": "aa8614e5-46e4-4cc4-99d0-371f3c210aa6",
+      "name": "Скачать на сервер",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "url": "http://worker:8080/vertical/fetch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 120000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { episode_id: $('Эпизод').first().json.episode_id, file_id: $('Эпизод').first().json.file_id } }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "iIalyrDIP0hwQiM2",
+          "name": "Конвейер — ключ сервера монтажа"
+        }
+      }
+    },
+    {
+      "id": "1e135047-0729-42fc-83a5-9d9a0f70c2c5",
+      "name": "Ждём: загрузка",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2860,
+        0
+      ],
+      "parameters": {
+        "amount": 20
+      }
+    },
+    {
+      "id": "1e1a4f73-2594-4168-8df2-27a5ef806275",
+      "name": "Статус: загрузка",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3080,
+        0
+      ],
+      "parameters": {
+        "url": "=http://worker:8080/jobs/{{ $('Скачать на сервер').first().json.job_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "iIalyrDIP0hwQiM2",
+          "name": "Конвейер — ключ сервера монтажа"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "882348fa-85c7-497d-9983-ba83869a71eb",
+      "name": "Готово: загрузка?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3300,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "af9e81b9-d878-4e3a-b768-4f2bfcaf7803",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "done"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e5f57f55-8fed-48be-b240-9d4fa73a7180",
+      "name": "Сбой: загрузка?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3300,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "3e1cbdfc-e7bd-408d-bacc-2d0c6a6face6",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "error"
+            },
+            {
+              "id": "dbf599b7-5abf-4313-88dd-c9bc625fd806",
+              "leftValue": "={{ $runIndex }}",
+              "operator": {
+                "operation": "gt",
+                "type": "number"
+              },
+              "rightValue": 200
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "18010190-9ffd-4a78-8330-9d15b0f08721",
+      "name": "Ошибка: загрузка",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3520,
+        360
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'Короткие: запись не скачалась — ' + ($json.error ? String($json.error).slice(0, 500) : 'нет результата больше часа') }}"
+      }
+    },
+    {
+      "id": "222ac30b-c81f-4148-97f5-6a8a7f0d41d6",
+      "name": "AssemblyAI: старт",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3520,
+        0
+      ],
+      "parameters": {
+        "url": "https://api.assemblyai.com/v2/transcript",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { audio_url: ($json.result || {}).audio_url, language_code: 'ru', punctuate: true, format_text: true } }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "xZlWQcnrPE01XPnx",
+          "name": "AssemblyAI — расшифровка"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ecf3a558-7a7f-42b4-8131-99f45702c24a",
+      "name": "Ждём расшифровку",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3740,
+        0
+      ],
+      "parameters": {
+        "amount": 15
+      }
+    },
+    {
+      "id": "91c75dc9-3f38-4892-9ef7-8597e163bc0a",
+      "name": "AssemblyAI: статус",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3960,
+        0
+      ],
+      "parameters": {
+        "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "xZlWQcnrPE01XPnx",
+          "name": "AssemblyAI — расшифровка"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "797fd439-d1db-4bf3-94db-a40c0c7e198b",
+      "name": "Расшифровано?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4180,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "6139e859-3ff8-45fb-9bb2-42ac61df3248",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "completed"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "75d832e8-f589-4a02-a041-2522c8d5a962",
+      "name": "Сбой расшифровки?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4180,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "083eae88-b0ab-4686-b94b-7abaf71a18a9",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "error"
+            },
+            {
+              "id": "f8358d1b-6996-4e5b-a2a6-11d2409535ae",
+              "leftValue": "={{ $runIndex }}",
+              "operator": {
+                "operation": "gt",
+                "type": "number"
+              },
+              "rightValue": 120
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3857e7c2-2c68-4b0e-845b-0b89a63a6e0a",
+      "name": "Ошибка: расшифровка",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        4400,
+        360
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'Короткие: AssemblyAI не расшифровал запись — ' + String($json.error || 'дольше 30 минут').slice(0, 300) }}"
+      }
+    },
+    {
+      "id": "a030dcbd-ec8f-4e6b-b7cb-0a379289b25e",
+      "name": "Вставки длинных",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4400,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT marker, kind, path, status, note FROM k_inserts WHERE episode_id = $1",
+        "options": {
+          "queryReplacement": "={{ [ (() => { try { const s = $('Сценарий коротких').first().json.script; const o = typeof s === 'string' ? JSON.parse(s) : s; return (o && o.v && o.v.from) || '-'; } catch (e) { return '-'; } })() ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "notes": "Файлы вставок длинного выпуска, из которого КН1 написал сценарий (script.v.from)"
+    },
+    {
+      "id": "b9272a29-619a-4f34-bf16-691a96dd85df",
+      "name": "Задание монтажа",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4620,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Всё для /vertical/auto: слова AssemblyAI (мс), сценарий коротких, вставки длинных, действующий пресет, переключатели\nconst e = $('Эпизод').first().json;\nconst d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {};\nlet script = {};\ntry { const s = $('Сценарий коротких').first().json.script; script = (typeof s === 'string' ? JSON.parse(s) : s) || {}; } catch (x) { script = {}; }\nconst a = $('AssemblyAI: статус').last().json || {};\nconst words = (a.words || []).map(w => ({ start: w.start, end: w.end, text: w.text }));\nconst rows = $('Вставки длинных').all().map(i => i.json).filter(r => r && r.marker);\nlet preset = d.preset;\nif (typeof preset === 'string') { try { preset = JSON.parse(preset); } catch (x) { preset = null; } }\nconst on = k => String(d[k] || '').toUpperCase() === 'TRUE';\nreturn [{ json: { words_n: words.length, has_script: !!(script.segments || []).length, body: {\n  episode_id: e.episode_id, words, script, long_inserts: rows, preset: preset || null,\n  flags: { fx_v_word_hl: on('fx_v_word_hl'), fx_v_plates: on('fx_v_plates'), fx_v_transitions: on('fx_v_transitions'),\n           fx_v_len_check: on('fx_v_len_check'), fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro') },\n  direction: { cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, pause_cut_ms: d.pause_cut_ms, pause_keep_ms: d.pause_keep_ms } } } }];\n"
+      }
+    },
+    {
+      "id": "cd80aa83-13e0-4d03-a7f4-14e7fe2fc201",
+      "name": "Статус: монтаж",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4840,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE k_episodes SET status = 'rendering', updated_at = now() WHERE id = $1",
+        "options": {
+          "queryReplacement": "={{ [ $('Эпизод').first().json.episode_id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
+      }
+    },
+    {
+      "id": "e6ae6b81-7bf7-48bc-b11d-009d541675b4",
+      "name": "Монтаж коротких",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5060,
+        0
+      ],
+      "parameters": {
+        "url": "http://worker:8080/vertical/auto",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 120000
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Задание монтажа').first().json.body }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "iIalyrDIP0hwQiM2",
+          "name": "Конвейер — ключ сервера монтажа"
+        }
+      }
+    },
+    {
+      "id": "8bd8c74c-03f1-4afa-b759-c14704dccb51",
+      "name": "Ждём: монтаж",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        5280,
+        0
+      ],
+      "parameters": {
+        "amount": 30
+      }
+    },
+    {
+      "id": "81690a1a-17f9-4ace-a82a-5a940db74505",
+      "name": "Статус: монтаж (задача)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5500,
+        0
+      ],
+      "parameters": {
+        "url": "=http://worker:8080/jobs/{{ $('Монтаж коротких').first().json.job_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "iIalyrDIP0hwQiM2",
+          "name": "Конвейер — ключ сервера монтажа"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "2b6e9916-4454-400a-bdd5-879865cbb171",
+      "name": "Готово: монтаж?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2ac6022a-3cf1-4ed3-97f5-d4dcaefc49fd",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "done"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f5e58b1a-7077-45e5-b5a7-60789bf9733a",
+      "name": "Сбой: монтаж?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5720,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "c1bc70aa-cd4b-4e3b-a940-f4790f601783",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "error"
+            },
+            {
+              "id": "f8ea8c2a-55f1-4dcc-9371-754cd5d41af7",
+              "leftValue": "={{ $runIndex }}",
+              "operator": {
+                "operation": "gt",
+                "type": "number"
+              },
+              "rightValue": 80
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "092b52a5-1951-43af-b5af-4acf49013897",
+      "name": "Ошибка: монтаж",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        5940,
+        360
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'Короткие: монтаж не собрался — ' + ($json.error ? String($json.error).slice(0, 500) : 'дольше 40 минут') }}"
+      }
+    },
+    {
+      "id": "cfaa46d7-d592-4eab-ab83-983627718268",
+      "name": "AssemblyAI: удалить расшифровку",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5940,
+        0
+      ],
+      "parameters": {
+        "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "method": "DELETE"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "xZlWQcnrPE01XPnx",
+          "name": "AssemblyAI — расшифровка"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "dc899df2-01de-4b18-b159-2371061d2aaa",
+      "name": "Превью",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6160,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Сообщение с превью: длина, что вырезано, правила кадра, какие вставки не встали — всё, что проверить до публикации\nconst e = $('Эпизод').first().json;\nconst r = $('Статус: монтаж (задача)').last().json.result || {};\nconst c = r.check || {};\nconst mm = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');\nconst STUDIO = 'https://studio.194.146.12.84.sslip.io';\nlet t = (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')\n  + '📱 Короткие новости: превью готово · ' + e.episode_id + '\\n'\n  + '⏱ ' + mm(r.duration || 0) + ' (вырезано ' + mm(r.cut_s || 0) + ': паузы и дубли' + (r.retakes ? ', дублей ' + r.retakes : '') + ')\\n'\n  + 'Кадров: ' + (r.segments || 0) + ' · лицо в кадре ' + Math.round(((c.stats || {}).host_share || 0) * 100) + '% · вставок: ' + ((r.inserts_used || []).length)\n  + ' · сборка ' + Math.round(r.seconds || 0) + ' с\\n';\nif (!e.has_script) t += '⚠️ Без сценария коротких: только ведущий и субтитры\\n';\nif ((r.insert_fails || []).length) t += '🖼 Не встали (на их месте ведущий): ' + r.insert_fails.map(f => '[' + f.marker + '] ' + f.why).slice(0, 4).join('; ') + '\\n';\nif ((c.warnings || []).length) t += '👀 ' + c.warnings.slice(0, 4).join('\\n👀 ') + '\\n';\nconst LK = { red: 'красные', white: 'белые', dark: 'тёмные', photo: 'фото сюжета', brand: 'фирменная' };\nif (r.look) t += '🎨 Плашки: ' + (LK[r.look.plates] || r.look.plates || '—') + ' · заставка: ' + (r.intro && r.intro.skipped ? 'нет (длина)' : (LK[r.look.intro] || r.look.intro || '—')) + '\\n';\nt += '▶️ ' + (r.final_url || r.url || '') + '\\n🎛 ' + STUDIO + '/#/shorts';\nreturn [{ json: { text: t, url: r.final_url || r.url || '', meta: { v_result: { duration: r.duration, len_ok: r.len_ok, cut_s: r.cut_s, retakes: r.retakes,\n  segments: r.segments, soft_cuts: r.soft_cuts, inserts_used: r.inserts_used, insert_fails: r.insert_fails, aligned: r.aligned,\n  check: { warnings: c.warnings || [], stats: c.stats || {} }, seconds: r.seconds, plan: r.plan, look: r.look || null,\n  intro: r.intro ? { style: r.intro.style, variant: r.intro.variant, seconds: r.intro.seconds, skipped: r.intro.skipped, error: r.intro.error } : null }, final_url: r.final_url || r.url || '' } } }];\n"
+      }
+    },
+    {
+      "id": "c890bba9-37e3-4d0c-9a67-17952da6155b",
+      "name": "Сохранить превью",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        6380,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE k_episodes SET status = 'preview_ready', preview_url = $2, meta = COALESCE(meta, '{}'::jsonb) || $3::jsonb, updated_at = now() WHERE id = $1; INSERT INTO studio_outbox (text, kind) VALUES ($4, 'episode')",
+        "options": {
+          "queryReplacement": "={{ [ $('Эпизод').first().json.episode_id, $json.url, JSON.stringify($json.meta), $json.text ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "MCI2CqUz3TyG0shK",
+          "name": "Postgres — память бота"
+        }
+      }
     }
-   },
-   "onError": "continueRegularOutput"
+  ],
+  "connections": {
+    "Каждые 2 минуты": {
+      "main": [
+        [
+          {
+            "node": "Монтаж занят?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Монтаж занят?": {
+      "main": [
+        [
+          {
+            "node": "Сервер свободен?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сервер свободен?": {
+      "main": [
+        [
+          {
+            "node": "Короткие: направления",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Короткие: направления": {
+      "main": [
+        [
+          {
+            "node": "Новые файлы в папке",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Новые файлы в папке": {
+      "main": [
+        [
+          {
+            "node": "Видео в папках",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Видео в папках": {
+      "main": [
+        [
+          {
+            "node": "Уже видели?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Уже видели?": {
+      "main": [
+        [
+          {
+            "node": "Новая запись",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Новая запись": {
+      "main": [
+        [
+          {
+            "node": "Отметить файл",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Отметить файл": {
+      "main": [
+        [
+          {
+            "node": "Сценарий коротких",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сценарий коротких": {
+      "main": [
+        [
+          {
+            "node": "Эпизод",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Эпизод": {
+      "main": [
+        [
+          {
+            "node": "Статус: запись получена",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Статус: запись получена": {
+      "main": [
+        [
+          {
+            "node": "Скачать на сервер",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Скачать на сервер": {
+      "main": [
+        [
+          {
+            "node": "Ждём: загрузка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ждём: загрузка": {
+      "main": [
+        [
+          {
+            "node": "Статус: загрузка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Статус: загрузка": {
+      "main": [
+        [
+          {
+            "node": "Готово: загрузка?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AssemblyAI: старт": {
+      "main": [
+        [
+          {
+            "node": "Ждём расшифровку",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ждём расшифровку": {
+      "main": [
+        [
+          {
+            "node": "AssemblyAI: статус",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AssemblyAI: статус": {
+      "main": [
+        [
+          {
+            "node": "Расшифровано?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Вставки длинных": {
+      "main": [
+        [
+          {
+            "node": "Задание монтажа",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Задание монтажа": {
+      "main": [
+        [
+          {
+            "node": "Статус: монтаж",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Статус: монтаж": {
+      "main": [
+        [
+          {
+            "node": "Монтаж коротких",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Монтаж коротких": {
+      "main": [
+        [
+          {
+            "node": "Ждём: монтаж",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ждём: монтаж": {
+      "main": [
+        [
+          {
+            "node": "Статус: монтаж (задача)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Статус: монтаж (задача)": {
+      "main": [
+        [
+          {
+            "node": "Готово: монтаж?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AssemblyAI: удалить расшифровку": {
+      "main": [
+        [
+          {
+            "node": "Превью",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Превью": {
+      "main": [
+        [
+          {
+            "node": "Сохранить превью",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Готово: загрузка?": {
+      "main": [
+        [
+          {
+            "node": "AssemblyAI: старт",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Сбой: загрузка?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сбой: загрузка?": {
+      "main": [
+        [
+          {
+            "node": "Ошибка: загрузка",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ждём: загрузка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Расшифровано?": {
+      "main": [
+        [
+          {
+            "node": "Вставки длинных",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Сбой расшифровки?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сбой расшифровки?": {
+      "main": [
+        [
+          {
+            "node": "Ошибка: расшифровка",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ждём расшифровку",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Готово: монтаж?": {
+      "main": [
+        [
+          {
+            "node": "AssemblyAI: удалить расшифровку",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Сбой: монтаж?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сбой: монтаж?": {
+      "main": [
+        [
+          {
+            "node": "Ошибка: монтаж",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ждём: монтаж",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
-  {
-   "id": "dc899df2-01de-4b18-b159-2371061d2aaa",
-   "name": "Превью",
-   "type": "n8n-nodes-base.code",
-   "typeVersion": 2,
-   "position": [
-    6160,
-    0
-   ],
-   "parameters": {
-    "jsCode": "// Сообщение с превью: длина, что вырезано, правила кадра, какие вставки не встали — всё, что проверить до публикации\nconst e = $('Эпизод').first().json;\nconst r = $('Статус: монтаж (задача)').last().json.result || {};\nconst c = r.check || {};\nconst mm = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');\nconst STUDIO = 'https://studio.194.146.12.84.sslip.io';\nlet t = (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')\n  + '📱 Короткие новости: превью готово · ' + e.episode_id + '\\n'\n  + '⏱ ' + mm(r.duration || 0) + ' (вырезано ' + mm(r.cut_s || 0) + ': паузы и дубли' + (r.retakes ? ', дублей ' + r.retakes : '') + ')\\n'\n  + 'Кадров: ' + (r.segments || 0) + ' · лицо в кадре ' + Math.round(((c.stats || {}).host_share || 0) * 100) + '% · вставок: ' + ((r.inserts_used || []).length)\n  + ' · сборка ' + Math.round(r.seconds || 0) + ' с\\n';\nif (!e.has_script) t += '⚠️ Без сценария коротких: только ведущий и субтитры\\n';\nif ((r.insert_fails || []).length) t += '🖼 Не встали (на их месте ведущий): ' + r.insert_fails.map(f => '[' + f.marker + '] ' + f.why).slice(0, 4).join('; ') + '\\n';\nif ((c.warnings || []).length) t += '👀 ' + c.warnings.slice(0, 4).join('\\n👀 ') + '\\n';\nt += '▶️ ' + (r.final_url || r.url || '') + '\\n🎛 ' + STUDIO + '/#/shorts';\nreturn [{ json: { text: t, url: r.final_url || r.url || '', meta: { v_result: { duration: r.duration, len_ok: r.len_ok, cut_s: r.cut_s, retakes: r.retakes,\n  segments: r.segments, soft_cuts: r.soft_cuts, inserts_used: r.inserts_used, insert_fails: r.insert_fails, aligned: r.aligned,\n  check: { warnings: c.warnings || [], stats: c.stats || {} }, seconds: r.seconds, plan: r.plan }, final_url: r.final_url || r.url || '' } } }];\n"
-   }
-  },
-  {
-   "id": "c890bba9-37e3-4d0c-9a67-17952da6155b",
-   "name": "Сохранить превью",
-   "type": "n8n-nodes-base.postgres",
-   "typeVersion": 2.6,
-   "position": [
-    6380,
-    0
-   ],
-   "parameters": {
-    "operation": "executeQuery",
-    "query": "UPDATE k_episodes SET status = 'preview_ready', preview_url = $2, meta = COALESCE(meta, '{}'::jsonb) || $3::jsonb, updated_at = now() WHERE id = $1; INSERT INTO studio_outbox (text, kind) VALUES ($4, 'episode')",
-    "options": {
-     "queryReplacement": "={{ [ $('Эпизод').first().json.episode_id, $json.url, JSON.stringify($json.meta), $json.text ] }}"
-    }
-   },
-   "credentials": {
-    "postgres": {
-     "id": "MCI2CqUz3TyG0shK",
-     "name": "Postgres — память бота"
-    }
-   }
+  "settings": {
+    "errorWorkflow": "P4dpsHFBCEFezCXj",
+    "timezone": "Europe/Sofia",
+    "executionOrder": "v1"
   }
- ],
- "connections": {
-  "Каждые 2 минуты": {
-   "main": [
-    [
-     {
-      "node": "Монтаж занят?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Монтаж занят?": {
-   "main": [
-    [
-     {
-      "node": "Сервер свободен?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Сервер свободен?": {
-   "main": [
-    [
-     {
-      "node": "Короткие: направления",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Короткие: направления": {
-   "main": [
-    [
-     {
-      "node": "Новые файлы в папке",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Новые файлы в папке": {
-   "main": [
-    [
-     {
-      "node": "Видео в папках",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Видео в папках": {
-   "main": [
-    [
-     {
-      "node": "Уже видели?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Уже видели?": {
-   "main": [
-    [
-     {
-      "node": "Новая запись",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Новая запись": {
-   "main": [
-    [
-     {
-      "node": "Отметить файл",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Отметить файл": {
-   "main": [
-    [
-     {
-      "node": "Сценарий коротких",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Сценарий коротких": {
-   "main": [
-    [
-     {
-      "node": "Эпизод",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Эпизод": {
-   "main": [
-    [
-     {
-      "node": "Статус: запись получена",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Статус: запись получена": {
-   "main": [
-    [
-     {
-      "node": "Скачать на сервер",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Скачать на сервер": {
-   "main": [
-    [
-     {
-      "node": "Ждём: загрузка",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Ждём: загрузка": {
-   "main": [
-    [
-     {
-      "node": "Статус: загрузка",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Статус: загрузка": {
-   "main": [
-    [
-     {
-      "node": "Готово: загрузка?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "AssemblyAI: старт": {
-   "main": [
-    [
-     {
-      "node": "Ждём расшифровку",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Ждём расшифровку": {
-   "main": [
-    [
-     {
-      "node": "AssemblyAI: статус",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "AssemblyAI: статус": {
-   "main": [
-    [
-     {
-      "node": "Расшифровано?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Вставки длинных": {
-   "main": [
-    [
-     {
-      "node": "Задание монтажа",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Задание монтажа": {
-   "main": [
-    [
-     {
-      "node": "Статус: монтаж",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Статус: монтаж": {
-   "main": [
-    [
-     {
-      "node": "Монтаж коротких",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Монтаж коротких": {
-   "main": [
-    [
-     {
-      "node": "Ждём: монтаж",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Ждём: монтаж": {
-   "main": [
-    [
-     {
-      "node": "Статус: монтаж (задача)",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Статус: монтаж (задача)": {
-   "main": [
-    [
-     {
-      "node": "Готово: монтаж?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "AssemblyAI: удалить расшифровку": {
-   "main": [
-    [
-     {
-      "node": "Превью",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Превью": {
-   "main": [
-    [
-     {
-      "node": "Сохранить превью",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Готово: загрузка?": {
-   "main": [
-    [
-     {
-      "node": "AssemblyAI: старт",
-      "type": "main",
-      "index": 0
-     }
-    ],
-    [
-     {
-      "node": "Сбой: загрузка?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Сбой: загрузка?": {
-   "main": [
-    [
-     {
-      "node": "Ошибка: загрузка",
-      "type": "main",
-      "index": 0
-     }
-    ],
-    [
-     {
-      "node": "Ждём: загрузка",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Расшифровано?": {
-   "main": [
-    [
-     {
-      "node": "Вставки длинных",
-      "type": "main",
-      "index": 0
-     }
-    ],
-    [
-     {
-      "node": "Сбой расшифровки?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Сбой расшифровки?": {
-   "main": [
-    [
-     {
-      "node": "Ошибка: расшифровка",
-      "type": "main",
-      "index": 0
-     }
-    ],
-    [
-     {
-      "node": "Ждём расшифровку",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Готово: монтаж?": {
-   "main": [
-    [
-     {
-      "node": "AssemblyAI: удалить расшифровку",
-      "type": "main",
-      "index": 0
-     }
-    ],
-    [
-     {
-      "node": "Сбой: монтаж?",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  },
-  "Сбой: монтаж?": {
-   "main": [
-    [
-     {
-      "node": "Ошибка: монтаж",
-      "type": "main",
-      "index": 0
-     }
-    ],
-    [
-     {
-      "node": "Ждём: монтаж",
-      "type": "main",
-      "index": 0
-     }
-    ]
-   ]
-  }
- },
- "settings": {
-  "errorWorkflow": "P4dpsHFBCEFezCXj",
-  "timezone": "Europe/Sofia",
-  "executionOrder": "v1"
- }
 }

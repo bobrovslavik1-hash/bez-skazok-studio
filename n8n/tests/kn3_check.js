@@ -72,5 +72,12 @@ const P = run('Превью', items([{}]), n => ({ 'Эпизод': items([E]), '
 ok(/2:48/.test(P.text) && /вырезано 0:41/.test(P.text) && /дублей 3/.test(P.text) && /71%/.test(P.text), 'превью: длина, вырезано, дубли, лицо в кадре', P.text);
 ok(/\[27\] видео не скачалось/.test(P.text) && /👀 длина 168.4/.test(P.text) && /^⚠️ Длина мимо/.test(P.text), 'превью: не вставшие вставки, предупреждения, длина мимо — первой строкой');
 ok(P.url === 'https://media/x/final.mp4' && P.meta.v_result.retakes === 3 && P.meta.final_url === P.url, 'в базу: ссылка и итог монтажа');
+const res2 = JSON.parse(JSON.stringify(res));
+res2.result.look = { plates: 'red', cards: 'mix', intro: 'brand' };
+res2.result.intro = { style: 'cover', variant: 'brand', seconds: 1.0, png: '/x.png' };
+const P2 = run('Превью', items([{}]), n => ({ 'Эпизод': items([E]), 'Статус: монтаж (задача)': items([res2]) })[n])[0].json;
+ok(/🎨 Плашки: красные · заставка: фирменная/.test(P2.text) && P2.meta.v_result.look.plates === 'red' && P2.meta.v_result.intro.variant === 'brand' && !P2.meta.v_result.intro.png,
+  'превью: вид ролика (плашки, заставка) — в сообщении и в итоге для статистики (19.12)');
+ok(!/🎨/.test(P.text) && P.meta.v_result.look === null, 'старый сервер монтажа без look — как было');
 console.log(fail ? `ИТОГ: ошибок: ${fail}` : 'ИТОГ: всё хорошо');
 process.exit(fail ? 1 : 0);
