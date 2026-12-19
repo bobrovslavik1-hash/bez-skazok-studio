@@ -3558,8 +3558,10 @@
     const sy = (L.subs || {}).y || 1236;
     return `<svg class="sh-schema" viewBox="0 0 1080 1920" role="img" aria-label="${esc(L.title || key)}">${body}${sub(sy, (L.subs || {}).anchor)}
       <rect x="0" y="0" width="1080" height="${s.top}" fill="#E53935" fill-opacity=".18"/><rect x="0" y="${low}" width="1080" height="${s.bottom}" fill="#E53935" fill-opacity=".18"/>
-      <rect x="${1080 - (s.right || 150)}" y="${low - 420}" width="${s.right || 150}" height="420" fill="#E53935" fill-opacity=".12"/>
-      <rect x="780" y="${s.top + 12}" width="270" height="58" rx="29" fill="#111" fill-opacity=".85"/><circle cx="815" cy="${s.top + 41}" r="12" fill="#E53935"/></svg>`;
+      ${s.side ? `<rect x="0" y="0" width="${s.side}" height="1920" fill="#E53935" fill-opacity=".14"/><rect x="${1080 - s.side}" y="0" width="${s.side}" height="1920" fill="#E53935" fill-opacity=".14"/>
+        <rect x="${1080 - (s.right || 195)}" y="1090" width="${s.right || 195}" height="790" fill="#E53935" fill-opacity=".12"/>`
+        : `<rect x="${1080 - (s.right || 150)}" y="${low - 420}" width="${s.right || 150}" height="420" fill="#E53935" fill-opacity=".12"/>`}
+      <rect x="${1050 - (s.side ? s.side - 30 : 0) - 270}" y="${s.top + 12}" width="270" height="58" rx="29" fill="#111" fill-opacity=".85"/><circle cx="${1050 - (s.side ? s.side - 30 : 0) - 235}" cy="${s.top + 41}" r="12" fill="#E53935"/></svg>`;
   }
   // (19.12) вкладки раздела: обзор (направления, пресет, шаги, выпуски) · статистика коротких (шаг 9) · монтажный стол коротких
   const shTabs = cur => `<nav class="seg-tabs sh-tabs">${[['', 'Обзор'], ['stats', '📊 Статистика'], ['desk', '🎛 Монтажный стол'], ['looks', '🎨 Вид']].map(([k, t]) =>
