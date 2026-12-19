@@ -73,12 +73,13 @@ check(shorts.validate(p) == [], 'пресет по умолчанию прохо
 check(set(p['layouts']) == set(shorts.LAYOUTS), 'в пресете шесть шаблонов', list(p['layouts']))
 
 bad = copy.deepcopy(p)
-bad['layouts']['host']['subs']['y'] = 1500
+bad['layouts']['host']['subs']['y'] = 1700   # v2 (19.12): низ безопасной зоны — 1520
 bad['layouts']['split']['insert']['h'] = 1000
+bad['layouts']['split']['insert']['y'] = 600
 bad['layouts']['window']['window']['y'] = 100
 del bad['layouts']['card']
 errs = shorts.validate(bad)
-check(any('host.subs.y' in e for e in errs), 'субтитры ниже 1248 — ошибка', errs)
+check(any('host.subs.y' in e for e in errs), 'субтитры ниже 1520 (подписи площадок) — ошибка', errs)
 check(any('split.insert' in e for e in errs), 'вставка сплита под кнопками — ошибка')
 check(any('window.y' in e for e in errs), 'окно ведущего выше линии 288 — ошибка')
 check(any('card' in e for e in errs), 'нет шаблона «Карточка» — ошибка')
@@ -371,9 +372,28 @@ db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script) VALUES ('s
 ov = {e['id']: e for e in shorts.overview()['episodes']}
 check((ov.get('short_day-scr-kn2') or {}).get('kn2', {}).get('ready_n') == 11, 'обзор: у сценария коротких — итог КН2 (11 из 12)')
 
+# ---------- пресет v2 на живой базе (19.12): первая версия не правлена руками → новая версия из файла, заставка включена ----------
+db.x("DELETE FROM studio_layout_presets WHERE name = 'news916'")
+old_p = shorts.default_preset()
+old_p['safe']['bottom'] = 672
+for k in ('host', 'close', 'window', 'voice', 'card'):
+    old_p['layouts'][k]['subs'].pop('x', None)
+    old_p['layouts'][k]['subs']['y'] = 1236
+db.x("INSERT INTO studio_layout_presets (workspace_id, name, version, data, active, note, created_by) VALUES ('main', 'news916', 1, %s, TRUE, 'v1', 'claude')",
+     (json.dumps(old_p, ensure_ascii=False),))
+db.x("UPDATE studio_directions SET fx_v_intro = 'FALSE' WHERE id = 'short_day'")
+db.x("DELETE FROM studio_settings WHERE key = 'mig:preset_v2_1912'")
+shorts.ensure()
+act = shorts.preset('news916')
+check(act['version'] == 2 and act['data']['safe']['bottom'] == 400 and act['data']['layouts']['host']['subs']['y'] == 1500 and act['data']['intro']['style'] == 'cover',
+      'живая база: v1 → v2 (субтитры внизу, заставка-обложка), v1 можно вернуть', (act['version'], act['note']))
+check(directions.get('short_day')['fx_v_intro'] is True, 'заставка у коротких включена')
+shorts.ensure()
+check(shorts.preset('news916')['version'] == 2, 'повторный старт новую версию не делает')
+
 # ---------- заставка в пресете (19.12) ----------
 pi = shorts.default_preset()
-check(pi.get('intro', {}).get('style') == 'overlay' and not shorts.validate(pi), 'в пресете заставка «плашка дня», пресет годится')
+check(pi.get('intro', {}).get('style') == 'cover' and not shorts.validate(pi), 'в пресете заставка-обложка (как у длинных), пресет годится')
 for bad, why in (({'style': 'radar', 'title': 'x'}, 'style'), ({'style': 'stamp', 'title': ''}, 'title'), ({'style': 'stamp', 'title': 'x', 'stamp_s': 3}, 'stamp_s')):
     q = copy.deepcopy(pi)
     q['intro'] = bad

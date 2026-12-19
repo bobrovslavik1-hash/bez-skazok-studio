@@ -24,7 +24,7 @@ PRESET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shorts_p
 LAYOUTS = ('host', 'close', 'split', 'window', 'voice', 'card')
 ANCHORS = ('bottom', 'center', 'top')
 FITS = ('width', 'cover_blur', 'width_blur', 'native', 'cover')
-INTRO_STYLES = ('overlay', 'stamp')   # заставка: плашка дня поверх крючка / штамп дня 0,8 с до первого кадра (сервер монтажа vertical.INTRO_STYLES)
+INTRO_STYLES = ('overlay', 'stamp', 'cover')   # заставка: плашка дня поверх крючка / штамп дня 0,8 с / обложка 1 с, как у длинных (сервер монтажа vertical.INTRO_STYLES)
 SAFE_BOTTOM_Y = 1920 - 672   # ниже — подписи и кнопки площадок
 
 # шаги плана (раздел 5): что сделано — видно в Студии, раздел «Короткие новости». Меняется вместе с кодом шага.
@@ -98,6 +98,7 @@ def validate(p) -> list:
         if s.get('anchor') not in ANCHORS:
             errs.append(f'{w}.subs.anchor: {", ".join(ANCHORS)}')
         y = _num(s, 'y', top, low, w + '.subs', errs)
+        _num(s, 'x', 300, 780, w + '.subs', errs, required=False)   # центр субтитров по ширине (v2: 505 — левее кнопок)
         if y is not None and s.get('anchor') == 'bottom' and y > low:
             errs.append(f'{w}.subs.y: субтитры ниже {low} закроют подписи площадок')
         if k in ('host', 'close'):
@@ -133,6 +134,7 @@ def validate(p) -> list:
         else:
             _num(it, 'overlay_s', 1.0, 4.0, 'intro', errs, required=False)
             _num(it, 'stamp_s', 0.4, 1.5, 'intro', errs, required=False)
+            _num(it, 'cover_s', 0.5, 2.0, 'intro', errs, required=False)
     r = p.get('rules') or {}
     _num(r, 'min_shot_s', 0.8, 6, 'rules', errs)
     _num(r, 'max_shot_s', 2, 12, 'rules', errs)
@@ -191,6 +193,19 @@ def ensure(ws: str = config.WORKSPACE) -> None:
         db.x('INSERT INTO studio_layout_presets (workspace_id, name, version, data, active, note, created_by) '
              'VALUES (%s, %s, 1, %s, TRUE, %s, %s) ON CONFLICT DO NOTHING',
              (ws, p['name'], json.dumps(p, ensure_ascii=False), 'первая версия: 6 шаблонов по плану 18.12', 'claude'))
+        db.set_setting('mig:preset_v2_1912', True, ws)   # новая база сразу с этим файлом — переносить нечего
+    if not db.get_setting('mig:preset_v2_1912', None, ws):
+        # (19.12, Алекс: «субтитры с самого низу — сейчас на груди», «заставка как обложки длинных») — действующий пресет первой версии
+        # (не правленый руками) → новая версия из файла: субтитры внизу (низ 1500, левее кнопок), заставка-обложка. Вернуть — «Вернуть v1»
+        cur = db.q1('SELECT data FROM studio_layout_presets WHERE workspace_id = %s AND name = %s AND active', (ws, p['name']))
+        cd = (cur or {}).get('data') or {}
+        if (cd.get('safe') or {}).get('bottom') == 672 and (((cd.get('layouts') or {}).get('host') or {}).get('subs') or {}).get('y') == 1236:
+            try:
+                save(p['name'], p, 'v2: субтитры внизу (низ 1500, левее кнопок), заставка — обложка как у длинных (Алекс 19.12)', 'claude', ws)
+            except PresetError:
+                pass
+        db.x("UPDATE studio_directions SET fx_v_intro = 'TRUE', updated_at = now(), updated_by = 'claude' WHERE workspace_id = %s AND id = 'short_day'", (ws,))
+        db.set_setting('mig:preset_v2_1912', True, ws)
 
 
 def _ver(r: dict) -> dict:

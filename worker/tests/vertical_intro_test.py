@@ -49,7 +49,7 @@ check(v.intro_cfg(plan, v.load_preset(plan['preset'])) is None, 'без fx_v_int
 plan['flags'] = {'fx_v_intro': True}
 pr = v.load_preset(plan['preset'])
 c = v.intro_cfg(dict(plan, date='19 декабря'), pr)
-check(c and c['style'] == 'overlay' and c['title'] == 'Главное за день' and c['date'] == '19 декабря', 'по умолчанию — плашка дня поверх крючка', c)
+check(c and c['style'] == 'cover' and c['title'] == 'Главное за день' and c['date'] == '19 декабря', 'по умолчанию — обложка как у длинных (Алекс 19.12)', c)
 c2 = v.intro_cfg(plan, pr)
 check(c2 and c2['date'].split()[1] in v.MONTHS_GEN, 'дата — сегодня по Софии, месяц словом', c2 and c2['date'])
 check(v.intro_cfg(plan, dict(pr, intro={'style': 'radar'})) is None, 'незнакомый стиль — без заставки (не падает)')
@@ -93,6 +93,25 @@ im = Image.open(png)
 check(im.size == (v.W, v.H), 'штамп 1080×1920')
 w, h = v.intro_png(os.path.join(tmp, 'ov.png'), pr, {'title': 'Главное за день', 'date': '19 декабря'})
 check(w == v.W - 80 and 100 < h < 260, 'плашка дня — ширина 1000, одна-две строки', (w, h))
+
+# cover — обложка как у длинных: первая секунда — фото сюжета, плашка канала с датой, крючок на красной ленте
+p = v.sample_plan(a)
+p['flags'] = {'fx_v_intro': True}
+p['date'] = '19 декабря'
+p['cover_lines'] = ['192 дрона за ночь', 'Главное за день']
+out = os.path.join(tmp, 'cover.mp4')
+r = v.render(p, os.path.join(tmp, 'w_cover'), out)
+check(abs(r['duration'] - 25.0) < 0.06 and r['intro']['style'] == 'cover' and not r['intro'].get('error'), 'cover: обложка 1 с до первого кадра', (r['duration'], r['intro']))
+c03 = frame(out, 0.3)
+red = c03[1100:1500, 40:120].reshape(-1, 3)
+check(((red[:, 0] > 180) & (red[:, 1] < 90)).mean() > 0.1, 'cover: красная лента с крючком внизу', round(float(((red[:, 0] > 180) & (red[:, 1] < 90)).mean()), 2))
+badge = c03[300:400, 600:1050].reshape(-1, 3)
+check(((badge[:, 0] > 180) & (badge[:, 1] < 90)).mean() > 0.05 and (badge.sum(1) < 60).mean() > 0.05, 'cover: плашка «БЕЗ СКАЗОК | дата» под линией интерфейса')
+check(abs(c03.astype(int).mean() - frame(out, 1.5).astype(int).mean()) > 3, 'cover: после 1 с — ведущий')
+check(v._cover_lines({'stories': [{'t0': 3, 'title': 'Крымский мост: удар'}]}, {'title': 'Главное за день'}) == ['КРЫМСКИЙ МОСТ', 'ГЛАВНОЕ ЗА ДЕНЬ'],
+      'строки обложки без КН1: заголовок первого сюжета до двоеточия + «Главное за день»')
+ph = v._cover_photo(p, a['host'], tmp)
+check(ph == a['photo'], 'фото обложки — первое фото сюжета', ph)
 
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

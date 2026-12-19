@@ -263,7 +263,8 @@ def window_crop(face, sw=PROXY_W, shh=PROXY_H):
 
 # ---------- шрифты и графика (Pillow) ----------
 def font_file(kind='bold'):
-    names = {'bold': ('Montserrat-ExtraBold.ttf',), 'semi': ('Montserrat[wght].ttf',), 'cond': ('FiraSansExtraCondensed-ExtraBold.ttf',)}[kind]
+    names = {'bold': ('Montserrat-ExtraBold.ttf',), 'semi': ('Montserrat[wght].ttf',), 'cond': ('FiraSansExtraCondensed-ExtraBold.ttf',),
+             'black': ('FiraSansExtraCondensed-Black.ttf', 'FiraSansExtraCondensed-ExtraBold.ttf')}[kind]   # black — обложка (как у длинных)
     for d in FONT_DIRS:
         for n in names:
             p = os.path.join(d, n)
@@ -378,8 +379,11 @@ def plate_png(path, preset, n, total, title):
 # ---------- заставка коротких (19.12, fx_v_intro; стиль — preset.intro.style) ----------
 # overlay — «плашка дня» поверх крючка: ведущий уже говорит, ролик не длиннее (въезд слева 0,3 с, держится ~2 с, растворение);
 # stamp — «штамп дня» 0,8 с до первого кадра: тёмный экран, «ГЛАВНОЕ ЗА ДЕНЬ», дата, тихий писк — ролик длиннее на 0,8 с.
-INTRO_STYLES = ('overlay', 'stamp')
-INTRO_DEF = {'style': 'overlay', 'title': 'Главное за день', 'overlay_s': 2.2, 'stamp_s': 0.8}
+INTRO_STYLES = ('overlay', 'stamp', 'cover')
+INTRO_DEF = {'style': 'overlay', 'title': 'Главное за день', 'overlay_s': 2.2, 'stamp_s': 0.8, 'cover_s': 1.0}
+# cover (Алекс 19.12: «заставка как последние обложки длинных») — первая секунда ролика — обложка 9:16 в стиле обложек длинных:
+# фото главного сюжета (нет — кадр ведущего) на весь экран, плашка «БЕЗ СКАЗОК | 19 ДЕКАБРЯ», строка-крючок на красной ленте,
+# вторая — белая с обводкой, шрифт Fira Sans Extra Condensed. Первый кадр — он же картинка ролика в Facebook и Instagram.
 MONTHS_GEN = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
 
 
@@ -452,6 +456,111 @@ def intro_png(path, preset, cfg, full=False):
         dr.text((W / 2 * ss, (y + 40) * ss), date, font=f2, fill=ac + (255,), anchor='mm')
     _down(im, W, H).convert('RGB').save(path)
     return W, H
+
+
+def _cover_lines(plan, cfg):
+    """Строки обложки: от сценария коротких (КН1: script.v.cover, до 2 строк по 2–4 слова) или заголовок первого сюжета до двоеточия;
+    вторая — заголовок заставки («Главное за день»)."""
+    lines = [str(x).strip() for x in (plan.get('cover_lines') or []) if str(x or '').strip()][:2]
+    if not lines:
+        st = sorted(plan.get('stories') or [], key=lambda s: float(s.get('t0') or 0))
+        head = str((st[0].get('title') if st else '') or '').split(':')[0].strip()
+        lines = [x for x in (head, str(cfg.get('title') or '')) if x]
+    return [x.upper() for x in lines] or [str(cfg.get('title') or INTRO_DEF['title']).upper()]
+
+
+def cover_png(path, preset, cfg, lines, photo=None):
+    """Обложка 9:16 (заставка cover): фото на весь кадр с затемнением, плашка канала с датой под линией 288, крючок на ленте цвета
+    канала (наклон −10°, как у длинных), вторая строка — белая с чёрной обводкой; текст — в нижней безопасной зоне."""
+    from PIL import Image, ImageDraw, ImageEnhance
+    st = preset.get('style') or {}
+    ac = hx(st.get('accent'))
+    safe = preset.get('safe') or {}
+    top, low = int(safe.get('top', 288)), H - int(safe.get('bottom', 672))
+    if photo and os.path.exists(photo):
+        im = Image.open(photo).convert('RGB')
+        k = max(W / im.width, H / im.height)
+        im = im.resize((int(im.width * k) + 1, int(im.height * k) + 1), Image.LANCZOS)
+        x0, y0 = (im.width - W) // 2, max(0, min(im.height - H, int((im.height - H) * 0.35)))
+        im = im.crop((x0, y0, x0 + W, y0 + H))
+        im = ImageEnhance.Contrast(ImageEnhance.Color(im).enhance(1.12)).enhance(1.08)
+    else:
+        im = Image.new('RGB', (W, H), hx(st.get('bg'), '#111111'))
+    # затемнение: снизу (под текст) и сверху (под плашку)
+    sh_ = Image.new('L', (1, H))
+    for y in range(H):
+        b = max(0.0, (y - H * 0.40) / (H * 0.60)) ** 1.15 * 0.92
+        t = max(0.0, 1 - y / (H * 0.28)) * 0.55
+        sh_.putpixel((0, y), int(255 * min(0.95, max(b, t))))
+    im = Image.composite(Image.new('RGB', (W, H), (0, 0, 0)), im, sh_.resize((W, H)))
+    dr = ImageDraw.Draw(im)
+    sk = 0.176   # tan 10°
+    # плашка «БЕЗ СКАЗОК | ДАТА» справа сверху, под линией интерфейса
+    fb = pil_font(46, 'black')
+    logo = str(st.get('logo') or 'БЕЗ СКАЗОК').upper()
+    date = str(cfg.get('date') or '').upper()
+    bh = 64
+    wl, wd = dr.textlength(logo, font=fb) + 36, (dr.textlength(date, font=fb) + 36 if date else 0)
+    bx1, by0 = W - 36, top + 22
+    bx0 = bx1 - wl - wd
+    def band(x0, x1, y0, h, color):
+        dr.polygon([(x0 + h * sk, y0), (x1 + h * sk, y0), (x1, y0 + h), (x0, y0 + h)], fill=color)
+    band(bx0, bx0 + wl, by0, bh, (13, 13, 13))
+    dr.text((bx0 + wl / 2 + bh * sk / 2, by0 + bh / 2), logo, font=fb, fill=(255, 255, 255), anchor='mm')
+    if date:
+        band(bx0 + wl, bx1, by0, bh, ac)
+        dr.text((bx0 + wl + wd / 2 + bh * sk / 2, by0 + bh / 2), date, font=fb, fill=(255, 255, 255), anchor='mm')
+    # строки: крючок на ленте, вторая — белая с обводкой; снизу вверх от нижней безопасной линии
+    maxw = W - 100
+    def fit(text, size, smin):
+        while size > smin:
+            f = pil_font(size, 'black')
+            if dr.textlength(text, font=f) <= maxw - 60:
+                return f, [text]
+            size -= 4
+        f = pil_font(smin, 'black')
+        return f, _wrap(text, f, maxw - 60, dr, max_lines=2)
+    f1, l1 = fit(lines[0], 168, 104)
+    f2, l2 = fit(lines[1], 132, 84) if len(lines) > 1 else (None, [])
+    h1 = int(f1.size * 1.04)
+    h2 = int(f2.size * 1.02) if f2 else 0
+    y = low - 30 - h2 * len(l2) - (24 if l2 else 0) - h1 * len(l1)
+    for ln in l1:
+        tw = dr.textlength(ln, font=f1)
+        band(50, 50 + tw + 56, y, h1 + 6, ac)
+        dr.text((50 + 28 + (h1 + 6) * sk / 2, y + (h1 + 6) / 2), ln, font=f1, fill=(255, 255, 255), anchor='lm')
+        y += h1 + 14
+    y += 10
+    for ln in l2:
+        dr.text((58, y + h2 / 2), ln, font=f2, fill=(255, 255, 255), anchor='lm', stroke_width=7, stroke_fill=(0, 0, 0))
+        y += h2
+    im.save(path)
+    return path
+
+
+def _cover_photo(plan, host, work):
+    """Фото для обложки: первое фото сюжета (не карточка, не своя графика) → кадр первого чужого видео → кадр ведущего."""
+    segs = sorted(plan.get('segments') or [], key=lambda s: float(s.get('t0') or 0))
+    for want in ('image', 'video'):
+        for s in segs:
+            ins = s.get('insert') or {}
+            p = ins.get('path')
+            if not p or ins.get('own') or ins.get('kind') != want or not os.path.exists(p):
+                continue
+            if want == 'image':
+                return p
+            out = os.path.join(work, 'cover_frame.jpg')
+            try:
+                sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % (float(ins.get('ss') or 0) + 1.0), '-i', p, '-frames:v', '1', '-q:v', '3', out], timeout=120)
+                return out
+            except Exception:  # noqa
+                continue
+    out = os.path.join(work, 'cover_host.jpg')
+    try:
+        sh(['ffmpeg', '-y', '-v', 'error', '-ss', '1.0', '-i', host, '-frames:v', '1', '-q:v', '3', out], timeout=120)
+        return out
+    except Exception:  # noqa
+        return None
 
 
 def intro_stamp(png, secs, out):
@@ -712,7 +821,7 @@ def seg_ass(path, preset, layout, all_cues, t0, t1, hl=True):
             if b <= t0 or a >= t1 or b <= a:
                 continue
             ev.append((max(a, t0), min(b, t1), cue_text(c, i, hl_c, upper, ink)))
-    pos = '{\\an%d\\pos(%d,%d)}' % (an, W // 2, y)
+    pos = '{\\an%d\\pos(%d,%d)}' % (an, int(s.get('x') or W // 2), y)   # x — левее кнопок площадок справа (пресет v2, 19.12)
     style = 'Box' if s.get('box', (preset.get('subs') or {}).get('box')) else 'Sub'   # подложка: у шаблона или у всех субтитров
     body = ''.join('Dialogue: 0,%s,%s,%s,,0,0,0,,%s%s\n' % (ass_time(a - t0), ass_time(b - t0), style, pos, txt) for a, b, txt in ev if b - a > 0.005)
     with open(path, 'w', encoding='utf-8') as f:
@@ -1149,11 +1258,14 @@ def render(plan, work, out, vf_pre='', progress=None):
     a_info = build_audio(plan, ctx, total, audio)
     ic = intro_cfg(plan, preset)
     intro_res = None
-    if ic and ic['style'] == 'stamp':   # штамп дня до первого кадра: видео склейкой без пережатия, звук — писк + голос
-        ss_ = frames(float(ic.get('stamp_s') or 0.8)) / FPS
+    if ic and ic['style'] in ('stamp', 'cover'):   # штамп дня / обложка до первого кадра: видео склейкой без пережатия, звук — писк + голос
+        ss_ = frames(float(ic.get('cover_s' if ic['style'] == 'cover' else 'stamp_s') or 0.8)) / FPS
         try:
             png = os.path.join(work, 'gfx', 'intro_stamp.png')
-            intro_png(png, preset, ic, full=True)
+            if ic['style'] == 'cover':
+                cover_png(png, preset, ic, _cover_lines(plan, ic), _cover_photo(plan, host, os.path.join(work, 'gfx')))
+            else:
+                intro_png(png, preset, ic, full=True)
             stamp = intro_stamp(png, ss_, os.path.join(work, 'intro_stamp.mp4'))
             lst2 = os.path.join(work, 'concat_intro.txt')
             with open(lst2, 'w') as f:
@@ -1167,9 +1279,9 @@ def render(plan, work, out, vf_pre='', progress=None):
                 '-filter_complex', '[0:a]aformat=sample_rates=48000:channel_layouts=stereo[a0];[1:a]aformat=sample_rates=48000:channel_layouts=stereo[a1];'
                 '[a0][a1]concat=n=2:v=0:a=1[a]', '-map', '[a]', '-c:a', 'aac', '-b:a', '192k', audio2])
             video, audio, total = video2, audio2, total + ss_
-            intro_res = {'style': 'stamp', 'seconds': round(ss_, 3)}
+            intro_res = {'style': ic['style'], 'seconds': round(ss_, 3), 'png': png}
         except Exception as e:  # noqa — штамп не собрался: ролик без него, причина в итоге
-            intro_res = {'style': 'stamp', 'error': str(e)[-200:]}
+            intro_res = {'style': ic['style'], 'error': str(e)[-200:]}
     elif ic:
         intro_res = {'style': 'overlay', 'seconds': round(float((assets.get('intro') or {}).get('end') or 0), 3)}
     sh(['ffmpeg', '-y', '-v', 'error', '-i', video, '-i', audio, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', '%.3f' % total,
@@ -1745,6 +1857,9 @@ def auto(job, work, out, vf_pre='', progress=None):
     prep = job.get('prepared') or {}
     plan.update({'keep': ed['keep'], 'prepared': prep, 'host': prep.get('proxy') or job.get('host'), 'face': prep.get('face'),
                  'flags': job.get('flags') or {}})
+    sv = (job.get('script') or {}).get('v') or {}
+    if sv.get('cover'):   # строки обложки-заставки от КН1 (19.12)
+        plan['cover_lines'] = [str(x) for x in sv['cover']][:2]
     with open(os.path.join(work, 'v_plan.json'), 'w', encoding='utf-8') as f:
         json.dump(plan, f, ensure_ascii=False)
     res = render(plan, work, out, vf_pre, progress)
