@@ -250,9 +250,9 @@ def overview(ws: str = config.WORKSPACE) -> dict:
     if dirs and db.table_exists('k_episodes'):
         eps = [{'id': r['id'], 'direction_id': r['direction_id'], 'mode': r['mode'], 'status': r['status'], 'title': r.get('title') or '',
                 'created_at': r['created_at'].isoformat() if r.get('created_at') else None, 'preview_url': r.get('preview_url'),
-                'youtube_id': r.get('youtube_id'), 'v': r.get('v') or {}, 'social': r.get('social') or {}}
+                'youtube_id': r.get('youtube_id'), 'v': r.get('v') or {}, 'social': r.get('social') or {}, 'kn2': r.get('kn2') or None}
                for r in db.q("SELECT id, direction_id, mode, status, created_at, preview_url, youtube_id, coalesce(script->>'title', '') AS title, "
-                             "meta->'v_result' AS v, meta->'social' AS social "
+                             "meta->'v_result' AS v, meta->'social' AS social, script->'v'->'kn2' AS kn2 "
                              'FROM k_episodes WHERE direction_id = ANY(%s) ORDER BY created_at DESC LIMIT 20', ([d['id'] for d in dirs],))]
     return {'directions': dirs, 'presets': presets(ws), 'episodes': eps,
             'steps': [{'n': n, 'title': t, 'what': w, 'status': s} for n, t, w, s in STEPS],

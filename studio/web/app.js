@@ -3596,7 +3596,8 @@
       publishing: 'публикуется', published: 'опубликовано', error: 'ошибка', redo: 'пересборка', cancelled: 'отменён' };
     const mmss2 = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
     const eps = (d.episodes || []).map(e => { const v = e.v || {}, rec = e.mode === 'vrec';
-      const info = rec && v.duration ? `${mmss2(v.duration)}${v.len_ok === false ? ' ⚠️ длина' : ''} · вырезано ${mmss2(v.cut_s || 0)}${v.retakes ? ' · дублей ' + v.retakes : ''}` : (rec ? '' : 'сценарий');
+      const k2 = e.kn2 || null;   // (19.12) КН2: вставки 9:16 до записи
+      const info = rec && v.duration ? `${mmss2(v.duration)}${v.len_ok === false ? ' ⚠️ длина' : ''} · вырезано ${mmss2(v.cut_s || 0)}${v.retakes ? ' · дублей ' + v.retakes : ''}` : (rec ? '' : 'сценарий' + (k2 ? ` · вставки 9:16: ${k2.ready_n} из ${k2.total}${k2.maps ? ' (карт ' + k2.maps + ')' : ''}` : ''));
       const soc = Object.entries(e.social || {}).map(([k, r]) => `${{ facebook: '📘', telegram: '✈️' }[k] || k}${r.ok ? '✓' : '✗'}`).join(' ');
       return `<div class="sh-ep"><div><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title || e.id)}</a>
         <div class="faint">${esc(dt(e.created_at))} · ${esc(SH_EST[e.status] || e.status || '')}${info ? ' · ' + esc(info) : ''}${e.youtube_id ? ' · ▶️ YouTube' : ''}${soc ? ' · ' + soc : ''}</div></div>

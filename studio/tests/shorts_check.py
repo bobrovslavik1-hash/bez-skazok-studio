@@ -363,6 +363,12 @@ try:
 except (ValueError, LookupError):
     check(True, 'длинный выпуск — не на стол коротких')
 
+# КН2 в «Обзоре»: у сценария коротких видно, сколько вставок 9:16 готово
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script) VALUES ('short_day-scr-kn2', 'short_day', 'sources', 'script_ready', %s) ON CONFLICT (id) DO NOTHING",
+     (json.dumps({'title': 'Сценарий', 'v': {'kn2': {'ready_n': 11, 'total': 12, 'maps': 1}}}),))
+ov = {e['id']: e for e in shorts.overview()['episodes']}
+check((ov.get('short_day-scr-kn2') or {}).get('kn2', {}).get('ready_n') == 11, 'обзор: у сценария коротких — итог КН2 (11 из 12)')
+
 # ---------- заставка в пресете (19.12) ----------
 pi = shorts.default_preset()
 check(pi.get('intro', {}).get('style') == 'overlay' and not shorts.validate(pi), 'в пресете заставка «плашка дня», пресет годится')
