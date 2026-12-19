@@ -6,6 +6,7 @@
   long → база; запись без варианта и «Заменён новым» — без метки; ручную метку не перезаписывает.
 Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=studio python3 studio/tests/len_test_check.py"""
 import datetime as dt
+import zoneinfo
 import os
 import sys
 
@@ -31,7 +32,10 @@ def check(cond, msg):
 SQL = open(os.path.join(HERE, '..', '..', 'n8n', 'К3_Направления.sql'), encoding='utf-8').read()
 D = 'lentest'
 UTC = dt.timezone.utc
-NOW = dt.datetime.now(UTC)
+# (18.12, задача 68) не «сейчас», а 08:00 сегодняшнего дня по Софии: иначе после 22:00 по Софии запись «вчера + 2 ч»
+# попадала в сегодня и тест краснел по времени суток, а не по коду
+_TODAY = dt.datetime.now(zoneinfo.ZoneInfo('Europe/Sofia')).date()
+NOW = dt.datetime(_TODAY.year, _TODAY.month, _TODAY.day, 8, 0, tzinfo=zoneinfo.ZoneInfo('Europe/Sofia')).astimezone(UTC)
 
 
 def clean():

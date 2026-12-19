@@ -1,0 +1,143 @@
+"""Короткие новости, шаг 1 (18.12, задача 68; docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md) — на Postgres «как на сервере».
+Ждём: старт Студии (shorts.ensure) создал вертикальное направление short_day (format = vertical, папка на Диске, процессы КН1–КН4 выключены),
+горизонтальные остались horizontal; пресет по умолчанию — v1 и действующий; проверка пресета ловит лицо под субтитрами,
+вставку под кнопками и битый JSON; «Сохранить» — новая версия и действующая, тот же пресет — без новой версии;
+«Вернуть» делает старую действующей (одна действующая всегда); переключатели fx_v_* и длина сохраняются у направления;
+раздел Студии показывает только вертикальные направления; копия базы берёт таблицу пресетов; пресет Студии = пресет
+сервера монтажа (worker/vertical_assets) байт в байт по смыслу.
+Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=studio python3 studio/tests/shorts_check.py"""
+import copy
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+sys.path.insert(0, os.path.join(HERE, '..'))
+from app import config, db  # noqa: E402
+
+config.DB_DSN = config.DB_DSN or 'host=%s port=%s user=%s dbname=%s' % (os.environ.get('PGHOST', '/tmp'), os.environ.get('PGPORT', '54329'),
+                                                                         os.environ.get('PGUSER', 'postgres'), os.environ.get('PGDATABASE', 'studio'))
+db.init()
+from app import backup, directions, shorts  # noqa: E402
+
+shorts.ensure()   # так делает Студия при старте (lifespan)
+
+fails = 0
+
+
+def check(cond, msg, extra=''):
+    global fails
+    print(('ОК  ' if cond else 'ОШИБКА ') + msg + (('  ' + str(extra)) if extra else ''))
+    fails += 0 if cond else 1
+
+
+# ---------- миграция: направление ----------
+d = directions.get('short_day')
+check(d['format'] == 'vertical', 'short_day — вертикальное направление', d['format'])
+check(d['drive_folder_id'] == '1pZuibWWIZow-UfDuDVSv1uO_iB7PoSQw', 'у short_day своя папка на Диске')
+check(d['v_seconds'] == 170 and d['v_preset'] == 'news916', 'длина 2:50 и пресет news916', (d['v_seconds'], d['v_preset']))
+check(not any(d[k] for k in ('fx_v_script', 'fx_v_inserts', 'fx_v_montage', 'fx_v_publish')), 'процессы КН1–КН4 выключены')
+check(d['fx_v_word_hl'] and d['fx_v_plates'] and d['fx_v_len_check'], 'оформление по умолчанию включено')
+check(not d['publish_youtube'] and not d['publish_facebook'] and not d['publish_threads'], 'публикация выключена (Threads — никогда)')
+db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'hz', 'Горизонт') ON CONFLICT DO NOTHING")
+check(directions.get('hz')['format'] == 'horizontal', 'новое направление по умолчанию горизонтальное')
+# повторный старт не создаёт направление заново, если его удалили
+db.x("DELETE FROM studio_directions WHERE id = 'short_day'")
+db.close()
+db.init()
+shorts.ensure()
+check(not db.q1("SELECT 1 AS x FROM studio_directions WHERE id = 'short_day'"), 'удалённое short_day при старте не возвращается')
+db.x("UPDATE studio_settings SET key = 'mig:x' WHERE key = 'mig:short_day_1812'")
+shorts.ensure()
+check(bool(db.q1("SELECT 1 AS x FROM studio_directions WHERE id = 'short_day'")), 'без отметки старт создаёт short_day снова (как на новом сервере)')
+db.close()
+db.init()
+check(not db.q1("SELECT 1 AS x FROM studio_directions WHERE id = 'hz2'") and db.q1("SELECT count(*)::int AS n FROM studio_directions WHERE id = 'short_day'")['n'] == 1,
+      'миграции сами строк направлений не добавляют')
+
+# К5: та же фраза WHERE, что в узле «Направления» К5 (правка 18.12) — вертикальные папки монтаж длинных не видит
+K5_WHERE = "FROM studio_directions WHERE workspace_id = 'main' AND coalesce(to_jsonb(studio_directions)->>'format', 'horizontal') <> 'vertical'"
+ids = [r['id'] for r in db.q('SELECT id ' + K5_WHERE)]
+check('short_day' not in ids and 'hz' in ids, 'запрос К5 не берёт вертикальные направления', ids)
+
+# ---------- пресеты ----------
+shorts.ensure()
+shorts.ensure()
+ps = shorts.presets()
+check(len(ps) == 1 and ps[0]['name'] == 'news916' and ps[0]['active'] == 1 and len(ps[0]['versions']) == 1, 'пресет по умолчанию — v1, действующий, один раз', ps)
+p = shorts.preset('news916')['data']
+check(shorts.validate(p) == [], 'пресет по умолчанию проходит проверку', shorts.validate(p))
+check(set(p['layouts']) == set(shorts.LAYOUTS), 'в пресете шесть шаблонов', list(p['layouts']))
+
+bad = copy.deepcopy(p)
+bad['layouts']['host']['subs']['y'] = 1500
+bad['layouts']['split']['insert']['h'] = 1000
+bad['layouts']['window']['window']['y'] = 100
+del bad['layouts']['card']
+errs = shorts.validate(bad)
+check(any('host.subs.y' in e for e in errs), 'субтитры ниже 1248 — ошибка', errs)
+check(any('split.insert' in e for e in errs), 'вставка сплита под кнопками — ошибка')
+check(any('window.y' in e for e in errs), 'окно ведущего выше линии 288 — ошибка')
+check(any('card' in e for e in errs), 'нет шаблона «Карточка» — ошибка')
+check(shorts.validate([1, 2]) == ['пресет — объект JSON {…}'], 'не объект — ошибка')
+try:
+    shorts.save('news916', '{нет', 'битый')
+    check(False, 'битый JSON не сохраняется')
+except shorts.PresetError as e:
+    check('JSON' in str(e), 'битый JSON не сохраняется', e)
+try:
+    shorts.save('news916', bad, 'плохой')
+    check(False, 'плохой пресет не сохраняется')
+except shorts.PresetError:
+    check(len(shorts.presets()[0]['versions']) == 1, 'плохой пресет не сохраняется — версий по-прежнему одна')
+
+p2 = copy.deepcopy(p)
+p2['layouts']['split']['host']['face_y'] = [1000, 1240]
+r = shorts.save('news916', p2, 'лицо в сплите выше', 'alex')
+check(r['version'] == 2 and r['active'], 'сохранить — новая версия 2 и действующая', r['version'])
+r = shorts.save('news916', json.dumps(p2, ensure_ascii=False), 'то же самое')
+check(r.get('same') and r['version'] == 2, 'тот же пресет — без новой версии')
+r = shorts.activate('news916', 1)
+check(r['version'] == 1 and r['data']['layouts']['split']['host']['face_y'] == p['layouts']['split']['host']['face_y'], '«Вернуть» v1 — действующая v1')
+n_act = db.q1("SELECT count(*)::int AS n FROM studio_layout_presets WHERE name = 'news916' AND active")['n']
+check(n_act == 1, 'действующая версия всегда одна', n_act)
+try:
+    shorts.activate('news916', 9)
+    check(False, 'нет версии 9 — ошибка')
+except LookupError:
+    check(True, 'нет версии 9 — ошибка')
+check(db.q1("SELECT count(*)::int AS n FROM studio_audit WHERE action LIKE 'layout_preset_%%'")['n'] >= 2, 'сохранение и возврат — в журнале действий')
+
+# ---------- направление: переключатели коротких ----------
+d = directions.save('short_day', {'fx_v_script': True, 'v_seconds': 175, 'v_preset': 'news916'}, 'alex')
+check(d['fx_v_script'] and d['v_seconds'] == 175, 'переключатель КН1 и длина сохраняются', (d['fx_v_script'], d['v_seconds']))
+for bad_v, what in ((5, 'длина 5 с'), (900, 'длина 900 с')):
+    try:
+        directions.save('short_day', {'v_seconds': bad_v})
+        check(False, what + ' — ошибка')
+    except ValueError:
+        check(True, what + ' — ошибка')
+try:
+    directions.save('short_day', {'format': 'square'})
+    check(False, 'формат square — ошибка')
+except ValueError:
+    check(True, 'формат square — ошибка')
+
+# ---------- раздел Студии ----------
+ov = shorts.overview()
+check([x['id'] for x in ov['directions']] == ['short_day'], 'раздел показывает только вертикальные направления', [x['id'] for x in ov['directions']])
+check(len(ov['steps']) == 10 and ov['steps'][0]['status'] == 'done', 'шаги плана: 10, первый сделан')
+check(set(ov['layouts']) == set(shorts.LAYOUTS), 'подписи шести шаблонов')
+
+# ---------- копия и сервер монтажа ----------
+check('studio_layout_presets' in [t for t, _, _ in backup.TABLES], 'копия базы берёт пресеты')
+wp = os.path.join(ROOT, 'worker', 'vertical_assets', 'preset_news916.json')
+if os.path.exists(wp):
+    check(json.load(open(wp, encoding='utf-8')) == shorts.default_preset(), 'пресет Студии = пресет сервера монтажа')
+else:
+    check(False, 'нет worker/vertical_assets/preset_news916.json')
+
+db.x("DELETE FROM studio_directions WHERE id = 'hz'")
+print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
+sys.exit(1 if fails else 0)

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix
+from . import alerts, analyst, apify, auth, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -40,6 +40,10 @@ def scanner() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
+    try:   # 18.12 задача 68: первая версия пресета кадра коротких новостей (раз; есть — ничего не делает)
+        shorts.ensure()
+    except Exception as e:  # noqa
+        log.warning('короткие новости: пресет по умолчанию не записан: %s', e)
     threading.Thread(target=scanner, name='costs-scanner', daemon=True).start()
     threading.Thread(target=sources.loop, name='sources-collector', daemon=True).start()
     threading.Thread(target=catalog.loop, name='catalog-check', daemon=True).start()
@@ -1596,6 +1600,58 @@ async def direction_create(request: Request, user=Depends(auth.current_user)):
     b = await _body(request)
     data = {k: v for k, v in b.items() if k not in ('id', 'copy_from')}
     return _src_errors(directions.create, str(b.get('id') or ''), data, b.get('copy_from') or None, user['login'], user['workspace_id'])
+
+
+# ---------- короткие новости (вертикаль 9:16, 18.12, задача 68; docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md) ----------
+def _preset_errors(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except shorts.PresetError as e:
+        raise HTTPException(400, str(e))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get('/api/shorts')
+def shorts_overview(user=Depends(auth.current_user)):
+    """Раздел «Короткие новости»: вертикальные направления, пресеты кадра с версиями, выпуски, шаги плана."""
+    return shorts.overview(user['workspace_id'])
+
+
+@app.get('/api/shorts/presets/{name}')
+def shorts_preset(name: str, version: int = 0, user=Depends(auth.current_user)):
+    return _preset_errors(shorts.preset, name, version or None, user['workspace_id'])
+
+
+@app.put('/api/shorts/presets/{name}')
+async def shorts_preset_save(name: str, request: Request, user=Depends(auth.current_user)):
+    """Сохранить пресет — новая версия, сразу действующая (старые остаются, «Вернуть» — любую)."""
+    auth.require_write(request)
+    b = await _body(request)
+    return _preset_errors(shorts.save, name, b.get('data'), str(b.get('note') or ''), user['login'], user['workspace_id'])
+
+
+@app.post('/api/shorts/presets/{name}/activate')
+async def shorts_preset_activate(name: str, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return _preset_errors(shorts.activate, name, int(b.get('version') or 0), user['login'], user['workspace_id'])
+
+
+@app.post('/api/shorts/presets/{name}/check')
+async def shorts_preset_check(name: str, request: Request, user=Depends(auth.current_user)):
+    """Проверка пресета без сохранения: список ошибок словами."""
+    b = await _body(request)
+    data = b.get('data')
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError as e:
+            return {'ok': False, 'errors': [f'Это не JSON: {e}']}
+    errs = shorts.validate(data)
+    return {'ok': not errs, 'errors': errs}
 
 
 @app.get('/api/sources')

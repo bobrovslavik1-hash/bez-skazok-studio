@@ -28,6 +28,10 @@ try:  # 15.12 задача 50: точные слова — второй расп
     import asr_local
 except Exception:  # noqa
     asr_local = None
+try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py); нет модуля — длинные как раньше, /vertical/* отвечают «нет модуля»
+    import vertical
+except Exception:  # noqa
+    vertical = None
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -5366,13 +5370,131 @@ async def cleanup(req: Request):
     return await bg(do_cleanup, float(b.get('days') or 7), float(b.get('raw_days') or 2), pool=HEAVY)
 
 
+# ---------- короткие новости 9:16 (18.12, задача 68; docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md, шаги 3–4) ----------
+# Монтаж коротких — vertical.py (компилятор пресетов, 6 шаблонов, субтитры 9:16, плашки, растворения, звук −14 LUFS).
+# Здесь — только входы: файлы плана — внутри папки выпуска (или MEDIA), чужие адреса не принимаем.
+def _vpath(ep, x):
+    """Путь из плана → файл на сервере: относительный — в папке выпуска, абсолютный — только внутри MEDIA."""
+    x = str(x or '')
+    if not x:
+        return x
+    p = os.path.realpath(x if os.path.isabs(x) else os.path.join(epdir(ep), x))
+    if not p.startswith(os.path.realpath(MEDIA) + os.sep):
+        raise ValueError('путь вне папки монтажа: ' + x[:80])
+    return p
+
+
+def _vplan(ep, plan):
+    plan = json.loads(json.dumps(plan or {}))
+    for k in ('host', 'host_cut'):
+        if plan.get(k):
+            plan[k] = _vpath(ep, plan[k])
+    for sgm in plan.get('segments') or []:
+        ins = sgm.get('insert')
+        if isinstance(ins, dict) and ins.get('path'):
+            ins['path'] = _vpath(ep, ins['path'])
+    prep = plan.get('prepared')
+    if isinstance(prep, dict) and prep.get('proxy'):
+        prep['proxy'] = _vpath(ep, prep['proxy'])
+    return plan
+
+
+def do_vertical_fetch(ep, file_id):
+    """Вертикальная запись с Диска целиком (без лёгкой копии 1080p длинных) → лёгкая копия 1440×2560 и где лицо."""
+    if vertical is None:
+        raise RuntimeError('на сервере монтажа нет модуля vertical')
+    raw = os.path.join(epdir(ep), 'v_raw.mp4')
+    url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
+    prog(label='Скачиваю вертикальную запись с Диска', expect=['dl'], rule='min', bars=[])
+    drive_download(url, gtoken(), raw, jid=cur_job())
+    p = probe(raw)
+    if not p['video'] or not p['audio']:
+        raise RuntimeError('в файле нет видео или звука')
+    prog(label='Лёгкая копия 1440×2560 и поиск лица', pct=60)
+    res = vertical.prepare(raw, epdir(ep, 'v'), sdr_chain(p))
+    res['raw'] = raw
+    return res
+
+
+def do_vertical_render(ep, plan):
+    if vertical is None:
+        raise RuntimeError('на сервере монтажа нет модуля vertical')
+    plan = _vplan(ep, plan)
+    out = os.path.join(epdir(ep, 'out'), 'final.mp4')
+    work = epdir(ep, 'v_work')
+    hp = plan.get('host') and not plan.get('host_cut') and not plan.get('prepared')
+    vf = sdr_chain(probe(plan['host'])) if hp else ''
+
+    def step(i, n):
+        prog(label=f'Короткие: кадр {i} из {n}', pct=round(100.0 * i / max(1, n), 1))
+    res = vertical.render(plan, work, out, vf, progress=step)
+    res['url'] = pub(out)
+    return res
+
+
+def do_vertical_mockups(ep, host_png=''):
+    if vertical is None:
+        raise RuntimeError('на сервере монтажа нет модуля vertical')
+    d = epdir(ep, 'mockups')
+    res = vertical.mockups(d, _vpath(ep, host_png) if host_png else None)
+    return {k: pub(v) for k, v in res.items()}
+
+
+@app.post('/vertical/fetch')
+async def vertical_fetch(req: Request):
+    b = await req.json()
+    return submit(do_vertical_fetch, b.get('episode_id'), b.get('file_id'), ep=b.get('episode_id'), kind='vfetch')
+
+
+@app.post('/vertical/render')
+async def vertical_render(req: Request):
+    b = await req.json()
+    return submit(do_vertical_render, b.get('episode_id'), b.get('plan') or {}, ep=b.get('episode_id'), kind='vrender')
+
+
+@app.post('/vertical/check')
+async def vertical_check(req: Request):
+    """Монтажный план против правил кадра — сразу, без сборки (ошибки и предупреждения словами)."""
+    if vertical is None:
+        return JSONResponse({'error': 'нет модуля vertical'}, status_code=501)
+    b = await req.json()
+    return vertical.check_plan(b.get('plan') or {}, b.get('preset'))
+
+
+@app.post('/vertical/mockups')
+async def vertical_mockups(req: Request):
+    """Макеты шести шаблонов (шаг 2): кадры PNG и лист «все рядом». host_png — кадр ведущего в папке выпуска (эталонная запись)."""
+    b = await req.json()
+    ep = b.get('episode_id') or ('vmock-' + datetime.datetime.now().strftime('%Y%m%d-%H%M'))
+    return submit(do_vertical_mockups, ep, b.get('host_png') or '', ep=ep, kind='vmockups')
+
+
+@app.post('/vertical/card')
+async def vertical_card(req: Request):
+    """Карточка сразу 9:16 (quote / number / post / text) в папку выпуска — для КН2 и монтажного стола."""
+    if vertical is None:
+        return JSONResponse({'error': 'нет модуля vertical'}, status_code=501)
+    b = await req.json()
+    ep = b.get('episode_id')
+    name = clean(b.get('name') or ('card_' + uuid.uuid4().hex[:6]), 60) + '.png'
+    out = os.path.join(epdir(ep, 'v_inserts'), name)
+    await bg(vertical.card_png, out, vertical.load_preset(b.get('preset')), str(b.get('kind') or 'text'), b.get('data') or {})
+    return {'path': out, 'url': pub(out)}
+
+
+@app.get('/vertical/preset')
+async def vertical_preset():
+    return vertical.default_preset() if vertical is not None else JSONResponse({'error': 'нет модуля vertical'}, status_code=501)
+
+
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
-           (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',)   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
+           (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
+           (('vertical',) if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
 def features():

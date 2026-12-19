@@ -87,6 +87,7 @@ EXTRA = [
     ('studio_claude_tasks', 'TRUE', 'id'),
     ('studio_claude_steps', 'TRUE', 'id'),
     ('studio_versions', 'TRUE', 'id'),
+    ('studio_layout_presets', 'TRUE', 'workspace_id, name, version'),   # 18.12 задача 68: пресеты кадра коротких новостей с версиями
     ('studio_version_events', 'TRUE', 'id'),
     # память ИИ-бота в n8n (узел Postgres Chat Memory) — таблицу создаёт n8n, не Студия
     ('n8n_chat_histories', 'TRUE', 'id'),

@@ -611,6 +611,32 @@ UPDATE studio_directions SET fx_pulse = 'FALSE' WHERE fx_pulse IS NULL;
 UPDATE studio_directions SET fx_pulse = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_pulse_1812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_pulse_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 18.12, задача 68 «Короткие новости, шаг 1» (docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md): вертикальная часть студии.
+-- format — 'horizontal' (как было) или 'vertical' (короткие новости 9:16: свои процессы КН1–КН4, монтаж worker/vertical.py).
+-- К5 вертикальные направления не берёт (узел «Направления» К5: format <> 'vertical', правка 18.12).
+-- v_seconds — длина ролика (2:50 = 170 с), v_preset — пресет раскладок кадра; fx_v_* — переключатели коротких (раздел Студии
+-- «Короткие новости»). У горизонтальных направлений они ничего не значат и выключены.
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS format TEXT NOT NULL DEFAULT 'horizontal';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS v_seconds INT NOT NULL DEFAULT 170;
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS v_preset TEXT NOT NULL DEFAULT 'news916';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_script TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_inserts TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_montage TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_publish TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_word_hl TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_plates TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_transitions TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_len_check TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_face TEXT NOT NULL DEFAULT 'TRUE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_intro TEXT NOT NULL DEFAULT 'FALSE';
+-- пресеты раскладок кадра коротких: JSON с версиями (сохранить — новая версия и действующая; «Вернуть» — старая действующей)
+CREATE TABLE IF NOT EXISTS studio_layout_presets (
+  workspace_id TEXT NOT NULL DEFAULT 'main', name TEXT NOT NULL, version INT NOT NULL, data JSONB NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT FALSE, note TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT,
+  PRIMARY KEY (workspace_id, name, version));
+CREATE UNIQUE INDEX IF NOT EXISTS studio_layout_presets_one_active ON studio_layout_presets (workspace_id, name) WHERE active;
+-- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
+-- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """
 
 

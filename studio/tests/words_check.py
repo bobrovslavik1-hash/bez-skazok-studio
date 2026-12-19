@@ -219,7 +219,11 @@ db.x("DELETE FROM studio_words_emo WHERE text LIKE 'Мерц%%'")
 W._haiku = bad_haiku
 e = W.emotions()
 check('balance' in e['err'] and e['left'] >= 1, 'нет денег на балансе — ошибка записана, разметка по словарю остаётся')
-t0 = dt.datetime.now(dt.timezone.utc)
+# (18.12, задача 68) время ошибки — 10:00 по Софии сегодня, а не «сейчас»: поздно вечером «+3 ч» уходило в ночь (до emo_hour)
+# и повтор честно не шёл — тест краснел по времени суток
+_d = dt.datetime.now(W.TZ).date()
+t0 = dt.datetime(_d.year, _d.month, _d.day, 10, 0, tzinfo=W.TZ).astimezone(dt.timezone.utc)
+db.set_setting('words:emo_run', {**(db.get_setting('words:emo_run', {}) or {}), 'at': t0.isoformat()})
 check('emotions' not in W.tick(t0 + dt.timedelta(hours=1)), 'после ошибки Haiku через час не повторяет')
 W._haiku = fake_haiku
 check('emotions' in W.tick(t0 + dt.timedelta(hours=3, minutes=5)), 'после ошибки Haiku — повтор через 3 часа')

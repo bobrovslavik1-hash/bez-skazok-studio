@@ -75,6 +75,7 @@ STUDIO = [
     ('threads_cover_check', None, [[PY, T + 'threads_cover_check.py']]),
     ('threads_hook_check', None, [[PY, T + 'threads_hook_check.py']]),   # 18.12 задача 64: Threads — крючок под обложкой, ссылка в последнем
     ('tg_views_check', None, [[PY, T + 'tg_views_check.py']]),
+    ('shorts_check', 'pg', [[PY, T + 'shorts_check.py']]),   # 18.12 задача 68: короткие новости, шаг 1 — вертикальное направление, пресеты с версиями, К5 не берёт вертикаль
 ]
 
 N8N = [(n, None, [['node', N + n + '.js']]) for n in (
@@ -100,7 +101,8 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'local_asr_test', 'local_asr_flow_test',   # 15.12 задача 50: точные слова — сверка AssemblyAI + GigaAM, ход на сервере
     'local_asr_model_test',   # 15.12: настоящая модель GigaAM (Hugging Face) на речи espeak-ng
     'corner_layout_test',   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
-    'audio_master_test')] + [   # 18.12 задача 65 (Главный план 6.1): звук −14 LUFS, пик ≤ −1 dBTP, видео не пережимается
+    'audio_master_test',   # 18.12 задача 65 (Главный план 6.1): звук −14 LUFS, пик ≤ −1 dBTP, видео не пережимается
+    'vertical_test')] + [   # 18.12 задача 68: короткие новости 9:16 — правила кадра, субтитры не на лице, эталонный ролик 24 с, кадры шаблонов
     # multicam_render берёт заготовки multicam_test из той же папки MC_TMP
     ('multicam_test + multicam_render_test', None, [[PY, W + 'multicam_test.py'], [PY, W + 'multicam_render_test.py']]),
 ]

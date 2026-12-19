@@ -1,0 +1,27 @@
+{
+  "name": "news916",
+  "title": "Короткие новости 9:16 — 6 шаблонов",
+  "canvas": [1080, 1920],
+  "fps": 30,
+  "safe": {"top": 288, "bottom": 672, "right": 150},
+  "style": {"font": "Montserrat ExtraBold", "accent": "#E53935", "hilite": "#FFC83D", "bg": "#111111", "ink": "#FFFFFF", "logo": "БЕЗ СКАЗОК"},
+  "subs": {"line_px": 80, "max_lines": 2, "max_chars": 24, "max_cue_s": 3.2, "outline": 5, "box": false, "word_hl": true, "upper": false},
+  "layouts": {
+    "host": {"title": "Ведущий", "when": "крючок, переходы, концовка", "zoom": 1.05, "eye_y": 680,
+      "subs": {"anchor": "bottom", "y": 1236}},
+    "close": {"title": "Ведущий крупно", "when": "твоё мнение", "zoom": 1.4, "eye_y": 720,
+      "subs": {"anchor": "bottom", "y": 1236}},
+    "split": {"title": "Сплит", "when": "факты, основной шаблон", "insert": {"y": 300, "h": 608, "fit": "width"},
+      "host": {"face_y": [990, 1240]}, "subs": {"anchor": "center", "y": 905}},
+    "window": {"title": "Вставка + окно ведущего", "when": "фото, карты, скрины", "insert": {"fit": "cover_blur"},
+      "window": {"x": 40, "y": 304, "d": 400, "ring": 8}, "subs": {"anchor": "bottom", "y": 1236, "box": true}},
+    "voice": {"title": "Вставка + голос", "when": "видео событий, не дольше 9 с", "insert": {"fit": "width_blur"}, "max_s": 9,
+      "subs": {"anchor": "bottom", "y": 1236, "box": true}},
+    "card": {"title": "Карточка", "when": "цитата, цифра, карта, пост", "insert": {"fit": "native"}, "window": null,
+      "subs": {"anchor": "bottom", "y": 1236}}
+  },
+  "plates": {"story_s": 2.6, "story_y": 300, "counter": true, "logo": true, "source_prefix": "Источник: "},
+  "transitions": {"insert_in": "fade", "d": 0.25},
+  "rules": {"min_shot_s": 2.0, "max_shot_s": 4.5, "max_same_s": 7.0, "max_foreign_video_s": 9.0, "min_host_share": 0.5,
+    "foreign_db": -22, "lufs": -14, "target_s": 170, "tolerance_s": 5}
+}

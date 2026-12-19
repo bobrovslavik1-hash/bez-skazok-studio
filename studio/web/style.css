@@ -2182,3 +2182,22 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .st-kpi .v-split { display: block; margin-top: 2px; font: 600 15px/1.2 var(--mono); color: var(--muted, var(--faint)); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .p-kv { flex-wrap: wrap; }
 .p-split { font: 600 15px/1.1 var(--mono); color: var(--muted, var(--faint)); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---------- короткие новости (18.12, задача 68): схемы шаблонов 9:16, версии пресета ---------- */
+.sh-flow { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 6px; }
+.sh-flow b { display: inline-block; min-width: 96px; }
+.sh-dir { border-top: 3px solid var(--dc, var(--accent)); }
+.sh-dir .card-h { gap: 8px; flex-wrap: wrap; }
+.sh-lays { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.sh-lay { margin: 0; display: grid; gap: 6px; }
+.sh-lay figcaption { display: grid; gap: 2px; font-size: 13px; }
+.sh-schema { width: 100%; aspect-ratio: 9 / 16; border-radius: 12px; border: 1px solid var(--line); background: #222; }
+.sh-vers { display: grid; gap: 6px; margin-bottom: 12px; }
+.sh-ver { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--panel-2); }
+.sh-ver.on { outline: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); }
+.sh-json summary { cursor: pointer; font-weight: 600; margin: 6px 0 10px; }
+.sh-json .foot { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.sh-errs ul { margin: 6px 0 0; padding-left: 18px; }
+.sh-steps td { padding: 8px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.sh-steps td:first-child { width: 28px; color: var(--faint); }
+.sh-ep { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }

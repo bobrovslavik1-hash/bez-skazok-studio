@@ -1,0 +1,1210 @@
+"""Короткие новости 9:16 — компилятор пресетов и рендер на ffmpeg (CPU), 18.12, задача 68.
+План: docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md (шаги 3–4, раздел 4 — шаблоны и правила кадра).
+
+Что на входе (монтажный план, plan):
+    {"host": "rec.mp4",                      # запись ведущего (вертикально, 4K) — один раз уменьшаем до 1440×2560 (prepare)
+     "keep": [[0.0, 12.4], [13.1, 40.0]],     # что оставить из записи (секунды записи): паузы и дубли уже вырезаны
+     "segments": [                            # кадры готового ролика (секунды ролика), подряд без дыр
+        {"t0": 0, "t1": 3.0, "layout": "host"},
+        {"t0": 3.0, "t1": 6.4, "layout": "split", "insert": {"path": "a.mp4", "kind": "video", "source": "Труха"}, "trans": "fade"},
+        ...],
+     "words": [[0.12, 0.40, "Главное"], ...], # слова ролика (секунды ролика) — субтитры
+     "stories": [{"t0": 3.0, "title": "Удар по мосту"}, ...],   # начала сюжетов — плашка «2/5» и счётчик
+     "preset": {...}}                         # действующая версия пресета из Студии (studio_layout_presets)
+
+Шесть шаблонов (пресет, layouts): host — ведущий во весь экран; close — ведущий крупно (мнение); split — вставка 16:9 сверху,
+ведущий снизу; window — вставка на весь экран + круглое окно ведущего; voice — вставка + голос (не дольше 9 с);
+card — карточка 9:16. Субтитры по шаблону и никогда не на лице. Переходы: склейка или растворение 0,25 с на вставку
+(xfade без сдвига звука: у кадра перед растворением — «хвост» своего же шаблона).
+
+Как собирается: каждый кадр-сегмент — своим ffmpeg (вход: кусок записи, вставка, плашки PNG, ASS сегмента), склейка
+сегментов — группами по растворениям (xfade), группы — без пережатия (concat), звук — запись целиком + звук вставок
+на −22 дБ, громкость −14 LUFS (два прохода loudnorm, пик ≤ −1,5 dBTP). Модуль без FastAPI: его зовёт app.py (/vertical/*),
+тесты и макеты — напрямую.
+"""
+import copy
+import json
+import os
+import re
+import subprocess
+import textwrap
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(HERE, 'vertical_assets')
+W, H, FPS = 1080, 1920, 30
+PROXY_W, PROXY_H = 1440, 2560
+LAYOUTS = ('host', 'close', 'split', 'window', 'voice', 'card')
+HOST_SEEN = ('host', 'close', 'split', 'window')      # шаблоны, где лицо ведущего в кадре (card — если у неё окно)
+VENC = ['-c:v', 'libx264', '-preset', os.environ.get('VERTICAL_PRESET', 'veryfast'), '-crf', os.environ.get('VERTICAL_CRF', '20'),
+        '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-g', '60', '-r', str(FPS)]
+FONT_DIRS = [d for d in (os.environ.get('VERTICAL_FONTS', ''), '/usr/share/fonts/truetype/bez', os.path.join(HERE, 'fonts')) if d]
+FACE_MODEL = os.path.join(HERE, 'models', 'face_yunet.onnx')
+DEFAULT_FACE = {'cx': 0.5, 'ey': 0.34, 'fh': 0.15, 'found': False}   # глаза на трети высоты, лицо ~15 % кадра (iPhone, 1–1,5 м)
+SR = 48000
+
+
+class VerticalError(RuntimeError):
+    pass
+
+
+# ---------- пресет ----------
+def default_preset() -> dict:
+    with open(os.path.join(ASSETS, 'preset_news916.json'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _merge(base, over):
+    if not isinstance(base, dict) or not isinstance(over, dict):
+        return copy.deepcopy(over)
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        out[k] = _merge(base.get(k), v) if isinstance(v, dict) and isinstance(base.get(k), dict) else copy.deepcopy(v)
+    return out
+
+
+def load_preset(p=None) -> dict:
+    """Пресет из Студии поверх пресета по умолчанию: чего нет в присланном — берём из файла (старая версия пресета не ломает монтаж)."""
+    return _merge(default_preset(), p or {})
+
+
+# ---------- ffmpeg ----------
+def sh(cmd, timeout=1800):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        raise VerticalError('ffmpeg: ' + (r.stderr or r.stdout or '')[-1500:])
+    return r
+
+
+def probe(path) -> dict:
+    r = sh(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=index,codec_type,width,height,r_frame_rate,color_transfer:stream_tags=rotate:stream_side_data=rotation',
+            '-of', 'json', path], timeout=120)
+    js = json.loads(r.stdout or '{}')
+    try:
+        dur = float((js.get('format') or {}).get('duration') or 0)
+    except ValueError:   # картинка: длины нет
+        dur = 0.0
+    out = {'duration': dur, 'audio': False, 'video': False}
+    for s in js.get('streams') or []:
+        if s.get('codec_type') == 'video' and not out['video']:
+            w, h = int(s.get('width') or 0), int(s.get('height') or 0)
+            rot = 0
+            try:
+                rot = int(float((s.get('tags') or {}).get('rotate') or 0))
+            except ValueError:
+                pass
+            for sd in s.get('side_data_list') or []:
+                if 'rotation' in sd:
+                    rot = int(float(sd['rotation']))
+            if abs(rot) % 180 == 90:
+                w, h = h, w
+            num, _, den = str(s.get('r_frame_rate') or '30/1').partition('/')
+            out.update(video=True, w=w, h=h, fps=(float(num) / float(den or 1)) if float(den or 1) else 30.0,
+                       hdr=str(s.get('color_transfer') or '') in ('arib-std-b67', 'smpte2084'))
+        elif s.get('codec_type') == 'audio':
+            out['audio'] = True
+    return out
+
+
+def grid(t):
+    return round(float(t) * FPS) / FPS
+
+
+def frames(t):
+    return int(round(float(t) * FPS))
+
+
+def sel_expr(ranges):
+    return '+'.join('gte(t,%.4f)*lt(t,%.4f)' % (grid(a), grid(b)) for a, b in ranges if grid(b) > grid(a))
+
+
+def cut_bounds(keep):
+    """Стыки кусков в новом времени — там мягкая склейка звука (как у длинных: app.cut_bounds)."""
+    out, t, prev = [], 0, None
+    for a, b in keep:
+        n = frames(grid(b)) - frames(grid(a))
+        if n <= 0:
+            continue
+        if prev is not None and abs(grid(a) - prev) > 1e-6:
+            out.append(t / float(FPS))
+        t += n
+        prev = grid(b)
+    return out
+
+
+def soft_cut_chain(bounds, s=0.015):
+    bs = [b for b in bounds if b > s]
+    if not bs:
+        return ''
+    return "asetnsamples=n=48:p=0,volume=volume='%s':eval=frame," % '*'.join('min(1,abs(t-%.4f)/%.3f)' % (b, s) for b in bs)
+
+
+# ---------- подготовка записи ----------
+def prepare(src, work, vf_pre=''):
+    """Запись 4K → лёгкая копия 1440×2560 30 к/с (дальше всё с неё), звук 48 кГц. vf_pre — перевод HDR в SDR (app.sdr_chain).
+    Не вертикальная запись — вписываем по высоте на размытом фоне (ошибся с поворотом — ролик всё равно соберётся)."""
+    os.makedirs(work, exist_ok=True)
+    info = probe(src)
+    if not info.get('video'):
+        raise VerticalError('в записи нет видео')
+    out = os.path.join(work, 'proxy.mp4')
+    pre = (vf_pre.rstrip(',') + ',') if vf_pre else ''
+    if info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
+        vf = f'{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,fps={FPS},setsar=1'
+        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf', vf]
+    else:
+        fc = (f'[0:v]{pre}split=2[a][b];[a]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=12:2,scale={PROXY_W}:{PROXY_H}[bg];'
+              f'[b]scale={PROXY_W}:{PROXY_H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS},setsar=1[v]')
+        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-filter_complex', fc, '-map', '[v]', '-map', '0:a?']
+    sh(cmd + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-g', '30',
+              '-c:a', 'aac', '-b:a', '192k', '-ar', str(SR), '-movflags', '+faststart', out], timeout=7200)
+    return {'proxy': out, 'source': info, 'face': detect_face(out)}
+
+
+def detect_face(path, n=7):
+    """Где лицо ведущего на записи: медиана по n кадрам (YuNet, OpenCV). Нет OpenCV или лица — None (кадр по умолчанию)."""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:  # noqa
+        return None
+    if not os.path.exists(FACE_MODEL):
+        return None
+    dur = probe(path)['duration'] or 1
+    found = []
+    for i in range(n):
+        t = dur * (i + 0.5) / n
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % t, '-i', path, '-frames:v', '1', '-vf', 'scale=540:960', '-f', 'image2pipe',
+                            '-vcodec', 'png', '-'], capture_output=True, timeout=60)
+        if r.returncode or not r.stdout:
+            continue
+        im = cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_COLOR)
+        if im is None:
+            continue
+        h, w = im.shape[:2]
+        det = cv2.FaceDetectorYN.create(FACE_MODEL, '', (w, h), 0.7)
+        ok, faces = det.detect(im)
+        if faces is None or not len(faces):
+            continue
+        f = max(faces, key=lambda x: x[2] * x[3])
+        x, y, fw, fh = [float(v) for v in f[:4]]
+        ey = (float(f[5]) + float(f[7])) / 2   # глаза: точки 4–7 (правый и левый глаз)
+        found.append((((x + fw / 2) / w), ey / h, fh / h, fw / w))
+    if not found:
+        return None
+    med = lambda k: sorted(v[k] for v in found)[len(found) // 2]  # noqa: E731
+    return {'cx': med(0), 'ey': med(1), 'fh': med(2), 'fw': med(3), 'found': True, 'frames': len(found)}
+
+
+def face_or_default(face):
+    f = dict(DEFAULT_FACE)
+    if isinstance(face, dict):
+        f.update({k: float(v) for k, v in face.items() if k in ('cx', 'ey', 'fh', 'fw') and v is not None})
+        f['found'] = bool(face.get('found', True))
+    return f
+
+
+def cut(proxy, keep, out):
+    """Куски записи → один непрерывный ролик ведущего (видео + звук), мягкие склейки звука."""
+    expr = sel_expr(keep)
+    if not expr:
+        raise VerticalError('план: в keep нет ни одного куска')
+    info = probe(proxy)
+    bounds = cut_bounds(keep)
+    cmd = ['ffmpeg', '-y', '-v', 'error', '-i', proxy, '-vf', f"select='{expr}',setpts=N/{FPS}/TB"]
+    if info.get('audio'):
+        cmd += ['-af', f"aresample={SR},asetnsamples=n=1600:p=0,aselect='{expr}',asetpts=N/SR/TB,{soft_cut_chain(bounds)}aresample={SR}",
+                '-c:a', 'pcm_s16le']
+    else:
+        cmd += ['-an']
+    sh(cmd + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-g', '15', '-f', 'matroska', out], timeout=7200)
+    return out
+
+
+# ---------- геометрия ведущего ----------
+def host_view(face, zoom, eye_y, sw=PROXY_W, shh=PROXY_H):
+    """Ведущий во весь экран: масштаб (ширина ролика × zoom), сдвиг так, чтобы лицо по центру, глаза на высоте eye_y."""
+    f = face_or_default(face)
+    zoom = max(1.0, float(zoom or 1))
+    s = W / float(sw) * zoom
+    vw, vh = int(round(sw * s / 2) * 2), int(round(shh * s / 2) * 2)
+    x = min(max(0, f['cx'] * vw - W / 2), vw - W)
+    y = min(max(0, f['ey'] * vh - float(eye_y)), max(0, vh - H))
+    return {'w': vw, 'h': vh, 'x': int(x), 'y': int(y)}
+
+
+def split_view(face, face_y, top, sw=PROXY_W, shh=PROXY_H):
+    """Сплит: ведущий под вставкой, лицо в полосе face_y (верх, низ). Ширина не меньше ширины ролика — без полей по бокам.
+    Возвращает масштаб кадра и где его верх (oy, может быть > top) — показываем только полосу ниже вставки."""
+    f = face_or_default(face)
+    y0, y1 = float(face_y[0]), float(face_y[1])
+    s = max(W / float(sw), (y1 - y0) / (f['fh'] * shh))
+    vw, vh = int(round(sw * s / 2) * 2), int(round(shh * s / 2) * 2)
+    # лицо — серединой в полосу face_y: если оно больше полосы (камера ближе 1 м), выходит поровну вверх и вниз
+    face_mid = (f['ey'] + 0.08 * f['fh']) * vh          # середина лица ≈ чуть ниже глаз
+    oy = (y0 + y1) / 2 - face_mid
+    x = min(max(0, f['cx'] * vw - W / 2), vw - W)
+    crop_y = int(max(0, top - oy))                     # с какой строки кадра начинается видимая полоса
+    band = H - int(top)
+    if crop_y + band > vh:                             # кадр кончился раньше низа экрана — поднимаем
+        crop_y = max(0, vh - band)
+    return {'w': vw, 'h': vh, 'x': int(x), 'crop_y': crop_y, 'band': band, 'top': int(top)}
+
+
+def window_crop(face, sw=PROXY_W, shh=PROXY_H):
+    """Квадрат вокруг лица для круглого окна: сторона ≈ 2,3 высоты лица, центр чуть ниже глаз (виден подбородок)."""
+    f = face_or_default(face)
+    side = int(min(sw, shh, max(240, 2.3 * f['fh'] * shh)) // 2 * 2)
+    cx, cy = f['cx'] * sw, (f['ey'] + 0.18 * f['fh']) * shh
+    x = int(min(max(0, cx - side / 2), sw - side))
+    y = int(min(max(0, cy - side / 2), shh - side))
+    return {'x': x, 'y': y, 'side': side}
+
+
+# ---------- шрифты и графика (Pillow) ----------
+def font_file(kind='bold'):
+    names = {'bold': ('Montserrat-ExtraBold.ttf',), 'semi': ('Montserrat[wght].ttf',), 'cond': ('FiraSansExtraCondensed-ExtraBold.ttf',)}[kind]
+    for d in FONT_DIRS:
+        for n in names:
+            p = os.path.join(d, n)
+            if os.path.exists(p):
+                return p
+    for p in ('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',):
+        if os.path.exists(p):
+            return p
+    raise VerticalError('нет шрифта Montserrat')
+
+
+def pil_font(size, kind='bold'):
+    from PIL import ImageFont
+    f = ImageFont.truetype(font_file(kind), int(size))
+    if kind == 'semi':
+        try:
+            f.set_variation_by_axes([650])
+        except Exception:  # noqa
+            pass
+    return f
+
+
+def hx(c, default='#E53935'):
+    c = str(c or '').strip()
+    c = c if re.fullmatch(r'#[0-9a-fA-F]{6}', c) else default
+    return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _canvas(w, h, ss=2):
+    from PIL import Image
+    return Image.new('RGBA', (w * ss, h * ss), (0, 0, 0, 0))
+
+
+def _down(im, w, h):
+    from PIL import Image
+    return im.resize((w, h), Image.LANCZOS)
+
+
+def _wrap(text, font, max_w, draw, max_lines=3):
+    words, lines, cur = str(text or '').split(), [], ''
+    for wd in words:
+        t = (cur + ' ' + wd).strip()
+        if draw.textlength(t, font=font) <= max_w or not cur:
+            cur = t
+        else:
+            lines.append(cur)
+            cur = wd
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        while lines[-1] and draw.textlength(lines[-1] + '…', font=font) > max_w:
+            lines[-1] = lines[-1][:-1].rstrip()
+        lines[-1] += '…'
+    return lines
+
+
+def chip_png(path, preset, counter=''):
+    """Значок справа сверху: точка цвета канала, «БЕЗ СКАЗОК», счётчик сюжета «2/5»."""
+    from PIL import ImageDraw
+    st = preset.get('style') or {}
+    ss, h = 2, 58
+    f = pil_font(26 * ss, 'bold')
+    logo = str(st.get('logo') or 'БЕЗ СКАЗОК') if (preset.get('plates') or {}).get('logo', True) else ''
+    probe_im = _canvas(10, 10, ss)
+    dr = ImageDraw.Draw(probe_im)
+    tw = dr.textlength(logo, font=f) / ss if logo else 0
+    cw = dr.textlength(counter, font=f) / ss if counter else 0
+    w = int(18 + 14 + 12 + tw + (18 + cw if counter else 0) + 22)
+    im = _canvas(w, h, ss)
+    dr = ImageDraw.Draw(im)
+    dr.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=h * ss // 2, fill=(17, 17, 17, 214))
+    ac = hx(st.get('accent'))
+    dr.ellipse((18 * ss, (h // 2 - 7) * ss, 32 * ss, (h // 2 + 7) * ss), fill=ac + (255,))
+    x = 44
+    if logo:
+        dr.text((x * ss, h * ss // 2), logo, font=f, fill=(255, 255, 255, 255), anchor='lm')
+        x += tw + 18
+    if counter:
+        dr.text((x * ss, h * ss // 2), counter, font=f, fill=hx(st.get('hilite'), '#FFC83D') + (255,), anchor='lm')
+    _down(im, w, h).save(path)
+    return w, h
+
+
+def plate_png(path, preset, n, total, title):
+    """Плашка-заголовок сюжета (2–3 с в начале сюжета): номер «2/5» цветом канала и заголовок до двух строк."""
+    from PIL import ImageDraw
+    st = preset.get('style') or {}
+    ss, w = 2, W - 80
+    f_t = pil_font(50 * ss, 'bold')
+    f_n = pil_font(40 * ss, 'bold')
+    dr = ImageDraw.Draw(_canvas(10, 10, ss))
+    num = f'{n}/{total}' if total else str(n)
+    nw = int(dr.textlength(num, font=f_n) / ss) + 40
+    lines = _wrap(str(title or '').upper(), f_t, (w - nw - 60) * ss, dr, max_lines=2)
+    lh = 60
+    h = max(96, 34 + lh * len(lines))
+    im = _canvas(w, h, ss)
+    dr = ImageDraw.Draw(im)
+    dr.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=22 * ss, fill=(14, 14, 14, 226))
+    ac = hx(st.get('accent'))
+    dr.rounded_rectangle((16 * ss, 16 * ss, (16 + nw) * ss, (h - 16) * ss), radius=16 * ss, fill=ac + (255,))
+    dr.text(((16 + nw / 2) * ss, h * ss // 2), num, font=f_n, fill=(255, 255, 255, 255), anchor='mm')
+    y = (h - lh * len(lines)) / 2 + lh / 2
+    for ln in lines:
+        dr.text(((16 + nw + 24) * ss, int(y * ss)), ln, font=f_t, fill=(255, 255, 255, 255), anchor='lm')
+        y += lh
+    _down(im, w, h).save(path)
+    return w, h
+
+
+def source_png(path, preset, text):
+    """«Источник: …» — подпись чужого кадра (правило: у чужого видео и фото всегда видно, откуда)."""
+    from PIL import ImageDraw
+    ss, h = 2, 46
+    f = pil_font(24 * ss, 'semi')
+    txt = str((preset.get('plates') or {}).get('source_prefix', 'Источник: ')) + str(text or '')
+    dr = ImageDraw.Draw(_canvas(10, 10, ss))
+    while dr.textlength(txt, font=f) / ss > 900 and len(txt) > 12:
+        txt = txt[:-2].rstrip() + '…' if not txt.endswith('…') else txt[:-2].rstrip() + '…'
+    w = int(dr.textlength(txt, font=f) / ss) + 36
+    im = _canvas(w, h, ss)
+    dr = ImageDraw.Draw(im)
+    dr.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=12 * ss, fill=(10, 10, 10, 200))
+    dr.text((18 * ss, h * ss // 2), txt, font=f, fill=(255, 255, 255, 235), anchor='lm')
+    _down(im, w, h).save(path)
+    return w, h
+
+
+def mask_png(path, d):
+    """Маска круглого окна ведущего (сглаженная)."""
+    from PIL import Image, ImageDraw
+    ss = 4
+    im = Image.new('L', (d * ss, d * ss), 0)
+    ImageDraw.Draw(im).ellipse((0, 0, d * ss - 1, d * ss - 1), fill=255)
+    im.resize((d, d), Image.LANCZOS).save(path)
+
+
+def ring_png(path, d, ring, color):
+    """Кольцо цвета канала и мягкая тень вокруг окна ведущего."""
+    from PIL import Image, ImageDraw, ImageFilter
+    pad = ring + 14
+    size = d + 2 * pad
+    sh_ = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(sh_).ellipse((pad - ring, pad - ring + 6, pad + d + ring, pad + d + ring + 6), fill=(0, 0, 0, 120))
+    sh_ = sh_.filter(ImageFilter.GaussianBlur(8))
+    ss = 4
+    rg = Image.new('RGBA', (size * ss, size * ss), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(rg)
+    dr.ellipse(((pad - ring) * ss, (pad - ring) * ss, (pad + d + ring) * ss - 1, (pad + d + ring) * ss - 1), fill=hx(color) + (255,))
+    dr.ellipse((pad * ss, pad * ss, (pad + d) * ss - 1, (pad + d) * ss - 1), fill=(0, 0, 0, 0))
+    rg = rg.resize((size, size), Image.LANCZOS)
+    out = Image.alpha_composite(sh_, rg)
+    # внутри кольца — прозрачно (видео окна под кольцом не затемняем тенью)
+    hole = Image.new('L', (size * ss, size * ss), 255)
+    ImageDraw.Draw(hole).ellipse((pad * ss, pad * ss, (pad + d) * ss - 1, (pad + d) * ss - 1), fill=0)
+    hole = hole.resize((size, size), Image.LANCZOS)
+    a = out.getchannel('A')
+    from PIL import ImageChops
+    out.putalpha(ImageChops.multiply(a, hole))
+    out.save(path)
+    return pad
+
+
+def card_png(path, preset, kind, data):
+    """Карточка сразу 9:16 (шаблон «Карточка»): quote — цитата, number — цифра, post — пост канала, text — заголовок.
+    Тёмный фон и красный акцент, как у длинных; текст в безопасной зоне (288…1248)."""
+    from PIL import Image, ImageDraw
+    st = preset.get('style') or {}
+    ac = hx(st.get('accent'))
+    bg = hx(st.get('bg'), '#111111')
+    im = Image.new('RGB', (W, H), bg)
+    dr = ImageDraw.Draw(im)
+    # мягкое пятно цвета канала сверху и сетка — карточка не «пустая»
+    glow = Image.new('L', (W, H), 0)
+    ImageDraw.Draw(glow).ellipse((-300, -200, W + 300, 900), fill=70)
+    from PIL import ImageFilter
+    glow = glow.filter(ImageFilter.GaussianBlur(160))
+    im.paste(Image.new('RGB', (W, H), ac), (0, 0), glow)
+    dr = ImageDraw.Draw(im)
+    for x in range(0, W, 90):
+        dr.line((x, 0, x, H), fill=tuple(min(255, c + 10) for c in bg), width=1)
+    x0, top, low = 90, 420, 1030   # низ — над субтитрами шаблона (1086…1236)
+    d = data or {}
+    src = str(d.get('source') or '')
+    if src:   # источник — сверху маленькой строкой: внизу его закрыли бы субтитры
+        dr.text((x0, 350), ((preset.get('plates') or {}).get('source_prefix', 'Источник: ') + src).upper(), font=pil_font(30, 'semi'), fill=(175, 175, 175))
+    if kind == 'number':
+        num = str(d.get('value') or d.get('number') or '—')
+        size = 260 if len(num) <= 4 else 200 if len(num) <= 7 else 150
+        f = pil_font(size, 'bold')
+        dr.text((x0 - 6, 640), num, font=f, fill=ac, anchor='ls')
+        fl = pil_font(62, 'bold')
+        y = 700
+        for ln in _wrap(d.get('label') or '', fl, W - 2 * x0, dr, 4):
+            dr.text((x0, y), ln, font=fl, fill=(255, 255, 255))
+            y += 78
+    elif kind == 'quote':
+        fq = pil_font(220, 'bold')
+        dr.text((x0 - 10, top + 150), '«', font=fq, fill=ac, anchor='ls')
+        text = str(d.get('text') or '')
+        size = 62 if len(text) < 110 else 52 if len(text) < 190 else 44
+        ft = pil_font(size, 'bold')
+        y = top + 170
+        for ln in _wrap(text, ft, W - 2 * x0, dr, 7):
+            dr.text((x0, y), ln, font=ft, fill=(255, 255, 255))
+            y += int(size * 1.28)
+        fa = pil_font(40, 'semi')
+        dr.rectangle((x0, y + 30, x0 + 70, y + 36), fill=ac)
+        dr.text((x0, y + 60), str(d.get('author') or ''), font=fa, fill=(220, 220, 220))
+    elif kind == 'post':
+        dr.rounded_rectangle((x0 - 30, top, W - x0 + 30, low), radius=36, fill=(30, 30, 30))
+        fc = pil_font(42, 'bold')
+        dr.ellipse((x0, top + 40, x0 + 84, top + 124), fill=ac)
+        dr.text((x0 + 42, top + 82), (str(d.get('channel') or '?')[:1]).upper(), font=fc, fill=(255, 255, 255), anchor='mm')
+        dr.text((x0 + 108, top + 60), str(d.get('channel') or ''), font=fc, fill=(255, 255, 255))
+        dr.text((x0 + 108, top + 112), str(d.get('when') or ''), font=pil_font(30, 'semi'), fill=(160, 160, 160))
+        ft = pil_font(46, 'semi')
+        y = top + 190
+        for ln in _wrap(d.get('text') or '', ft, W - 2 * x0 - 20, dr, 6):
+            dr.text((x0, y), ln, font=ft, fill=(240, 240, 240))
+            y += 66
+    else:
+        ft = pil_font(84, 'bold')
+        y = 520
+        dr.rectangle((x0, 470, x0 + 120, 480), fill=ac)
+        for ln in _wrap(str(d.get('title') or d.get('text') or '').upper(), ft, W - 2 * x0, dr, 6):
+            dr.text((x0, y), ln, font=ft, fill=(255, 255, 255))
+            y += 100
+    im.save(path)
+    return path
+
+
+# ---------- субтитры ----------
+def ass_time(t):
+    cs = max(0, int(round(float(t) * 100)))
+    return '%d:%02d:%02d.%02d' % (cs // 360000, cs % 360000 // 6000, cs % 6000 // 100, cs % 100)
+
+
+def ass_color(c, a=0):
+    r, g, b = hx(c, '#FFFFFF')
+    return '&H%02X%02X%02X%02X' % (a, b, g, r)
+
+
+def _esc(t):
+    return str(t).replace('\\', '\u2216').replace('{', '(').replace('}', ')').replace('\n', ' ')
+
+
+def cues(words, max_chars=24, max_lines=2, max_s=3.2):
+    """Слова → реплики субтитров: не больше max_lines строк по max_chars знаков и max_s секунд; рвём на знаках
+    препинания и паузах длиннее 0,45 с. Строки — сразу разбиты (\\N), чтобы перенос не зависел от шрифта."""
+    out, cur = [], []
+
+    def flush():
+        if cur:
+            lines, line = [], []
+            for i, w in enumerate(cur):
+                t = ' '.join(x[2] for x in line + [w])
+                if line and len(t) > max_chars:
+                    lines.append(line)
+                    line = []
+                line.append(w)
+            if line:
+                lines.append(line)
+            out.append({'t0': cur[0][0], 't1': cur[-1][1], 'words': list(cur), 'lines': [[cur.index(w) for w in ln] for ln in lines]})
+            cur.clear()
+
+    for w in words:
+        t0, t1, txt = float(w[0]), float(w[1]), str(w[2]).strip()
+        if not txt:
+            continue
+        if cur:
+            text = ' '.join(x[2] for x in cur + [(t0, t1, txt)])
+            n_lines = len(textwrap.wrap(text, max_chars))
+            gap = t0 - cur[-1][1]
+            if n_lines > max_lines or t1 - cur[0][0] > max_s or gap > 0.45 or re.search(r'[.!?…]$', cur[-1][2]) or \
+                    (re.search(r'[,;:—]$', cur[-1][2]) and len(' '.join(x[2] for x in cur)) > max_chars * 0.6):
+                flush()
+        cur.append((t0, t1, txt))
+    flush()
+    for i, c in enumerate(out):   # реплика держится до следующей (без мигания между словами), но не дольше +0,6 с
+        nxt = out[i + 1]['t0'] if i + 1 < len(out) else c['t1'] + 0.6
+        if nxt > c['t1']:
+            c['t1'] = min(nxt, c['t1'] + 0.6)
+    return out
+
+
+def ass_head(preset):
+    s = preset.get('subs') or {}
+    st = preset.get('style') or {}
+    size = int(round(float(s.get('line_px') or 80) * 0.82))
+    return ('[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n'
+            'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
+            'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
+            'Style: Sub,{f},{z},{ink},{hl},{oc},{bc},0,0,0,0,100,100,0,0,1,{ol},2,2,60,60,60,1\n'
+            'Style: Box,{f},{z},{ink},{hl},{boxc},{bc},0,0,0,0,100,100,0,0,3,14,0,2,60,60,60,1\n\n[Events]\n'
+            'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n').format(
+        W, H, f=(st.get('font') or 'Montserrat ExtraBold'), z=size, ink=ass_color(st.get('ink') or '#FFFFFF'), hl=ass_color(st.get('hilite') or '#FFC83D'),
+        oc=ass_color('#000000'), bc=ass_color('#000000', 0x60), ol=int(s.get('outline') or 5), boxc=ass_color('#0B0B0B', 0x50))
+
+
+def _bgr(c, default='#FFFFFF'):
+    return '&H%02X%02X%02X&' % tuple(reversed(hx(c, default)))
+
+
+def cue_text(c, cur=None, hl_color='#FFC83D', upper=False, ink='#FFFFFF'):
+    """Текст реплики со строками \\N; cur — номер текущего слова (подсветка цветом hl_color)."""
+    lines = []
+    for ln in c['lines']:
+        parts = []
+        for i in ln:
+            t = _esc(c['words'][i][2].upper() if upper else c['words'][i][2])
+            parts.append('{\\c%s}%s{\\c%s}' % (_bgr(hl_color, '#FFC83D'), t, _bgr(ink)) if i == cur else t)
+        lines.append(' '.join(parts))
+    return '\\N'.join(lines)
+
+
+def seg_ass(path, preset, layout, all_cues, t0, t1, hl=True):
+    """ASS одного сегмента: реплики, которые попадают в [t0, t1), время — от начала сегмента; место — по шаблону."""
+    lay = (preset.get('layouts') or {}).get(layout) or {}
+    s = lay.get('subs') or {}
+    an = {'bottom': 2, 'center': 5, 'top': 8}.get(s.get('anchor'), 2)
+    y = int(s.get('y') or 1236)
+    st = preset.get('style') or {}
+    hl_c, ink = st.get('hilite') or '#FFC83D', st.get('ink') or '#FFFFFF'
+    upper = bool((preset.get('subs') or {}).get('upper'))
+    ev = []
+    for c in all_cues:
+        if c['t1'] <= t0 or c['t0'] >= t1:
+            continue
+        if not hl:
+            ev.append((max(c['t0'], t0), min(c['t1'], t1), cue_text(c, None, hl_c, upper, ink)))
+            continue
+        ws = c['words']
+        for i, w in enumerate(ws):
+            a = c['t0'] if i == 0 else w[0]
+            b = ws[i + 1][0] if i + 1 < len(ws) else c['t1']
+            if b <= t0 or a >= t1 or b <= a:
+                continue
+            ev.append((max(a, t0), min(b, t1), cue_text(c, i, hl_c, upper, ink)))
+    pos = '{\\an%d\\pos(%d,%d)}' % (an, W // 2, y)
+    style = 'Box' if s.get('box', (preset.get('subs') or {}).get('box')) else 'Sub'   # подложка: у шаблона или у всех субтитров
+    body = ''.join('Dialogue: 0,%s,%s,%s,,0,0,0,,%s%s\n' % (ass_time(a - t0), ass_time(b - t0), style, pos, txt) for a, b, txt in ev if b - a > 0.005)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(ass_head(preset) + body)
+    return len(ev)
+
+
+# ---------- проверка плана (правила раздела 4) ----------
+def check_plan(plan, preset=None):
+    """Монтажный план против правил: подряд без дыр, известные шаблоны, вставка там, где она нужна, чужое видео не дольше
+    max_foreign_video_s подряд, «вставка + голос» не дольше max_s и потом ведущий, лицо ведущего ≥ min_host_share ролика,
+    смена плана каждые min_shot_s…max_shot_s, однородный кадр не дольше max_same_s, длина ± tolerance_s.
+    errors — собирать нельзя; warnings — соберём, но видно в превью."""
+    p = load_preset(preset or plan.get('preset'))
+    r = p.get('rules') or {}
+    segs = sorted(plan.get('segments') or [], key=lambda s: float(s['t0']))
+    errors, warnings = [], []
+    if not segs:
+        return {'ok': False, 'errors': ['в плане нет сегментов'], 'warnings': [], 'stats': {}}
+    total = float(segs[-1]['t1']) - float(segs[0]['t0'])
+    if abs(float(segs[0]['t0'])) > 1e-6:
+        errors.append('план начинается не с нуля')
+    host_t = foreign_run = voice_run = same_run = 0.0
+    prev_key = None
+    for i, s in enumerate(segs):
+        a, b, lay = float(s['t0']), float(s['t1']), s.get('layout')
+        d = b - a
+        tag = f'сегмент {i + 1} ({a:.1f}–{b:.1f} с)'
+        if lay not in LAYOUTS:
+            errors.append(f'{tag}: неизвестный шаблон «{lay}»')
+            continue
+        if d <= 0:
+            errors.append(f'{tag}: пустой')
+            continue
+        if i and abs(a - float(segs[i - 1]['t1'])) > 1 / FPS:
+            errors.append(f'{tag}: дыра или наложение с предыдущим')
+        ins = s.get('insert') or {}
+        if lay in ('split', 'window', 'voice', 'card') and not ins.get('path'):
+            errors.append(f'{tag}: шаблону «{lay}» нужна вставка')
+        seen = lay in HOST_SEEN or (lay == 'card' and ((p['layouts'].get('card') or {}).get('window') or s.get('window')))
+        host_t += d if seen else 0
+        foreign = ins.get('kind') == 'video' and not ins.get('own') and lay in ('split', 'window', 'voice')
+        foreign_run = foreign_run + d if foreign else 0.0
+        if foreign_run > float(r.get('max_foreign_video_s', 9)) + 0.05:
+            errors.append(f'{tag}: чужое видео подряд {foreign_run:.1f} с — не дольше {r.get("max_foreign_video_s", 9)} с')
+            foreign_run = 0.0
+        voice_run = voice_run + d if lay == 'voice' else 0.0
+        vmax = float((p['layouts'].get('voice') or {}).get('max_s', 9))
+        if voice_run > vmax + 0.05:
+            errors.append(f'{tag}: «вставка + голос» {voice_run:.1f} с — не дольше {vmax:g} с, потом ведущий')
+            voice_run = 0.0
+        key = (lay, ins.get('path'))
+        same_run = same_run + d if key == prev_key else d
+        prev_key = key
+        if same_run > float(r.get('max_same_s', 7)) + 0.05:
+            warnings.append(f'{tag}: один и тот же кадр {same_run:.1f} с (лучше до {r.get("max_same_s", 7)} с)')
+        if d < float(r.get('min_shot_s', 2)) - 0.05 and 0 < i < len(segs) - 1:
+            warnings.append(f'{tag}: короткий план {d:.1f} с (норма от {r.get("min_shot_s", 2)} с)')
+        if d > float(r.get('max_shot_s', 4.5)) + 0.05 and key != ('host', None):
+            warnings.append(f'{tag}: длинный план {d:.1f} с (норма до {r.get("max_shot_s", 4.5)} с)')
+    share = host_t / total if total else 0
+    if share < float(r.get('min_host_share', 0.5)) - 1e-6:
+        errors.append(f'лицо ведущего {share * 100:.0f} % ролика — нужно не меньше {float(r.get("min_host_share", .5)) * 100:.0f} %')
+    tgt, tol = float(r.get('target_s', 170)), float(r.get('tolerance_s', 5))
+    if abs(total - tgt) > tol + 1e-6:
+        warnings.append(f'длина {total:.1f} с — норма {tgt:.0f} ± {tol:.0f} с')
+    return {'ok': not errors, 'errors': errors, 'warnings': warnings,
+            'stats': {'total_s': round(total, 2), 'host_share': round(share, 3), 'segments': len(segs),
+                      'avg_shot_s': round(total / len(segs), 2), 'len_ok': abs(total - tgt) <= tol + 1e-6}}
+
+
+# ---------- сборка одного сегмента ----------
+def _cover(w, h):
+    return f'scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h},setsar=1'
+
+
+def _blur_bg(w=W, h=H):
+    # размытие на уменьшенном кадре — в десятки раз дешевле, чем на полном (план, раздел 4)
+    return f'scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=14:2,scale={w}:{h}:flags=bilinear,eq=brightness=-0.10:saturation=0.85,setsar=1'
+
+
+def _insert_input(ins, L, info):
+    """Аргументы входа вставки: видео — с точки ss на L с (короче — по кругу), фото — один кадр (zoompan сам даст L с),
+    длинный скрин — кадр на L с (прокрутка кропом)."""
+    p = ins['path']
+    if ins.get('kind') == 'video':
+        ss = float(ins.get('ss') or 0)
+        loop = ['-stream_loop', '-1'] if info.get('duration', 0) and info['duration'] - ss < L else []
+        return loop + ['-ss', '%.3f' % ss, '-t', '%.3f' % L, '-i', p]
+    return ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % L, '-i', p]
+
+
+def _insert_chain(ins, info, w, h, L, motion=True):
+    """Вставка → кадр w×h: видео — по размеру (cover), фото — медленный наезд, длинный скрин — прокрутка сверху вниз."""
+    kind = ins.get('kind') or 'image'
+    if kind == 'video':
+        return f'fps={FPS},setpts=PTS-STARTPTS,{_cover(w, h)}'
+    iw, ih = info.get('w') or w, info.get('h') or h
+    tall = ih / max(1, iw) > (h / w) * 1.35
+    if tall and kind in ('image', 'screenshot'):   # длинный скрин Telegram — прокрутка, а не мелкий текст
+        y = f"(ih-oh)*min(1\\,max(0\\,(t-0.5)/{max(0.5, L - 1.0):.3f}))"
+        return f"scale={w}:-2:flags=bicubic,crop={w}:{h}:0:'{y}',setsar=1"
+    n = max(1, frames(L))
+    if not motion or kind == 'card':
+        return _cover(w, h)
+    z = 0.06   # наезд на 6 % за сегмент — заметно, но спокойно
+    return (f"scale={2 * w}:{2 * h}:force_original_aspect_ratio=increase:flags=bicubic,crop={2 * w}:{2 * h},"
+            f"zoompan=z='1+{z}*on/{n}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={w}x{h}:fps={FPS},setsar=1")
+
+
+def seg_cmd(seg, ctx, L, out):
+    """Команда ffmpeg одного сегмента. ctx — общее: host (ролик ведущего после cut), face, preset, cues, overlays, work."""
+    p, lay_key = ctx['preset'], seg['layout']
+    lay = p['layouts'][lay_key]
+    t0 = float(seg['t0'])
+    ins = seg.get('insert') or {}
+    inputs, chains, idx = [], [], 0
+    Li = L + 0.2   # входы чуть длиннее сегмента: точную длину держит -frames:v (иначе -ss/-t на стыке теряет кадр)
+    need_host = lay_key in ('host', 'close', 'split', 'window') or (lay_key == 'card' and (lay.get('window') or seg.get('window')))
+    hi = ii = None
+    if need_host:
+        inputs += ['-ss', '%.4f' % t0, '-t', '%.4f' % Li, '-i', ctx['host']]
+        hi, idx = idx, idx + 1
+    if ins.get('path'):
+        info = ctx['infos'].get(ins['path']) or {}
+        inputs += _insert_input(ins, Li, info)
+        ii, idx = idx, idx + 1
+    face = ctx['face']
+    hs = f'[{hi}:v]fps={FPS},setpts=PTS-STARTPTS' if hi is not None else ''
+    if lay_key in ('host', 'close'):
+        v = host_view(face, lay.get('zoom', 1.0), lay.get('eye_y', 700))
+        chains.append(f"{hs},scale={v['w']}:{v['h']}:flags=bicubic,crop={W}:{H}:{v['x']}:{v['y']},setsar=1[base]")
+    elif lay_key == 'split':
+        ic = lay.get('insert') or {}
+        iy, ih_ = int(ic.get('y', 300)), int(ic.get('h', 608))
+        v = split_view(face, (lay.get('host') or {}).get('face_y') or [990, 1240], iy + ih_)
+        info = ctx['infos'].get(ins['path']) or {}
+        chains.append(f"[{ii}:v]{_insert_chain(ins, info, W, ih_, L, ctx['motion'])},split=2[ia][ib]")
+        chains.append(f'[ia]{_blur_bg()}[bg]')
+        chains.append(f"{hs},scale={v['w']}:{v['h']}:flags=bicubic,crop={W}:{v['band']}:{v['x']}:{v['crop_y']},setsar=1[hp]")
+        chains.append(f"[bg][hp]overlay=0:{v['top']}[b1];[b1][ib]overlay=0:{iy}[base]")
+    elif lay_key in ('window', 'voice'):
+        info = ctx['infos'].get(ins['path']) or {}
+        iw, ih = info.get('w') or W, info.get('h') or H
+        landscape = iw / max(1, ih) > 0.8
+        if landscape:   # 16:9 и квадрат — по ширине на размытом фоне; вертикальное — на весь экран
+            fh = int(round(W * ih / max(1, iw) / 2) * 2)
+            fh = min(fh, H)
+            cy = 960
+            chains.append(f"[{ii}:v]{_insert_chain(ins, info, W, fh, L, ctx['motion'])},split=2[ia][ib]")
+            chains.append(f'[ia]{_blur_bg()}[bg]')
+            chains.append(f'[bg][ib]overlay=0:{int(cy - fh / 2)}[b0]')
+        else:
+            chains.append(f"[{ii}:v]{_insert_chain(ins, info, W, H, L, ctx['motion'])}[b0]")
+        chains.append('[b0]null[b1]' if lay_key == 'voice' else '[b0]null[bw]')
+    else:   # card: карточка 9:16 как есть (без наезда); окно ведущего — если оно есть у шаблона или сегмента
+        info = ctx['infos'].get(ins['path']) or {}
+        chains.append(f"[{ii}:v]{_insert_chain(ins, info, W, H, L, False)}[bw]")
+    if lay_key == 'window' or (lay_key == 'card' and need_host):
+        wn = lay.get('window') or (p['layouts'].get('window') or {}).get('window') or {'x': 40, 'y': 304, 'd': 400}
+        d, wx, wy = int(wn.get('d', 400)), int(wn.get('x', 40)), int(wn.get('y', 304))
+        c = window_crop(face)
+        inputs += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % Li, '-i', ctx['assets']['mask']]
+        mi, idx = idx, idx + 1
+        inputs += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % Li, '-i', ctx['assets']['ring']]
+        ri, idx = idx, idx + 1
+        rp = ctx['assets']['ring_pad']
+        chains.append(f"{hs},crop={c['side']}:{c['side']}:{c['x']}:{c['y']},scale={d}:{d}:flags=bicubic,format=rgba[w0];[{mi}:v]format=gray,scale={d}:{d}[m0];"
+                      f"[w0][m0]alphamerge[w1];[bw][w1]overlay={wx}:{wy}[b2];[{ri}:v]format=rgba[rg];[b2][rg]overlay={wx - rp}:{wy - rp}[base]")
+    elif lay_key in ('voice', 'card'):
+        chains.append(f"[{'b1' if lay_key == 'voice' else 'bw'}]null[base]")
+    cur = 'base'
+    # плашки: «Источник: …», плашка сюжета (первые story_s с сюжета) и значок с логотипом и счётчиком (после плашки)
+    k = 0
+    for ov in ctx['overlays_for'](seg, L):
+        inputs += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % Li, '-i', ov['png']]
+        oi, idx = idx, idx + 1
+        fade = ''
+        if ov.get('fade'):   # плашка сюжета: появляется и уходит растворением 0,2 с
+            fade += f",fade=t=in:st={ov['a']:.3f}:d=0.2:alpha=1" if ov['a'] >= 0 else ''
+            fade += f",fade=t=out:st={max(0.0, ov['b'] - 0.2):.3f}:d=0.2:alpha=1" if ov['b'] < L else ''
+        en = f":enable='between(t,{max(0.0, ov['a']):.3f},{min(L, ov['b']):.3f})'"
+        chains.append(f"[{oi}:v]format=rgba{fade}[o{k}];[{cur}][o{k}]overlay={ov['x']}:{ov['y']}{en}[c{k}]")
+        cur, k = f'c{k}', k + 1
+    ass = out[:-4] + '.ass'
+    n_ev = seg_ass(ass, p, lay_key, ctx['cues'], t0, t0 + L, ctx['word_hl'])
+    fonts = next((d for d in FONT_DIRS if os.path.isdir(d)), '')
+    sub = f",ass='{ass}'" + (f":fontsdir='{fonts}'" if fonts else '') if n_ev else ''
+    chains.append(f'[{cur}]format=yuv420p{sub},fps={FPS}[v]')
+    return ['ffmpeg', '-y', '-v', 'error', *inputs, '-filter_complex', ';'.join(chains), '-map', '[v]',
+            '-frames:v', str(frames(L)), '-an', *VENC, out]
+
+
+# ---------- плашки на весь ролик ----------
+def build_assets(plan, preset, work):
+    """PNG один раз на ролик: маска и кольцо окна, значки с логотипом и счётчиком, плашки сюжетов, подписи источников."""
+    os.makedirs(work, exist_ok=True)
+    st = preset.get('style') or {}
+    win = (preset['layouts'].get('window') or {}).get('window') or {'d': 400, 'ring': 8}
+    a = {'mask': os.path.join(work, 'win_mask.png'), 'ring': os.path.join(work, 'win_ring.png')}
+    mask_png(a['mask'], int(win.get('d', 400)))
+    a['ring_pad'] = ring_png(a['ring'], int(win.get('d', 400)), int(win.get('ring', 8)), st.get('accent'))
+    stories = sorted(plan.get('stories') or [], key=lambda s: float(s['t0']))
+    a['stories'] = []
+    total = len(stories)
+    for i, s in enumerate(stories):
+        pp = os.path.join(work, f'plate_{i + 1}.png')
+        pw, ph = plate_png(pp, preset, i + 1, total, s.get('title') or '')
+        cp = os.path.join(work, f'chip_{i + 1}.png')
+        cw, chh = chip_png(cp, preset, f'{i + 1}/{total}' if (preset.get('plates') or {}).get('counter', True) else '')
+        a['stories'].append({'t0': float(s['t0']), 'plate': pp, 'pw': pw, 'ph': ph, 'chip': cp, 'cw': cw})
+    cp = os.path.join(work, 'chip_0.png')
+    a['chip0'], a['chip0_w'] = cp, chip_png(cp, preset, '')[0]
+    a['sources'] = {}
+    for s in plan.get('segments') or []:
+        src = str((s.get('insert') or {}).get('source') or '').strip()
+        if src and src not in a['sources'] and s.get('layout') != 'card':
+            sp = os.path.join(work, f'src_{len(a["sources"])}.png')
+            a['sources'][src] = (sp,) + source_png(sp, preset, src)
+    return a
+
+
+def overlays_fn(plan, preset, assets, plates_on=True):
+    """Плашки сегмента: подпись источника (весь сегмент), плашка сюжета (story_s секунд с начала сюжета, растворение) и
+    значок «логотип + n/N» справа сверху — всё время, кроме плашки (в ней тот же номер). Времена — от начала сегмента."""
+    safe = preset.get('safe') or {}
+    top = int(safe.get('top', 288))
+    story_s = float((preset.get('plates') or {}).get('story_s', 2.6))
+    sty = int((preset.get('plates') or {}).get('story_y', top + 12))
+    stories = assets['stories']
+
+    def story_at(t):
+        cur = None
+        for s in stories:
+            if s['t0'] <= t + 1e-6:
+                cur = s
+        return cur
+
+    def in_plate(t):
+        return any(s['t0'] - 1e-6 <= t < s['t0'] + story_s for s in stories)
+
+    def fn(seg, L):
+        out = []
+        t0, lay = float(seg['t0']), seg['layout']
+        src = str((seg.get('insert') or {}).get('source') or '').strip()
+        if src in assets['sources']:
+            sp, _, sh_ = assets['sources'][src]
+            if lay == 'split':
+                xy = (24, int((preset['layouts']['split'].get('insert') or {}).get('y', 300)) + 18)
+            else:
+                sy = int((preset['layouts'][lay].get('subs') or {}).get('y', 1236))
+                xy = (40, sy - 2 * int((preset.get('subs') or {}).get('line_px', 80)) - 24 - sh_)
+            if lay == 'split' and plates_on:   # в сплите подпись под плашкой сюжета — пока висит плашка, подписи нет
+                cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L})
+                for a, b in zip(cuts, cuts[1:]):
+                    if b - a >= 1 / FPS and not in_plate(t0 + (a + b) / 2):
+                        out.append({'png': sp, 'x': xy[0], 'y': xy[1], 'a': a, 'b': b})
+            else:
+                out.append({'png': sp, 'x': xy[0], 'y': xy[1], 'a': 0.0, 'b': L})
+        if not plates_on:
+            return out
+        for st in stories:
+            a, b = st['t0'] - t0, st['t0'] + story_s - t0
+            if b > 0 and a < L:
+                out.append({'png': st['plate'], 'x': 40, 'y': sty, 'a': a, 'b': b, 'fade': True})
+        # значок: куски сегмента между началами сюжетов и концами плашек
+        cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L})
+        runs = []
+        for a, b in zip(cuts, cuts[1:]):
+            mid = t0 + (a + b) / 2
+            if b - a < 1 / FPS or in_plate(mid):
+                continue
+            st = story_at(mid)
+            png, cw = (st['chip'], st['cw']) if st else (assets['chip0'], assets['chip0_w'])
+            if runs and runs[-1]['png'] == png and abs(runs[-1]['b'] - a) < 1e-6:
+                runs[-1]['b'] = b
+            else:
+                runs.append({'png': png, 'x': W - 30 - cw, 'y': top + 12, 'a': a, 'b': b})
+        return out + runs
+    return fn
+
+
+# ---------- звук ----------
+def loudness(path):
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', path, '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-'],
+                       capture_output=True, text=True, timeout=1800)
+    m = re.search(r'\{[^{}]*"input_i"[^{}]*\}', r.stderr or '', re.S)
+    return json.loads(m.group(0)) if m else None
+
+
+def build_audio(plan, ctx, total, out):
+    """Звук ролика: голос ведущего целиком + звук чужих видео на foreign_db (−22 дБ) под голосом, −14 LUFS в два прохода."""
+    p = ctx['preset']
+    db = float((p.get('rules') or {}).get('foreign_db', -22))
+    lufs = float((p.get('rules') or {}).get('lufs', -14))
+    hinfo = ctx['infos'].get(ctx['host']) or probe(ctx['host'])
+    inputs = ['-i', ctx['host']] if hinfo.get('audio') else ['-f', 'lavfi', '-t', '%.3f' % total, '-i', f'anullsrc=r={SR}:cl=mono']
+    chains, labels = [f'[0:a]aresample={SR},aformat=channel_layouts=mono,apad,atrim=0:{total:.4f}[h]'], ['[h]']
+    k = 1
+    for s in plan.get('segments') or []:
+        ins = s.get('insert') or {}
+        if ins.get('kind') != 'video' or ins.get('mute'):
+            continue
+        info = ctx['infos'].get(ins['path']) or {}
+        if not info.get('audio'):
+            continue
+        L = float(s['t1']) - float(s['t0'])
+        inputs += ['-ss', '%.3f' % float(ins.get('ss') or 0), '-t', '%.3f' % L, '-i', ins['path']]
+        ms = int(round(float(s['t0']) * 1000))
+        vdb = float(ins.get('audio_db', db))
+        chains.append(f'[{k}:a]aresample={SR},aformat=channel_layouts=mono,afade=t=in:d=0.15,afade=t=out:st={max(0, L - 0.2):.3f}:d=0.2,'
+                      f'volume={vdb}dB,adelay={ms}:all=1[f{k}]')
+        labels.append(f'[f{k}]')
+        k += 1
+    mix = os.path.join(ctx['work'], 'mix.wav')
+    chains.append(''.join(labels) + (f'amix=inputs={len(labels)}:normalize=0:duration=first[a]' if len(labels) > 1 else 'anull[a]'))
+    sh(['ffmpeg', '-y', '-v', 'error', *inputs, '-filter_complex', ';'.join(chains), '-map', '[a]', '-c:a', 'pcm_s16le', '-ar', str(SR), mix])
+    m = loudness(mix)
+    if m and m.get('input_i') not in (None, '-inf'):
+        af = (f"loudnorm=I={lufs}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}:"
+              f"measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,aresample={SR}")
+    else:
+        af = f'loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample={SR}'
+    sh(['ffmpeg', '-y', '-v', 'error', '-i', mix, '-af', af, '-c:a', 'aac', '-b:a', '160k', '-ar', str(SR), out])
+    return {'measured_i': (m or {}).get('input_i'), 'foreign': k - 1}
+
+
+# ---------- ролик целиком ----------
+def render(plan, work, out, vf_pre='', progress=None):
+    """Монтажный план → готовый ролик 1080×1920. Возвращает итог: длина, проверка плана, сколько сегментов, время сборки."""
+    import time
+    t_start = time.time()
+    os.makedirs(work, exist_ok=True)
+    preset = load_preset(plan.get('preset'))
+    chk = check_plan(plan, preset)
+    if not chk['ok']:
+        raise VerticalError('план не прошёл проверку: ' + '; '.join(chk['errors'][:5]))
+    flags = plan.get('flags') or {}
+    on = lambda k, d=True: bool(flags.get(k, d))  # noqa: E731
+    segs = sorted(plan['segments'], key=lambda s: float(s['t0']))
+    total = float(segs[-1]['t1'])
+    host = plan.get('host_cut')
+    face = plan.get('face')
+    if not host:
+        src = plan['host']
+        prep = plan.get('prepared') or prepare(src, work, vf_pre)
+        face = face or (prep.get('face') if on('fx_v_face') else None)
+        host = cut(prep['proxy'], plan.get('keep') or [[0, probe(prep['proxy'])['duration']]], os.path.join(work, 'host_cut.mkv'))
+    infos = {host: probe(host)}
+    for s in segs:
+        pth = (s.get('insert') or {}).get('path')
+        if pth and pth not in infos:
+            if not os.path.exists(pth):
+                raise VerticalError(f'нет файла вставки: {pth}')
+            infos[pth] = probe(pth)
+    hd = infos[host].get('duration') or 0
+    if hd and hd + 0.2 < total:
+        raise VerticalError(f'ролик ведущего {hd:.1f} с короче плана {total:.1f} с')
+    assets = build_assets(plan, preset, os.path.join(work, 'gfx'))
+    ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
+           'cues': cues([w for w in plan.get('words') or [] if len(w) >= 3], **_cue_args(preset)),
+           'word_hl': on('fx_v_word_hl') and bool((preset.get('subs') or {}).get('word_hl', True)),
+           'motion': True, 'overlays_for': overlays_fn(plan, preset, assets, on('fx_v_plates'))}
+    trans_on = on('fx_v_transitions')
+    d = float((preset.get('transitions') or {}).get('d', 0.25))
+    soft = [i > 0 and trans_on and (s.get('trans') or ('fade' if s.get('insert') and s['layout'] != segs[i - 1]['layout'] and
+                                                         (preset.get('transitions') or {}).get('insert_in') == 'fade' else 'cut')) != 'cut'
+            for i, s in enumerate(segs)]
+    # хвост растворения не должен выходить за конец ролика ведущего и быть длиннее следующего сегмента
+    files = []
+    for i, s in enumerate(segs):
+        L = float(s['t1']) - float(s['t0'])
+        tail = d if (i + 1 < len(segs) and soft[i + 1] and float(segs[i + 1]['t1']) - float(segs[i + 1]['t0']) > d + 0.1) else 0.0
+        if i + 1 < len(segs) and soft[i + 1] and not tail:
+            soft[i + 1] = False
+        f = os.path.join(work, 'seg_%03d.mp4' % i)
+        sh(seg_cmd(s, ctx, frames(L + tail) / FPS, f))
+        files.append((f, frames(L), frames(tail)))
+        if progress:
+            progress(i + 1, len(segs))
+    # группы по растворениям → xfade; между группами — склейка без пережатия
+    groups, cur = [], [0]
+    for i in range(1, len(segs)):
+        if soft[i]:
+            cur.append(i)
+        else:
+            groups.append(cur)
+            cur = [i]
+    groups.append(cur)
+    parts = []
+    for gi, g in enumerate(groups):
+        if len(g) == 1:
+            parts.append(files[g[0]][0])
+            continue
+        inp, fc, off, last = [], [], 0.0, '0:v'
+        for j, i in enumerate(g):
+            inp += ['-i', files[i][0]]
+            fc.append(f'[{j}:v]fps={FPS},settb=1/{FPS},format=yuv420p[s{j}]')
+        last = 's0'
+        for j in range(1, len(g)):
+            off += files[g[j - 1]][1] / FPS
+            fc.append(f'[{last}][s{j}]xfade=transition=fade:duration={d:.3f}:offset={off:.4f}[x{j}]')
+            last = f'x{j}'
+        n = sum(files[i][1] for i in g)
+        gf = os.path.join(work, 'grp_%03d.mp4' % gi)
+        sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[{last}]', '-frames:v', str(n), '-an', *VENC, gf])
+        parts.append(gf)
+    # сегмент без хвоста в конце группы и одиночный — уже ровно своей длины; хвосты внутри групп съел xfade
+    lst = os.path.join(work, 'concat.txt')
+    with open(lst, 'w') as f:
+        for pth in parts:
+            f.write("file '%s'\n" % pth.replace("'", "'\\''"))
+    video = os.path.join(work, 'video.mp4')
+    sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', video])
+    audio = os.path.join(work, 'audio.m4a')
+    a_info = build_audio(plan, ctx, total, audio)
+    sh(['ffmpeg', '-y', '-v', 'error', '-i', video, '-i', audio, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', '%.3f' % total,
+        '-movflags', '+faststart', out])
+    fin = probe(out)
+    tgt = float((preset.get('rules') or {}).get('target_s', 170))
+    tol = float((preset.get('rules') or {}).get('tolerance_s', 5))
+    return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
+            'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
+            'len_ok': abs(fin['duration'] - tgt) <= tol + 1e-6 if on('fx_v_len_check') else None,
+            'face': ctx['face'], 'seconds': round(time.time() - t_start, 1)}
+
+
+def _cue_args(preset):
+    s = preset.get('subs') or {}
+    return {'max_chars': int(s.get('max_chars', 24)), 'max_lines': int(s.get('max_lines', 2)), 'max_s': float(s.get('max_cue_s', 3.2))}
+
+
+# ---------- кадр шаблона (макеты на согласование, шаг 2) ----------
+def still(plan, work, t, out_png):
+    """Один кадр готового монтажа в момент t (сек ролика) — без сборки всего ролика: только свой сегмент."""
+    preset = load_preset(plan.get('preset'))
+    segs = sorted(plan['segments'], key=lambda s: float(s['t0']))
+    s = next((x for x in segs if float(x['t0']) <= t < float(x['t1'])), segs[-1])
+    host = plan.get('host_cut') or plan['host']
+    infos = {host: probe(host)}
+    for x in segs:
+        pth = (x.get('insert') or {}).get('path')
+        if pth and pth not in infos:
+            infos[pth] = probe(pth)
+    assets = build_assets(plan, preset, os.path.join(work, 'gfx'))
+    ctx = {'preset': preset, 'host': host, 'face': plan.get('face'), 'infos': infos, 'work': work, 'assets': assets,
+           'cues': cues(plan.get('words') or [], **_cue_args(preset)), 'word_hl': True, 'motion': True,
+           'overlays_for': overlays_fn(plan, preset, assets, True)}
+    L = float(s['t1']) - float(s['t0'])
+    tmp = os.path.join(work, 'still_seg.mp4')
+    sh(seg_cmd(s, ctx, L, tmp))
+    sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % max(0, t - float(s['t0'])), '-i', tmp, '-frames:v', '1', out_png])
+    return out_png
+
+
+# ---------- пример: эталонный ролик и макеты без настоящей записи ----------
+def sample_assets(work, host_png=None, seconds=24.0):
+    """Заготовки для эталонного ролика и макетов: «ведущий» (картинка-заглушка или кадр Алекса — host_png), фото 16:9,
+    видео 16:9 со звуком, длинный скрин, карточки 9:16. Всё рисуется здесь же — без сети."""
+    from PIL import Image, ImageDraw, ImageFilter
+    os.makedirs(work, exist_ok=True)
+    out = {}
+    hp = os.path.join(work, 'host.png')
+    if host_png and os.path.exists(host_png):
+        im = Image.open(host_png).convert('RGB')
+        r = im.width / im.height
+        if abs(r - 9 / 16) > 0.01:   # горизонтальный кадр длинных — вырезаем середину 9:16
+            nw = int(im.height * 9 / 16)
+            im = im.crop(((im.width - nw) // 2, 0, (im.width - nw) // 2 + nw, im.height))
+        im.resize((PROXY_W, PROXY_H), Image.LANCZOS).save(hp)
+        face = None
+    else:
+        im = Image.new('RGB', (PROXY_W, PROXY_H), (58, 64, 74))
+        dr = ImageDraw.Draw(im)
+        for y in range(PROXY_H):   # стена: мягкий градиент
+            c = int(70 - 22 * y / PROXY_H)
+            dr.line((0, y, PROXY_W, y), fill=(c + 8, c + 12, c + 20))
+        dr.rectangle((0, int(PROXY_H * .62), PROXY_W, PROXY_H), fill=(46, 52, 62))
+        cx, ey, fh = PROXY_W / 2, PROXY_H * 0.34, PROXY_H * 0.15
+        dr.ellipse((cx - 560, ey + 0.62 * fh, cx + 560, ey + 0.62 * fh + 1500), fill=(36, 48, 66))           # плечи, пиджак
+        dr.polygon([(cx - 120, ey + 0.62 * fh), (cx + 120, ey + 0.62 * fh), (cx, ey + 0.62 * fh + 260)], fill=(230, 230, 230))  # рубашка
+        dr.rectangle((cx - 70, ey + 0.35 * fh, cx + 70, ey + 0.75 * fh), fill=(196, 160, 132))              # шея
+        dr.ellipse((cx - 0.36 * fh, ey - 0.42 * fh, cx + 0.36 * fh, ey + 0.58 * fh), fill=(214, 178, 150))  # лицо
+        dr.chord((cx - 0.38 * fh, ey - 0.52 * fh, cx + 0.38 * fh, ey + 0.05 * fh), 180, 360, fill=(60, 44, 36))  # волосы
+        for sx in (-1, 1):
+            dr.ellipse((cx + sx * 0.14 * fh - 16, ey - 10, cx + sx * 0.14 * fh + 16, ey + 10), fill=(40, 40, 40))
+        dr.arc((cx - 70, ey + 0.22 * fh, cx + 70, ey + 0.32 * fh + 30), 15, 165, fill=(150, 90, 80), width=8)
+        f = pil_font(54, 'bold')
+        dr.text((cx, PROXY_H * 0.92), 'ЗДЕСЬ БУДЕШЬ ТЫ', font=f, fill=(150, 160, 175), anchor='mm')
+        im = im.filter(ImageFilter.GaussianBlur(1.2))
+        im.save(hp)
+        face = {'cx': 0.5, 'ey': 0.34, 'fh': 0.15, 'found': True}
+    hv = os.path.join(work, 'host.mkv')   # «запись»: картинка с лёгким покачиванием и голосом-тоном
+    sh(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-framerate', str(FPS), '-t', '%.2f' % seconds, '-i', hp,
+        '-f', 'lavfi', '-t', '%.2f' % seconds, '-i', f'sine=f=180:r={SR},volume=0.3,tremolo=f=4:d=0.7',
+        '-vf', f"scale={PROXY_W + 24}:{PROXY_H + 42},crop={PROXY_W}:{PROXY_H}:'12+10*sin(t*0.9)':'20+16*sin(t*0.7)',format=yuv420p",
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-g', '30', '-c:a', 'pcm_s16le', '-shortest', hv])
+    out['host'], out['face'], out['host_png'] = hv, face, hp
+    ph = os.path.join(work, 'photo.jpg')   # «фото с места»: небо, дым, здание
+    im = Image.new('RGB', (1600, 900), (120, 140, 160))
+    dr = ImageDraw.Draw(im)
+    for y in range(900):
+        dr.line((0, y, 1600, y), fill=(int(150 - 60 * y / 900), int(160 - 50 * y / 900), int(175 - 40 * y / 900)))
+    dr.rectangle((200, 420, 760, 900), fill=(70, 66, 62))
+    dr.rectangle((820, 300, 1300, 900), fill=(84, 80, 76))
+    for x in range(240, 740, 70):
+        for y in range(460, 880, 80):
+            dr.rectangle((x, y, x + 36, y + 44), fill=(200, 190, 140))
+    dr.ellipse((900, 120, 1400, 520), fill=(60, 60, 64))
+    im = im.filter(ImageFilter.GaussianBlur(1.5))
+    im.save(ph, quality=90)
+    out['photo'] = ph
+    vv = os.path.join(work, 'event.mp4')   # «видео события» 16:9 со своим звуком
+    sh(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-t', '12', '-i', 'testsrc2=s=1280x720:r=30', '-f', 'lavfi', '-t', '12', '-i', f'anoisesrc=r={SR}:a=0.4',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-shortest', vv])
+    out['video'] = vv
+    sc = os.path.join(work, 'screen.png')   # длинный скрин поста Telegram
+    im = Image.new('RGB', (1080, 2600), (24, 33, 44))
+    dr = ImageDraw.Draw(im)
+    dr.rounded_rectangle((40, 40, 1040, 2560), radius=30, fill=(33, 46, 60))
+    f1, f2 = pil_font(44, 'bold'), pil_font(40, 'semi')
+    dr.text((80, 90), 'Новости · канал', font=f1, fill=(120, 190, 255))
+    y = 180
+    txt = ('По данным источника, ночью в районе моста зафиксировано несколько попаданий. Движение поездов остановлено, '
+           'на месте работают экстренные службы. ') * 6
+    for ln in _wrap(txt, f2, 900, dr, 40):
+        dr.text((80, y), ln, font=f2, fill=(230, 235, 240))
+        y += 58
+    im.save(sc)
+    out['screen'] = sc
+    preset = default_preset()
+    out['card_quote'] = card_png(os.path.join(work, 'card_quote.png'), preset, 'quote',
+                                 {'text': 'Мы не будем вести переговоры, пока продолжаются удары по городам', 'author': 'министр, 18 декабря', 'source': 'Reuters'})
+    out['card_number'] = card_png(os.path.join(work, 'card_number.png'), preset, 'number',
+                                  {'value': '730 000', 'label': 'украинцев могут получить гражданство Германии', 'source': 'Spiegel'})
+    return out
+
+
+def sample_plan(a, seconds=24.0):
+    """Эталонный план ~24 с со всеми шаблонами и обоими переходами (шаг 3: «эталонный 20-секундный ролик со всеми шаблонами»)."""
+    words_txt = ('Главное за день за три минуты. Ночью снова атаковали Крымский мост. Видно несколько попаданий по арке. '
+                 'Поезда остановлены до утра. Вот как это выглядело. Германия упрощает гражданство. Это касается семисот тысяч украинцев. '
+                 'Моё мнение простое: это надолго. Полный разбор в длинном выпуске.').split()
+    step = seconds / len(words_txt)
+    words = [[round(i * step + 0.03, 3), round((i + 0.86) * step, 3), w] for i, w in enumerate(words_txt)]
+    segs = [
+        {'t0': 0.0, 't1': 3.0, 'layout': 'host'},
+        {'t0': 3.0, 't1': 6.5, 'layout': 'split', 'insert': {'path': a['photo'], 'kind': 'image', 'source': 'Telegram · Крымский мост'}},
+        {'t0': 6.5, 't1': 9.5, 'layout': 'voice', 'insert': {'path': a['video'], 'kind': 'video', 'source': 'Труха', 'ss': 1.0}},
+        {'t0': 9.5, 't1': 12.5, 'layout': 'window', 'insert': {'path': a['screen'], 'kind': 'screenshot', 'source': 't.me/news'}},
+        {'t0': 12.5, 't1': 15.5, 'layout': 'host'},
+        {'t0': 15.5, 't1': 18.5, 'layout': 'card', 'insert': {'path': a['card_number'], 'kind': 'card'}},
+        {'t0': 18.5, 't1': 21.5, 'layout': 'close'},
+        {'t0': 21.5, 't1': seconds, 'layout': 'host'},
+    ]
+    preset = default_preset()
+    preset['rules']['target_s'], preset['rules']['tolerance_s'] = seconds, 1
+    return {'host_cut': a['host'], 'face': a['face'], 'segments': segs, 'words': words,
+            'stories': [{'t0': 3.0, 'title': 'Удар по Крымскому мосту'}, {'t0': 12.5, 'title': 'Гражданство Германии'}],
+            'preset': preset, 'flags': {}}
+
+
+MOCKUP_AT = {'host': 1.6, 'split': 4.2, 'voice': 8.0, 'window': 11.0, 'card': 17.0, 'close': 20.0}
+
+
+def mockups(work, host_png=None, preset=None):
+    """Макеты шести шаблонов (шаг 2): кадр каждого шаблона на заглушке или на кадре ведущего + лист «все шесть рядом»."""
+    from PIL import Image, ImageDraw
+    a = sample_assets(os.path.join(work, 'src'), host_png)
+    plan = sample_plan(a)
+    if preset:
+        plan['preset'] = _merge(plan['preset'], preset)
+    if not a['face']:
+        plan['face'] = detect_face(a['host']) or None
+    out = {}
+    p = load_preset(plan['preset'])
+    for k, t in MOCKUP_AT.items():
+        png = os.path.join(work, f'layout_{k}.png')
+        still(plan, os.path.join(work, 'tmp_' + k), t, png)
+        out[k] = png
+    # лист: шесть кадров с подписями и красными зонами интерфейса площадок
+    tw, th, pad = 360, 640, 28
+    sheet = Image.new('RGB', (pad + 3 * (tw + pad), 110 + 2 * (th + 90)), (16, 16, 18))
+    dr = ImageDraw.Draw(sheet)
+    dr.text((pad, 34), 'Короткие новости — 6 шаблонов кадра (пресет ' + str(p.get('name', '')) + ')', font=pil_font(34, 'bold'), fill=(255, 255, 255))
+    order = ('host', 'close', 'split', 'window', 'voice', 'card')
+    for i, k in enumerate(order):
+        x, y = pad + (i % 3) * (tw + pad), 100 + (i // 3) * (th + 90)
+        im = Image.open(out[k]).convert('RGB').resize((tw, th), Image.LANCZOS)
+        ov = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        s = p.get('safe') or {}
+        k_ = th / H
+        od.rectangle((0, 0, tw, int(s.get('top', 288) * k_)), fill=(229, 57, 53, 50))
+        od.rectangle((0, int((H - s.get('bottom', 672)) * k_), tw, th), fill=(229, 57, 53, 50))
+        im = Image.alpha_composite(im.convert('RGBA'), ov).convert('RGB')
+        sheet.paste(im, (x, y))
+        L = p['layouts'][k]
+        dr.text((x, y + th + 12), f'{i + 1}. {L.get("title", k)}', font=pil_font(21, 'bold'), fill=(255, 255, 255))
+        dr.text((x, y + th + 46), str(L.get('when', '')), font=pil_font(19, 'semi'), fill=(170, 170, 170))
+    sp = os.path.join(work, 'layouts_sheet.png')
+    sheet.save(sp)
+    out['sheet'] = sp
+    return out
