@@ -16,6 +16,7 @@ studio/tests/shorts_check.py следит, чтобы они совпадали)
 import copy
 import json
 import os
+import time
 
 from . import config, db
 
@@ -33,7 +34,7 @@ STEPS = [
     (4, 'Субтитры и оформление', 'ASS 9:16 с подсветкой слова, плашка сюжета, счётчик, логотип, «Источник: …»', 'done'),
     (5, 'Вставки 9:16 (КН2)', 'процесс КН2 готов: после сценария коротких и вставок длинных сервер готовит вставки заранее — файлы длинных, карточки 9:16 и карту-локатор сразу 9:16 (точка по центру, карточка места под ней, всё в безопасной зоне) → в бот: сколько готово, что не встало. Монтаж берёт готовое; без КН2 делает то же сам (карта — от длинных). Ждёт твоего «включай»', 'wait'),
     (6, 'Сценарий (КН1)', 'процесс КН1 готов и проверен на сценарии 18.12: Opus пишет 2:50 из сценария длинных (крючок, 5 сюжетов: факты + 2 тезиса мнения, концовка, шаблоны кадра) → суфлёр и бот. Ждёт твоего «включай»', 'wait'),
-    (7, 'Монтаж (КН3)', 'процесс КН3 готов: папка Диска → расшифровка → паузы и дубли → вставки длинных по меткам и карточки 9:16 → монтажный план по правилам кадра → ролик → превью в бот. Ждёт первой настоящей записи и твоего «включай»; монтажный стол коротких в Студии — впереди', 'wait'),
+    (7, 'Монтаж (КН3)', 'процесс КН3 готов: папка Диска → расшифровка → паузы и дубли → вставки длинных по меткам и карточки 9:16 → монтажный план по правилам кадра → ролик → превью в бот. Ждёт первой настоящей записи и твоего «включай». Монтажный стол коротких готов (вкладка «🎛 Монтажный стол»: шаблон любого плана, убрать вставку, плашки, слово в субтитрах → пересборка 2–4 мин)', 'wait'),
     (8, 'Публикация (КН4)', 'процесс КН4 готов: кнопка «Опубликовать» у превью → YouTube Shorts (канал «Без сказок»), Facebook (страница новостей), Telegram (видео до 48 МБ в канал); Threads — никогда. Instagram Reels — после твоего дела 6. Ждёт твоего «включай»', 'wait'),
     (9, 'Статистика и эксперименты', 'вкладка «Статистика»: просмотры по площадкам и на 7-й день, % досмотра YouTube и Facebook, подписки, переходы в длинный (YouTube «ссылки из шортсов»; /go/ — переключатель «Считать переходы»), ранние просмотры против нарезок из длинных, заготовки экспериментов (окно против сплита, 3:30 на Facebook). Цифры появятся с первыми опубликованными роликами', 'done'),
     (10, 'Инструкция и страховка', 'JSON процессов КН1, КН3, КН4 в n8n/, docs/КОРОТКИЕ_НОВОСТИ/ВОССТАНОВЛЕНИЕ.md, тесты в CI, пресеты — в копии базы; заставка / «Радар» для коротких — придумываем вместе', 'work'),
@@ -567,3 +568,299 @@ def exp_from_template(key: str, did: str = 'short_day', actor: str = 'owner', ws
     if have:
         return {'id': have['id'], 'same': True}
     return monthpack.exp_save(dict(t, direction_id=did, status='planned'), actor, ws)
+
+
+# ---------- монтажный стол коротких (19.12) ----------
+# Готовый ролик коротких можно поправить без пересъёмки: шаблон кадра у любого плана (у вставки — сплит / окно / голос / карточка,
+# без вставки — ведущий / крупно), убрать вставку (на её месте ведущий), заголовок плашки сюжета, слово в субтитрах. «Проверить» —
+# правила кадра на сервере монтажа без сборки; «Пересобрать с правками» — сервер монтажа собирает ролик заново по новому плану
+# (/vertical/render, та же лёгкая копия записи, ≈ 2–4 мин); «Вернуть как было» — первый план КН3.
+# Планы лежат в studio_settings (vdesk:<выпуск>: auto — первый план КН3, cur — действующий, next — пересобирается, job — задача),
+# а не в k_episodes.edl: те колонки — монтажного стола длинных, путать нельзя. Первый план — v_work/v_plan.json сервера монтажа.
+DESK_EDITABLE = ('preview_ready',)
+WITH_INSERT = ('split', 'window', 'voice', 'card')
+NO_INSERT = ('host', 'close')
+LAYOUT_RU = {'host': 'ведущий', 'close': 'ведущий крупно', 'split': 'сплит', 'window': 'вставка + окно', 'voice': 'вставка + голос', 'card': 'карточка'}
+DESK_JOB_TIMEOUT = 3600
+ASSET_EXT = ('.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov', '.webm', '.mkv', '.m4v')
+
+
+class DeskError(ValueError):
+    pass
+
+
+def _media(path: str) -> str:
+    """Путь сервера монтажа (/data/media/…) → тот же файл у Студии (MEDIA_DIR, только чтение)."""
+    p = str(path or '')
+    return config.MEDIA_DIR.rstrip('/') + p[len('/data/media'):] if p.startswith('/data/media/') else p
+
+
+def asset_path(rel: str) -> str:
+    """Файл вставки коротких для показа: только картинки и видео из папок вставок выпусков (inserts, v_inserts, v_work)."""
+    root = os.path.realpath(config.MEDIA_DIR)
+    p = os.path.realpath(os.path.join(root, rel or ''))
+    parts = os.path.relpath(p, root).split(os.sep) if p.startswith(root + os.sep) else []
+    if not (3 <= len(parts) <= 4 and parts[1] in ('inserts', 'v_inserts', 'v_work') and os.path.splitext(p)[1].lower() in ASSET_EXT
+            and os.path.isfile(p)):
+        raise LookupError('Нет такого файла')
+    return p
+
+
+def _asset_url(path: str) -> str:
+    import urllib.parse
+    p = os.path.realpath(_media(path))
+    root = os.path.realpath(config.MEDIA_DIR)
+    if not p.startswith(root + os.sep) or not os.path.isfile(p):
+        return ''
+    return '/api/shorts/asset?p=' + urllib.parse.quote(os.path.relpath(p, root))
+
+
+def _desk_get(eid: str, ws: str) -> dict:
+    v = db.get_setting('vdesk:' + eid, None, ws)
+    return v if isinstance(v, dict) else {}
+
+
+def _desk_put(eid: str, v: dict, ws: str) -> None:
+    db.set_setting('vdesk:' + eid, v, ws)
+
+
+def _file_plan(eid: str) -> dict | None:
+    f = os.path.join(config.MEDIA_DIR, eid, 'v_work', 'v_plan.json')
+    try:
+        with open(f, encoding='utf-8') as fh:
+            p = json.load(fh)
+        return p if isinstance(p, dict) and p.get('segments') else None
+    except (OSError, ValueError):
+        return None
+
+
+def _desk_ep(eid: str, ws: str) -> tuple:
+    ep, d = _vertical_ep(eid, ws)
+    if (ep.get('meta') or {}).get('v_result') is None and not _desk_get(eid, ws):
+        raise DeskError('У этого выпуска нет монтажа коротких (это сценарий или монтаж ещё не закончился)')
+    return ep, d
+
+
+def _plan_now(eid: str, ws: str) -> tuple:
+    """(действующий план, первый план КН3). Первый раз — из файла сервера монтажа, и он же запоминается как «как было»."""
+    v = _desk_get(eid, ws)
+    cur, auto = v.get('cur'), v.get('auto')
+    if not auto:
+        auto = _file_plan(eid)
+    return (cur or auto), auto
+
+
+def _mmss(t) -> str:
+    t = float(t or 0)
+    return f'{int(t // 60)}:{t % 60:04.1f}'.replace('.', ',')
+
+
+def _seg_words(words: list, t0: float, t1: float) -> str:
+    return ' '.join(str(w[2]) for w in words or [] if isinstance(w, (list, tuple)) and len(w) >= 3 and t0 - 0.01 <= float(w[0]) < t1)
+
+
+def desk_why_not(ep: dict, plan: dict | None, v: dict) -> str:
+    if not plan:
+        return 'Плана монтажа нет: файл плана на сервере монтажа уже убран (папки живут 7 дней) или монтаж старый'
+    if (v.get('job') or {}).get('status') == 'running' or ep['status'] == 'rendering':
+        return 'Идёт пересборка с правками'
+    if ep['status'] not in DESK_EDITABLE:
+        return 'Править можно готовое превью до публикации (сейчас: ' + str(ep['status']) + ')'
+    prox = ((plan.get('prepared') or {}).get('proxy')) or ''
+    if prox and not os.path.exists(_media(prox)):
+        return 'Лёгкой копии записи на сервере уже нет (папки живут 7 дней) — пересобрать нельзя, только смотреть'
+    return ''
+
+
+def desk_view(eid: str, ws: str = config.WORKSPACE) -> dict:
+    ep, d = _desk_ep(eid, ws)
+    v = _desk_get(eid, ws)
+    plan, auto = _plan_now(eid, ws)
+    why = desk_why_not(ep, plan, v)
+    m = ep.get('meta') or {}
+    segs = []
+    words = (plan or {}).get('words') or []
+    for i, s in enumerate(sorted((plan or {}).get('segments') or [], key=lambda x: float(x.get('t0') or 0))):
+        ins = s.get('insert') or {}
+        segs.append({'i': i, 't0': float(s['t0']), 't1': float(s['t1']), 'layout': s.get('layout'), 'trans': s.get('trans') or '',
+                     'insert': {'kind': ins.get('kind') or '', 'source': ins.get('source') or '', 'marker': str(ins.get('marker') or s.get('marker') or ''),
+                                'own': bool(ins.get('own')), 'asset': _asset_url(ins.get('path') or ''),
+                                'video': os.path.splitext(str(ins.get('path') or ''))[1].lower() in ('.mp4', '.mov', '.webm', '.mkv', '.m4v')} if ins.get('path') else None,
+                     'options': list(WITH_INSERT if ins.get('path') else NO_INSERT), 'text': _seg_words(words, float(s['t0']), float(s['t1']))[:200]})
+    res = m.get('v_result') or {}
+    job = v.get('job') or None
+    return {'id': eid, 'title': str((ep.get('script') or {}).get('yt_title') or (ep.get('script') or {}).get('title') or eid), 'status': ep['status'],
+            'preview_url': (db.q1('SELECT preview_url FROM k_episodes WHERE id = %s', (eid,)) or {}).get('preview_url') or res.get('final_url') or '',
+            'can_edit': not why, 'reason': why, 'segments': segs,
+            'stories': [{'i': i, 't0': float(x.get('t0') or 0), 'title': str(x.get('title') or '')} for i, x in enumerate((plan or {}).get('stories') or [])],
+            'duration': float(segs[-1]['t1']) if segs else 0.0, 'words_n': len(words), 'edited': bool(v.get('cur')) and v.get('cur') != auto,
+            'check': res.get('check') or {}, 'len_ok': res.get('len_ok'), 'layouts': LAYOUT_RU, 'job': job,
+            'target_s': int(d.get('v_seconds') or 170)}
+
+
+def _wordfix(words: list, frm: str, to: str) -> int:
+    import re
+    frm, to = str(frm or '').strip(), str(to or '').strip()
+    if not frm or not to or ' ' in frm or len(to) > 40:
+        raise DeskError('Слово в субтитрах: одно слово «что» → «на что» (до 40 знаков)')
+    n = 0
+    key = frm.lower().strip('.,!?…:;«»"()—–-')
+    for w in words:
+        if isinstance(w, list) and len(w) >= 3:
+            m = re.match(r'^([«"(]*)(.*?)([.,!?…:;»")]*)$', str(w[2]))
+            if m and m.group(2).lower() == key:
+                w[2] = m.group(1) + to + m.group(3)
+                n += 1
+    return n
+
+
+def desk_build(plan: dict, body: dict) -> tuple:
+    """Новый план из правок стола. Правки: segments [{i, layout?, remove?}], stories [{i, title}], words [{from, to}].
+    Возвращает (план, сколько правок). Неправильная правка — ошибка словами, план не меняется."""
+    new = copy.deepcopy(plan)
+    segs = sorted(new.get('segments') or [], key=lambda x: float(x.get('t0') or 0))
+    new['segments'] = segs
+    n = 0
+    for ch in (body.get('segments') or [])[:300]:
+        try:
+            i = int(ch.get('i'))
+            s = segs[i]
+        except (TypeError, ValueError, IndexError):
+            raise DeskError('Нет такого плана в ролике')
+        if ch.get('remove'):
+            if not (s.get('insert') or {}).get('path'):
+                raise DeskError(f'План {i + 1}: вставки нет — убирать нечего')
+            s.pop('insert', None)
+            s['layout'] = 'host'
+            s.pop('trans', None)
+            n += 1
+            continue
+        lay = str(ch.get('layout') or '')
+        if lay and lay != s.get('layout'):
+            ok = WITH_INSERT if (s.get('insert') or {}).get('path') else NO_INSERT
+            if lay not in ok:
+                raise DeskError(f'План {i + 1}: «{LAYOUT_RU.get(lay, lay)}» сюда нельзя — можно: ' + ', '.join(LAYOUT_RU[x] for x in ok))
+            s['layout'] = lay
+            n += 1
+    for ch in (body.get('stories') or [])[:20]:
+        try:
+            st = (new.get('stories') or [])[int(ch.get('i'))]
+        except (TypeError, ValueError, IndexError):
+            raise DeskError('Нет такого сюжета')
+        t = str(ch.get('title') or '').strip()
+        if not t or len(t) > 80:
+            raise DeskError('Заголовок плашки сюжета — от 1 до 80 знаков')
+        if t != st.get('title'):
+            st['title'] = t
+            n += 1
+    for ch in (body.get('words') or [])[:30]:
+        k = _wordfix(new.get('words') or [], ch.get('from'), ch.get('to'))
+        if not k:
+            raise DeskError(f'В субтитрах нет слова «{str(ch.get("from") or "")[:30]}»')
+        n += k
+    return new, n
+
+
+def _check(plan: dict) -> dict:
+    from . import montage
+    try:
+        return montage._worker('POST', '/vertical/check', timeout=30, json={'plan': plan, 'preset': plan.get('preset')})
+    except montage.MontageError as e:
+        raise DeskError(str(e))
+
+
+def desk_apply(eid: str, body: dict, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+    """Правки стола: check_only — только правила кадра; иначе — пересборка ролика с правками (или «как было», revert)."""
+    from . import montage
+    ep, _d = _desk_ep(eid, ws)
+    v = _desk_get(eid, ws)
+    plan, auto = _plan_now(eid, ws)
+    why = desk_why_not(ep, plan, v)
+    if body.get('revert'):
+        if not v.get('cur') or v.get('cur') == auto:
+            raise DeskError('Ролик и так собран по первому плану')
+        new, n = copy.deepcopy(auto), 0
+    else:
+        new, n = desk_build(plan or {}, body or {})
+        if not n and not body.get('check_only'):
+            raise DeskError('Правок нет')
+    chk = _check(new)
+    if body.get('check_only'):
+        return {'ok': bool(chk.get('ok')), 'check': chk, 'changes': n}
+    if why:
+        raise DeskError(why)
+    if not chk.get('ok'):
+        raise DeskError('Правила кадра не пускают: ' + '; '.join((chk.get('errors') or [])[:4]))
+    r = montage._worker('POST', '/vertical/render', timeout=60, json={'episode_id': eid, 'plan': new})
+    import datetime as _dt
+    v.update(auto=auto, next=new, job={'jid': r.get('job_id'), 'status': 'running', 'at': _dt.datetime.now(_dt.timezone.utc).isoformat(),
+                                        'by': actor, 'changes': n, 'revert': bool(body.get('revert')), 'prev_status': ep['status']})
+    _desk_put(eid, v, ws)
+    db.x("UPDATE k_episodes SET status = 'rendering', updated_at = now() WHERE id = %s AND status = %s", (eid, ep['status']))
+    db.audit(actor, 'shorts_desk', {'id': eid, 'changes': n, 'revert': bool(body.get('revert'))}, ws)
+    return {'ok': True, 'job': v['job'], 'warnings': chk.get('warnings') or []}
+
+
+def desk_poll_once(ws: str = config.WORKSPACE) -> int:
+    """Пересборки стола коротких: готово — новый план действующий, у выпуска прежний статус и новые итоги; ошибка — прежнее видео и план."""
+    from . import montage
+    import datetime as _dt
+    rows = db.q("SELECT key, value FROM studio_settings WHERE workspace_id = %s AND key LIKE 'vdesk:%%' AND value->'job'->>'status' = 'running'", (ws,))
+    done = 0
+    for r in rows:
+        eid, v = r['key'][len('vdesk:'):], dict(r['value'] or {})
+        job = dict(v.get('job') or {})
+        try:
+            j = montage._worker('GET', '/jobs/' + str(job.get('jid') or 'x'), timeout=15)
+        except montage.MontageError:
+            continue
+        if j.get('status') in ('queued', 'running'):
+            try:
+                age = (_dt.datetime.now(_dt.timezone.utc) - _dt.datetime.fromisoformat(job.get('at'))).total_seconds()
+            except (TypeError, ValueError):
+                age = 0
+            if age < DESK_JOB_TIMEOUT:
+                continue
+            j = {'status': 'error', 'error': 'сервер монтажа не закончил за час'}
+        ok = j.get('status') == 'done'
+        res = j.get('result') or {}
+        job.update(status='done' if ok else 'error', done_at=_dt.datetime.now(_dt.timezone.utc).isoformat(),
+                   error=None if ok else str(j.get('error') or 'неизвестная ошибка')[:400])
+        if ok:
+            v['cur'] = v.get('next')
+        v['next'] = None
+        v['job'] = job
+        _desk_put(eid, v, ws)
+        prev = job.get('prev_status') or 'preview_ready'
+        patch = {}
+        if ok:
+            old = (db.q1('SELECT meta FROM k_episodes WHERE id = %s', (eid,)) or {}).get('meta') or {}
+            vr = dict(old.get('v_result') or {})
+            vr.update({k: res[k] for k in ('duration', 'len_ok', 'segments', 'soft_cuts', 'seconds') if k in res})
+            if isinstance(res.get('check'), dict):
+                vr['check'] = {'warnings': res['check'].get('warnings') or [], 'stats': res['check'].get('stats') or {}}
+            patch = {'v_result': vr, 'v_desk_rev': int(time.time())}
+        db.x("UPDATE k_episodes SET status = CASE WHEN status IN ('rendering', 'error') THEN %s ELSE status END, "
+             "meta = COALESCE(meta, '{}'::jsonb) || %s::jsonb, updated_at = now() WHERE id = %s", (prev, json.dumps(patch), eid))
+        title = (db.q1("SELECT coalesce(script->>'yt_title', script->>'title', id) AS t FROM k_episodes WHERE id = %s", (eid,)) or {}).get('t') or eid
+        if ok:
+            db.notify(('✅ Стол коротких: «%s» снова собран как было' if job.get('revert') else '✅ Стол коротких: «%s» пересобран с правками (%s)')
+                      % ((title, job.get('changes') or 0) if not job.get('revert') else (title,))
+                      + (f" · {int(res['duration'] // 60)}:{int(round(res['duration'] % 60)):02d}" if isinstance(res.get('duration'), (int, float)) else '')
+                      + '. Посмотри перед публикацией.', 'episode')
+        else:
+            db.notify(f'⚠️ Стол коротких: «{title}» не пересобрался — {job["error"][:200]}. Прежний ролик на месте.', 'episode')
+        done += 1
+    return done
+
+
+def desk_loop() -> None:
+    import logging
+    log = logging.getLogger('studio.shorts')
+    time.sleep(25)
+    while True:
+        try:
+            desk_poll_once()
+        except Exception as e:  # noqa — цикл не должен умирать
+            log.warning('стол коротких: %s', e)
+        time.sleep(15)

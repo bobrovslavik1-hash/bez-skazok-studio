@@ -2212,3 +2212,29 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .sh-st td, .sh-st th { padding: 7px 8px; vertical-align: top; white-space: nowrap; }
 .sh-st td:first-child { white-space: normal; min-width: 220px; }
 .sh-pl a { margin-right: 8px; }
+/* (19.12) монтажный стол коротких */
+.vd-grid { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .vd-grid { grid-template-columns: 1fr; } }
+.vd-player video { width: 100%; max-height: 70vh; aspect-ratio: 9 / 16; background: #000; border-radius: 12px; display: block; }
+.vd-strip { display: flex; height: 18px; margin: 10px 0 6px; border-radius: 6px; overflow: hidden; gap: 1px; background: var(--line); }
+.vd-strip button { border: 0; padding: 0; min-width: 2px; cursor: pointer; }
+.vd-strip button:hover { filter: brightness(1.25); }
+.vd-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.vd-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.vd-side { display: grid; gap: 16px; }
+.vd-tbl td { vertical-align: top; padding: 6px 8px; }
+.vd-tbl tr.vd-ch { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.vd-t { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vd-txt { font-size: 13px; color: var(--muted); min-width: 200px; }
+.vd-rm { display: block; font-size: 12px; margin-top: 4px; color: var(--muted); }
+.vd-ins { display: flex; gap: 8px; align-items: center; font-size: 12px; min-width: 160px; }
+.vd-ins img, .vd-ins video { width: 54px; height: 54px; object-fit: cover; border-radius: 6px; background: #000; flex: none; }
+.vd-wf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.vd-wf .input { flex: 1; min-width: 100px; }
+.vd-wfl { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.vd-wfl .chip button { border: 0; background: none; cursor: pointer; color: var(--muted); }
+.vd-act .foot { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.vd-n { font-weight: 600; }
+.vd-warn summary { cursor: pointer; font-size: 13px; margin-top: 6px; }
+.tbl-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+@media (max-width: 600px) { .vd-txt { min-width: 160px; } .vd-tbl select.input { min-width: 130px; } }

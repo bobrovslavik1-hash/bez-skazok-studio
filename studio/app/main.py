@@ -53,6 +53,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=pubtexts.loop, name='pub-texts', daemon=True).start()
     threading.Thread(target=cover.loop, name='covers', daemon=True).start()
     threading.Thread(target=montage.loop, name='montage-table', daemon=True).start()
+    threading.Thread(target=shorts.desk_loop, name='shorts-desk', daemon=True).start()   # стол коротких: конец пересборки (19.12)
     threading.Thread(target=schedule.loop, name='publish-schedule', daemon=True).start()
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
@@ -1660,6 +1661,39 @@ async def shorts_publish_internal(request: Request):
         raise HTTPException(404, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+def _desk_errors(fn, *a):
+    try:
+        return fn(*a)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:   # shorts.DeskError — тоже ValueError
+        raise HTTPException(400, str(e))
+    except montage.MontageError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get('/api/shorts/episodes/{eid}/desk')
+def shorts_desk(eid: str, user=Depends(auth.current_user)):
+    """(19.12) Монтажный стол коротких: планы ролика, шаблоны, вставки, сюжеты, можно ли править."""
+    return _desk_errors(shorts.desk_view, eid, user['workspace_id'])
+
+
+@app.post('/api/shorts/episodes/{eid}/desk')
+async def shorts_desk_apply(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Правки стола коротких: check_only — правила кадра без сборки; иначе пересборка (revert — «как было»)."""
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_desk_errors, shorts.desk_apply, eid, b, user['login'], user['workspace_id'])
+
+
+@app.get('/api/shorts/asset')
+def shorts_asset(p: str = '', user=Depends(auth.current_user)):
+    try:
+        return FileResponse(shorts.asset_path(p))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
 
 
 @app.get('/api/shorts/stats')

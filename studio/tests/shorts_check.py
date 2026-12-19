@@ -257,6 +257,112 @@ except ValueError:
 check(any(x['code'] == 'KN-WS' for x in shorts.stats_page()['experiments']), 'эксперимент виден в статистике коротких')
 check([s_ for s_ in shorts.STEPS if s_[0] == 9][0][3] == 'done', 'шаг 9 отмечен в разделе Студии')
 
+# ---------- монтажный стол коротких (19.12) ----------
+import tempfile  # noqa: E402
+from app import montage  # noqa: E402
+_cfg.MEDIA_DIR = tempfile.mkdtemp(prefix='vdesk_')
+DE = 'short_day-20261219-1900-vd'
+for sub in ('v', 'v_work/inserts', 'v_inserts'):
+    os.makedirs(os.path.join(_cfg.MEDIA_DIR, DE, sub), exist_ok=True)
+for f in ('v/proxy.mp4', 'v_work/inserts/card_3.png', 'v_inserts/x.mp4'):
+    open(os.path.join(_cfg.MEDIA_DIR, DE, f), 'wb').write(b'0')
+M = '/data/media/' + DE
+PLAN = {'segments': [{'t0': 0, 't1': 3.0, 'layout': 'host'},
+                     {'t0': 3.0, 't1': 6.5, 'layout': 'split', 'insert': {'path': M + '/v_work/inserts/card_3.png', 'kind': 'card', 'marker': '3'}},
+                     {'t0': 6.5, 't1': 10.0, 'layout': 'close'},
+                     {'t0': 10.0, 't1': 13.0, 'layout': 'voice', 'insert': {'path': M + '/v_inserts/x.mp4', 'kind': 'video', 'source': 'Труха', 'marker': '8'}}],
+        'words': [[0.1, 0.4, 'Главное'], [0.5, 0.9, 'за'], [1.0, 1.4, 'день.'], [3.2, 3.6, 'Крымский'], [3.7, 4.1, 'мост,'], [10.2, 10.6, 'мост']],
+        'stories': [{'t0': 3.0, 'title': 'Удар по мосту'}], 'keep': [[0, 13]], 'prepared': {'proxy': M + '/v/proxy.mp4'}, 'preset': {'name': 'news916'}}
+json.dump(PLAN, open(os.path.join(_cfg.MEDIA_DIR, DE, 'v_work', 'v_plan.json'), 'w'), ensure_ascii=False)
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, preview_url, script, meta) VALUES (%s, 'short_day', 'vrec', 'preview_ready', 'https://m/x.mp4', %s, %s) "
+     "ON CONFLICT (id) DO NOTHING", (DE, json.dumps({'yt_title': 'Короткие стол'}), json.dumps({'v_result': {'duration': 13.0, 'check': {'warnings': ['w1']}}})))
+calls = []
+
+
+def fake_worker(method, path, timeout=60, **kw):
+    calls.append((method, path, kw.get('json')))
+    if path == '/vertical/check':
+        segs = kw['json']['plan']['segments']
+        bad = [f'план {i + 1}: шаблону «{s["layout"]}» нужна вставка' for i, s in enumerate(segs) if s['layout'] in ('split', 'window', 'voice', 'card') and not s.get('insert')]
+        return {'ok': not bad, 'errors': bad, 'warnings': ['длина 13.0 с — норма 170 ± 5 с'], 'stats': {'host_share': 0.6}}
+    if path == '/vertical/render':
+        return {'job_id': 'J1'}
+    if path.startswith('/jobs/'):
+        return JOBS_NOW
+    raise AssertionError(path)
+
+
+montage._worker = fake_worker
+dv = shorts.desk_view(DE)
+check(dv['can_edit'] and len(dv['segments']) == 4 and dv['segments'][1]['insert']['marker'] == '3', 'стол: план из файла КН3, планы и вставки видны', dv['reason'])
+check(dv['segments'][1]['options'] == list(shorts.WITH_INSERT) and dv['segments'][0]['options'] == list(shorts.NO_INSERT), 'у вставки — 4 шаблона, без вставки — ведущий/крупно')
+check(dv['segments'][1]['insert']['asset'].startswith('/api/shorts/asset?p=') and dv['segments'][3]['insert']['video'], 'миниатюры вставок — через Студию, видео отмечено')
+check(dv['segments'][1]['text'] == 'Крымский мост,', 'что звучит на плане — слова плана', dv['segments'][1]['text'])
+check(shorts.asset_path(DE + '/v_inserts/x.mp4').endswith('x.mp4'), 'файл вставки KN2 открывается')
+for bad in ('../../etc/passwd', DE + '/v/proxy.mp4', DE + '/v_work/v_plan.json'):
+    try:
+        shorts.asset_path(bad)
+        check(False, 'чужой файл не отдаётся: ' + bad)
+    except LookupError:
+        check(True, 'чужой файл не отдаётся: ' + bad)
+new, n = shorts.desk_build(PLAN, {'segments': [{'i': 1, 'layout': 'window'}, {'i': 3, 'remove': True}, {'i': 2, 'layout': 'host'}],
+                                  'stories': [{'i': 0, 'title': 'Мост снова горит'}], 'words': [{'from': 'мост', 'to': 'Мост'}]})
+check(n == 6 and new['segments'][1]['layout'] == 'window' and 'insert' not in new['segments'][3] and new['segments'][3]['layout'] == 'host',
+      'правки: шаблон, убрать вставку (там ведущий), плашка, слово во всех местах', n)
+check(new['words'][4][2] == 'Мост,' and new['words'][5][2] == 'Мост' and new['stories'][0]['title'] == 'Мост снова горит' and PLAN['segments'][3].get('insert'),
+      'слово меняется с сохранением знаков; исходный план не тронут')
+for bad, why in (({'segments': [{'i': 0, 'layout': 'split'}]}, 'без вставки «сплит» нельзя'), ({'segments': [{'i': 9, 'layout': 'host'}]}, 'нет такого плана'),
+                 ({'segments': [{'i': 0, 'remove': True}]}, 'убрать вставку там, где её нет'), ({'words': [{'from': 'Кремль', 'to': 'Х'}]}, 'слова нет в субтитрах'),
+                 ({'stories': [{'i': 0, 'title': ''}]}, 'пустой заголовок плашки')):
+    try:
+        shorts.desk_build(PLAN, bad)
+        check(False, 'отказ: ' + why)
+    except shorts.DeskError as e:
+        check(True, 'отказ словами: ' + why, e)
+r = shorts.desk_apply(DE, {'segments': [{'i': 1, 'layout': 'card'}], 'check_only': True})
+check(r['ok'] and r['changes'] == 1 and not any(c[1] == '/vertical/render' for c in calls), '«Проверить» — правила без сборки')
+try:
+    shorts.desk_apply(DE, {})
+    check(False, 'без правок — отказ')
+except shorts.DeskError:
+    check(True, 'без правок пересобирать нечего')
+r = shorts.desk_apply(DE, {'segments': [{'i': 1, 'layout': 'window'}], 'stories': [{'i': 0, 'title': 'Мост снова горит'}]}, 'alex')
+st = db.q1('SELECT status FROM k_episodes WHERE id = %s', (DE,))['status']
+v = db.get_setting('vdesk:' + DE)
+check(r['ok'] and st == 'rendering' and v['job']['status'] == 'running' and v['next']['segments'][1]['layout'] == 'window' and v['auto']['segments'][1]['layout'] == 'split',
+      'пересборка: задача на сервере монтажа, выпуск «монтируется», первый план запомнен', (st, v['job']))
+check(calls[-1][1] == '/vertical/render' and calls[-1][2]['episode_id'] == DE, 'сервер монтажа получил новый план')
+check(not shorts.desk_view(DE)['can_edit'], 'пока собирается — править нельзя')
+JOBS_NOW = {'status': 'running'}
+check(shorts.desk_poll_once() == 0, 'задача ещё идёт — ждём')
+JOBS_NOW = {'status': 'done', 'result': {'duration': 13.1, 'len_ok': False, 'segments': 4, 'check': {'warnings': ['w2'], 'stats': {'host_share': .55}}}}
+check(shorts.desk_poll_once() == 1, 'задача закончилась — стол это видит')
+e2 = db.q1('SELECT status, meta FROM k_episodes WHERE id = %s', (DE,))
+v = db.get_setting('vdesk:' + DE)
+check(e2['status'] == 'preview_ready' and e2['meta']['v_result']['duration'] == 13.1 and e2['meta']['v_result']['check']['warnings'] == ['w2'],
+      'готово: прежний статус, новые длина и проверка', e2['meta']['v_result'])
+check(v['cur']['segments'][1]['layout'] == 'window' and v['next'] is None and v['job']['status'] == 'done', 'новый план — действующий')
+dv2 = shorts.desk_view(DE)
+check(dv2['edited'] and dv2['segments'][1]['layout'] == 'window' and dv2['stories'][0]['title'] == 'Мост снова горит', 'стол показывает план с правками и «с правками»')
+check(db.q1("SELECT count(*)::int AS n FROM studio_outbox WHERE text LIKE '%%Стол коротких%%пересобран%%'")['n'] == 1, 'в бот — «пересобран с правками»')
+r = shorts.desk_apply(DE, {'revert': True}, 'alex')
+check(calls[-1][2]['plan']['segments'][1]['layout'] == 'split', '«Вернуть как было» — первый план КН3')
+JOBS_NOW = {'status': 'error', 'error': 'нет файла вставки'}
+shorts.desk_poll_once()
+e3 = db.q1('SELECT status FROM k_episodes WHERE id = %s', (DE,))['status']
+v = db.get_setting('vdesk:' + DE)
+check(e3 == 'preview_ready' and v['cur']['segments'][1]['layout'] == 'window' and v['job']['status'] == 'error', 'не собралось — прежний ролик и план, ошибка видна', v['job'])
+db.x("UPDATE k_episodes SET status = 'published' WHERE id = %s", (DE,))
+check(not shorts.desk_view(DE)['can_edit'] and 'до публикации' in shorts.desk_view(DE)['reason'], 'опубликованный — только смотреть')
+db.x("UPDATE k_episodes SET status = 'preview_ready' WHERE id = %s", (DE,))
+os.remove(os.path.join(_cfg.MEDIA_DIR, DE, 'v', 'proxy.mp4'))
+check('Лёгкой копии' in shorts.desk_view(DE)['reason'], 'лёгкой копии нет (папка убрана) — пересобрать нельзя, причина словами')
+try:
+    shorts.desk_view('news-rec-1')
+    check(False, 'длинный выпуск — не на стол коротких')
+except (ValueError, LookupError):
+    check(True, 'длинный выпуск — не на стол коротких')
+
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

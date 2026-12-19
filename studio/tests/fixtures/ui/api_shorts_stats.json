@@ -1,0 +1,237 @@
+{
+ "directions": [
+  {
+   "id": "short_day",
+   "name": "Короткие новости — главное за день",
+   "go": true
+  }
+ ],
+ "episodes": [
+  {
+   "id": "short_day-20261218-1900-vb",
+   "title": "Короткие B",
+   "direction_id": "short_day",
+   "status": "published",
+   "published_at": "2026-12-18T07:29:33.353447+00:00",
+   "age_h": 26.0,
+   "duration": 168.0,
+   "platforms": [
+    {
+     "platform": "youtube",
+     "label": "YouTube",
+     "url": "https://youtu.be/ShortB",
+     "views": 800,
+     "likes": 1,
+     "comments": 0,
+     "extra": {
+      "subs": 2,
+      "avg_pct": 58.0
+     },
+     "checked_at": "2026-12-19T11:29:33.359038+02:00",
+     "no_counts": false
+    }
+   ],
+   "views": 800,
+   "views_d7": null,
+   "yt_pct": 58.0,
+   "yt_avg_s": null,
+   "subs": 2,
+   "fb_pct": null,
+   "clicks": {
+    "n": 0,
+    "people": 0,
+    "by": {}
+   },
+   "early": {
+    "h1": 100,
+    "h3": 400,
+    "h6": 600,
+    "h24": null,
+    "d7": null
+   }
+  },
+  {
+   "id": "short_day-20261210-1900-va",
+   "title": "Короткие A",
+   "direction_id": "short_day",
+   "status": "published",
+   "published_at": "2026-12-11T09:29:33.353447+00:00",
+   "age_h": 192.0,
+   "duration": 170.0,
+   "platforms": [
+    {
+     "platform": "youtube",
+     "label": "YouTube",
+     "url": "https://youtu.be/ShortA",
+     "views": 2400,
+     "likes": 1,
+     "comments": 0,
+     "extra": {
+      "subs": 7,
+      "avg_s": 110,
+      "avg_pct": 64.5
+     },
+     "checked_at": "2026-12-19T11:29:33.356660+02:00",
+     "no_counts": false
+    },
+    {
+     "platform": "facebook",
+     "label": "Facebook",
+     "url": "",
+     "views": 900,
+     "likes": 1,
+     "comments": 0,
+     "extra": {
+      "avg_s": 85.0
+     },
+     "checked_at": "2026-12-19T11:29:33.357645+02:00",
+     "no_counts": false
+    },
+    {
+     "platform": "telegram",
+     "label": "Telegram",
+     "url": "https://t.me/bezskazok/77",
+     "views": null,
+     "likes": null,
+     "comments": null,
+     "extra": {},
+     "checked_at": null,
+     "no_counts": true
+    }
+   ],
+   "views": 3300,
+   "views_d7": {
+    "facebook": 700,
+    "youtube": 2000
+   },
+   "yt_pct": 64.5,
+   "yt_avg_s": 110,
+   "subs": 7,
+   "fb_pct": 50.0,
+   "clicks": {
+    "n": 3,
+    "people": 2,
+    "by": {
+     "facebook": 2
+    }
+   },
+   "early": {
+    "h1": 300,
+    "h3": 900,
+    "h6": 1300,
+    "h24": 2000,
+    "d7": null
+   }
+  }
+ ],
+ "summary": {
+  "n": 2,
+  "views": 4100,
+  "views_d7_med": 2700,
+  "d7_n": 1,
+  "yt_pct_med": 61.2,
+  "fb_pct_med": 50.0,
+  "subs": 9,
+  "clicks": 2,
+  "clicks_per_1000": 0.49
+ },
+ "vs_cut": [
+  {
+   "age": "h1",
+   "label": "1 ч",
+   "short_med": 200.0,
+   "short_n": 2,
+   "cut_med": 100.0,
+   "cut_n": 2,
+   "ratio": 2.0
+  },
+  {
+   "age": "h3",
+   "label": "3 ч",
+   "short_med": 650.0,
+   "short_n": 2,
+   "cut_med": 300.0,
+   "cut_n": 2,
+   "ratio": 2.17
+  },
+  {
+   "age": "h6",
+   "label": "6 ч",
+   "short_med": 950.0,
+   "short_n": 2,
+   "cut_med": 500.0,
+   "cut_n": 2,
+   "ratio": 1.9
+  },
+  {
+   "age": "h24",
+   "label": "24 ч",
+   "short_med": 2000,
+   "short_n": 1,
+   "cut_med": null,
+   "cut_n": 0,
+   "ratio": null
+  },
+  {
+   "age": "d7",
+   "label": "7 дн",
+   "short_med": null,
+   "short_n": 0,
+   "cut_med": null,
+   "cut_n": 0,
+   "ratio": null
+  }
+ ],
+ "long_from_shorts": [
+  {
+   "video_id": "LongX",
+   "episode_id": "news-20261215-1500-rx",
+   "title": "news-20261215-1500-rx",
+   "day": "2026-12-19",
+   "views": 500,
+   "from_shorts": 100,
+   "shorts_feed": 0,
+   "share": 0.2
+  }
+ ],
+ "experiments": [
+  {
+   "id": 1,
+   "direction_id": "short_day",
+   "code": "KN-WS",
+   "title": "Короткие: окно против сплита",
+   "hypothesis": "Факты окном (вставка на весь экран + круглое окно ведущего) удерживают лучше, чем сплит (вставка сверху, ведущий снизу)",
+   "change": "основной шаблон фактов — window вместо split: пресет кадра новой версией (старую можно вернуть); выпуски метить «вариант / база»",
+   "metric": "% досмотра YouTube на 7-й день",
+   "metric_key": "yt_d7_avg_pct",
+   "threshold": "+5 п. п. к базе на 5+ роликах в каждой группе",
+   "flag": "",
+   "mode": "marks",
+   "started": null,
+   "ends": null,
+   "stopped": null,
+   "status": "planned",
+   "verdict": "",
+   "result": "",
+   "rollback": "вернуть прежнюю версию пресета (Короткие новости → Пресет раскладок: версии → «Вернуть»)",
+   "updated_at": "2026-12-19T11:29:33.410757+02:00",
+   "created_by": "alex",
+   "marks": []
+  }
+ ],
+ "templates": [
+  {
+   "key": "window_vs_split",
+   "title": "Короткие: окно против сплита",
+   "hypothesis": "Факты окном (вставка на весь экран + круглое окно ведущего) удерживают лучше, чем сплит (вставка сверху, ведущий снизу)",
+   "metric": "% досмотра YouTube на 7-й день"
+  },
+  {
+   "key": "fb_330",
+   "title": "Короткие: 3:30 на Facebook",
+   "hypothesis": "Facebook не ограничивает длину: версия 3:30 даст больше минут просмотра без потери охвата",
+   "metric": "Facebook: просмотры на 7-й день"
+  }
+ ],
+ "public_url": false
+}

@@ -1317,7 +1317,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
         for ti, t in enumerate(toks):
             if t[0] != si or not t[3] or t[3] not in (inserts or {}):
                 continue
-            ins = dict(inserts[t[3]])
+            ins = dict(inserts[t[3]], marker=t[3])   # метка — для монтажного стола коротких (19.12)
             lay = lay_of.get(t[3]) or ins.get('layout') or ('split' if ins.get('kind') in ('video', 'image') else 'window')
             if lay not in ('split', 'window', 'voice', 'card'):
                 lay = 'split'
@@ -1345,7 +1345,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
             if b - a < mins - 0.05:
                 continue
             fv_run, fv_end = (run + (b - a), b) if foreign else (0.0, fv_end)
-            events.append((a, b, lay, {k2: v for k2, v in ins.items() if k2 in ('path', 'kind', 'source', 'ss', 'own', 'mute')}))
+            events.append((a, b, lay, {k2: v for k2, v in ins.items() if k2 in ('path', 'kind', 'source', 'ss', 'own', 'mute', 'marker')}))
             used.append(t[3])
             cur = b
     events.sort()

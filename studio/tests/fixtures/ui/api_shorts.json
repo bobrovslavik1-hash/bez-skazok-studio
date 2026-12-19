@@ -1,0 +1,311 @@
+{
+ "directions": [
+  {
+   "id": "short_day",
+   "enabled": true,
+   "name": "Короткие новости — главное за день",
+   "mode": "sources",
+   "sources_on": false,
+   "inserts": [
+    "source_media",
+    "card",
+    "quote",
+    "number",
+    "map",
+    "screenshot"
+   ],
+   "ai_images": false,
+   "language": "ru",
+   "minutes": 3,
+   "words_per_min": 150,
+   "shorts": 0,
+   "drive_folder_id": "1pZuibWWIZow-UfDuDVSv1uO_iB7PoSQw",
+   "brand_color": "#111111",
+   "accent_color": "#E53935",
+   "logo_url": "",
+   "style_prompt": "Главное за день за 2:50. Крючок — самая сильная новость. 4–5 сюжетов по 28–35 секунд: факты 15–20 с (цифры, кто, где, когда) и мнение 8–12 с своими словами. Ничего не выдумывать. Короткие фразы, разговорный русский. Концовка: полный разбор — в длинном выпуске.",
+   "publish_youtube": false,
+   "publish_telegram": false,
+   "publish_tiktok": false,
+   "youtube_privacy": "private",
+   "stock_sources": [],
+   "cut_pauses": true,
+   "pause_cut_ms": 600,
+   "pause_keep_ms": 120,
+   "cut_retakes": true,
+   "delivery": "opinion",
+   "sort": 10,
+   "publish_facebook": false,
+   "publish_threads": false,
+   "publish_instagram": false,
+   "hashtags": "#БезСказок #новости",
+   "publish_slots": [],
+   "insert_brief": "",
+   "format": "vertical",
+   "v_seconds": 175,
+   "v_preset": "news916",
+   "host_on_camera": true,
+   "fx_sfx": true,
+   "fx_bleep": true,
+   "fx_zoom": true,
+   "fx_denoise": true,
+   "fx_speedup": true,
+   "fx_shorts_fit": true,
+   "fx_long_inserts": true,
+   "fx_cover": true,
+   "fx_cover_pick": true,
+   "fx_fb_thumb": true,
+   "fx_fb_intro": true,
+   "fx_smart_anchors": true,
+   "fx_clean_shots": false,
+   "fx_pip_docs": false,
+   "fx_pip_mix": false,
+   "fx_soft_cuts": true,
+   "fx_exit": false,
+   "fx_locator_map": false,
+   "fx_map_route": false,
+   "fx_live_media": false,
+   "fx_read_time": false,
+   "fx_smart_inserts": false,
+   "fx_own_opinion": false,
+   "fx_speech_report": false,
+   "fx_file_check": false,
+   "fx_smart_sources": false,
+   "fx_yt_captions": false,
+   "fx_ai_label": true,
+   "fx_anchor_order": true,
+   "fx_fast_redo": true,
+   "fx_precheck": false,
+   "fx_cold_open": false,
+   "fx_align": false,
+   "fx_max_host": false,
+   "fx_keyterms": false,
+   "fx_stinger": false,
+   "fx_doubts": false,
+   "fx_voice_opinion": false,
+   "fx_stinger_gap": false,
+   "fx_live": true,
+   "fx_tidy": true,
+   "fx_multicam": false,
+   "fx_keyguard": false,
+   "fx_hidden_pauses": false,
+   "fx_local_asr": false,
+   "fx_asr_reuse": true,
+   "fx_stinger_quiet": true,
+   "fx_review_reel": true,
+   "fx_insert_fix": true,
+   "fx_memory": false,
+   "fx_echelon": false,
+   "fx_cover_rotation": false,
+   "fx_yt_deep": false,
+   "fx_month_stats": false,
+   "fx_alerts": false,
+   "fx_early_stats": false,
+   "fx_retake_window": true,
+   "fx_chunk_by_cuts": true,
+   "fx_short_chunks": true,
+   "fx_auto_report": false,
+   "fx_retention_plus": false,
+   "fx_video_review": false,
+   "fx_comments": false,
+   "fx_tg_stats": true,
+   "fx_competitors": false,
+   "fx_words": false,
+   "fx_bot_stats": false,
+   "fx_cover_v2": false,
+   "fx_corner": false,
+   "fx_pulse": false,
+   "fx_script_align": false,
+   "fx_threads_hook": false,
+   "fx_audio_master": false,
+   "fx_day_thought": false,
+   "fx_len_test": false,
+   "fx_v_script": true,
+   "fx_v_inserts": false,
+   "fx_v_montage": false,
+   "fx_v_publish": true,
+   "fx_v_word_hl": true,
+   "fx_v_plates": true,
+   "fx_v_transitions": true,
+   "fx_v_len_check": true,
+   "fx_v_face": true,
+   "fx_v_intro": false,
+   "fx_v_go": true,
+   "folder_url": "https://drive.google.com/drive/folders/1pZuibWWIZow-UfDuDVSv1uO_iB7PoSQw",
+   "updated_at": "2026-12-19T11:29:33.367590+02:00",
+   "updated_by": "alex",
+   "episodes_30d": 3,
+   "last_episode_at": "2026-12-19T11:29:33.424481+02:00",
+   "sources_on_count": 0
+  }
+ ],
+ "presets": [
+  {
+   "name": "news916",
+   "title": "Короткие новости 9:16 — 6 шаблонов",
+   "active": 1,
+   "versions": [
+    {
+     "name": "news916",
+     "version": 2,
+     "active": false,
+     "note": "лицо в сплите выше",
+     "created_at": "2026-12-19T11:29:33.214288+02:00",
+     "created_by": "alex",
+     "title": "Короткие новости 9:16 — 6 шаблонов"
+    },
+    {
+     "name": "news916",
+     "version": 1,
+     "active": true,
+     "note": "первая версия: 6 шаблонов по плану 18.12",
+     "created_at": "2026-12-19T11:29:33.143201+02:00",
+     "created_by": "claude",
+     "title": "Короткие новости 9:16 — 6 шаблонов"
+    }
+   ]
+  }
+ ],
+ "episodes": [
+  {
+   "id": "short_day-20261219-1900-vd",
+   "direction_id": "short_day",
+   "mode": "vrec",
+   "status": "preview_ready",
+   "title": "",
+   "created_at": "2026-12-19T11:29:33.424481+02:00",
+   "preview_url": "https://m/x.mp4",
+   "youtube_id": null,
+   "v": {
+    "check": {
+     "stats": {
+      "host_share": 0.55
+     },
+     "warnings": [
+      "w2"
+     ]
+    },
+    "len_ok": false,
+    "duration": 13.1,
+    "segments": 4
+   },
+   "social": {}
+  },
+  {
+   "id": "short_day-20261218-1900-vb",
+   "direction_id": "short_day",
+   "mode": "vrec",
+   "status": "published",
+   "title": "",
+   "created_at": "2026-12-18T09:29:33.353681+02:00",
+   "preview_url": null,
+   "youtube_id": "ShortB",
+   "v": {
+    "duration": 168.0
+   },
+   "social": {}
+  },
+  {
+   "id": "short_day-20261210-1900-va",
+   "direction_id": "short_day",
+   "mode": "vrec",
+   "status": "published",
+   "title": "",
+   "created_at": "2026-12-11T11:29:33.353681+02:00",
+   "preview_url": null,
+   "youtube_id": "ShortA",
+   "v": {
+    "duration": 170.0
+   },
+   "social": {}
+  }
+ ],
+ "steps": [
+  {
+   "n": 1,
+   "title": "Каркас",
+   "what": "Раздел Студии, направление «Главное за день», пресеты с версиями, папка на Диске, К5 не трогает вертикальные папки",
+   "status": "done"
+  },
+  {
+   "n": 2,
+   "title": "Макеты на согласование",
+   "what": "макеты на заглушке готовы (сервер монтажа /vertical/mockups); на твоей эталонной записи — после дела 4, потом твоё «да»",
+   "status": "wait"
+  },
+  {
+   "n": 3,
+   "title": "Ядро монтажа",
+   "what": "worker/vertical.py: компилятор пресетов, 6 шаблонов, переходы, эталонный ролик, тест кадров",
+   "status": "done"
+  },
+  {
+   "n": 4,
+   "title": "Субтитры и оформление",
+   "what": "ASS 9:16 с подсветкой слова, плашка сюжета, счётчик, логотип, «Источник: …»",
+   "status": "done"
+  },
+  {
+   "n": 5,
+   "title": "Вставки 9:16 (КН2)",
+   "what": "процесс КН2 готов: после сценария коротких и вставок длинных сервер готовит вставки заранее — файлы длинных, карточки 9:16 и карту-локатор сразу 9:16 (точка по центру, карточка места под ней, всё в безопасной зоне) → в бот: сколько готово, что не встало. Монтаж берёт готовое; без КН2 делает то же сам (карта — от длинных). Ждёт твоего «включай»",
+   "status": "wait"
+  },
+  {
+   "n": 6,
+   "title": "Сценарий (КН1)",
+   "what": "процесс КН1 готов и проверен на сценарии 18.12: Opus пишет 2:50 из сценария длинных (крючок, 5 сюжетов: факты + 2 тезиса мнения, концовка, шаблоны кадра) → суфлёр и бот. Ждёт твоего «включай»",
+   "status": "wait"
+  },
+  {
+   "n": 7,
+   "title": "Монтаж (КН3)",
+   "what": "процесс КН3 готов: папка Диска → расшифровка → паузы и дубли → вставки длинных по меткам и карточки 9:16 → монтажный план по правилам кадра → ролик → превью в бот. Ждёт первой настоящей записи и твоего «включай»; монтажный стол коротких в Студии — впереди",
+   "status": "wait"
+  },
+  {
+   "n": 8,
+   "title": "Публикация (КН4)",
+   "what": "процесс КН4 готов: кнопка «Опубликовать» у превью → YouTube Shorts (канал «Без сказок»), Facebook (страница новостей), Telegram (видео до 48 МБ в канал); Threads — никогда. Instagram Reels — после твоего дела 6. Ждёт твоего «включай»",
+   "status": "wait"
+  },
+  {
+   "n": 9,
+   "title": "Статистика и эксперименты",
+   "what": "вкладка «Статистика»: просмотры по площадкам и на 7-й день, % досмотра YouTube и Facebook, подписки, переходы в длинный (YouTube «ссылки из шортсов»; /go/ — переключатель «Считать переходы»), ранние просмотры против нарезок из длинных, заготовки экспериментов (окно против сплита, 3:30 на Facebook). Цифры появятся с первыми опубликованными роликами",
+   "status": "done"
+  },
+  {
+   "n": 10,
+   "title": "Инструкция и страховка",
+   "what": "JSON процессов КН1, КН3, КН4 в n8n/, docs/КОРОТКИЕ_НОВОСТИ/ВОССТАНОВЛЕНИЕ.md, тесты в CI, пресеты — в копии базы; заставка / «Радар» для коротких — придумываем вместе",
+   "status": "work"
+  }
+ ],
+ "layouts": {
+  "host": [
+   "Ведущий",
+   "крючок, переходы, концовка"
+  ],
+  "close": [
+   "Ведущий крупно",
+   "твоё мнение"
+  ],
+  "split": [
+   "Сплит",
+   "факты, основной шаблон"
+  ],
+  "window": [
+   "Вставка + окно ведущего",
+   "фото, карты, скрины"
+  ],
+  "voice": [
+   "Вставка + голос",
+   "видео событий, не дольше 9 с"
+  ],
+  "card": [
+   "Карточка",
+   "цитата, цифра, карта, пост"
+  ]
+ }
+}

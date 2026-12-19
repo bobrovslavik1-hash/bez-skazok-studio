@@ -1,0 +1,635 @@
+{
+ "id": "short_day-20261219-1900-vd",
+ "title": "Удар по Крымскому мосту, 192 дрона и бронь для 1,5 млн",
+ "status": "preview_ready",
+ "preview_url": "",
+ "can_edit": true,
+ "reason": "",
+ "segments": [
+  {
+   "i": 0,
+   "t0": 0.0,
+   "t1": 3.987,
+   "layout": "split",
+   "trans": "",
+   "insert": {
+    "kind": "image",
+    "source": "Мілітарний",
+    "marker": "1",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "Крымский мост снова под ударом: поезда через пролив остановили."
+  },
+  {
+   "i": 1,
+   "t0": 3.987,
+   "t1": 7.067,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "Этой ночью поражена железнодорожная часть моста."
+  },
+  {
+   "i": 2,
+   "t0": 7.067,
+   "t1": 12.717,
+   "layout": "card",
+   "trans": "",
+   "insert": {
+    "kind": "card",
+    "source": "",
+    "marker": "3",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "Назначенный Москвой глава Крыма Аксёнов: «Движение приостановлено, все необходимые службы работают на месте»."
+  },
+  {
+   "i": 3,
+   "t0": 12.717,
+   "t1": 16.937,
+   "layout": "split",
+   "trans": "",
+   "insert": {
+    "kind": "image",
+    "source": "РБК-Україна",
+    "marker": "5",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "Мониторинговый канал «Крымский ветер» пишет о 5-6 попаданиях в арку."
+  },
+  {
+   "i": 4,
+   "t0": 16.937,
+   "t1": 20.337,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "Месяц назад Украина уже обрушила участок моста: машины"
+  },
+  {
+   "i": 5,
+   "t0": 20.337,
+   "t1": 23.737,
+   "layout": "split",
+   "trans": "",
+   "insert": {
+    "kind": "image",
+    "source": "РБК-Україна",
+    "marker": "5",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "с тех пор не ездят, а поезда шли по"
+  },
+  {
+   "i": 6,
+   "t0": 23.737,
+   "t1": 27.137,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "одному пути. Сегодня ударили и по нему."
+  },
+  {
+   "i": 7,
+   "t0": 27.137,
+   "t1": 30.755,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "по-моему это значит одно война идёт по своим правилам"
+  },
+  {
+   "i": 8,
+   "t0": 30.755,
+   "t1": 34.373,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "и никто не собирается уступать так что ждём продолжения"
+  },
+  {
+   "i": 9,
+   "t0": 34.373,
+   "t1": 36.423,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "Дальше ночь по Украине."
+  },
+  {
+   "i": 10,
+   "t0": 36.423,
+   "t1": 45.423,
+   "layout": "voice",
+   "trans": "",
+   "insert": {
+    "kind": "video",
+    "source": "Українська правда",
+    "marker": "8",
+    "own": false,
+    "asset": "",
+    "video": true
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "Воздушные силы: Россия запустила 192 дрона, 131 из них реактивные «Шахеды». Сбили или подавили 153. Попадания на 19 локациях. На"
+  },
+  {
+   "i": 11,
+   "t0": 45.423,
+   "t1": 49.023,
+   "layout": "card",
+   "trans": "",
+   "insert": {
+    "kind": "card",
+    "source": "",
+    "marker": "9",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "Сумщине за сутки обстреляны 20 населённых пунктов."
+  },
+  {
+   "i": 12,
+   "t0": 49.023,
+   "t1": 52.043,
+   "layout": "window",
+   "trans": "",
+   "insert": {
+    "kind": "image",
+    "source": "",
+    "marker": "12",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "В Белопольской громаде дрон убил 77-летнюю женщину. по-моему"
+  },
+  {
+   "i": 13,
+   "t0": 52.043,
+   "t1": 56.136,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "это значит одно война идёт по своим правилам и никто"
+  },
+  {
+   "i": 14,
+   "t0": 56.136,
+   "t1": 60.23,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "не собирается уступать так что ждём продолжения Теперь бронь."
+  },
+  {
+   "i": 15,
+   "t0": 60.23,
+   "t1": 63.83,
+   "layout": "split",
+   "trans": "",
+   "insert": {
+    "kind": "video",
+    "source": "РБК-Україна",
+    "marker": "20",
+    "own": false,
+    "asset": "",
+    "video": true
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "Правительство меняет правила: для энергетики и оборонки квота 95%,"
+  },
+  {
+   "i": 16,
+   "t0": 63.83,
+   "t1": 66.44,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "а не 100, как раньше. Для"
+  },
+  {
+   "i": 17,
+   "t0": 66.44,
+   "t1": 69.05,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "обычной компании по-прежнему 50%. Министр"
+  },
+  {
+   "i": 18,
+   "t0": 69.05,
+   "t1": 75.05,
+   "layout": "card",
+   "trans": "",
+   "insert": {
+    "kind": "card",
+    "source": "",
+    "marker": "22",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "экономики Кравченко объясняет: за 2026 год забронированных стало почти на 25% больше 1,5 миллиона человек."
+  },
+  {
+   "i": 19,
+   "t0": 75.05,
+   "t1": 79.1,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "Гуманитарным организациям, медиа и перевозчикам придётся заново подтверждать критичность."
+  },
+  {
+   "i": 20,
+   "t0": 79.1,
+   "t1": 82.735,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "по-моему это значит одно война идёт по своим правилам"
+  },
+  {
+   "i": 21,
+   "t0": 82.735,
+   "t1": 86.37,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "и никто не собирается уступать так что ждём продолжения"
+  },
+  {
+   "i": 22,
+   "t0": 86.37,
+   "t1": 90.645,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "Дальше баллистика. Генштаб ВСУ: 1 декабря поражён завод имени Морозова"
+  },
+  {
+   "i": 23,
+   "t0": 90.645,
+   "t1": 94.92,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "в Ленинградской области. Завод остановлен на 4 месяца."
+  },
+  {
+   "i": 24,
+   "t0": 94.92,
+   "t1": 98.74,
+   "layout": "card",
+   "trans": "",
+   "insert": {
+    "kind": "card",
+    "source": "",
+    "marker": "28",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "По данным Генштаба, сорван госзаказ на 250 ракет «Искандер» и"
+  },
+  {
+   "i": 25,
+   "t0": 98.74,
+   "t1": 102.615,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "на все ракеты «Ярс». Этот завод делает заряды для"
+  },
+  {
+   "i": 26,
+   "t0": 102.615,
+   "t1": 106.49,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "двигателей «Искандер-М» тех самых, которыми бьют по нашим городам."
+  },
+  {
+   "i": 27,
+   "t0": 106.49,
+   "t1": 110.733,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "по-моему это значит одно война идёт по своим правилам и никто"
+  },
+  {
+   "i": 28,
+   "t0": 110.733,
+   "t1": 114.977,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "не собирается уступать так что ждём продолжения И Германия."
+  },
+  {
+   "i": 29,
+   "t0": 114.977,
+   "t1": 123.977,
+   "layout": "voice",
+   "trans": "",
+   "insert": {
+    "kind": "video",
+    "source": "УНІАН",
+    "marker": "35",
+    "own": false,
+    "asset": "",
+    "video": true
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "WELT со ссылкой на правительство: в 2027 году почти 730 тысяч украинцев смогут претендовать на гражданство. Точная цифра 729 961. Это"
+  },
+  {
+   "i": 30,
+   "t0": 123.977,
+   "t1": 126.977,
+   "layout": "card",
+   "trans": "",
+   "insert": {
+    "kind": "card",
+    "source": "",
+    "marker": "36",
+    "own": false,
+    "asset": "",
+    "video": false
+   },
+   "options": [
+    "split",
+    "window",
+    "voice",
+    "card"
+   ],
+   "text": "те, кто приехал в 2022 году."
+  },
+  {
+   "i": 31,
+   "t0": 126.977,
+   "t1": 130.812,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "Но временная защита сама права не даёт: нужен другой вид"
+  },
+  {
+   "i": 32,
+   "t0": 130.812,
+   "t1": 134.647,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "на жительство, немецкий не ниже B1 и свой доход."
+  },
+  {
+   "i": 33,
+   "t0": 134.647,
+   "t1": 138.265,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "по-моему это значит одно война идёт по своим правилам"
+  },
+  {
+   "i": 34,
+   "t0": 138.265,
+   "t1": 141.883,
+   "layout": "close",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "и никто не собирается уступать так что ждём продолжения"
+  },
+  {
+   "i": 35,
+   "t0": 141.883,
+   "t1": 146.167,
+   "layout": "host",
+   "trans": "",
+   "insert": null,
+   "options": [
+    "host",
+    "close"
+   ],
+   "text": "Полный разбор всех новостей в длинном выпуске, ссылка в описании."
+  }
+ ],
+ "stories": [
+  {
+   "i": 0,
+   "t0": 4.217,
+   "title": "Крымский мост: удар по железной дороге"
+  },
+  {
+   "i": 1,
+   "t0": 34.373,
+   "title": "Ночь: 192 дрона, погибшая на Сумщине"
+  },
+  {
+   "i": 2,
+   "t0": 58.98,
+   "title": "Бронирование: квота 95%"
+  },
+  {
+   "i": 3,
+   "t0": 86.37,
+   "title": "Сорван заказ на 250 «Искандеров»"
+  },
+  {
+   "i": 4,
+   "t0": 113.727,
+   "title": "Германия: почти 730 тысяч украинцев"
+  }
+ ],
+ "duration": 146.167,
+ "words_n": 340,
+ "edited": false,
+ "check": {
+  "stats": {
+   "host_share": 0.55
+  },
+  "warnings": [
+   "w2"
+  ]
+ },
+ "len_ok": false,
+ "layouts": {
+  "host": "ведущий",
+  "close": "ведущий крупно",
+  "split": "сплит",
+  "window": "вставка + окно",
+  "voice": "вставка + голос",
+  "card": "карточка"
+ },
+ "job": null,
+ "target_s": 175
+}

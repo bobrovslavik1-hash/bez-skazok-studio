@@ -3720,9 +3720,113 @@
     }));
   }
 
-  // монтажный стол коротких — ниже заменяется полной версией (19.12)
-  async function pageShortsDesk(view) {
-    view.innerHTML = head('Короткие новости · монтажный стол', 'Скоро', shTabs('desk'));
+  // ---------- монтажный стол коротких (19.12): шаблон кадра у любого плана, убрать вставку, плашки сюжетов, слово в субтитрах →
+  // «Проверить правила» (без сборки) → «Пересобрать с правками» (сервер монтажа собирает заново, ≈ 2–4 мин) / «Вернуть как было» ----------
+  const SH_LC = { host: '#6B7280', close: '#A3A9B3', split: '#3B6EA8', window: '#5B7F4A', voice: '#8A5A3B', card: '#E53935' };
+  async function pageShortsDesk(view, params) {
+    const eid = params.get('ep') || '';
+    view.innerHTML = head('Короткие новости · монтажный стол', 'Поправить готовый ролик без пересъёмки: шаблон кадра, вставки, плашки, слово в субтитрах', shTabs('desk')) + loading();
+    if (!eid) {
+      let d;
+      try { d = await api('/api/shorts'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+      const eps = (d.episodes || []).filter(e => e.mode === 'vrec' && e.v && e.v.duration);
+      view.lastElementChild.outerHTML = `<div class="card"><div class="card-h"><h2>Какой ролик править</h2></div><div class="card-b">${eps.length ? eps.map(e =>
+        `<div class="sh-ep"><div><a href="#/shorts?tab=desk&ep=${encodeURIComponent(e.id)}">${esc(e.title || e.id)}</a><div class="faint">${esc(dt(e.created_at))} · ${esc(e.status)}</div></div>
+         <a class="btn small" href="#/shorts?tab=desk&ep=${encodeURIComponent(e.id)}">🎛 Открыть</a></div>`).join('')
+        : '<div class="empty"><b>Смонтированных коротких пока нет</b>Стол появится, когда КН3 соберёт первый ролик из записи.</div>'}</div></div>`;
+      return;
+    }
+    let d;
+    try { d = await api('/api/shorts/episodes/' + encodeURIComponent(eid) + '/desk'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const segs = d.segments || [], total = d.duration || 1, L = d.layouts || {};
+    const ch = { segments: {}, stories: {}, words: [] };
+    const fmt = t => Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0').replace('.', ',');
+    const job = d.job || {};
+    const jobNote = job.status === 'running' ? `<div class="note">⏳ Пересобираю с правками (${esc(job.changes || 0)}) — с ${esc(dt(job.at))}. Обнови страницу через пару минут.</div>`
+      : job.status === 'error' ? `<div class="note warnnote">Прошлая пересборка не вышла: ${esc(job.error || '')}. Прежний ролик на месте.</div>`
+      : job.status === 'done' ? `<div class="note okn">Последняя пересборка — ${esc(dt(job.done_at))}${job.revert ? ' (как было)' : `, правок: ${esc(job.changes || 0)}`}.</div>` : '';
+    const strip = `<div class="vd-strip">${segs.map(s => `<button data-seek="${s.t0}" title="${esc(fmt(s.t0) + ' · ' + (L[s.layout] || s.layout))}" style="flex:${(s.t1 - s.t0).toFixed(2)};background:${SH_LC[s.layout] || '#555'}"></button>`).join('')}</div>
+      <div class="vd-legend">${Object.keys(SH_LC).map(k => `<span><i style="background:${SH_LC[k]}"></i>${esc(L[k] || k)}</span>`).join('')}</div>`;
+    const thumb = ins => !ins ? '<span class="faint">—</span>' : `<div class="vd-ins">${ins.asset ? (ins.video ? `<video src="${esc(ins.asset)}" muted preload="metadata"></video>` : `<img src="${esc(ins.asset)}" alt="" loading="lazy">`) : ''}
+      <span>${ins.marker ? '[' + esc(ins.marker) + '] ' : ''}${esc({ video: 'видео', image: 'фото', screenshot: 'скрин', card: 'карточка' }[ins.kind] || ins.kind)}${ins.source ? ' · ' + esc(ins.source) : ''}</span></div>`;
+    const rows = segs.map(s => `<tr data-i="${s.i}"><td><button class="btn small icon" data-seek="${s.t0}" title="Смотреть с этого места">▶</button></td>
+      <td class="vd-t">${fmt(s.t0)}<div class="faint">${(s.t1 - s.t0).toFixed(1).replace('.', ',')} с</div></td>
+      <td><select class="input" data-lay="${s.i}" ${d.can_edit ? '' : 'disabled'}>${s.options.map(o => `<option value="${o}" ${o === s.layout ? 'selected' : ''}>${esc(L[o] || o)}</option>`).join('')}</select>
+        ${s.insert && d.can_edit ? `<label class="vd-rm"><input type="checkbox" data-rm="${s.i}"> убрать вставку</label>` : ''}</td>
+      <td>${thumb(s.insert)}</td><td class="vd-txt">${esc(s.text)}</td></tr>`).join('');
+    const stories = (d.stories || []).map(x => `<div class="df"><div class="df-l">${fmt(x.t0)}</div><div class="df-i"><input class="input" data-st="${x.i}" value="${esc(x.title)}" maxlength="80" ${d.can_edit ? '' : 'disabled'}></div></div>`).join('');
+    const chk = d.check || {}, cst = chk.stats || {};
+    view.lastElementChild.outerHTML = `
+      ${d.can_edit ? '' : `<div class="note warnnote">${esc(d.reason)}</div>`}${jobNote}
+      <div class="vd-grid">
+        <div class="card vd-player"><div class="card-h"><h2>${esc(d.title)}</h2></div><div class="card-b">
+          ${d.preview_url ? `<video controls playsinline preload="metadata" src="${esc(d.preview_url)}"></video>` : '<div class="faint">Ролика нет</div>'}
+          ${strip}
+          <div class="faint">${fmt(total)} · цель ${Math.floor(d.target_s / 60)}:${String(d.target_s % 60).padStart(2, '0')} ± 5 с${d.len_ok === false ? ' · ⚠️ длина мимо' : ''}${cst.host_share != null ? ' · лицо в кадре ' + Math.round(cst.host_share * 100) + '%' : ''}${d.edited ? ' · ' + badge('с правками', 'info') : ''}</div>
+          ${(chk.warnings || []).length ? `<details class="vd-warn"><summary>Предупреждения правил кадра (${chk.warnings.length})</summary><ul>${chk.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
+        </div></div>
+        <div class="vd-side">
+          <div class="card"><div class="card-h"><h2>Плашки сюжетов</h2></div><div class="card-b">${stories || '<span class="faint">Сюжетов в плане нет</span>'}</div></div>
+          <div class="card"><div class="card-h"><h2>Слово в субтитрах</h2></div><div class="card-b">
+            <div class="vd-wf"><input class="input" data-wf-from placeholder="было (одно слово)" ${d.can_edit ? '' : 'disabled'}><span>→</span><input class="input" data-wf-to placeholder="стало" ${d.can_edit ? '' : 'disabled'}>
+              <button class="btn small" data-wf-add ${d.can_edit ? '' : 'disabled'}>Добавить</button></div><div class="vd-wfl" data-wf-list></div>
+            <div class="faint">Меняется во всех местах ролика; субтитры вшиты в видео — правка уйдёт пересборкой.</div></div></div>
+          <div class="card vd-act"><div class="card-b"><div class="vd-n" data-n>Правок: 0</div>
+            <div class="foot"><button class="btn" data-chk ${d.can_edit ? '' : 'disabled'}>Проверить правила</button>
+              <button class="btn primary" data-go ${d.can_edit ? '' : 'disabled'}>Пересобрать с правками</button>
+              ${d.edited ? `<button class="btn" data-rev ${d.can_edit ? '' : 'disabled'}>Вернуть как было</button>` : ''}</div>
+            <div data-res></div></div></div>
+        </div>
+      </div>
+      <div class="card"><div class="card-h"><h2>Планы ролика</h2><span class="faint">${segs.length} планов · ▶ — смотреть с этого места</span></div><div class="card-b">
+        <div class="tbl-wrap"><table class="tbl vd-tbl"><thead><tr><th></th><th>Время</th><th>Шаблон</th><th>Вставка</th><th>Что звучит</th></tr></thead><tbody>${rows}</tbody></table></div></div></div>`;
+    const vid = view.querySelector('.vd-player video');
+    view.querySelectorAll('[data-seek]').forEach(b => b.addEventListener('click', () => { if (vid) { vid.currentTime = Number(b.dataset.seek) + 0.05; vid.play().catch(() => {}); vid.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }));
+    const count = () => Object.keys(ch.segments).length + Object.keys(ch.stories).length + ch.words.length;
+    const showN = () => { view.querySelector('[data-n]').textContent = 'Правок: ' + count(); };
+    const body = () => ({ segments: Object.entries(ch.segments).map(([i, x]) => ({ i: Number(i), ...x })),
+      stories: Object.entries(ch.stories).map(([i, t]) => ({ i: Number(i), title: t })), words: ch.words });
+    view.querySelectorAll('[data-lay]').forEach(sel => sel.addEventListener('change', () => {
+      const i = sel.dataset.lay, s = segs[Number(i)];
+      if (sel.value === s.layout) { if (ch.segments[i] && !ch.segments[i].remove) delete ch.segments[i]; } else ch.segments[i] = { layout: sel.value };
+      sel.closest('tr').classList.toggle('vd-ch', !!ch.segments[i]); showN();
+    }));
+    view.querySelectorAll('[data-rm]').forEach(cb => cb.addEventListener('change', () => {
+      const i = cb.dataset.rm, tr = cb.closest('tr'), sel = tr.querySelector('[data-lay]');
+      if (cb.checked) { ch.segments[i] = { remove: true }; sel.disabled = true; } else { delete ch.segments[i]; sel.disabled = false; sel.value = segs[Number(i)].layout; }
+      tr.classList.toggle('vd-ch', cb.checked); showN();
+    }));
+    view.querySelectorAll('[data-st]').forEach(inp => inp.addEventListener('input', () => {
+      const i = inp.dataset.st, orig = (d.stories || [])[Number(i)].title;
+      if (inp.value.trim() && inp.value.trim() !== orig) ch.stories[i] = inp.value.trim(); else delete ch.stories[i];
+      showN();
+    }));
+    const wfl = view.querySelector('[data-wf-list]');
+    const drawW = () => { wfl.innerHTML = ch.words.map((w, k) => `<span class="chip">${esc(w.from)} → ${esc(w.to)} <button data-wf-del="${k}" aria-label="Убрать">×</button></span>`).join('');
+      wfl.querySelectorAll('[data-wf-del]').forEach(b => b.addEventListener('click', () => { ch.words.splice(Number(b.dataset.wfDel), 1); drawW(); showN(); })); };
+    const wa = view.querySelector('[data-wf-add]');
+    if (wa) wa.addEventListener('click', () => { const f = view.querySelector('[data-wf-from]'), t = view.querySelector('[data-wf-to]');
+      if (!f.value.trim() || !t.value.trim()) return toast('Нужно «было» и «стало»', true);
+      ch.words.push({ from: f.value.trim(), to: t.value.trim() }); f.value = ''; t.value = ''; drawW(); showN(); });
+    const res = view.querySelector('[data-res]');
+    const showChk = r => { const c = r.check || {};
+      res.innerHTML = (c.errors || []).length ? `<div class="note warnnote"><b>Правила не пускают:</b><ul>${c.errors.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+        : `<div class="note okn">Правила кадра в порядке${(c.warnings || []).length ? ' · предупреждений ' + c.warnings.length : ''}. Правок: ${r.changes || 0}.</div>`; };
+    const post = async b => api('/api/shorts/episodes/' + encodeURIComponent(eid) + '/desk', { body: b });
+    const cbtn = view.querySelector('[data-chk]');
+    if (cbtn) cbtn.addEventListener('click', async () => { cbtn.disabled = true; try { showChk(await post({ ...body(), check_only: true })); } catch (e) { res.innerHTML = `<div class="note warnnote">${esc(e.message)}</div>`; } finally { cbtn.disabled = false; } });
+    const gbtn = view.querySelector('[data-go]');
+    if (gbtn) gbtn.addEventListener('click', async () => {
+      if (!count()) return toast('Правок нет', true);
+      if (!confirm(`Пересобрать ролик с правками (${count()})? Сервер монтажа соберёт его заново за 2–4 минуты, ссылка на превью останется та же.`)) return;
+      gbtn.disabled = true;
+      try { await post(body()); toast('Пересобираю — пришлю в бот'); route(); } catch (e) { res.innerHTML = `<div class="note warnnote">${esc(e.message)}</div>`; gbtn.disabled = false; }
+    });
+    const rbtn = view.querySelector('[data-rev]');
+    if (rbtn) rbtn.addEventListener('click', async () => {
+      if (!confirm('Вернуть ролик к первому варианту монтажа (как собрал КН3)? Правки стола уйдут.')) return;
+      try { await post({ revert: true }); toast('Собираю как было'); route(); } catch (e) { toast(e.message, true); }
+    });
   }
 
   async function pageDirections(view) {
