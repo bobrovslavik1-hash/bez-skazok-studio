@@ -35,7 +35,7 @@ import time
 import asr_local as LA
 import plan as MP
 
-VERSION = 'e8'
+VERSION = 'e9'
 BEFORE_S, AFTER_S = 4.0, 4.0      # сколько оставленной речи слушаем до и после склейки
 NEAR = 4                          # слов по обе стороны склейки, которые должны быть чистыми
 MAX_CLIPS = 140                   # предел вариантов за выпуск (≈ 140 × 8 с = 19 мин звука ≈ 60 с работы)
@@ -804,10 +804,14 @@ def twice(pl, got, ex):
     if not full(0) or not any(full(k) for k in probe):
         return 0
     # …и каждый раз отдельно, без соседей, слышно это же слово: по соседям модель достраивает и половинку («Мартин ска|зал, что», «Новый год|…»)
-    want = tokens(pl.get('words'))
-    for k, v in enumerate(pl['variants']):
-        if v.get('solo') and not (len(got[k]) == len(want) and all(alike(g[0], w) >= 0.85 for g, w in zip(got[k], want))):
-            return 0
+    want = ''.join(tokens(pl.get('words')))       # одной строкой: первую букву кусочка модель часто пишет отдельно («С ам.»)
+
+    def alone(g):
+        w = ''.join(z[0] for z in g)
+        m = difflib.SequenceMatcher(None, w, want, autojunk=False)
+        return m.ratio() >= 0.85 or m.find_longest_match(0, len(w), 0, len(want)).size >= 0.85 * len(want)       # и с хвостом следующего слова
+    if not all(alone(got[k]) for k, v in enumerate(pl['variants']) if v.get('solo')):
+        return 0
     return next((k for k, v in enumerate(pl['variants']) if v.get('cuts') and not v.get('probe') and much(v, pl['gaps'][0]) and full(k)), 0)
 
 
@@ -873,7 +877,7 @@ def judge_left(S, pl, got):
                 continue
             j = double(w, after, ex)
             if j < 0 and not w.isdigit() and w not in NEG:       # ослышалась на обрывке («кономики») — берём слово расшифровки («экономических»)
-                j = next((x for x in (double(u, after, ex) for u in wrote if alike(w, u) >= 0.6) if x >= 0), -1)
+                j = next((x for x in (double(u, after, ex) for u in wrote if alike(w, u) >= 0.6 or (len(w) >= 3 and w in u)) if x >= 0), -1)
             if j < 0 and first < 99 and double(w, before, ex) >= 0:
                 continue
             if j < 0:
