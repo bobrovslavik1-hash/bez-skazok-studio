@@ -32,6 +32,10 @@ try:  # 22.12 Главный план 10.3: «Монтажный план» на
     import plan as mplan
 except Exception:  # noqa
     mplan = None
+try:  # 22.12 Главный план 10.2: шаги выпуска — готовое не делается дважды, сбой повторяет один шаг; нет модуля — как раньше
+    import steps
+except Exception:  # noqa
+    steps = None
 try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py); нет модуля — длинные как раньше, /vertical/* отвечают «нет модуля»
     import vertical
 except Exception:  # noqa
@@ -68,11 +72,8 @@ def save_jobs():
 try:
     with open(JFILE) as f:
         JOBS.update(json.load(f))
-    for j in JOBS.values():
-        if j.get('status') in ('queued', 'running'):
-            j.update(status='error', error='сервер монтажа перезапускался — запусти шаг ещё раз')
 except Exception:
-    pass
+    JOBS.clear()   # незаконченные задачи прошлого запуска — resume_jobs() в самом конце файла
 
 
 # ---------- ход задачи для «Хода выпуска» в Студии (05.12) ----------
@@ -169,6 +170,91 @@ def submit(fn, *args, ep=None, kind=''):
         save_jobs()
     HEAVY.submit(wrap)
     return {'job_id': jid}
+
+
+# ---------- шаги выпуска (22.12, Главный план 10.2, задача 70; worker/steps.py) ----------
+# Скачивание и сборка — задачи с сохранённым входом. Та же работа уже идёт — отдаём её номер, а не вторую такую же; уже сделана и файлы
+# на месте — сразу готовый итог. Сбой — повторяем этот же шаг сами (steps.PAUSES), К5 об этом даже не узнаёт. Сервер перезапустился
+# посреди шага — шаг продолжается под тем же номером задачи: скачивание с места обрыва, сборка — с готовыми кусками.
+# Выключить: WORKER_STEPS=0 в worker.env — один сбой роняет задачу, как раньше.
+STEPS_ON = steps is not None and os.environ.get('WORKER_STEPS', '1') != '0'
+STEP_FN = {}               # вид задачи → функция(ep, args, job) → (итог, файлы итога); заполняется ниже, у самих шагов
+SLOCK = threading.Lock()   # два одинаковых запроса сразу — одна задача
+
+
+def submit_step(kind, ep, args, fp):
+    """Поставить тяжёлый шаг в очередь. args — маленький словарь: он хранится в jobs.json и переживает перезапуск."""
+    e = clean(ep)
+    with SLOCK:
+        for jid, j in list(JOBS.items()):
+            if j.get('ep') == e and j.get('kind') == kind and j.get('fp') == fp and j.get('status') in ('queued', 'running'):
+                print('шаг «%s» %s уже идёт — второй такой не ставлю' % (steps.NAMES.get(kind, kind), e), flush=True)
+                return {'job_id': jid, 'same': True}
+        jid, now = uuid.uuid4().hex[:12], time.time()
+        job = {'status': 'queued', 'created': now, 'ep': e, 'kind': kind, 'started': None, 'finished': None, 'progress': None,
+               'args': args, 'fp': fp, 'starts': 0, 'result': None, 'error': None}
+        res = steps.ready(epdir(ep), kind, fp)
+        if res is not None:
+            print('шаг «%s» %s уже сделан — беру готовое' % (steps.NAMES.get(kind, kind), e), flush=True)
+            job.update(status='done', started=now, finished=now, result=dict(res, step_reused=True), progress={'pct': 100.0, 'label': 'Уже сделано — беру готовое', 'reused': True, 'at': round(now, 1)})
+        JOBS[jid] = job
+    save_jobs()
+    if res is None:
+        HEAVY.submit(run_step, jid)
+    return dict({'job_id': jid}, **({'ready': True} if res is not None else {}))
+
+
+def run_step(jid):
+    """Задача шага: сделать, при сбое — подождать и повторить этот же шаг, не вышло совсем — ошибка (дальше решает К5)."""
+    j = JOBS[jid]
+    kind, d = j['kind'], epdir(j['ep'])
+    name, pauses = steps.NAMES.get(kind, kind), steps.PAUSES.get(kind, ())
+    j['starts'] = int(j.get('starts') or 0) + 1
+    j.update(status='running', started=time.time(), finished=None)
+    _TL.jid = jid
+    n = 0
+    try:
+        while True:
+            n += 1
+            steps.begin(d, kind, j.get('fp'))
+            save_jobs()
+            try:
+                res, files = STEP_FN[kind](j['ep'], j.get('args') or {}, j)
+            except Exception as e:  # noqa
+                steps.fail(d, kind, e)
+                if n > len(pauses) or steps.permanent(e):
+                    raise
+                wait = pauses[n - 1]
+                print('шаг «%s» %s не вышел (%s) — повторю его через %d с' % (name, j['ep'], e, wait), flush=True)
+                warn('%s: сбой (%s) — повторяю только этот шаг, попытка %d из %d' % (name, str(e)[-120:].strip(), n + 1, len(pauses) + 1), jid)
+                prog(jid, label='%s: сбой, повторю этот шаг через %d с (попытка %d из %d)' % (name, wait, n + 1, len(pauses) + 1), bars=[], expect=None, rule=None)
+                time.sleep(wait)
+                continue
+            steps.done(d, kind, res, files, note='со %d-й попытки' % n if n > 1 else '')
+            j.update(status='done', result=res)
+            break
+    except Exception as e:  # noqa
+        j.update(status='error', error=str(e)[-1500:])
+    finally:
+        _TL.jid = None
+    j['finished'] = time.time()
+    save_jobs()
+
+
+def resume_jobs():
+    """После перезапуска сервера: шаги, которые шли или ждали, — продолжить под теми же номерами; остальные — ошибка, как раньше."""
+    for jid, j in sorted(JOBS.items(), key=lambda x: float(x[1].get('created') or 0)):
+        if j.get('status') not in ('queued', 'running'):
+            continue
+        n = int(j.get('starts') or 0)
+        if STEPS_ON and j.get('kind') in STEP_FN and isinstance(j.get('args'), dict) and os.path.isdir(os.path.join(MEDIA, clean(j.get('ep')))) and n < steps.MAX_STARTS:
+            j['status'] = 'queued'
+            print('сервер перезапускался — продолжаю шаг «%s» %s (запуск %d)' % (steps.NAMES.get(j['kind'], j['kind']), j['ep'], n + 1), flush=True)
+            if n:   # шаг уже шёл — это видно в «Ходе выпуска»
+                warn('Сервер монтажа перезапускался — продолжаю этот же шаг', jid)
+            HEAVY.submit(run_step, jid)
+        else:
+            j.update(status='error', error='сервер монтажа перезапускался — запусти шаг ещё раз' if n < 2 else 'сервер монтажа перезапускался %d раза на этом шаге — похоже, ему не хватает памяти' % n)
 
 
 async def bg(fn, *args, pool=LIGHT):
@@ -1879,27 +1965,84 @@ async def drive_check(req: Request):
     return await bg(do_drive_check, b.get('folder_id'))
 
 
+DL_TRIES = 8                  # столько обрывов подряд без единого нового байта терпим
+DL_PAUSE = (3, 5, 10, 20, 30)  # пауза перед продолжением, с
+
+
 def drive_download(url, token, dest, jid=None):
-    """jid — задача, в ход которой писать полоску «Скачивание с Диска» (байты, скорость, сколько осталось)."""
-    with requests.get(url, headers={'Authorization': 'Bearer ' + token}, stream=True, timeout=120) as r:
-        r.raise_for_status()
-        total = int(r.headers.get('Content-Length') or 0)
-        done, t0, last = 0, time.time(), 0.0
-        with open(dest + '.part', 'wb') as f:
-            for ch in r.iter_content(4 << 20):
-                f.write(ch)
-                done += len(ch)
-                now = time.time()
-                if jid and now - last >= 1.0:
-                    last = now
-                    rate = done / max(0.5, now - t0)
-                    prog(jid, bar={'k': 'dl', 'label': 'Скачивание с Диска', 'pct': round(done * 100.0 / total, 1) if total else None,
-                                   'done_b': done, 'total_b': total or None, 'rate_bps': int(rate),
-                                   'eta': int((total - done) / rate) if (total and rate > 0) else None})
+    """jid — задача, в ход которой писать полоску «Скачивание с Диска» (байты, скорость, сколько осталось).
+    22.12: связь оборвалась — продолжаем с того же места (Range), а не с нуля; то же после перезапуска сервера: обрывок .part того же
+    файла докачиваем. Диск не умеет отдавать с середины или размер другой — начинаем сначала."""
+    part, mark = dest + '.part', dest + '.part.id'
+    try:
+        with open(mark, encoding='utf-8') as f:
+            same = f.read() == url
+    except OSError:
+        same = False
+    done = os.path.getsize(part) if (same and os.path.isfile(part)) else 0
+    with open(mark, 'w', encoding='utf-8') as f:
+        f.write(url)
+    t0, last, total, fails, base = time.time(), 0.0, 0, 0, done
+    if done:
+        print('докачиваю запись с %.2f ГБ' % (done / 1073741824.0), flush=True)
+    while True:
+        got = 0
+        try:
+            head = {'Authorization': 'Bearer ' + token}
+            if done:
+                head['Range'] = 'bytes=%d-' % done
+            with requests.get(url, headers=head, stream=True, timeout=120) as r:
+                if done and r.status_code != 206:   # с середины не отдаёт (200) или обрывок не от этого файла (416)
+                    if r.status_code not in (200, 416):
+                        r.raise_for_status()
+                    done = base = 0
+                    if r.status_code == 416:
+                        os.remove(part)
+                        continue
+                r.raise_for_status()
+                size = int(r.headers.get('Content-Length') or 0)
+                size = done + size if size else 0
+                if total and size and size != total:
+                    os.remove(part)   # обрывок другого файла: докачивать нельзя
+                    raise RuntimeError('файл на Диске поменялся во время скачивания')
+                total = size or total
+                with open(part, 'ab' if done else 'wb') as f:
+                    for ch in r.iter_content(4 << 20):
+                        f.write(ch)
+                        done += len(ch)
+                        got += len(ch)
+                        now = time.time()
+                        if jid and now - last >= 1.0:
+                            last = now
+                            rate = (done - base) / max(0.5, now - t0)
+                            prog(jid, bar={'k': 'dl', 'label': 'Скачивание с Диска', 'pct': round(done * 100.0 / total, 1) if total else None,
+                                           'done_b': done, 'total_b': total or None, 'rate_bps': int(rate),
+                                           'eta': int((total - done) / rate) if (total and rate > 0) else None})
+            if total and done < total:
+                raise requests.exceptions.ConnectionError('Диск закрыл связь раньше времени')
+            break
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError, requests.exceptions.HTTPError) as e:
+            code = getattr(getattr(e, 'response', None), 'status_code', None)
+            fails = 0 if got else fails + 1
+            if (code and code < 500 and code not in (401, 408, 429)) or fails >= DL_TRIES:
+                raise
+            done = os.path.getsize(part) if os.path.isfile(part) else 0
+            wait = DL_PAUSE[min(fails, len(DL_PAUSE) - 1)]
+            print('скачивание оборвалось на %.2f ГБ (%s) — продолжу через %d с' % (done / 1073741824.0, str(e)[:200], wait), flush=True)
+            warn('Связь с Диском оборвалась — продолжаю с того же места', jid)
+            time.sleep(wait)
+            try:   # ключ живёт час: за долгое скачивание мог кончиться
+                token = gtoken()
+            except Exception:  # noqa
+                pass
     if jid:
         prog(jid, bar={'k': 'dl', 'label': 'Скачивание с Диска', 'pct': 100.0, 'done_b': done, 'total_b': done, 'eta': 0,
                        'took': int(time.time() - t0)})
-    os.replace(dest + '.part', dest)
+    os.replace(part, dest)
+    try:
+        os.remove(mark)
+    except OSError:
+        pass
 
 
 def drive_fetch_stream(ep, url, token):
@@ -2167,6 +2310,8 @@ def _drive_fetch_one(ep, file_id):
             if res:
                 return res
         except Exception as e:  # запасной ход — скачать целиком, потом пережать
+            if STEPS_ON and isinstance(e, requests.exceptions.RequestException):
+                raise   # 22.12: дело в связи с Диском — шаг повторится сам и докачает с места обрыва
             print('скачивание с лёгкой копией на лету не вышло, качаю как раньше:', e, flush=True)
             warn('Скачивание с копией на лету не вышло — качаю заново, копия после скачивания')
             for f in (os.path.join(epdir(ep), n) for n in ('orig.mp4', 'orig.mp4.part', 'raw.mp4.light.mp4')):
@@ -2186,9 +2331,19 @@ def _drive_fetch_one(ep, file_id):
     return {'path': raw, 'probe': p, 'light': light}
 
 
+def step_fetch(ep, a, _j):
+    res, d = do_drive_fetch(ep, a['file_id']), epdir(ep)
+    return res, [os.path.join(d, n) for n in ('raw.mp4', 'orig.mp4', 'phone.mp4', 'multicam.json')]
+
+
+STEP_FN['fetch'] = step_fetch
+
+
 @app.post('/drive/fetch')
 async def drive_fetch(req: Request):
     b = await req.json()
+    if STEPS_ON and b.get('episode_id') and b.get('file_id'):
+        return submit_step('fetch', b['episode_id'], {'file_id': str(b['file_id'])}, steps.fp('f1', str(b['file_id'])))
     return submit(do_drive_fetch, b.get('episode_id'), b.get('file_id'), ep=b.get('episode_id'), kind='fetch')
 
 
@@ -2198,16 +2353,27 @@ async def job(jid: str):
 
 
 # ---------- звук для расшифровки ----------
-def do_audio(ep, asr_reuse=False, local_asr=False):
+def do_audio(ep, asr_reuse=False, local_asr=False, resume=False):
+    """resume (22.12) — К5 продолжает этот же выпуск после сбоя: звук уже готов — берём его, слова — свои же, если успели записаться."""
     ev(ep, 'audio', 'run')
-    try:
-        res = _do_audio(ep)
-    except Exception:
-        ev(ep, 'audio', 'err')
-        raise
-    if asr_reuse:
+    d = epdir(ep)
+    fp_ = steps.fp('a1', steps.sig(os.path.join(d, 'raw.mp4'))) if STEPS_ON else None
+    res = steps.ready(d, 'audio', fp_) if STEPS_ON else None
+    if res is None:
+        if STEPS_ON:
+            steps.begin(d, 'audio', fp_)
         try:
-            got = asr_from_prev(ep, original=not local_asr)
+            res = _do_audio(ep)
+        except Exception as e:
+            ev(ep, 'audio', 'err')
+            if STEPS_ON:
+                steps.fail(d, 'audio', e)
+            raise
+        if STEPS_ON:
+            steps.done(d, 'audio', res, [os.path.join(d, 'audio.mp3')])
+    if asr_reuse or resume:
+        try:
+            got = (asr_from_prev(ep, original=not local_asr, dirs=[d]) if resume else None) or (asr_from_prev(ep, original=not local_asr) if asr_reuse else None)
             if got:
                 res['asr_reuse'] = got
         except Exception as e:  # не взяли — К5 расшифрует заново, как раньше
@@ -2225,7 +2391,7 @@ ASR_FILE = 'asr.json'
 ASR_AAI_FILE = 'asr_aai.json'   # 15.12: слова AssemblyAI до сверки с GigaAM (asr.json — уже сверенные, их берёт «Пересобрать»)
 
 
-def asr_save(ep, asr):
+def asr_save(ep, asr, note=None):
     """14.12 (задача 47): расшифровка записи рядом с записью (К5 «План для рендера» кладёт её в edl.asr). «Пересобрать» даёт новый
     номер, и раньше К5 расшифровывал запись заново: AssemblyAI каждый раз ставит слова чуть иначе → другие вырезы → кэш кусков
     не срабатывал (14.12: из 7 кусков готовым взят 1, пересборка 20 мин). С той же расшифровкой план тот же, кроме правки."""
@@ -2233,9 +2399,11 @@ def asr_save(ep, asr):
     if not words:
         return False
     raw = os.path.join(epdir(ep), 'raw.mp4')
+    if note is None:   # слова со сборкой приходят без отчёта сверки — прежний отчёт не теряем
+        note = _read_json(os.path.join(epdir(ep), ASR_FILE)).get('local_asr')
     rec = {'v': 1, 'saved_at': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'id': str(asr.get('id') or ''),
            'language_code': asr.get('language_code'), 'audio_duration': asr.get('audio_duration'),
-           'raw_size': os.path.getsize(raw) if os.path.isfile(raw) else None,
+           'raw_size': os.path.getsize(raw) if os.path.isfile(raw) else None, 'local_asr': note,
            'words': [{'text': w.get('text'), 'start': w.get('start'), 'end': w.get('end'), 'confidence': w.get('confidence')} for w in words]}
     p = os.path.join(epdir(ep), ASR_FILE)
     with open(p + '.tmp', 'w', encoding='utf-8') as f:
@@ -2244,13 +2412,15 @@ def asr_save(ep, asr):
     return True
 
 
-def asr_from_prev(ep, original=False):
+def asr_from_prev(ep, original=False, dirs=None):
     """Расшифровка той же записи у прошлого номера (папки с той же raw.mp4 — жёсткая ссылка, reuse_fetched), в виде ответа
     AssemblyAI (id, status, words) — К5 «Расшифровка готова» берёт её вместо новой. Нет — None.
-    15.12: original — «Точные слова» выключены: слова AssemblyAI до сверки с GigaAM (asr_aai.json), если сверка была."""
+    15.12: original — «Точные слова» выключены: слова AssemblyAI до сверки с GigaAM (asr_aai.json), если сверка была.
+    22.12: dirs — где искать; своя папка — продолжаем этот же выпуск после сбоя, расшифровка уже оплачена и лежит рядом."""
+    own = epdir(ep)
     raw = os.path.join(epdir(ep), 'raw.mp4')
     size = os.path.getsize(raw) if os.path.isfile(raw) else None
-    for d_ in same_rec_dirs(ep):
+    for d_ in (same_rec_dirs(ep) if dirs is None else dirs):
         p = os.path.join(d_, ASR_FILE)
         try:
             with open(p, encoding='utf-8') as f:
@@ -2261,9 +2431,10 @@ def asr_from_prev(ep, original=False):
             continue
         pa = os.path.join(d_, ASR_AAI_FILE)
         try:   # и себе копию: следующий номер найдёт её, даже если старые папки уже убраны
-            take_file(p, os.path.join(epdir(ep), ASR_FILE))
-            if os.path.isfile(pa):
-                take_file(pa, os.path.join(epdir(ep), ASR_AAI_FILE))
+            if d_ != own:
+                take_file(p, os.path.join(own, ASR_FILE))
+                if os.path.isfile(pa):
+                    take_file(pa, os.path.join(own, ASR_AAI_FILE))
         except Exception:  # noqa
             pass
         if original and os.path.isfile(pa):
@@ -2275,8 +2446,10 @@ def asr_from_prev(ep, original=False):
                     print('«Точные слова» выключены — беру слова AssemblyAI без сверки', flush=True)
             except (OSError, ValueError):
                 pass
-        print('расшифровка — у прошлого номера %s (%d слов), AssemblyAI не нужен' % (os.path.basename(d_), len(rec['words'])), flush=True)
+        print('расшифровка — %s (%d слов), AssemblyAI не нужен' % ('этого же выпуска, до сбоя' if d_ == own else 'у прошлого номера ' + os.path.basename(d_), len(rec['words'])), flush=True)
         return {'id': 'reuse-' + (rec.get('id') or os.path.basename(d_)), 'status': 'completed', 'words': rec['words'],
+                'text': ' '.join(str(w.get('text') or '') for w in rec['words']),   # 22.12: без текста план вставок «без сценария» был бы пустым
+                **({'local_asr': rec['local_asr']} if (d_ == own and rec.get('local_asr') and not original) else {}),
                 'language_code': rec.get('language_code'), 'audio_duration': rec.get('audio_duration'), 'reused_from': os.path.basename(d_)}
     return None
 
@@ -2477,6 +2650,13 @@ def do_asr_local(ep, tr, wait_s=420):
     except Exception as e:  # noqa — слова AssemblyAI как есть
         rep = dict(rep, status='error', error=str(e)[-500:])
     out['local_asr'] = rep
+    try:   # 22.12: слова — на диск сразу (раньше — только вместе со сборкой): сбой дальше не заставит расшифровывать и платить ещё раз
+        if STEPS_ON and tr.get('words'):
+            steps.begin(d, 'asr', steps.fp('w1', steps.sig(os.path.join(d, 'raw.mp4'))))
+            asr_save(ep, out, rep)
+            steps.done(d, 'asr', {'words': len(out['words']), 'local_asr': rep.get('status')}, [os.path.join(d, ASR_FILE)])
+    except Exception as e:  # noqa
+        print('расшифровку сохранить сразу не вышло (сохранится со сборкой):', e, flush=True)
     return out
 
 
@@ -2596,11 +2776,12 @@ async def asr_local_check(req: Request):
 @app.post('/audio')
 async def audio(req: Request):
     b = await req.json()
-    return await bg(do_audio, b.get('episode_id'), bool(b.get('asr_reuse')), bool(b.get('local_asr')))
+    return await bg(do_audio, b.get('episode_id'), bool(b.get('asr_reuse')), bool(b.get('local_asr')), bool(b.get('resume')))
 
 
 # ---------- план монтажа на Python (22.12, Главный план 10.3, задача 70) ----------
 PLAN_IN_FILE = 'plan_in.json.gz'   # всё, из чего считался план: повторить у себя — python3 worker/plan.py <файл>
+PLAN_FILE = 'plan.json.gz'         # сам план
 
 
 def do_plan(b):
@@ -2611,17 +2792,31 @@ def do_plan(b):
         raise RuntimeError('на сервере нет модуля plan')
     t0 = time.time()
     data = {k: b.get(k) for k in ('ep', 'tr', 'ins', 'dirs', 'au')}
-    p = mplan.build(**data)
-    ms = int((time.time() - t0) * 1000)
     ep = b.get('episode_id')
+    st = bool(STEPS_ON and ep)
+    if st:
+        steps.begin(epdir(ep), 'plan', steps.fp(mplan.VERSION, data))
+    try:
+        p = mplan.build(**data)
+    except Exception as e:
+        if st:
+            steps.fail(epdir(ep), 'plan', e)
+        raise
+    ms = int((time.time() - t0) * 1000)
     if ep:
         try:
-            fn = os.path.join(epdir(ep), PLAN_IN_FILE)
+            fn, fo = os.path.join(epdir(ep), PLAN_IN_FILE), os.path.join(epdir(ep), PLAN_FILE)
             with gzip.open(fn + '.tmp', 'wt', encoding='utf-8', compresslevel=5) as f:
                 json.dump(data, f, ensure_ascii=False)
             os.replace(fn + '.tmp', fn)
+            with gzip.open(fo + '.tmp', 'wt', encoding='utf-8', compresslevel=5) as f:
+                json.dump(p, f, ensure_ascii=False)
+            os.replace(fo + '.tmp', fo)
         except Exception as e:  # noqa — вход для разбора не сохранился: план всё равно отдаём
             print('вход плана не сохранился:', e, flush=True)
+    if st:
+        steps.done(epdir(ep), 'plan', {'ms': ms, 'v': mplan.VERSION, 'cuts': p['stats'].get('cuts'), 'inserts': p['stats'].get('inserts_placed')},
+                   [os.path.join(epdir(ep), PLAN_FILE)])
     print('план на Python: %s — %d мс, вырезов %s, вставок %s' % (ep, ms, p['stats'].get('cuts'), p['stats'].get('inserts_placed')), flush=True)
     return {'ok': True, 'version': mplan.VERSION, 'ms': ms, 'plan': p}
 
@@ -4938,6 +5133,29 @@ def do_render_safe(ep, edl):
         return r
 
 
+RENDER_CODE = steps.code_sig(os.path.dirname(os.path.abspath(__file__))) if STEPS_ON else ''   # код поменялся — собранное раньше не «готово»
+
+
+def step_render(ep, a, j):
+    """Сборка как шаг: план — из файла (задача переживает перезапуск), сделанные куски берутся готовыми."""
+    d = epdir(ep)
+    with gzip.open(os.path.join(d, a['edl_file']), 'rt', encoding='utf-8') as f:
+        edl = json.load(f)
+    if int(j.get('starts') or 0) >= steps.MAX_STARTS and not edl.get('_safe'):
+        warn('Сервер дважды перезапускался на этой сборке — собираю без наездов, звуков и чистки голоса, чтобы хватило памяти')
+        edl = dict(edl, zoom='off', sfx=False, bleep=False, denoise=False, shorts_layout='crop', _safe=True)
+    res = do_render_safe(ep, edl)
+    need = {a['edl_file']} | {(x.get('args') or {}).get('edl_file') for x in list(JOBS.values()) if x.get('status') in ('queued', 'running')}
+    for f in os.listdir(d):   # планы прошлых сборок этого выпуска больше не нужны
+        if f.startswith('render_') and f.endswith('.json.gz') and f not in need:
+            os.remove(os.path.join(d, f))
+    out = os.path.join(d, 'out')
+    return res, [os.path.join(out, 'final.mp4'), os.path.join(out, 'subs.srt')] + [os.path.join(out, clean(x.get('name')) + '.mp4') for x in res.get('shorts') or []]
+
+
+STEP_FN['render'] = step_render
+
+
 @app.post('/render')
 async def render(req: Request):
     b = await req.json()
@@ -4948,7 +5166,17 @@ async def render(req: Request):
             asr_save(b.get('episode_id'), asr)
         except Exception as e:  # не сохранилась — «Пересобрать» расшифрует заново, как раньше
             print('расшифровку сохранить не вышло:', e, flush=True)
-    return submit(do_render_safe, b.get('episode_id'), edl, ep=b.get('episode_id'), kind='render')
+    ep = b.get('episode_id')
+    if STEPS_ON and ep:   # тот же план, та же запись и те же файлы вставок — та же сборка («Радар» рисуется каждый раз сам — не в счёт)
+        d = epdir(ep)
+        fp_ = steps.fp('r1', RENDER_CODE, edl, steps.sig(os.path.join(d, 'raw.mp4')),
+                       [[i.get('path'), steps.sig(i['path'])] for i in edl.get('inserts') or [] if i.get('path') and i.get('kind') != 'stinger'])
+        name = 'render_%s.json.gz' % fp_
+        with gzip.open(os.path.join(d, name + '.tmp'), 'wt', encoding='utf-8', compresslevel=5) as f:
+            json.dump(edl, f, ensure_ascii=False)
+        os.replace(os.path.join(d, name + '.tmp'), os.path.join(d, name))
+        return submit_step('render', ep, {'edl_file': name}, fp_)
+    return submit(do_render_safe, ep, edl, ep=ep, kind='render')
 
 
 # ---------- кадры для проверки глазами ----------
@@ -5010,12 +5238,21 @@ async def frames(req: Request):
     b = await req.json()
     ep = b.get('episode_id')
     ev(ep, 'frames', 'run')   # «Ход выпуска»: К5 взял кадры на проверку Claude
+    d = epdir(ep) if (STEPS_ON and ep and not b.get('file')) else None   # 22.12: шаг «кадры» — сразу после сборки (потом кадры спрашивает и Студия)
+    if d and time.time() - float((steps.read(d).get('render') or {}).get('end') or 0) > 1800:
+        d = None
+    if d:
+        steps.begin(d, 'frames')
     try:
         res = await bg(do_frames, ep, b.get('items'), int(b.get('width') or 640), str(b.get('file') or ''))
-    except Exception:
+    except Exception as e:
         ev(ep, 'frames', 'err')
+        if d:
+            steps.fail(d, 'frames', e)
         raise
     ev(ep, 'frames', 'done')
+    if d:
+        steps.done(d, 'frames', {'n': len(res.get('frames') or [])})
     return res
 
 
@@ -5675,7 +5912,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
-           (('plan_py',) if mplan is not None else ('plan_py_missing',)) + \
+           (('plan_py',) if mplan is not None else ('plan_py_missing',)) + (('steps',) if STEPS_ON else ('steps_off',)) + \
            (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
@@ -5722,10 +5959,25 @@ async def progress(episode_id: str = ''):
         if now - v['seen'] > 1800:
             MC_SEEN.pop(k, None)
     return {'now': now, 'on': PROGRESS_ON, 'jobs': out[-40:], 'events': {e: EVENTS.get(e) or [] for e in eps},
-            'busy': busy, 'queued': queued, 'waiting': waiting}
+            'steps': step_brief(eps), 'busy': busy, 'queued': queued, 'waiting': waiting}
+
+
+def step_brief(eps):
+    """Шаги выпусков (22.12): что сделано, сколько длилось, с какой попытки. Папок не создаёт."""
+    if not STEPS_ON:
+        return {}
+    return {e: steps.brief(os.path.join(MEDIA, e)) for e in eps if os.path.isdir(os.path.join(MEDIA, e))}
+
+
+@app.get('/steps')
+async def steps_ep(episode_id: str = ''):
+    return {'on': STEPS_ON, 'steps': step_brief({clean(x) for x in str(episode_id or '').split(',')[:40] if x.strip()})}
 
 
 @app.get('/health')
 async def health():
     return {'ok': True, 'jobs_running': sum(1 for j in JOBS.values() if j.get('status') == 'running'), 'google_key': os.path.exists(SA_FILE),
             'mem': mem_info(), 'features': features()}
+
+
+resume_jobs()   # 22.12: в самом конце — все шаги уже описаны выше
