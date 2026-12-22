@@ -35,7 +35,7 @@ import time
 import asr_local as LA
 import plan as MP
 
-VERSION = 'e5'
+VERSION = 'e6'
 BEFORE_S, AFTER_S = 4.0, 4.0      # сколько оставленной речи слушаем до и после склейки
 NEAR = 4                          # слов по обе стороны склейки, которые должны быть чистыми
 MAX_CLIPS = 140                   # предел вариантов за выпуск (≈ 140 × 8 с = 19 мин звука ≈ 60 с работы)
@@ -396,7 +396,7 @@ def glue(got, ex):
     while i < len(got):
         n = next((n for n in (4, 3, 2) if i + n <= len(got) and all(g[0].isdigit() for g in got[i:i + n]) and ''.join(g[0] for g in got[i:i + n]) in big_n), 1)
         g = got[i:i + n]
-        out.append((''.join(z[0] for z in g), min(z[1] for z in g), g[0][2], g[0][3]) if n > 1 else g[0])
+        out.append((''.join(z[0] for z in g), min(z[1] for z in g), g[0][2], g[0][3], g[-1][3]) if n > 1 else g[0])
         i += n
     return out
 
@@ -807,7 +807,7 @@ def judge_left(S, pl, got):
     for w in tokens(pl.get('words')):
         if w in near_a:
             near_a.remove(w)
-    best, why = 0, 'с вырезом не лучше'
+    best, top, why = 0, 0.0, 'с вырезом не лучше'
     for k in range(1, len(got)):
         v, g = pl['variants'][k], got[k]
         if len(g) < 3 or v.get('probe'):
@@ -819,6 +819,10 @@ def judge_left(S, pl, got):
         # что ушло из звука: слова внутри выреза и слова, которых с вырезом больше не слышно
         both = pair([z[0] for z in got[0]], [z[0] for z in g], free=False)
         out = [z[0] for z in got[0] if c0 - 60 <= z[2] < c1 - 60]
+        # осталось: слово стоит до выреза, звук его никуда не делся, а с вырезом модель его не пишет — склеила с повтором («поражена |
+        # поражены российские»); вырез внутри числа («шестьсот | тридцать девять» из двух заходов) — тоже не чисто
+        rest = [z[0] for z in got[0] if c0 - 700 <= z[2] < c0 - 140 and not any(abs(u[2] - z[2]) <= 220 for u in g)]
+        rest += [z[0] for z in g if len(z) > 4 and z[3] < to_clip(v['segs'], c1) - 20 <= z[4]]
         gone = out + [got[0][x][0] for x, y in both if x >= 0 and y < 0 and got[0][x][0] not in out and c0 - 500 <= got[0][x][2] < c1 + 900]
         if not gone:
             why = 'в вырезе слов не слышно'
@@ -882,9 +886,9 @@ def judge_left(S, pl, got):
             why = 'с вырезом пропадает слово'
         elif not low or min(low) < 0.4:
             why = 'неразборчиво на склейке'
-        elif B['score'] >= A['score'] + 0.25 * max(1, len(extra)) and (not best or B['score'] > score(ex, got[best])['score'] + 0.2):
-            best = k
-            res.update(pick=k, ok=True, text=' '.join(z[0] for z in g[max(0, _k - 6):_k]) + ' | ' + ' '.join(z[0] for z in g[_k:_k + 6]))
+        elif B['score'] >= A['score'] + 0.25 * max(1, len(extra)) and (not best or B['score'] - 0.5 * len(rest) > top + 0.2):
+            best, top = k, B['score'] - 0.5 * len(rest)
+            res.update(pick=k, ok=True, rest=rest, text=' '.join(z[0] for z in g[max(0, _k - 6):_k]) + ' | ' + ' '.join(z[0] for z in g[_k:_k + 6]))
     return res if best else dict(res, why=why, heard=' '.join(extra[:8]))
 
 
@@ -975,14 +979,14 @@ def places(S):
             c0 = max(P.s[i] - 80, P.e[i - 1] if i and P.e[i - 1] <= P.s[i] else 0)
             c1 = P.s[j] - 80
             if c1 - c0 >= 80:
-                cs.append((int(c0), int(c1)))
+                cs.append((int(c0), int(c1), int(P.s[i])))
         if not cs:
             continue
-        vs, m, dbl = [{'cuts': [c]} for c in cs], L['b'] - L['a'], None
+        vs, m, dbl = [{'cuts': [c[:2]], 'word': c[2]} for c in cs], L['b'] - L['a'], None
         if m <= 4 and L['b'] + m < len(S.wt) and all(like(S.wt[L['a'] + q], S.wt[L['b'] + q]) >= 0.94 for q in range(m)) and whole(S, L['a'], L['b']):
             i, j = S.wi[L['b']], S.wi[L['b'] + m]        # то же самое дважды подряд: ещё вариант — без второго раза
             if P.s[j] - P.s[i] >= 80 and i != S.wi[L['a']]:
-                vs.append({'cuts': [(int(P.s[i] - 80), int(P.s[j] - 80))], 'probe': True})
+                vs.append({'cuts': [(int(P.s[i] - 80), int(P.s[j] - 80))], 'probe': True, 'word': int(P.s[i])})
                 dbl = (L['s1'], L['s1'] + m)
         add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl)
     out.sort(key=lambda z: z['a'])
@@ -1014,7 +1018,8 @@ def snap(S, pls, x):
         out, early = [], None
         for v in pl['variants']:
             if v.get('cuts'):
-                c = [(quiet(x, a, -60, 90), quiet(x, b, -100, 80)) for a, b in v['cuts']]
+                # начало — не глубже 15 мс в первое слово: у слов без паузы самое тихое место — смычка внутри («о|бороны»), и начало слова осталось бы
+                c = [(quiet(x, a, -60, max(0, min(90, v.get('word', a + 90) - 15 - a))), quiet(x, b, -100, 80)) for a, b in v['cuts']]
                 segs = clip(edit(keep, c, ()), pl['x0'], pl['x1']) if all(b - a >= 80 for a, b in c) else None
                 if segs and max(abs(p - q) for z, w in zip(c, v['cuts']) for p, q in zip(z, w)) > 25:
                     out.append(dict(v, cuts=c, segs=segs))
@@ -1080,7 +1085,7 @@ def decide(S, pls, words, again=None):
     res = [judge(pl, ws) for pl, ws in zip(pls, by)]
     more = []
     for k, (pl, ws, r) in enumerate(zip(pls, by, res)):
-        c = second(S, pl, heard(ws[0], pl['variants'][0]['segs'])) if again and pl['kind'] == 'left' and not r['ok'] else None
+        c = second(S, pl, heard(ws[0], pl['variants'][0]['segs'])) if again and pl['kind'] == 'left' and (not r['ok'] or r.get('rest')) else None
         if c:
             more.append((k, c))
     if more:
@@ -1120,6 +1125,8 @@ def result(data, S, res, secs=None, n_clips=0):
         if r['ok']:
             if r['back']:        # возврат — редкость (0–5 за выпуск), и промах тут виден зрителю: показываем
                 put(r['back'][0][0], str(r.get('why') or 'вернул вырезанное')[:80], 2)
+            elif r['cuts'] and r.get('rest'):
+                put(r['cuts'][0][0], ('вырезал оговорку — не осталось ли «%s»?' % ' '.join(r['rest']))[:80], 4)
             continue
         if r['kind'] == 'joint':
             put(r['a'], ('вырезал дубль — ' if not r.get('lost') else '') + str(r.get('why') or 'проверь склейку')[:80], 2 if r.get('lost') else 4)

@@ -625,6 +625,10 @@ UPDATE studio_directions SET fx_resume = 'TRUE' WHERE fx_resume IS NULL;
 -- (worker/ear.py) — чистое не показывает в нарезке, слышную оговорку вырезает, вырезанное по ошибке возвращает. Выключено — как раньше.
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ear TEXT;
 UPDATE studio_directions SET fx_ear = 'FALSE' WHERE fx_ear IS NULL;
+-- 22.12, вечер: слух прослушан на записях 16–22.12 (лишнего не вырезал) — включён у новостей один раз, слово Алекса; выключить — в «Направлениях»
+UPDATE studio_directions SET fx_ear = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_ear_2212');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_ear_2212', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- шаги выпуска: копия отметок сервера монтажа (steps.json в папке выпуска) и сбои К5 (шаг «k5»); пишет Студия (steps.sync) и k_montage_failed
 CREATE TABLE IF NOT EXISTS k_steps (
   episode_id TEXT NOT NULL, step TEXT NOT NULL, status TEXT, input_hash TEXT, artifact_path TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ,

@@ -109,6 +109,17 @@ def take(i, ex):
 
 db.x('DELETE FROM k_episodes'), db.x('DELETE FROM k_files'), db.x('DELETE FROM k_steps'), out()
 check(db.q1("SELECT fx_resume FROM studio_directions WHERE id = 'news'")['fx_resume'] == 'TRUE', '«Сбой повторяет один шаг» — включено по умолчанию')
+# слух (fx_ear, задача 71): 22.12 включён у новостей один раз; выключил владелец — перезапуск Студии не включает; у остальных — выключен
+db.x("DELETE FROM studio_settings WHERE key = 'mig:news_ear_2212'")
+db.x('UPDATE studio_directions SET fx_ear = NULL')
+db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'ear2', 'Другое')")
+db.init()
+fl = {r['id']: r['fx_ear'] for r in db.q('SELECT id, fx_ear FROM studio_directions')}
+check(fl.get('news') == 'TRUE' and fl.get('ear2') == 'FALSE', 'слух: включён у новостей, у остальных выключен', fl)
+db.x("DELETE FROM studio_directions WHERE id = 'ear2'")
+db.x("UPDATE studio_directions SET fx_ear = 'FALSE' WHERE id = 'news'")
+db.init()
+check(db.q1("SELECT fx_ear FROM studio_directions WHERE id = 'news'")['fx_ear'] == 'FALSE', 'слух: выключенное руками само не включается')
 rec('a1')
 r = failed('Сохранить план: Connection terminated unexpectedly')
 st, rz, _ = row('a1')

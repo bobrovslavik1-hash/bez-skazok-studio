@@ -149,7 +149,7 @@ def judge(data, ear, marks):
 
     def over(cs, a, b):
         return sum(max(0, min(b, y) - max(a, x)) for x, y in cs)
-    res = {'ghost': {'n': 0, 'ear_cut': [], 'plan_cut': []}, 'real': {'n': 0, 'by_ear': 0, 'by_plan': 0, 'missed': [], 'hurt': []}, 'other': []}
+    res = {'ghost': {'n': 0, 'ear_cut': [], 'plan_cut': []}, 'real': {'n': 0, 'by_ear': 0, 'by_plan': 0, 'missed': [], 'hurt': [], 'edges': []}, 'other': []}
     heard = {(h['a'], h['b']): h for h in ear.get('heard') or []}
     for m in marks:
         a, b = m['a'], m['b']
@@ -169,6 +169,7 @@ def judge(data, ear, marks):
         elif by_ear >= 0.6 * (b - a - m['pause']):
             R['by_ear'] += 1
             c = [z for z in ears if z[0] < b and z[1] > a]
+            R['edges'].append([min(z[0] for z in c) - a, max(z[1] for z in c) - b])      # мс: начало и конец выреза против правды
             wide = max(a - min(z[0] for z in c), max(z[1] for z in c) - b)
             if wide > 90:
                 R['hurt'].append(dict(m, extra_ms=wide, near=near))

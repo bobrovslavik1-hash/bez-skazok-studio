@@ -643,6 +643,25 @@ check(prompter.script('short-dk')['long_waiting'] is None, 'длинный за�
 fe = {x['id']: x['format'] for x in services.episodes(limit=50)}
 check(fe.get('short-dk') == 'vertical' and fe.get('news-dk') == 'horizontal', 'список выпусков: формат есть')
 
+# ---------- КН2: вторая попытка не начинается, пока первая ждёт свободный сервер (репетиция 22.12: две попытки шли рядом) ----------
+KN2 = {n['name']: n['parameters'].get('query') for n in json.load(open(os.path.join(HERE, '..', '..', 'n8n', 'КН2_Вставки_9x16.json'), encoding='utf-8'))['nodes']}
+db.x("UPDATE studio_directions SET enabled = 'TRUE', fx_v_inserts = 'TRUE' WHERE id = 'short_day'")
+db.x("UPDATE k_episodes SET script = script || '{\"v\": {\"from\": \"news-dk\"}}'::jsonb, meta = '{}'::jsonb WHERE id = 'short-dk'")
+
+
+def kn2_next():
+    return [r['id'] for r in db.q(KN2['Сценарий коротких без вставок'])]
+
+
+check(kn2_next() == ['short-dk'], 'КН2: новый сценарий коротких — в работу', kn2_next())
+db.x(KN2['Попытка'].replace('$1', '%s'), ('short-dk',))
+check(kn2_next() == [], 'КН2: первая попытка идёт — вторую рядом не начинает')
+db.x("UPDATE k_episodes SET meta = meta || jsonb_build_object('kn2_at', now() - interval '22 minutes') WHERE id = 'short-dk'")
+check(kn2_next() == ['short-dk'], 'КН2: первая не ответила за 21 минуту — вторая попытка')
+db.x(KN2['Попытка'].replace('$1', '%s'), ('short-dk',))
+db.x("UPDATE k_episodes SET meta = meta || jsonb_build_object('kn2_at', now() - interval '22 minutes') WHERE id = 'short-dk'")
+check(kn2_next() == [], 'КН2: больше двух попыток не бывает')
+
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)
