@@ -153,7 +153,6 @@
   {
    "id": "3bdc5801-9520-48d7-91f0-ba6bb9706559",
    "name": "Ждём КН2",
-   "webhookId": "a7b43889-4231-4bf4-bc4e-4d0d0b3c8b37",
    "type": "n8n-nodes-base.wait",
    "typeVersion": 1.1,
    "position": [

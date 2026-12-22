@@ -95,6 +95,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('script_align_check', None, [['node', N + 'script_align_check.js', K5, N + 'data_2026-11-30.json.gz', N + 'data_2026-12-01.json.gz', N + 'data_2026-12-10.json.gz']]),   # 18.12 Главный план 5: дубли по сценарию, главы по выравниванию   # 18.12 задача 57: вставка в углу (layout 'corner')
     ('plan_py_check', None, [['node', N + 'plan_py_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 22.12 задача 70: план на Python — сверка и переключатель в узле
     ('plan_parity_test', None, [[PY, W + 'plan_parity_test.py', '--n', '60']]),   # 22.12 задача 70: worker/plan.py = узел «Монтажный план» до миллисекунды
+    ('snapshot_check', None, [[PY, N + 'snapshot_check.py']]),   # 22.12 задача 74: снимок процессов без адресов триггеров, сборка с новыми
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
     ('k3_len_test_check', None, [['node', N + 'len_test_check.js']]),   # 18.12 задача 66: тест длины и мысль дня в К3 («Конфиг», «Промпт сценария», «Разбор»)   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
@@ -135,6 +136,14 @@ LINT = [
 
 SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}
 TIMEOUT = int(os.environ.get('CI_TEST_TIMEOUT', '900'))
+
+
+def hooks():
+    """22.12 (задача 74): перед каждым push — поиск ключей (ci/hooks/pre-push). Чужую настройку хуков не трогаем."""
+    if os.environ.get('CI') or not os.path.isdir(os.path.join(ROOT, '.git')):
+        return
+    if not subprocess.run(['git', 'config', '--get', 'core.hooksPath'], cwd=ROOT, capture_output=True, text=True).stdout.strip():
+        subprocess.run(['git', 'config', 'core.hooksPath', 'ci/hooks'], cwd=ROOT)
 
 
 def psql(db, *args):
@@ -206,6 +215,7 @@ def main():
     ap.add_argument('--only', default='', help='имена через запятую')
     ap.add_argument('--jobs', type=int, default=0)
     a = ap.parse_args()
+    hooks()
     names = list(SETS) if 'all' in a.sets else a.sets
     items = [it for s in names for it in SETS[s]]
     if a.only:

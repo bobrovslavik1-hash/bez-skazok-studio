@@ -21,7 +21,7 @@
   },
   {
    "name": "Студия просит YouTube",
-   "webhookId": "25ed52fa-fa4d-4a14-8a6c-545ca96b0be5",
+   "webhookId": "studio-youtube",
    "type": "n8n-nodes-base.webhook",
    "typeVersion": 2,
    "position": [

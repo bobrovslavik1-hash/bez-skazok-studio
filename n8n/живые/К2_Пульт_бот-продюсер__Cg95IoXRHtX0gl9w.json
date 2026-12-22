@@ -20,9 +20,9 @@
    }
   },
   {
-   "id": "b068d95a-2d66-4dc8-af06-6397ebd2b614",
+   "id": "НОВЫЙ",
    "name": "Бот-продюсер",
-   "webhookId": "8126f326-2713-4de5-a33c-5027f11974e2",
+   "webhookId": "НОВЫЙ",
    "type": "n8n-nodes-base.telegramTrigger",
    "typeVersion": 1.2,
    "position": [
@@ -321,7 +321,6 @@
   {
    "id": "7e4c4690-18a8-4094-8828-fdf7fc07889d",
    "name": "Кнопка нажата",
-   "webhookId": "429c58fa-b2e9-4d8a-a396-12e92d14c5b0",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -458,7 +457,6 @@
   {
    "id": "ff6e6cbb-94ef-4a8a-bbde-7316d31dceb1",
    "name": "Уже не превью",
-   "webhookId": "be7dc924-9001-4c1b-968a-261d4b5f2007",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -485,7 +483,6 @@
   {
    "id": "447da8b6-4709-4a51-89ed-b336b1a3baf8",
    "name": "Кнопка: пересобрать",
-   "webhookId": "2cd75ce7-4417-46df-a035-451071ffa9d5",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -534,7 +531,6 @@
   {
    "id": "934d4026-8741-450d-bef4-1bd77ca14781",
    "name": "Сообщить: пересборка",
-   "webhookId": "4fc7aefa-da93-4fde-8949-a537b6bce8e6",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -561,7 +557,6 @@
   {
    "id": "a9383d80-54b8-45e5-a4a8-6e14ad499529",
    "name": "Кнопка: отменить",
-   "webhookId": "ef5dce2a-bcf5-429a-b341-88b15f07226c",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -610,7 +605,6 @@
   {
    "id": "0487edea-50ef-4e32-b1bd-8553988aec07",
    "name": "Сообщить: отменено",
-   "webhookId": "8fd9b884-b3f0-4459-a94e-e3c5ea5c5bad",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -672,7 +666,6 @@
   {
    "id": "b6a879a6-6399-4efc-b721-0a057d666955",
    "name": "Ответ: статус",
-   "webhookId": "876c1a97-e21a-491c-8253-f4d4831b7953",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -699,7 +692,6 @@
   {
    "id": "6e9aac72-678d-46c0-9370-982263a8b20a",
    "name": "Ответ",
-   "webhookId": "0d5e9ca0-1a38-4ce9-ae6c-4782e9fb5c7e",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -806,7 +798,6 @@
   {
    "id": "66116c75-4cc6-4861-9b5a-b9a218fde84b",
    "name": "Голос: скачать",
-   "webhookId": "78654534-ee7f-4d0b-89de-a13e3d1f47cd",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -891,7 +882,6 @@
   {
    "id": "3bf94f02-ea5c-4907-8830-7ce73571a521",
    "name": "Голос: ответ",
-   "webhookId": "58c29f58-9f57-479d-aa69-345151c9dc8d",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -1003,7 +993,6 @@
   {
    "id": "6795e6bf-1943-4173-b71c-49c94cb6f4ec",
    "name": "Статистика: ответ",
-   "webhookId": "80a5c908-1bc6-418f-9083-60b6a2c436b5",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",

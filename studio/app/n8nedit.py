@@ -64,6 +64,10 @@ def show(ref: str, node: str = '', full: bool = False) -> dict:
 def _body(w: dict, settings_all: bool = True) -> dict:
     st = w.get('settings') or {}
     st = {k: v for k, v in st.items() if k in SETTINGS} if settings_all else {k: st[k] for k in ('executionOrder',) if k in st}
+    for n in w.get('nodes') or []:   # 22.12 (задача 74): в снимке репозитория адреса триггеров стёрты («НОВЫЙ») — ставим случайные
+        for k in ('id', 'webhookId'):
+            if n.get(k) == 'НОВЫЙ':
+                n[k] = str(uuid.uuid4())
     return {'name': w['name'], 'nodes': w.get('nodes') or [], 'connections': w.get('connections') or {}, 'settings': st}
 
 

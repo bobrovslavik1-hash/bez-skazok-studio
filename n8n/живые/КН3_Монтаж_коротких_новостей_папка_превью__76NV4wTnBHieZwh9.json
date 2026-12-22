@@ -326,7 +326,6 @@
   {
    "id": "1e135047-0729-42fc-83a5-9d9a0f70c2c5",
    "name": "Ждём: загрузка",
-   "webhookId": "e651f8ee-297f-4764-8493-77941a66b1bf",
    "type": "n8n-nodes-base.wait",
    "typeVersion": 1.1,
    "position": [
@@ -486,7 +485,6 @@
   {
    "id": "ecf3a558-7a7f-42b4-8131-99f45702c24a",
    "name": "Ждём расшифровку",
-   "webhookId": "c322ae71-685a-4255-8424-546b6f954448",
    "type": "n8n-nodes-base.wait",
    "typeVersion": 1.1,
    "position": [
@@ -714,7 +712,6 @@
   {
    "id": "8bd8c74c-03f1-4afa-b759-c14704dccb51",
    "name": "Ждём: монтаж",
-   "webhookId": "d6b25a71-a07f-4fec-9758-acd730b7c38b",
    "type": "n8n-nodes-base.wait",
    "typeVersion": 1.1,
    "position": [

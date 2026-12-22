@@ -18,8 +18,8 @@ W=$(mktemp -d /tmp/rstand.XXXXXX); mkdir "$W/bin"; PSQL="psql -h /tmp -p 54329 -
 $PSQL -qc 'DROP DATABASE IF EXISTS rstand WITH (FORCE)' -c 'CREATE DATABASE rstand' 2>/dev/null
 cat > "$W/bin/docker" <<SH
 #!/usr/bin/env bash
-export N8N_USER_FOLDER=$W/n8nhome N8N_ENCRYPTION_KEY=stand-key-0000000000000000 N8N_DIAGNOSTICS_ENABLED=false N8N_RUNNERS_ENABLED=true
-export STUDIO_DB_DSN='host=/tmp port=54329 user=postgres dbname=rstand' STUDIO_SECRET=stand-secret-000000000000000000 WORKER_KEY=x MEDIA_DIR=$W/media
+export N8N_USER_FOLDER=$W/n8nhome N8N_ENCRYPTION_KEY=$(python3 -c 'import secrets;print(secrets.token_hex(16))') N8N_DIAGNOSTICS_ENABLED=false N8N_RUNNERS_ENABLED=true
+export STUDIO_DB_DSN='host=/tmp port=54329 user=postgres dbname=rstand' STUDIO_SECRET=$(python3 -c 'import secrets;print(secrets.token_hex(24))') WORKER_KEY=x MEDIA_DIR=$W/media
 echo "docker \$*" >> $W/docker.log
 [ "\$1" = compose ] || { case "\$1" in inspect) case "\$*" in *Health.Status*Status*|*State.Status*) echo running/healthy ;; *) echo healthy ;; esac ;; pull) exit 1 ;; esac; exit 0; }
 shift

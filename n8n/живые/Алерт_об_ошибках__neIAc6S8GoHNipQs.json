@@ -138,7 +138,6 @@
   {
    "id": "58444dd5-fe70-41ba-857c-889616dab289",
    "name": "Прямо в Telegram (бот конвейера)",
-   "webhookId": "9427f768-44c4-4649-be74-279ff7515dc0",
    "notes": "Сбой самой рассылки или база не ответила",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
@@ -168,7 +167,6 @@
   {
    "id": "e0f68124-fa1b-4449-b5ff-c43c80e2f06d",
    "name": "Ботом Mario (личные процессы)",
-   "webhookId": "b8dc1573-7f25-4201-b48e-e9970b0a50fa",
    "notes": "Личные процессы Mario — как было до 18.12",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,

@@ -1,0 +1,4 @@
+#!/bin/sh
+# 22.12 (задача 74): репозиторий открытый — ключи и адреса ищем ДО выкладки. Нашёл — push не идёт.
+# Ставит ci/run_tests.py (git config core.hooksPath ci/hooks). Ложная тревога — убрать похожее на ключ или вписать sha256 в ALLOW.
+exec python3 "$(git rev-parse --show-toplevel)/ci/secret_scan.py"

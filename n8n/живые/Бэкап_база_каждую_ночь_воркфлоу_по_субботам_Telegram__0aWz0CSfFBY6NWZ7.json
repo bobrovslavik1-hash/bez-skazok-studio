@@ -70,7 +70,6 @@
   {
    "id": "b0c0c0b0-0000-4000-8000-000000000004",
    "name": "Файл в Telegram",
-   "webhookId": "b0c0c0b0-0000-4000-8000-0000000000aa",
    "notes": "Один JSON-файл со всеми воркфлоу каждую ночь. Восстановление: n8n → Import from File.",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
@@ -137,7 +136,6 @@
   {
    "id": "b0c0c0b0-0000-4000-8000-000000000013",
    "name": "Копия базы в Telegram",
-   "webhookId": "47fb98a3-4c0f-414f-8d93-ebd8a94070d4",
    "notes": "Запасной ход: малая копия. Восстановление: docker compose exec -T studio python -m app.backup restore < файл.json",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
@@ -223,7 +221,6 @@
   {
    "id": "b0c0c0b0-0000-4000-8000-000000000022",
    "name": "Полная копия в Telegram",
-   "webhookId": "b0c0c0b0-0000-4000-8000-0000000000cc",
    "notes": "От бота конвейера, без звука. Восстановление: docker compose exec -T studio python -m app.backup restore < файл.json.gz. Не отправилось → нижний выход → малая копия.",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,

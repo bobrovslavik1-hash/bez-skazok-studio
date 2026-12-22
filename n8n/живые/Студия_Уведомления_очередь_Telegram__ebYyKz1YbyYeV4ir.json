@@ -62,7 +62,6 @@
   {
    "id": "b1f0c2a4-5e6d-4c1a-9a10-000000000004",
    "name": "Отправить в Telegram",
-   "webhookId": "6f3d2b8e-9c41-4b7a-8e25-3a1d7c9e5f10",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "retryOnFail": true,

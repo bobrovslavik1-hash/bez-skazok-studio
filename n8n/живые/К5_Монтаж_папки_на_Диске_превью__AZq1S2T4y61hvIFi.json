@@ -288,7 +288,6 @@
   {
    "id": "4f628386-df90-46a3-8513-45a198d04cd8",
    "name": "Принял запись",
-   "webhookId": "64acf5f4-5104-469e-a504-d08d6ff75ebf",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "retryOnFail": true,
@@ -347,7 +346,6 @@
   {
    "id": "922a1de5-f2af-441c-b7d6-67c783c36c98",
    "name": "Ждём: загрузка",
-   "webhookId": "3806bee9-0908-475c-b191-bb85c71fc4eb",
    "type": "n8n-nodes-base.wait",
    "typeVersion": 1.1,
    "position": [
@@ -538,7 +536,6 @@
   {
    "id": "a53392a6-ca6b-456d-9103-6946a5604eb4",
    "name": "Ждём расшифровку",
-   "webhookId": "e6abef22-bb27-4775-80ab-b7ca92d5ec0c",
    "type": "n8n-nodes-base.wait",
    "typeVersion": 1.1,
    "position": [
@@ -1011,7 +1008,6 @@
   {
    "id": "58aa3501-6c91-4822-bcc7-dbdf86474e16",
    "name": "Ждём: монтаж",
-   "webhookId": "4acea5f6-d267-4824-9769-6520408b56f4",
    "type": "n8n-nodes-base.wait",
    "typeVersion": 1.1,
    "position": [
@@ -1369,7 +1365,6 @@
   {
    "id": "89ab208f-8858-493b-aa03-2039a61b5a4e",
    "name": "Превью с кнопками",
-   "webhookId": "cfe4848e-c3c5-4117-b4a9-6ddcaa04a5e6",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "retryOnFail": true,
@@ -1639,7 +1634,6 @@
   {
    "id": "fe527e22-cbaf-47d4-82ba-8119cf43b14f",
    "name": "Сообщить: не тот сценарий",
-   "webhookId": "795999ed-26f1-42fb-a117-780768c0d23d",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -1718,7 +1712,6 @@
   {
    "id": "061b47d3-4cc5-4f6d-89be-150a89e950c6",
    "name": "Сообщить: пересборка",
-   "webhookId": "89d40aef-52c1-43c6-98ad-974fa61c246a",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",

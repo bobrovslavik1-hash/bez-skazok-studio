@@ -22,7 +22,7 @@
   {
    "id": "c1",
    "name": "Студия спрашивает",
-   "webhookId": "3b7d9e21-6c4a-4f58-a1d2-7e9c0b5f4a13",
+   "webhookId": "studio-yt-check",
    "type": "n8n-nodes-base.webhook",
    "typeVersion": 2,
    "position": [

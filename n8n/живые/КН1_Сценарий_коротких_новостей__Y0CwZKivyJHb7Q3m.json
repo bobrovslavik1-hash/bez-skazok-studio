@@ -220,7 +220,6 @@
   {
    "id": "7b130fc8-579f-4e30-89e8-e2fc5a24b5ff",
    "name": "Сообщить: готово",
-   "webhookId": "01f8c2b2-a1c7-464c-844b-b8a158c99d11",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -247,7 +246,6 @@
   {
    "id": "981b0b56-dece-454e-8258-634e88139bc3",
    "name": "Сообщить: не вышло",
-   "webhookId": "da2d66d5-51a5-48fd-b9a2-3b5a1aa07815",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",

@@ -163,4 +163,11 @@ def broken(*a):
 
 costs.scan_workflow = broken
 assert n8nedit.delete_temp('t1')['ok'] and order == ['DELETE'], order
+# 22.12 (задача 74): процесс из снимка репозитория — вместо «НОВЫЙ» случайные адрес и номер узла триггера, остальное как есть
+snap = {'nodes': [{'id': 'НОВЫЙ', 'webhookId': 'НОВЫЙ', 'name': 'бот', 'type': 'n8n-nodes-base.telegramTrigger', 'parameters': {}},
+                  {'id': 'к1', 'webhookId': 'studio-claude', 'name': 'вход', 'type': 'n8n-nodes-base.webhook', 'parameters': {'path': 'studio-claude'}}], 'connections': {}}
+got = [n8nedit._body({'name': 'x', **copy.deepcopy(snap)})['nodes'] for _ in range(2)]
+a, b = got[0][0], got[1][0]
+assert len(a['id']) == len(a['webhookId']) == 36 and len({a['id'], a['webhookId'], b['id'], b['webhookId']}) == 4, got
+assert got[0][1]['id'] == 'к1' and got[0][1]['webhookId'] == 'studio-claude'
 print('n8nedit ok')

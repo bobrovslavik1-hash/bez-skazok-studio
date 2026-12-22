@@ -22,7 +22,7 @@
   {
    "id": "w1",
    "name": "Студия просит",
-   "webhookId": "8c2f4d61-3a9e-4b7c-9d15-2e6a8f0c7b42",
+   "webhookId": "studio-claude",
    "type": "n8n-nodes-base.webhook",
    "typeVersion": 2,
    "position": [

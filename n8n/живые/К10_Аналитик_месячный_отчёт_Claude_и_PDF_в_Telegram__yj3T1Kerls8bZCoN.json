@@ -22,7 +22,7 @@
   {
    "id": "k10a",
    "name": "Студия просит отчёт",
-   "webhookId": "14052ed3-2b86-4bef-a269-ab393c9c0510",
+   "webhookId": "studio-analyst",
    "type": "n8n-nodes-base.webhook",
    "typeVersion": 2,
    "position": [
@@ -104,7 +104,7 @@
   {
    "id": "k10d",
    "name": "Студия шлёт PDF",
-   "webhookId": "96cc227c-642e-4627-8aae-7994d79f0c3b",
+   "webhookId": "studio-analyst-pdf",
    "type": "n8n-nodes-base.webhook",
    "typeVersion": 2,
    "position": [
@@ -141,7 +141,6 @@
   {
    "id": "k10f",
    "name": "PDF в Telegram",
-   "webhookId": "fbdf9653-2320-4f48-8eb4-5fc067dd5a76",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "retryOnFail": true,

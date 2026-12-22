@@ -71,7 +71,6 @@
   {
    "id": "8476cb41-5cb0-4025-810f-d63993e9ff8a",
    "name": "Начинаю публикацию",
-   "webhookId": "1a4c71a4-7632-449a-8588-4e7575f199cd",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -277,7 +276,6 @@
   {
    "id": "8f580f39-3bf8-4a4d-acb8-356db18d48ee",
    "name": "Сообщить итог",
-   "webhookId": "9b8482c3-dfdd-4f27-b6cc-07ff182ff1ef",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",

@@ -48,7 +48,6 @@
   {
    "id": "2f12c6a4-f1ba-4e9c-9e7d-dc2e3a454e47",
    "name": "Пишу сценарий",
-   "webhookId": "f23e7a43-eedc-45e0-82be-0217aae408f5",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -212,7 +211,6 @@
   {
    "id": "58cd3f85-9f54-4a86-8a83-52d59f40991f",
    "name": "Сообщить: пусто",
-   "webhookId": "9b00be22-4cb5-444c-8da8-c63279d5964e",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -541,7 +539,6 @@
   {
    "id": "146ca604-a23f-452d-911e-d9810906876b",
    "name": "Файл для суфлёра",
-   "webhookId": "d6222676-dbc0-4f2a-b2ea-7006fd753440",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -694,7 +691,6 @@
   {
    "id": "c9e9c423-7de1-419d-80ca-18cceb62b181",
    "name": "Вставки готовы",
-   "webhookId": "faa35a9f-872e-49a8-a57a-a598ec3fc2a9",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -721,7 +717,6 @@
   {
    "id": "1fede286-b757-4f1e-b332-e6f1784caa6d",
    "name": "Лист фактов",
-   "webhookId": "e92162c9-4400-4b6d-9812-b6e84904bbbb",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -771,7 +766,6 @@
   {
    "id": "4fab7267-8a65-4c70-b617-c233c4a975f0",
    "name": "Сообщить: сценарий не сохранился",
-   "webhookId": "357fb37a-23a6-4913-ab2b-b95724c98f74",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
@@ -830,7 +824,6 @@
   {
    "id": "659468d3-7828-4c04-b63c-5a3fbba29b31",
    "name": "Память: лог в бот",
-   "webhookId": "ce3302ca-0f61-44ba-97d9-80fb973aac56",
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",
