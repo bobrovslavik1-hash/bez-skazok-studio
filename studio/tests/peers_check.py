@@ -141,6 +141,7 @@ for a, v in ((60, 600), (185, 1600)):
     peers.note(P + 'fb', 'youtube_short', int(v * 0.55), item='s2', now=t + dt.timedelta(minutes=a))
 check(peers.rule_social_spike(dirs, NOW, {}, 'main') == 1 and 'Всплеск в Facebook' in outbox()[-1], 'всплеск Facebook (×5) — срочно, «отвечай в комментариях»')
 check(peers.rule_short_hit(dirs, NOW, {}, 'main') == 1 and 'Шортс выстрелил' in outbox()[-1] and 's2' in outbox()[-1], 'шортс ×5,5 к обычному (330 через 1 ч) — срочно')
+check('Видео по теме' in outbox()[-1] and 'комментарий со ссылкой' not in outbox()[-1], '22.12: совет — «Видео по теме» (ссылки в комментариях Shorts не нажимаются)')
 # 18.12: после полуночи по Софии (новый день) то же событие выпуска не приходит второй раз
 n_ob = len(outbox())
 db.x("UPDATE studio_alerts SET day = day - 1 WHERE rule IN ('short_hit', 'social_spike', 'yt_rise') AND key LIKE %s", (P + '%',))

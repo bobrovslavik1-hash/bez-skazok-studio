@@ -98,47 +98,51 @@ def find_episode(ex: dict) -> str | None:
     return found.get('episode_id') or found.get('script_id')
 
 
+def scan_workflow(wid: str, wname: str, max_per_workflow: int = 200) -> int:
+    """Новые завершённые запуски одного процесса → строки в studio_costs. Возвращает число новых запусков."""
+    total = 0
+    row = db.q1('SELECT last_execution_id FROM studio_scan WHERE workflow_id = %s', (wid,))
+    last = int(row['last_execution_id']) if row else 0
+    fresh, cursor = [], None
+    for _ in range(4):
+        page = n8n.executions(limit=50, workflow_id=wid, cursor=cursor)
+        data = page.get('data', [])
+        fresh += [e for e in data if int(e['id']) > last]
+        cursor = page.get('nextCursor')
+        if not cursor or not data or int(data[-1]['id']) <= last or len(fresh) >= max_per_workflow:
+            break
+    fresh.sort(key=lambda e: int(e['id']))
+    fresh = fresh[-max_per_workflow:]
+    for e in fresh:
+        if e.get('status') not in FINISHED:
+            break  # ещё идёт — вернёмся к нему в следующий раз
+        if logs.is_quiet(e):  # пустая проверка по расписанию: Claude там не вызывается
+            db.x('INSERT INTO studio_scan (workflow_id, last_execution_id, updated_at) VALUES (%s, %s, now()) '
+                 'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (wid, int(e['id'])))
+            continue
+        try:
+            ex = n8n.execution(e['id'], with_data=True)
+        except n8n.N8nError as err:
+            log.warning('запуск %s: %s', e['id'], err)
+            break
+        ep = find_episode(ex)
+        for u in extract_usage(ex):
+            db.x('INSERT INTO studio_costs (execution_id, node, run_index, workflow_id, workflow_name, episode_id, model, input_tokens, '
+                 'output_tokens, cache_write_tokens, cache_read_tokens, usd, at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) '
+                 'ON CONFLICT DO NOTHING',
+                 (str(e['id']), u['node'], u['run'], wid, wname, ep, u['model'], u['inp'], u['outp'], u['cw'], u['cr'],
+                  usd(u['model'], u['inp'], u['outp'], u['cw'], u['cr']), e.get('stoppedAt') or e.get('startedAt')))
+        db.x('INSERT INTO studio_scan (workflow_id, last_execution_id, updated_at) VALUES (%s, %s, now()) '
+             'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (wid, int(e['id'])))
+        total += 1
+    return total
+
+
 def scan_once(max_per_workflow: int = 200) -> int:
     """Новые завершённые запуски процессов с Claude → строки в studio_costs. Возвращает число новых запусков."""
     if not n8n.enabled():
         return 0
-    total = 0
-    for wid, wname in claude_workflows().items():
-        row = db.q1('SELECT last_execution_id FROM studio_scan WHERE workflow_id = %s', (wid,))
-        last = int(row['last_execution_id']) if row else 0
-        fresh, cursor = [], None
-        for _ in range(4):
-            page = n8n.executions(limit=50, workflow_id=wid, cursor=cursor)
-            data = page.get('data', [])
-            fresh += [e for e in data if int(e['id']) > last]
-            cursor = page.get('nextCursor')
-            if not cursor or not data or int(data[-1]['id']) <= last or len(fresh) >= max_per_workflow:
-                break
-        fresh.sort(key=lambda e: int(e['id']))
-        fresh = fresh[-max_per_workflow:]
-        for e in fresh:
-            if e.get('status') not in FINISHED:
-                break  # ещё идёт — вернёмся к нему в следующий раз
-            if logs.is_quiet(e):  # пустая проверка по расписанию: Claude там не вызывается
-                db.x('INSERT INTO studio_scan (workflow_id, last_execution_id, updated_at) VALUES (%s, %s, now()) '
-                     'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (wid, int(e['id'])))
-                continue
-            try:
-                ex = n8n.execution(e['id'], with_data=True)
-            except n8n.N8nError as err:
-                log.warning('запуск %s: %s', e['id'], err)
-                break
-            ep = find_episode(ex)
-            for u in extract_usage(ex):
-                db.x('INSERT INTO studio_costs (execution_id, node, run_index, workflow_id, workflow_name, episode_id, model, input_tokens, '
-                     'output_tokens, cache_write_tokens, cache_read_tokens, usd, at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) '
-                     'ON CONFLICT DO NOTHING',
-                     (str(e['id']), u['node'], u['run'], wid, wname, ep, u['model'], u['inp'], u['outp'], u['cw'], u['cr'],
-                      usd(u['model'], u['inp'], u['outp'], u['cw'], u['cr']), e.get('stoppedAt') or e.get('startedAt')))
-            db.x('INSERT INTO studio_scan (workflow_id, last_execution_id, updated_at) VALUES (%s, %s, now()) '
-                 'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (wid, int(e['id'])))
-            total += 1
-    return total
+    return sum(scan_workflow(wid, wname, max_per_workflow) for wid, wname in claude_workflows().items())
 
 
 def balance(ws: str = config.WORKSPACE) -> dict:

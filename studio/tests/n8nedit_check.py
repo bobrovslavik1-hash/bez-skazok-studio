@@ -101,4 +101,21 @@ for ref, why in (('w1', 'не временный'), ('t2', 'включён')):
 assert dels == [] and bk == [], (dels, bk)
 r = n8nedit.delete_temp('t1')
 assert r['ok'] and dels == [('DELETE', '/workflows/t1')] and len(bk) == 1 and 'удалён' in bk[0][4], (r, dels, bk)
+# 22.12 (задача 69): расходы временного процесса записываются ДО удаления (n8n стирает запуски вместе с ним); сбой учёта удалению не мешает
+from app import costs  # noqa: E402
+order = []
+n8n.enabled = lambda: True
+n8n._send = lambda m, path, body=None: order.append(m) or {}
+costs.scan_workflow = lambda wid, name, *a: order.append('расходы ' + wid) or 2
+n8nedit.delete_temp('t1')
+assert order == ['расходы t1', 'DELETE'], order
+order.clear()
+
+
+def broken(*a):
+    raise RuntimeError('n8n не отвечает')
+
+
+costs.scan_workflow = broken
+assert n8nedit.delete_temp('t1')['ok'] and order == ['DELETE'], order
 print('n8nedit ok')

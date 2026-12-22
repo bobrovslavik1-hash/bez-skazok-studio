@@ -56,6 +56,20 @@ def run(wid, sec, mode='trigger', status='success'):
 check(not logs.is_quiet(run('a', 3.4)) and logs.is_quiet(run('a', 0.1)), 'КН1: 3,4 с — был вызов Claude, 0,1 с — делать было нечего')
 check(logs.is_quiet(run('b', 3.4)) and logs.is_quiet(run('c', 3.4)) and not logs.is_quiet(run('b', 6)), 'остальные процессы — как раньше, 5 с')
 check(not logs.is_quiet(run('a', 0.1, status='error')) and not logs.is_quiet(run('b', 1, mode='manual')), 'ошибка и ручной запуск — никогда не «пусто»')
+
+# ---------- запись расходов одного процесса: КН1 на 3,7 с — в учёте, пустые проверки — нет, второй раз не считает ----------
+runs = [{'id': str(i), 'status': st, 'mode': 'trigger', 'workflowId': 'a', 'startedAt': '2026-12-21T12:00:00.000Z', 'stoppedAt': f'2026-12-21T12:00:{sec:06.3f}Z'}
+        for i, st, sec in ((9000003, 'success', 0.1), (9000002, 'success', 3.7), (9000001, 'success', 50))]
+usage = {'id': 'msg_1', 'model': 'claude-sonnet-5-6', 'usage': {'input_tokens': 15_889, 'output_tokens': 4_544}, 'episode_id': 'short_day-x'}
+n8n.executions = lambda limit=50, status=None, workflow_id=None, cursor=None: {'data': runs, 'nextCursor': None}
+n8n.execution = lambda eid, with_data=True: {'data': {'resultData': {'runData': {'Claude': [{'data': {'main': [[{'json': dict(usage, id='msg_' + str(eid))}]]}}]}}}}
+db.x("DELETE FROM studio_scan WHERE workflow_id = 'cc-a'")
+n1, n2 = costs.scan_workflow('cc-a', 'КН1 · Сценарий коротких'), costs.scan_workflow('cc-a', 'КН1 · Сценарий коротких')
+got = db.q("SELECT execution_id, usd, episode_id FROM studio_costs WHERE workflow_id = 'cc-a' ORDER BY execution_id")
+check((n1, n2) == (2, 0) and [r['execution_id'] for r in got] == ['9000001', '9000002'] and float(got[0]['usd']) == 0.07722 and got[0]['episode_id'] == 'short_day-x',
+      'запуски с Claude (50 с и 3,7 с) записаны один раз, пустая проверка — нет', (n1, n2, got))
+db.x("DELETE FROM studio_costs WHERE workflow_id = 'cc-a'")
+db.x("DELETE FROM studio_scan WHERE workflow_id = 'cc-a'")
 n8n.workflow_name = orig
 
 print('ИТОГ:', 'всё ОК' if not fails else f'ошибок: {fails}')

@@ -2,11 +2,14 @@
 Перед каждой записью — копия прежнего графа в studio_n8n_backups (откат: n8n_undo). Опубликованный процесс после записи
 публикуется заново и проверяется, что живая версия = сохранённой."""
 import json
+import logging
 import uuid
 
 from psycopg.types.json import Jsonb
 
 from . import db, n8n
+
+log = logging.getLogger('studio.n8nedit')
 
 SETTINGS = ('executionOrder', 'timezone', 'saveDataErrorExecution', 'saveDataSuccessExecution', 'saveManualExecutions',
             'saveExecutionProgress', 'executionTimeout', 'errorWorkflow', 'callerPolicy', 'callerIds')
@@ -240,8 +243,15 @@ def delete_temp(ref: str, actor: str = 'claude-mcp') -> dict:
     db.x('INSERT INTO studio_n8n_backups (wid, name, graph, actor, reason) VALUES (%s, %s, %s, %s, %s)',
          (wid, name, Jsonb({'nodes': cur.get('nodes'), 'connections': cur.get('connections'), 'settings': cur.get('settings')}),
           actor, 'удалён (временный процесс)'))
+    # (22.12, задача 69) вместе с процессом n8n удаляет его запуски — расходы Claude из них записываем до удаления, иначе их нет в учёте
+    try:
+        from . import costs
+        spent = costs.scan_workflow(wid, name) if n8n.enabled() else 0
+    except Exception as e:  # noqa — учёт не должен мешать уборке
+        log.warning('расходы временного процесса %s не записаны: %s', wid, e)
+        spent = 0
     n8n._send('DELETE', f'/workflows/{wid}')
-    db.audit(actor, 'n8n_delete_temp', {'wid': wid, 'name': name})
+    db.audit(actor, 'n8n_delete_temp', {'wid': wid, 'name': name, 'cost_runs': spent})
     return {'ok': True, 'deleted': wid, 'name': name, 'backup': 'копия графа — studio_n8n_backups (n8n_backups по id)'}
 
 

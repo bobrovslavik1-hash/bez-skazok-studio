@@ -390,6 +390,7 @@ def rule_short_hit(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
             continue
         eps = _episodes(d, ws)
         ser = _series([x for x, _ in eps], 'youtube_short', ws)
+        ids = ((db.q1('SELECT meta FROM k_episodes WHERE id = %s', (e,)) or {}).get('meta') or {}).get('yt_shorts') or {}
         for item, pts in own.items():
             for k, a in reversed(AGES[:4]):
                 if a > age:
@@ -399,7 +400,8 @@ def rule_short_hit(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
                     continue
                 if cm['ratio'] and cm['ratio'] >= float(c['short_x']) and cm['x'] >= float(c['short_min']):
                     txt = (f"⚡ Шортс выстрелил: «{_title(e)}», шортс {item} — {int(cm['x'])} просмотров за {AGE_RU[k]}, "
-                           f"{vs_usual(cm, 'шортс', 'шортсу')}.\nЗакрепи под ним комментарий со ссылкой на полный выпуск.")
+                           f"{vs_usual(cm, 'шортс', 'шортсу')}.\nПоставь ему «Видео по теме» → полный выпуск: ссылки в комментариях и описании Shorts не нажимаются."
+                           + (f"\nhttps://studio.youtube.com/video/{ids[item]}/edit" if ids.get(item) else ''))
                     sent += _fire_once('short_hit', f'{e}:{item}', txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
                 break
     return sent
