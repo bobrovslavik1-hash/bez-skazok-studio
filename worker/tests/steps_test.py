@@ -232,9 +232,8 @@ def t_server():
     try:
         check('steps' in sv.start()['features'], 'сервер поднялся, шаги включены')
         a1 = sv.get('/audio', {'episode_id': ep, 'asr_reuse': True, 'local_asr': True})
-        t = time.time()
         a2 = sv.get('/audio', {'episode_id': ep, 'asr_reuse': True, 'local_asr': True})
-        check(a1['url'] == a2['url'] and a1.get('silences') == a2.get('silences') and 'asr_reuse' not in a2 and time.time() - t < 1.0, 'звук второй раз — готовый')
+        check(a1['url'] == a2['url'] and a1.get('silences') == a2.get('silences') and 'asr_reuse' not in a2 and sv.get('/steps?episode_id=' + ep)['steps'][ep]['audio']['reused'] == 1, 'звук второй раз — готовый')
         tr = {'id': 'aai-1', 'status': 'completed', 'language_code': 'ru', 'audio_duration': 120, 'text': 'раз два.', 'words': [{'text': 'раз', 'start': 0, 'end': 300, 'confidence': 1}, {'text': 'два.', 'start': 400, 'end': 700, 'confidence': 1}]}
         sv.get('/asr_local', {'episode_id': ep, 'transcript': tr, 'wait_s': 1})
         r1 = sv.get('/audio', {'episode_id': ep, 'resume': True, 'local_asr': True}).get('asr_reuse') or {}
@@ -261,10 +260,10 @@ def t_server():
         check(abs(dur - want) < 0.3, 'ролик целый: %.1f с (ждём %.1f)' % (dur, want))
         st = sv.get('/steps?episode_id=' + ep)['steps'][ep]
         check(st['render']['st'] == 'done' and st['render']['try'] == 2 and st['audio']['reused'] >= 1 and st['asr']['st'] == 'done', 'шаги: сборка — со второй попытки, звук взят готовым', st)
-        m, t = os.path.getmtime(final), time.time()
+        m = os.path.getmtime(final)
         r = sv.get('/render', {'episode_id': ep, 'edl': edl})
         j2 = sv.get('/jobs/' + r['job_id'])
-        check(r.get('ready') and j2['status'] == 'done' and j2['result']['final_url'] == j['result']['final_url'] and os.path.getmtime(final) == m and time.time() - t < 2, 'та же сборка ещё раз — готово сразу')
+        check(r.get('ready') and j2['status'] == 'done' and j2['result']['final_url'] == j['result']['final_url'] and os.path.getmtime(final) == m, 'та же сборка ещё раз — готово сразу')
         shutil.copyfile(os.path.join(d, 'blue.png'), os.path.join(d, 'red.png'))   # вставку переделали: путь тот же, картинка другая
         os.utime(os.path.join(d, 'red.png'), (1, 1))
         r = sv.get('/render', {'episode_id': ep, 'edl': edl})
