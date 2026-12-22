@@ -21,6 +21,7 @@
     python3 worker/ear.py run <plan_in.json.gz> <звук> <итог.json> [--state DIR]     отдельным процессом: память освобождается сразу
 """
 import difflib
+import functools
 import gzip
 import json
 import os
@@ -66,8 +67,8 @@ def _compound(w):
     return None
 
 
-def tokens(text):
-    """Текст → слова для сверки: строчные, числа цифрами, «50-летняя» = «пятидесятилетняя» = 50 летняя, «кв. км», XVIII = 18."""
+def _split(text):
+    """Текст → слова одного вида, числа словами ещё не собраны."""
     raw = []
     for m in _TOK.finditer(MP._FRAC.sub(r'\1', str(text or ''))):
         w = m.group(0)
@@ -85,9 +86,26 @@ def tokens(text):
             continue
         c = _compound(w)
         raw += c if c else [_ABBR.get(w, w)]
-    return [x for x in MP.canon_nums(raw) if x]
+    return raw
 
 
+def tokens(text):
+    """Текст → слова для сверки: строчные, числа цифрами, «50-летняя» = «пятидесятилетняя» = 50 летняя, «кв. км», XVIII = 18."""
+    return [x for x in MP.canon_nums(_split(text)) if x]
+
+
+def tokens_of(words):
+    """Список слов → (слова для сверки, номер исходного слова у каждого): число из нескольких слов — по первому («триста двадцать девять» = 329)."""
+    raw, ref = [], []
+    for i, w in enumerate(words):
+        t = _split(w)
+        raw += t
+        ref += [i] * len(t)
+    c = MP.canon_nums(raw)
+    return [x for x in c if x], [r for x, r in zip(c, ref) if x]
+
+
+@functools.lru_cache(maxsize=60000)
 def like(a, b):
     """Похожесть слов 0…1. Числа: равны — 1; одно — хвост другого («27» и «2027») — 0,8."""
     if a == b:

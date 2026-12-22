@@ -161,7 +161,7 @@ def prepare(src, work, vf_pre=''):
     return {'proxy': out, 'source': info, 'face': detect_face(out)}
 
 
-def detect_face(path, n=7):
+def detect_face(path, n=7, size=(540, 960)):
     """Где лицо ведущего на записи: медиана по n кадрам (YuNet, OpenCV). Нет OpenCV или лица — None (кадр по умолчанию)."""
     try:
         import cv2
@@ -174,7 +174,7 @@ def detect_face(path, n=7):
     found = []
     for i in range(n):
         t = dur * (i + 0.5) / n
-        r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % t, '-i', path, '-frames:v', '1', '-vf', 'scale=540:960', '-f', 'image2pipe',
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % t, '-i', path, '-frames:v', '1', '-vf', 'scale=%d:%d' % size, '-f', 'image2pipe',
                             '-vcodec', 'png', '-'], capture_output=True, timeout=60)
         if r.returncode or not r.stdout:
             continue
@@ -1778,9 +1778,16 @@ def _script_tokens(script):
 
 
 def align_words(script, words):
-    """Сценарий ↔ сказанные слова (по порядку, difflib): номер слова сценария → номер сказанного слова."""
-    import difflib
+    """Сценарий ↔ сказанные слова по порядку: номер слова сценария → номер сказанного слова. С 22.12 (задача 72) — по смыслу записи, как у длинных
+    (ear.py): «пятидесятилетняя» = «50-летняя», «WELT» = «Вельт», «Жовтенькое» = «Жовтенькая». Не вышло — как раньше, буква в букву (difflib)."""
     toks = _script_tokens(script)
+    try:
+        m = _align_like([t[1] for t in toks], [w[2] for w in words])
+        if m:
+            return toks, m
+    except Exception:  # noqa — нет модуля или сбой: прежняя сверка
+        pass
+    import difflib
     a = [t[2] for t in toks]
     b = [wnorm(w[2]) for w in words]
     sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
@@ -1789,6 +1796,41 @@ def align_words(script, words):
         for k in range(blk.size):
             m[blk.a + k] = blk.b + k
     return toks, m
+
+
+def _align_like(said_as_written, spoken):
+    """Слова сценария и слова записи списками → {номер в сценарии: номер в записи}."""
+    import ear as ME
+    a, ra = ME.tokens_of(said_as_written)
+    b, rb = ME.tokens_of(spoken)
+    if len(a) * len(b) > 3e6:       # не короткие (запись на полчаса) — прежняя сверка
+        return {}
+    m, busy = {}, set()
+    for x, y in ME.pair(a, b, free=False):
+        if x < 0 or y < 0:
+            continue
+        i, j = ra[x], rb[y]
+        if i not in m and j not in busy:
+            m[i] = j
+            busy.add(j)
+    return m
+
+
+def _caption(raw, spoken):
+    """Слово титра: как в сценарии, если сказано то же слово (расшифровка путает имена и окончания: «Провоискра», «Индепенденса»);
+    число — только то же самое, короткое слово и «не/ни» — только буква в букву."""
+    if wnorm(raw) == wnorm(spoken):
+        return raw
+    try:
+        import ear as ME
+        a, b = ME.tokens(raw), ME.tokens(spoken)
+    except Exception:  # noqa
+        return spoken
+    if a == b and a:
+        return raw
+    if len(a) != 1 or len(b) != 1 or a[0].isdigit() or b[0].isdigit() or min(len(a[0]), len(b[0])) < 4 or {a[0], b[0]} & ME.NEG:
+        return spoken
+    return raw if ME.like(a[0], b[0]) >= 0.66 else spoken
 
 
 def _story_place(script, seg):
@@ -1827,11 +1869,9 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     # субтитры: регистр и знаки сценария там, где слово совпало
     for ti, t in enumerate(toks):
         if ti in m:
-            raw = t[1]
-            if wnorm(raw) == wnorm(words[m[ti]][2]):
-                words[m[ti]][2] = raw
+            words[m[ti]][2] = _caption(t[1], words[m[ti]][2])
     events = []   # (t0, t1, layout, insert)
-    used = []
+    used, missed = [], []
     fv_max, mins = float(r.get('max_foreign_video_s', 9)), float(r.get('min_shot_s', 2))
     fv_run, fv_end = 0.0, -1.0   # чужое видео подряд: сколько секунд и где кончилось
     for k, si in enumerate(order):
@@ -1854,6 +1894,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
                 j0 -= 1
             said = [m[j] for j in range(j0, ti + 1) if j in m]
             if not said:
+                missed.append({'marker': t[3], 'why': 'фразы нет в записи (сказал по-другому или пропустил)'})
                 continue
             d = INSERT_S[lay]
             if ins.get('kind') == 'video' and ins.get('duration'):
@@ -1869,6 +1910,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
                 run = 0.0
             b = min(a + d, max(s_t1 + 0.3, a + mins), nxt)
             if b - a < mins - 0.05:
+                missed.append({'marker': t[3], 'why': 'не хватило времени: рядом другая вставка или конец сюжета'})
                 continue
             fv_run, fv_end = (run + (b - a), b) if foreign else (0.0, fv_end)
             events.append((a, b, lay, {k2: v for k2, v in ins.items() if k2 in ('path', 'kind', 'source', 'ss', 'own', 'mute', 'marker')}))
@@ -1957,6 +1999,8 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     plan['check'] = check_plan(plan, p)
     plan['aligned'] = round(len(m) / max(1, len(toks)), 3)
     plan['used'] = sorted(set(used), key=lambda x: int(x))
+    seen = set(used) | {x['marker'] for x in missed}     # сюжет не прочитан целиком — его меток нет ни там, ни там
+    plan['missed'] = missed + [{'marker': mk, 'why': 'сюжета нет в записи'} for mk in (inserts or {}) if mk not in seen and any(t[3] == mk for t in toks)]
     return plan
 
 
@@ -2004,9 +2048,15 @@ def edit_keep(words, pause_cut=0.6, pause_keep=0.12, retakes=True, lead=0.15, ta
             keep.append([a, b])
     keep[0][0] = max(0.0, kept[0][0] - lead)
     keep[-1][1] = kept[-1][1] + tail
-    # слова во времени ролика: та же сетка кадров, что у cut()
-    out, off = [], 0.0
-    spans = []
+    out, off = _lay_out(keep, kept)     # слова во времени ролика: та же сетка кадров, что у cut()
+    raw = ws[-1][1] + tail - max(0.0, ws[0][0] - lead)
+    return {'keep': [[round(a, 3), round(b, 3)] for a, b in keep], 'words': out, 'retakes': retake_n,
+            'cut_s': round(max(0.0, raw - off), 2), 'total': round(off, 3)}
+
+
+def _lay_out(keep, kept):
+    """Оставленные куски (секунды записи) и слова → слова во времени ролика (та же сетка кадров, что у cut()) и длина ролика."""
+    out, spans, off = [], [], 0.0
     for a, b in keep:
         fa, fb = frames(grid(a)), frames(grid(b))
         spans.append((grid(a), grid(b), off))
@@ -2016,9 +2066,44 @@ def edit_keep(words, pause_cut=0.6, pause_keep=0.12, retakes=True, lead=0.15, ta
             if a - 1e-6 <= w[0] < b + 1e-6:
                 out.append([round(o + max(0.0, w[0] - a), 3), round(o + min(b, w[1]) - a, 3), w[2]])
                 break
+    return out, off
+
+
+def edit_plan(words, script, pause_cut=0.6, pause_keep=0.12, retakes=True, pauses=True, lead=0.15, tail=0.35, ear=None):
+    """Паузы и дубли по сценарию — тем же кодом, что у длинных (plan.py; 22.12, задача 72). Прежнее правило «та же тройка слов в пределах
+    30 слов — дубль» на записях 15–21.12 выбрасывало живой текст: «3 млрд евро и последние кластеры. … сегодня мы выплачиваем ещё 3 млрд евро»
+    теряло всё между повторами. Итог — как у edit_keep. ear — итог «слуха» (ear.py): что ещё вырезать и вернуть."""
+    import plan as MP
+    ws = [[float(w[0]), float(w[1]), str(w[2])] for w in words if len(w) >= 3 and str(w[2]).strip()]
+    P = MP.Plan(**plan_data(ws, script, pause_cut, pause_keep, retakes, pauses, ear))
+    P.find_cuts()
+    P.timeline()
+    keep = [[a / 1000.0, b / 1000.0] for a, b, sp in P.keep if sp == 1]
+    kept = [w for i, w in enumerate(ws) if P.in_keep(P.s[i])]
+    if not keep or not kept:
+        raise VerticalError('план по сценарию ничего не оставил')
+    keep[0][0], keep[-1][1] = max(0.0, kept[0][0] - lead), kept[-1][1] + tail
+    keep = [k for k in keep if k[1] - k[0] > 0.05]
+    out, off = _lay_out(keep, kept)
+    gone, n = sorted([a, b] for a, b in P.retakes if b > a), 0
+    end = -1e9
+    for a, b in gone:          # сцепленные вырезы — один дубль
+        n += a > end + 1
+        end = max(end, b)
     raw = ws[-1][1] + tail - max(0.0, ws[0][0] - lead)
-    return {'keep': [[round(a, 3), round(b, 3)] for a, b in keep], 'words': out, 'retakes': retake_n,
-            'cut_s': round(max(0.0, raw - off), 2), 'total': round(off, 3)}
+    return {'keep': [[round(a, 3), round(b, 3)] for a, b in keep], 'words': out, 'retakes': n,
+            'cut_s': round(max(0.0, raw - off), 2), 'total': round(off, 3), 'by': 'script'}
+
+
+def plan_data(ws, script, pause_cut=0.6, pause_keep=0.12, retakes=True, pauses=True, ear=None):
+    """Вход plan.py для коротких: слова (секунды записи) → мс, сценарий, переключатели."""
+    tf = lambda v: 'TRUE' if v else 'FALSE'  # noqa: E731
+    d = {'id': 'v', 'cut_pauses': tf(pauses), 'cut_retakes': tf(retakes), 'pause_cut_ms': int(round(pause_cut * 1000)), 'pause_keep_ms': int(round(pause_keep * 1000)),
+         'fx_script_align': 'TRUE', 'fx_retake_window': 'TRUE', 'fx_hidden_pauses': 'TRUE', 'fx_smart_anchors': 'TRUE'}
+    tr = {'words': [{'start': int(round(w[0] * 1000)), 'end': int(round(w[1] * 1000)), 'text': w[2]} for w in ws]}
+    if ear:
+        tr['ear'] = ear
+    return {'ep': {'id': 'v', 'direction_id': 'v', 'script': script or {}}, 'tr': tr, 'ins': [], 'dirs': [d], 'au': {}}
 
 
 # ---------- вставки коротких из вставок длинных (шаг 5/7) ----------
@@ -2125,6 +2210,14 @@ def aai_words(transcript):
     return [w for w in out if w[2].strip()]
 
 
+def edit_args(job):
+    """Настройки пауз и дублей направления — одни и те же у монтажа и у «слуха» (app.do_vertical_auto)."""
+    d = job.get('direction') or {}
+    on = lambda k: str(d.get(k, True)).upper() in ('TRUE', '1')  # noqa: E731
+    return {'pause_cut': float(d.get('pause_cut_ms') or 600) / 1000.0, 'pause_keep': float(d.get('pause_keep_ms') or 120) / 1000.0,
+            'retakes': on('cut_retakes'), 'pauses': on('cut_pauses')}
+
+
 def auto(job, work, out, vf_pre='', progress=None):
     """КН3 целиком на сервере монтажа: запись (уже скачана /vertical/fetch) + слова + сценарий коротких + вставки длинных →
     паузы и дубли → монтажный план → ролик. job: {prepared: {proxy, face}, words|transcript, script, long_inserts, preset, flags,
@@ -2135,10 +2228,22 @@ def auto(job, work, out, vf_pre='', progress=None):
     raw_words = aai_words(job.get('words') or job.get('transcript') or [])
     if len(raw_words) < 20:
         raise VerticalError(f'в расшифровке {len(raw_words)} слов — это не запись коротких')
-    ed = edit_keep(raw_words, pause_cut=(float(d.get('pause_cut_ms') or 600) / 1000.0) if on('cut_pauses') else 99.0,
-                   pause_keep=float(d.get('pause_keep_ms') or 120) / 1000.0, retakes=on('cut_retakes'))
+    sc = job.get('script') or {}
+    kw = edit_args(job)
+    ed, by_text = None, ''
+    if sc.get('segments') and on('fx_script_align'):     # 22.12 (задача 72): дубли по сценарию, как у длинных; не вышло — прежнее правило
+        try:
+            ed = edit_plan(raw_words, sc, ear=job.get('ear'), **kw)
+            toks, m = align_words(sc, ed['words'])
+            if len(m) < 0.5 * len(toks):
+                ed, by_text = None, f'запись мало похожа на сценарий ({round(100 * len(m) / max(1, len(toks)))} %)'
+        except Exception as e:  # noqa
+            ed, by_text = None, 'дубли по сценарию не сработали: ' + str(e)[:160]
+    if ed is None:
+        ed = edit_keep(raw_words, pause_cut=kw['pause_cut'] if kw['pauses'] else 99.0, pause_keep=kw['pause_keep'], retakes=kw['retakes'])
     ins, fails = inserts_from_long(job.get('script') or {}, job.get('long_inserts') or [], os.path.join(work, 'inserts'), p)
     plan = auto_plan(job.get('script') or {}, ed['words'], ins, ed['total'], p)
+    fails += [dict(x, kind=(ins.get(x['marker']) or {}).get('kind') or '') for x in plan.get('missed') or []]
     prep = job.get('prepared') or {}
     plan.update({'keep': ed['keep'], 'prepared': prep, 'host': prep.get('proxy') or job.get('host'), 'face': prep.get('face'),
                  'flags': job.get('flags') or {}})
@@ -2149,7 +2254,8 @@ def auto(job, work, out, vf_pre='', progress=None):
         json.dump(plan, f, ensure_ascii=False)
     res = render(plan, work, out, vf_pre, progress)
     res.update({'cut_s': ed['cut_s'], 'retakes': ed['retakes'], 'raw_words': len(raw_words), 'insert_fails': fails,
-                'inserts_used': plan.get('used'), 'aligned': plan.get('aligned'), 'plan': os.path.join(work, 'v_plan.json')})
+                'inserts_used': plan.get('used'), 'aligned': plan.get('aligned'), 'plan': os.path.join(work, 'v_plan.json'),
+                'cuts_by': ed.get('by') or 'words', 'cuts_note': by_text, 'ear': (job.get('ear') or {}).get('stats')})
     return res
 
 

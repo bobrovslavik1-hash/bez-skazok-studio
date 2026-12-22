@@ -1,0 +1,126 @@
+"""Короткие новости: дубли и титры по сценарию (22.12, задача 72, «репетиция», Главный план Л1).
+Прежнее правило коротких («та же тройка слов в пределах 30 слов — дубль») на записях 15–21.12 выбрасывало живой текст: то, что повторяется
+в самом сценарии («3 млрд евро … ещё 3 млрд евро»), теряло всё между повторами. Ждём:
+- повтор из самого сценария не вырезается, настоящий дубль и обрыв — вырезаются (vertical.edit_plan = plan.py, как у длинных);
+- титры: имена и формы слов — как в сценарии, числа — только те же, «не» не появляется и не пропадает;
+- вставка, чьей фразы нет в записи, — в списке «не встали» с причиной;
+- запись не по сценарию — прежнее правило (запасной ход) и пометка почему;
+- репетиция (rehearse.py): из настоящей записи 10.12 получается «запись» и сценарий коротких, все вставки встают; кадр — как у iPhone.
+Запуск: python3 worker/tests/short_cuts_test.py"""
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+import rehearse as R  # noqa: E402
+import vertical as V  # noqa: E402
+
+fails = 0
+
+
+def check(cond, msg, extra=''):
+    global fails
+    print(('ОК  ' if cond else 'ОШИБКА ') + msg + (('  ' + str(extra)) if extra != '' else ''))
+    fails += 0 if cond else 1
+
+
+def speech(text, t=0.5):
+    """Слова подряд по 0,4 с; «|» — пауза 1,2 с, после точки — 0,45 с."""
+    out = []
+    for w in text.split():
+        if w == '|':
+            t += 1.2
+            continue
+        out.append([round(t, 3), round(t + 0.32, 3), w])
+        t += 0.4 + (0.45 if re.search(r'[.!?…]["»]?$', w) else 0)
+    return out
+
+
+def said(ed):
+    return ' '.join(w[2] for w in ed['words'])
+
+
+S = {'segments': [
+    {'heading': 'Крючок', 'rubric': 'hook', 'text': 'Украина получает 3 млрд евро и последние кластеры. [1]'},
+    {'heading': 'Брюссель', 'rubric': '', 'text': 'Во время визита Зеленского Еврокомиссия объявила: сегодня мы выплачиваем ещё 3 млрд евро и последние кластеры открыты. [2] '
+     'Глава Еврокомиссии Урсула фон дер Ляйен рассказала об этом Kyiv Independent. [3]'},
+    {'heading': 'Запорожье', 'rubric': '', 'text': 'Назначенный Москвой глава области Балицкий подтвердил удар по мосту в Торецке. [4] Никто не погиб, 50-летняя женщина ранена. [5]'},
+    {'heading': 'Концовка', 'rubric': 'outro', 'text': 'Полный разбор — в длинном выпуске.'}],
+    'inserts': [{'marker': str(i), 'kind': 'source_media'} for i in range(1, 6)], 'v': {'layouts': {str(i): 'split' for i in range(1, 6)}}}
+READ = ('Украина получает 3 млрд евро и последние кластеры. | Во время визита Зеленского Еврокомиссия объявила: сегодня мы выплачиваем ещё '
+        '3 млрд евро и последние кластеры открыты. Глава Еврокомиссии Урсула Фордерляйн рассказала об этом Киев Индепендент. | '
+        'Назначенный Москвой глава области э | Назначенный Москвой глава области Балицкий подтвердил удар по мосту в Тарецке. '
+        'Никто не погиб, пятидесятилетняя женщина ранена. | Полный разбор в длинном выпуске.')
+words = speech(READ)
+old = V.edit_keep(words)
+check('Зеленского' not in said(old), 'прежнее правило теряло всё между повторами из сценария (пример годный)', old['retakes'])
+new = V.edit_plan(words, S)
+t = said(new)
+check(t.count('3 млрд евро') == 2 and 'Зеленского Еврокомиссия объявила' in t, 'повтор из самого сценария — не дубль')
+check(t.count('Назначенный Москвой глава области') == 1 and ' э ' not in ' ' + t + ' ', 'обрыв и новый заход — остался один', t.count('Назначенный'))
+check(new['retakes'] == 1 and new['by'] == 'script', 'дублей посчитано столько, сколько было', new['retakes'])
+check(all(new['words'][i][0] >= new['words'][i - 1][0] - 1e-6 for i in range(1, len(new['words']))) and new['words'][-1][1] <= new['total'], 'слова ролика по порядку, внутри ролика')
+check(max(new['words'][i][0] - new['words'][i - 1][1] for i in range(1, len(new['words']))) <= 0.6, 'паузы сжаты')
+
+ins = {str(i): {'path': '/x/%d.jpg' % i, 'kind': 'image'} for i in range(1, 6)}
+plan = V.auto_plan(S, new['words'], ins, new['total'])
+cap = ' '.join(w[2] for w in plan['words'])
+check('Kyiv Independent' in cap and 'Торецке.' in cap and '50-летняя' in cap, 'титры — имена и слова как в сценарии', cap[-160:])
+check(plan['used'] == ['1', '2', '3', '4', '5'] and not plan['missed'], 'все вставки встали', plan['used'])
+check(V._caption('погиб,', 'погибла,') == 'погиб,' and V._caption('не', 'ни') == 'ни' and V._caption('27', '2027') == '2027' and V._caption('Львов', 'Харьков') == 'Харьков',
+      'титры: другое слово, другое число и «не/ни» из сценария не подставляются')
+
+short = [w for w in new['words'] if w[0] < next(x[0] for x in new['words'] if x[2] == 'Назначенный')]
+p2 = V.auto_plan(S, [list(w) for w in short], ins)
+check(sorted(x['marker'] for x in p2['missed']) == ['4', '5'] and all(x['why'] for x in p2['missed']), 'непрочитанный сюжет — вставки в «не встали» с причиной', p2['missed'])
+
+# ---------- auto(): запасной ход ----------
+V.render = lambda plan, work, out, vf='', progress=None: {'duration': 1.0, 'len_ok': False}
+tmp = tempfile.mkdtemp(prefix='short_cuts_')
+job = {'words': [{'start': int(a * 1000), 'end': int(b * 1000), 'text': w} for a, b, w in words], 'script': S, 'prepared': {'proxy': '/x.mp4'}, 'long_inserts': []}
+r = V.auto(dict(job), tmp, os.path.join(tmp, 'o.mp4'))
+check(r['cuts_by'] == 'script' and r['cuts_note'] == '' and r['retakes'] == 1, 'монтаж берёт дубли по сценарию', r['cuts_by'])
+check({f['marker'] for f in r['insert_fails']} == {'1', '2', '3', '4', '5'}, 'нет файлов вставок — все в «не встали»')
+other = {'segments': [{'heading': 'x', 'text': 'Совсем другой текст про погоду, урожай винограда и цены на рынке в Софии. [1]'}], 'inserts': []}
+r = V.auto(dict(job, script=other), tmp, os.path.join(tmp, 'o.mp4'))
+check(r['cuts_by'] == 'words' and 'мало похожа' in r['cuts_note'], 'запись не по сценарию — прежнее правило, сказано почему', r['cuts_note'])
+r = V.auto(dict(job, script={}), tmp, os.path.join(tmp, 'o.mp4'))
+check(r['cuts_by'] == 'words' and r['cuts_note'] == '', 'без сценария — прежнее правило')
+r = V.auto(dict(job, direction={'fx_script_align': 'FALSE'}), tmp, os.path.join(tmp, 'o.mp4'))
+check(r['cuts_by'] == 'words', 'переключатель «Дубли по сценарию» выключен — прежнее правило')
+
+# ---------- репетиция: из настоящей длинной записи ----------
+d = json.load(gzip.open(os.path.join(HERE, '..', '..', 'n8n', 'tests', 'data_2026-12-10.json.gz')))
+c = R.compose(d['words'], d['script'])
+check(3 <= len(c['answer']['stories']) <= 5 and all(y > x for x, y in c['pieces']) and len(c['pieces']) <= 7, 'сюжеты и куски записи выбраны', [len(c['pieces']), c['raw_s']])
+sc = {'segments': [{'heading': 'Крючок', 'text': c['answer'].get('hook') or '', 'rubric': 'hook'}]
+      + [{'heading': s['heading'], 'text': s['text'], 'rubric': ''} for s in c['answer']['stories']]
+      + [{'heading': 'Концовка', 'text': c['answer'].get('outro') or '', 'rubric': 'outro'}], 'inserts': []}
+mk = re.findall(r'\[(\d+)\]', ' '.join(s['text'] for s in sc['segments']))
+sc['v'] = {'layouts': {m: 'split' for m in mk}}
+ed = V.edit_plan([[w[0] / 1000, w[1] / 1000, w[2]] for w in c['words']], sc)
+pl = V.auto_plan(sc, ed['words'], {m: {'path': '/x/%s.jpg' % m, 'kind': 'image'} for m in mk}, ed['total'])
+check(pl['aligned'] >= 0.93, 'сценарий репетиции совпал с речью', pl['aligned'])
+check(len(pl['used']) >= len(set(mk)) - 1, 'вставки репетиции встали', '%d из %d' % (len(pl['used']), len(set(mk))))
+check(pl['check']['ok'], 'план проходит правила кадра', pl['check']['errors'])
+
+# ---------- репетиция: кадр как у iPhone ----------
+src = os.path.join(tmp, 'long.mp4')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-t', '6', '-i', 'color=c=red:s=640x360:r=30', '-f', 'lavfi', '-t', '6', '-i', 'sine=f=300:r=48000',
+                '-vf', 'drawbox=x=320:y=0:w=320:h=180:color=green:t=fill,drawbox=x=320:y=180:w=320:h=180:color=blue:t=fill', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', src], check=True)
+out = os.path.join(tmp, 'phone.mov')
+dur = R.cut_vertical(src, [[500, 2500], [3000, 4000]], out, cx=0.75, size=(270, 480))
+p = V.probe(out)
+check(abs(dur - 3.0) < 0.15 and (p['w'], p['h']) == (270, 480) and p['audio'], 'вертикальная запись: длина и размер', (dur, p['w'], p['h']))
+raw = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height', '-of', 'csv=p=0', out], capture_output=True, text=True).stdout.strip()
+check(raw.startswith('hevc,480,270'), 'в файле кадр лежит на боку с меткой поворота, HEVC — как снимает iPhone', raw)
+px = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '1', '-i', out, '-frames:v', '1', '-vf', 'scale=2:2:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True).stdout
+check(len(px) == 12 and px[1] > 60 and px[8] > 120, 'верх кадра остался верхом (зелёный сверху, синий снизу)', list(px))
+
+print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
+sys.exit(1 if fails else 0)

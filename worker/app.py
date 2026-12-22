@@ -5866,6 +5866,10 @@ def do_vertical_auto(ep, job):
     def step(i, n):
         prog(label=f'Короткие: кадр {i} из {n}', pct=round(100.0 * i / max(1, n), 1))
     prog(label='Короткие: паузы, дубли и монтажный план', pct=1)
+    # 22.12 (задача 72): «слух» у коротких — тот же ear.py, что у длинных (переключатель fx_ear направления); не вышло — монтаж по словам
+    if EAR_ON and str((job.get('direction') or {}).get('fx_ear') or '').upper() == 'TRUE' and (job.get('script') or {}).get('segments'):
+        ws = vertical.aai_words(job.get('words') or job.get('transcript') or [])
+        job['ear'] = ear_for_plan(ep, vertical.plan_data(ws, job['script'], **vertical.edit_args(job)))
     res = vertical.auto(job, epdir(ep, 'v_work'), out, '', progress=step)
     res['url'] = pub(out)
     res['final_url'] = res['url']
@@ -5905,6 +5909,38 @@ def do_vertical_inserts(ep, job, loop):
     return res
 
 
+def do_vertical_rehearse(ep, b):
+    """Репетиция коротких (22.12, задача 72, Л1; worker/rehearse.py): куски длинной записи с Диска → вертикальная «запись с телефона» 4K → в папку
+    записей коротких. Дальше — обычный путь: КН3 видит новый файл. Сервер монтажа читает Диск, но писать не может, поэтому загрузку начинает
+    n8n и передаёт её адрес (upload_url). Без upload_url файл остаётся в папке ep."""
+    import rehearse
+    ep = clean(ep, 80)
+    if not ep.startswith('rehearse-'):
+        raise ValueError('номер репетиции начинается с rehearse-')
+    pieces = [[int(x[0]), int(x[1])] for x in (b.get('pieces') or [])]
+    if not pieces or len(pieces) > 20 or any(y <= x or x < 0 for x, y in pieces) or sum(y - x for x, y in pieces) > 420000:
+        raise ValueError('куски записи: от 1 до 20, вместе до 7 минут')
+    up = str(b.get('upload_url') or '')
+    if up and not up.startswith('https://www.googleapis.com/upload/drive/v3/files?'):
+        raise ValueError('адрес загрузки — только Google Диск')
+    url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(b.get('file_id'), 120)
+    out = os.path.join(epdir(ep), 'rehearse.mov')
+    prog(label='Репетиция коротких: собираю вертикальную запись', pct=1)
+    dur = rehearse.cut_vertical(url, pieces, out, headers='Authorization: Bearer %s\r\n' % gtoken(),
+                                step=lambda i, n: prog(label=f'Репетиция коротких: кусок {i} из {n}', pct=round(90.0 * i / n, 1)))
+    res = {'duration': dur, 'bytes': os.path.getsize(out), 'path': out}
+    if up:
+        prog(label='Репетиция коротких: кладу запись на Диск', pct=92)
+        with open(out, 'rb') as f:
+            r = requests.put(up, data=f, headers={'Content-Type': 'video/quicktime'}, timeout=(20, 1800))
+        if r.status_code not in (200, 201):
+            raise RuntimeError('Диск не принял запись: %d %s' % (r.status_code, r.text[:200]))
+        res['drive'] = {k: v for k, v in (r.json() or {}).items() if k in ('id', 'name', 'size')}
+        os.remove(out)
+        res['path'] = ''
+    return res
+
+
 def do_vertical_mockups(ep, host_png=''):
     if vertical is None:
         raise RuntimeError('на сервере монтажа нет модуля vertical')
@@ -5917,6 +5953,13 @@ def do_vertical_mockups(ep, host_png=''):
 async def vertical_fetch(req: Request):
     b = await req.json()
     return submit(do_vertical_fetch, b.get('episode_id'), b.get('file_id'), ep=b.get('episode_id'), kind='vfetch')
+
+
+@app.post('/vertical/rehearse')
+async def vertical_rehearse(req: Request):
+    """Репетиция коротких: {episode_id: 'rehearse-…', file_id — длинная запись на Диске, pieces: [[от, до] мс], upload_url — начатая загрузка Диска}."""
+    b = await req.json()
+    return submit(do_vertical_rehearse, b.get('episode_id'), b, ep=b.get('episode_id'), kind='vrehearse')
 
 
 @app.post('/vertical/render')
@@ -6020,7 +6063,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
            (('plan_py',) if mplan is not None else ('plan_py_missing',)) + (('steps',) if STEPS_ON else ('steps_off',)) + \
            (('ear',) if EAR_ON else ('ear_off',)) + \
-           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
+           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3', 'v_script_cuts', 'v_rehearse') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
 def features():
