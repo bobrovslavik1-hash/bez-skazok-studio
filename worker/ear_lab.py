@@ -190,7 +190,8 @@ def run(data, audio, state=None):
     e = ME.run(d2, x2, state)
     r = judge(d2, e, marks)
     return {'status': 'done', 'v': ME.VERSION, 'marks': len(marks), 'ghost': r['ghost'], 'real': r['real'], 'other': r['other'], 'stats': {k: v for k, v in e['stats'].items() if k != 'log'},
-            'secs': round(time.time() - t0, 1), 'peak_mb': LA._peak_mb()}
+            'secs': round(time.time() - t0, 1), 'peak_mb': LA._peak_mb(),
+            'replay': {'words': [[w['start'], w['end'], w['text']] for w in d2['tr']['words']], 'au': d2.get('au'), 'marks': marks, 'heard': e['heard']}}
 
 
 def main(argv):

@@ -2725,6 +2725,8 @@ def _ear_check(d, data, src, lab=None):
         data = dict(data, au={'screen_share': 0.02, 'silences': sil or []})
         res = lab_run(d, dict(data, lab=lab), audio) if lab else ear_run(d, data, audio, 600)
         res = dict(res, took_s=round(time.time() - t0, 1))
+        if not lab:      # слова и тишина — чтобы прогнать новые правила на том же услышанном без сервера
+            res['replay'] = {'words': [[w.get('start'), w.get('end'), w.get('text')] for w in (data.get('tr') or {}).get('words') or []], 'au': data['au']}
     except Exception as e:  # noqa
         res = {'status': 'error', 'error': str(e)[-500:]}
     with open(p_ + '.tmp', 'w', encoding='utf-8') as f:

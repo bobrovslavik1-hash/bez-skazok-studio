@@ -35,7 +35,7 @@ import time
 import asr_local as LA
 import plan as MP
 
-VERSION = 'e3'
+VERSION = 'e4'
 BEFORE_S, AFTER_S = 4.0, 4.0      # сколько оставленной речи слушаем до и после склейки
 NEAR = 4                          # слов по обе стороны склейки, которые должны быть чистыми
 MAX_CLIPS = 140                   # предел вариантов за выпуск (≈ 140 × 8 с = 19 мин звука ≈ 60 с работы)
@@ -378,6 +378,8 @@ def heard(words, segs):
     out = []
     for w in words or []:
         for x in tokens(w.get('text')):
+            if x in LA.FILLERS or x == 'э':
+                continue
             out.append((x, w.get('confidence') if w.get('confidence') is not None else 1.0, to_rec(segs, w['start']), w['start']))
     return out
 
@@ -722,9 +724,13 @@ def judge_joint(S, pl, got):
 def twice(pl, got, ex):
     """GigaAM часто пишет повторённое слово один раз: лишнего в тексте нет, а повтор в звуке есть. Признак: и как есть, и без первого раза,
     и без второго слышно одно и то же, слово в слово, — значит, оно целиком сказано дважды. Половинки одного слова («Р-280 | 80») так не
-    звучат. → номер варианта, где вырезан первый раз, или 0."""
+    звучат, а короткие для своих букв куски не считаем. → номер варианта, где вырезан первый раз, или 0."""
     probe = [k for k, v in enumerate(pl['variants']) if v.get('probe')]
     if not probe or not pl.get('dbl'):
+        return 0
+    # каждый раз сказан целиком, а не половина слова: из «шесть|десят» модель и в одиночку достраивает «60» (лаборатория 22.12)
+    need = max(120, 42 * sum(len(w) if w.isalpha() else 5 * len(w) for w in tokens(pl.get('words'))))
+    if min(pl.get('dur') or (0,)) < need:
         return 0
     lo, hi = pl['dbl'][0] - pl['exp'][0], pl['dbl'][1] - pl['exp'][0]
 
@@ -776,23 +782,29 @@ def judge_left(S, pl, got):
         # что ушло из звука: слова внутри выреза и слова, которых с вырезом больше не слышно
         both = pair([z[0] for z in got[0]], [z[0] for z in g], free=False)
         out = [z[0] for z in got[0] if c0 - 60 <= z[2] < c1 - 60]
-        gone = out + [got[0][x][0] for x, y in both if x >= 0 and y < 0 and got[0][x][0] not in out]
+        gone = out + [got[0][x][0] for x, y in both if x >= 0 and y < 0 and got[0][x][0] not in out and c0 - 500 <= got[0][x][2] < c1 + 900]
         if not gone:
             why = 'в вырезе слов не слышно'
             continue
-        # двойник — только ПОСЛЕ склейки: режем брошенный заход, а не слова, сказанные ещё раз для выразительности («семь погибших. Семь.»)
-        after = [z[0] for z in g[_k:_k + len(gone) + 4]]
+        # двойник первого слова — только ПОСЛЕ склейки: режем брошенный заход, а не слова, сказанные ещё раз для выразительности («семь погибших.
+        # Семь.»). Хвост захода может стоять и прямо перед ней: «на число: | 639 дронов за один. Обратите внимание на число | 639 дронов»
+        while _k > 0 and g[_k - 1][3] >= to_clip(v['segs'], c1) - 200:      # модель ставит слово чуть раньше, чем оно началось
+            _k -= 1
+        after, before = [z[0] for z in g[_k:_k + len(gone) + 4]], [z[0] for z in g[max(0, _k - len(gone)):_k]]
         last, first, lost, worse = 0, 99, '', ''
-        wrote = [u for u in tokens(pl.get('words')) if not u.isdigit() and u not in NEG and len(u) >= 3]
+        plain = tokens(pl.get('words'))
+        wrote = [u for u in plain if not u.isdigit() and u not in NEG and len(u) >= 3]
         solid = [w for w in gone if (big(w) and w not in EMPTY) or w in NEG]
         for w in gone:
             if w not in solid:
-                if not solid and not same_start(gone, after):      # одни короткие: «В | В Шевченковском», но не «на | ссылке на Фонтанку»
-                    lost = lost or w
+                if not solid and not (same_start(gone, after) or (len(gone) <= len(plain) and same_start(plain, after) and all(alike(z, u) >= 0.5 for z, u in zip(gone, plain)))):
+                    lost = lost or w      # одни короткие: «В | В Шевченковском», но не «на | ссылке на Фонтанку»
                 continue
             j = double(w, after, ex)
             if j < 0 and not w.isdigit() and w not in NEG:       # ослышалась на обрывке («кономики») — берём слово расшифровки («экономических»)
                 j = next((x for x in (double(u, after, ex) for u in wrote if alike(w, u) >= 0.6) if x >= 0), -1)
+            if j < 0 and first < 99 and double(w, before, ex) >= 0:
+                continue
             if j < 0:
                 lost = lost or w
                 continue
@@ -827,7 +839,7 @@ def judge_left(S, pl, got):
             why = 'с вырезом другое число: «%s»' % num[0]
         elif more:
             why = 'с вырезом лишнее: «%s»' % ' '.join(more[:3])
-        elif gap or len([x for x in B['miss'] if big(ex[x])]) > len(miss_a):
+        elif gap or [x for x in B['miss'] if big(ex[x]) and x not in miss_a and x1 is not None and abs(x - x1) <= 6]:
             why = 'с вырезом пропадает слово'
         elif not low or min(low) < 0.4:
             why = 'неразборчиво на склейке'
@@ -883,13 +895,14 @@ def places(S):
                 cs.append((int(c0), int(c1)))
         if not cs:
             continue
-        vs, m, dbl = [{'cuts': [c]} for c in cs], L['b'] - L['a'], None
+        vs, m, dbl, dur = [{'cuts': [c]} for c in cs], L['b'] - L['a'], None, None
         if m <= 4 and L['b'] + m < len(S.wt) and all(like(S.wt[L['a'] + q], S.wt[L['b'] + q]) >= 0.9 for q in range(m)):
             i, j = S.wi[L['b']], S.wi[L['b'] + m]        # то же самое дважды подряд: ещё вариант — без второго раза
             if P.s[j] - P.s[i] >= 80 and i != S.wi[L['a']]:
                 vs.append({'cuts': [(int(P.s[i] - 80), int(P.s[j] - 80))], 'probe': True})
                 dbl = (L['s1'], L['s1'] + m)
-        add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl)
+                dur = tuple(P.e[S.wi[z + m - 1]] - P.s[S.wi[z]] for z in (L['a'], L['b']))
+        add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl, dur=dur)
     out.sort(key=lambda z: z['a'])
     return out
 
@@ -916,7 +929,7 @@ def snap(S, pls, x):
     for pl in pls:
         if pl['kind'] != 'left':
             continue
-        out = []
+        out, early = [], None
         for v in pl['variants']:
             if v.get('cuts'):
                 c = [(quiet(x, a, -60, 90), quiet(x, b, -100, 80)) for a, b in v['cuts']]
@@ -925,7 +938,15 @@ def snap(S, pls, x):
                     out.append(dict(v, cuts=c, segs=segs))
                     if v.get('probe'):
                         continue
+                if not v.get('probe') and v is pl['variants'][1]:
+                    a, b = v['cuts'][0]
+                    c = [(c[0][0], quiet(x, b - 260, -160, 120))]
+                    segs = clip(edit(keep, c, ()), pl['x0'], pl['x1']) if c[0][1] - c[0][0] >= 120 and b - c[0][1] > 60 else None
+                    if segs:
+                        early = dict(v, cuts=c, segs=segs)
             out.append(v)
+        if early:
+            out.append(early)
         pl['variants'] = out
     return pls
 
