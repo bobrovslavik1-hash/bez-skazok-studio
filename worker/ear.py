@@ -35,7 +35,7 @@ import time
 import asr_local as LA
 import plan as MP
 
-VERSION = 'e6'
+VERSION = 'e7'
 BEFORE_S, AFTER_S = 4.0, 4.0      # сколько оставленной речи слушаем до и после склейки
 NEAR = 4                          # слов по обе стороны склейки, которые должны быть чистыми
 MAX_CLIPS = 140                   # предел вариантов за выпуск (≈ 140 × 8 с = 19 мин звука ≈ 60 с работы)
@@ -136,6 +136,12 @@ def like(a, b):
         return 0.0
     r = difflib.SequenceMatcher(None, x, y).ratio()
     return r if r >= 0.62 else 0.0
+
+
+def same_num(a, b):
+    """Одно и то же число: равны или год коротко («в 22-м» и «в 2022-м»). «39» и «639» — разные."""
+    x, y = sorted((a, b), key=len)
+    return a == b or (len(x) == 2 and len(y) == 4 and y[:2] in ('19', '20') and y.endswith(x))
 
 
 def scrap(w):
@@ -381,20 +387,23 @@ def to_clip(segs, t):
 
 def heard(words, segs):
     """Слова распознавателя в кусочке → [(вид слова, уверенность, начало мс записи, начало мс в кусочке)]."""
-    out = []
-    for w in words or []:
-        for x in tokens(w.get('text')):
-            if x in LA.FILLERS or x == 'э':
-                continue
-            out.append((x, w.get('confidence') if w.get('confidence') is not None else 1.0, to_rec(segs, w['start']), w['start']))
+    words, out = list(words or []), []
+    for x, i in zip(*tokens_of([str(w.get('text') or '') for w in words])):       # все слова вместе: «двадцать втором» — это 22, а не 20 и 2
+        w = words[i]
+        if x in LA.FILLERS or x == 'э':
+            continue
+        out.append((x, w.get('confidence') if w.get('confidence') is not None else 1.0, to_rec(segs, w['start']), w['start']))
     return out
 
 
 def glue(got, ex):
-    """GigaAM иногда пишет число по кускам: «6 3 9 дронов», «6 39 дронов». Склеиваем, только если рядом в сценарии стоит ровно такое число."""
-    big_n, out, i = {x for x in ex if x.isdigit() and len(x) >= 2}, [], 0
+    """GigaAM иногда пишет число по кускам: «6 3 9 дронов», «6 39 дронов» — и слово: «За порожье». Склеиваем, только если рядом в сценарии стоит ровно
+    такое число или слово."""
+    big_n, long_w, out, i = {x for x in ex if x.isdigit() and len(x) >= 2}, {x for x in ex if x.isalpha() and len(x) >= 6}, [], 0
     while i < len(got):
         n = next((n for n in (4, 3, 2) if i + n <= len(got) and all(g[0].isdigit() for g in got[i:i + n]) and ''.join(g[0] for g in got[i:i + n]) in big_n), 1)
+        if n == 1 and i + 1 < len(got) and got[i][0].isalpha() and got[i][0] + got[i + 1][0] in long_w:
+            n = 2
         g = got[i:i + n]
         out.append((''.join(z[0] for z in g), min(z[1] for z in g), g[0][2], g[0][3], g[-1][3]) if n > 1 else g[0])
         i += n
@@ -537,13 +546,21 @@ def echo(got, reg, known=()):
 def clean(S, segs, got, at_rec, exp, x0, x1):
     """Чисто ли на слух рядом с местом at_rec (мс записи): слова на месте, ничего лишнего, повтора нет.
     Сверяем со сценарием (exp), а где ведущий говорит своими словами — со словами записи. → {'ok', 'why', 'text', 'by'}."""
-    at = to_clip(segs, at_rec)
+    P = S.P
+    said = tokens_of([MP.js_str(P.t[i]) for i in range(P.n) if any(x_ - 60 <= P.s[i] <= y_ - 60 for x_, y_ in segs)])[0]
+    r = clean1(S, got, to_clip(segs, at_rec), exp, said)
+    if not r['ok']:       # слова и числа, написанные по кускам («6 3 9», «За порожье»), — то же самое место
+        whole_ = glue(got, (S.sw[exp[0]:exp[1]] if exp else []) + said)
+        r2 = clean1(S, whole_, to_clip(segs, at_rec), exp, said) if len(whole_) < len(got) else r
+        r = r2 if r2['ok'] else r
+    return r
+
+
+def clean1(S, got, at, exp, said):
     reg, k = region(got, at)
     res = {'ok': False, 'text': ' '.join(g[0] for g in got[max(0, k - 6):k]) + ' | ' + ' '.join(g[0] for g in got[k:k + 6])}
     if len(got) < 4 or k == 0 or k >= len(got):
         return dict(res, why='мало слов вокруг')
-    P = S.P
-    said = [x for i in range(P.n) if any(x_ - 60 <= P.s[i] <= y_ - 60 for x_, y_ in segs) for x in tokens(MP.js_str(P.t[i]))]
     best, known = None, set()
     for name, ex in (('сценарий', S.sw[exp[0]:exp[1]] if exp else []), ('слова записи', said)):
         if len(ex) < 4:
@@ -551,10 +568,12 @@ def clean(S, segs, got, at_rec, exp, x0, x1):
         m = match_text(ex, got)
         if name == 'сценарий':
             known = set(m['of'])
-        more = [got[y][0] for y in m['more'] if y in reg and big(got[y][0])]
-        more += [got[y][0] for y in reg if y in m['of'] and got[y][0] != ex[m['of'][y]] and got[y][0].isdigit() and ex[m['of'][y]].isdigit()]   # «39» вместо «639»
+        more = [got[y][0] for y in m['more'] if y in reg and big(got[y][0]) and got[y][0] not in EMPTY]      # своё «ещё», «вот» — не ошибка склейки
+        more += [got[y][0] for y in reg if y in m['of'] and got[y][0].isdigit() and ex[m['of'][y]].isdigit() and not same_num(got[y][0], ex[m['of'][y]])]   # «39» вместо «639»
         xs = [m['of'][y] for y in reg if y in m['of']]       # пропало: слово между услышанными соседями склейки
-        miss = [ex[x] for x in m['miss'] if xs and min(xs) < x < max(xs) and big(ex[x])]
+        near = [got[y][0] for y in reg]
+        miss = [ex[x] for x in m['miss'] if xs and min(xs) < x < max(xs) and big(ex[x])
+                and not (len(ex[x]) >= 3 and ex[x].isalpha() and any(len(u) > len(ex[x]) + 2 and u.startswith(ex[x]) for u in near))]      # «Укр оборонпром» = «Укроборонпром»
         if best is None or len(more) + len(miss) < best[0]:
             best = (len(more) + len(miss), name, more, miss)
     if best is None:
@@ -764,9 +783,13 @@ def twice(pl, got, ex):
     """GigaAM часто пишет повторённое слово один раз: лишнего в тексте нет, а повтор в звуке есть. Признак: и как есть, и без первого раза,
     и без второго слышно одно и то же, слово в слово, — значит, оно целиком сказано дважды. Половинки одного слова так не звучат
     (и сюда не попадают — whole). → номер варианта, где вырезан первый раз, или 0."""
-    probe = [k for k, v in enumerate(pl['variants']) if v.get('probe')]
-    if not probe or not pl.get('dbl'):
+    if not pl.get('dbl'):
         return 0
+
+    def much(v, gap):
+        """Вырез правда убирает один раз целиком: без кусочка в 120 мс «сказал» слышно так же, и это ничего не доказывает."""
+        return v['cuts'][0][1] - v['cuts'][0][0] >= 0.65 * gap
+    probe = [k for k, v in enumerate(pl['variants']) if v.get('probe') and much(v, pl['gaps'][1])]
     lo, hi = pl['dbl'][0] - pl['exp'][0], pl['dbl'][1] - pl['exp'][0]
 
     def full(k):
@@ -780,7 +803,7 @@ def twice(pl, got, ex):
             like(ex[x], got[k][at[x]][0]) >= 0.9 and got[k][at[x]][1] >= 0.5 for x in range(max(0, lo), hi))
     if not full(0) or not any(full(k) for k in probe):
         return 0
-    return next((k for k, v in enumerate(pl['variants']) if v.get('cuts') and not v.get('probe') and full(k)), 0)
+    return next((k for k, v in enumerate(pl['variants']) if v.get('cuts') and not v.get('probe') and much(v, pl['gaps'][0]) and full(k)), 0)
 
 
 def judge_left(S, pl, got):
@@ -868,8 +891,8 @@ def judge_left(S, pl, got):
         x0 = max((B['of'][y] for y in range(max(0, _k - 4), _k) if y in B['of']), default=None)
         x1 = min((B['of'][y] for y in range(_k, min(len(g), _k + 3)) if y in B['of']), default=None)
         hole = [ex[x] for x in range(x0 + 1, x1) if big(ex[x]) or x in A['of'].values()] if x0 is not None and x1 is not None else []      # и предлог, если без выреза он слышен
-        num = [g[y][0] for y in range(max(0, _k - 2), min(len(g), max(reg.stop, _k + 2))) if y in B['of'] and g[y][0] != ex[B['of'][y]]
-               and (g[y][0].isdigit() or ex[B['of'][y]].isdigit())]      # от «639» остались «39» — это уже другая новость
+        num = [g[y][0] for y in range(max(0, _k - 2), min(len(g), max(reg.stop, _k + 2))) if y in B['of'] and (g[y][0].isdigit() or ex[B['of'][y]].isdigit())
+               and not same_num(g[y][0], ex[B['of'][y]])]      # от «639» остались «39» — это уже другая новость
         if lost:
             why = 'вырез теряет «%s»' % lost
         elif far:
@@ -945,14 +968,15 @@ def insert_ok(S, marker, at_ms=None):
 # ---------- места и варианты ----------
 def whole(S, a, b):
     """Слова речи [a, b) и такие же сразу за ними сказаны целиком, а не половинки одного слова: каждый раз занимает своё время — не меньше 42 мс
-    на букву и не намного быстрее соседей. Числа — никогда: из «шесть|десят» модель и в одиночку достраивает «60» (лаборатория 22.12)."""
+    на букву и не меньше 0,8 темпа соседей: медленное «сказал» (0,54 с), разделённое пополам, — это 0,71 (лаборатория 22.12, запись 17.12), настоящие
+    повторы — 0,89 и больше. Числа — никогда: из «шесть|десят» модель и в одиночку достраивает «60»."""
     P, n = S.P, b - a
     let = sum(len(w) for w in S.wt[a:b])
     if any(w.isdigit() for w in S.wt[a:b]):
         return False
     near = [k for k in list(range(max(0, a - 8), a)) + list(range(b + n, min(len(S.wt), b + n + 8))) if S.wt[k].isalpha()]
     pace = sum(P.e[S.wi[k]] - P.s[S.wi[k]] for k in near) / sum(len(S.wt[k]) for k in near) if near else 70
-    return min(P.e[S.wi[z + n - 1]] - P.s[S.wi[z]] for z in (a, b)) >= max(120 if let > 2 else 60, 42 * let, 0.65 * min(pace, 100) * let)
+    return min(P.e[S.wi[z + n - 1]] - P.s[S.wi[z]] for z in (a, b)) >= max(120 if let > 2 else 60, 42 * let, 0.8 * min(pace, 100) * let)
 
 
 def places(S, joints=()):
@@ -985,13 +1009,14 @@ def places(S, joints=()):
                 cs.append((int(c0), int(c1), int(P.s[i])))
         if not cs:
             continue
-        vs, m, dbl = [{'cuts': [c[:2]], 'word': c[2]} for c in cs], L['b'] - L['a'], None
+        vs, m, dbl, gaps = [{'cuts': [c[:2]], 'word': c[2]} for c in cs], L['b'] - L['a'], None, None
         if m <= 4 and L['b'] + m < len(S.wt) and all(like(S.wt[L['a'] + q], S.wt[L['b'] + q]) >= 0.94 for q in range(m)) and whole(S, L['a'], L['b']):
             i, j = S.wi[L['b']], S.wi[L['b'] + m]        # то же самое дважды подряд: ещё вариант — без второго раза
             if P.s[j] - P.s[i] >= 80 and i != S.wi[L['a']]:
                 vs.append({'cuts': [(int(P.s[i] - 80), int(P.s[j] - 80))], 'probe': True, 'word': int(P.s[i])})
                 dbl = (L['s1'], L['s1'] + m)
-        add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl)
+                gaps = (P.s[i] - P.s[S.wi[L['a']]], P.s[j] - P.s[i])       # от первого раза до второго и от второго до следующего слова
+        add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl, gaps=gaps)
     out.sort(key=lambda z: z['a'])
     return out
 
