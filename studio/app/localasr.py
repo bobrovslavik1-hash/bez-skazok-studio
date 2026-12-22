@@ -57,17 +57,24 @@ def _windows(text: str):
     return res[:12]
 
 
-def _ear_data(eid: str) -> dict:
+def _ear_data(eid: str, final: bool = False) -> dict:
     """Вход плана для «слуха» на прошлой записи (22.12, задача 71): слова записи (asr.json в папке выпуска), сценарий, направление. Вставки —
-    из сценария, как будто все готовы: слуху важны только их места."""
+    из сценария, как будто все готовы: слуху важны только их места. final — слова и время готового ролика (edl.words): оригинал с Диска уже удалён."""
     import json
     import os
-    row = db.q1('SELECT id, direction_id, script FROM k_episodes WHERE id = %s', (eid,)) or {}
-    p = os.path.join(config.MEDIA_DIR, eid, 'asr.json')
-    if not os.path.isfile(p):
-        raise ValueError('слов записи нет на сервере (папка выпуска живёт 7 дней)')
-    with open(p, encoding='utf-8') as f:
-        words = [{'text': w.get('text'), 'start': w.get('start'), 'end': w.get('end')} for w in json.load(f).get('words') or [] if w.get('text') is not None]
+    row = db.q1('SELECT id, direction_id, script, edl FROM k_episodes WHERE id = %s', (eid,)) or {}
+    if final:
+        edl = row.get('edl') or {}
+        edl = json.loads(edl or '{}') if isinstance(edl, str) else edl
+        words = [{'text': str(w[2]), 'start': int(w[0]), 'end': int(w[1])} for w in edl.get('words') or [] if isinstance(w, (list, tuple)) and len(w) >= 3]
+        if not words:
+            raise ValueError('у этого выпуска нет слов готового ролика')
+    else:
+        p = os.path.join(config.MEDIA_DIR, eid, 'asr.json')
+        if not os.path.isfile(p):
+            raise ValueError('слов записи нет на сервере (папка выпуска живёт 7 дней)')
+        with open(p, encoding='utf-8') as f:
+            words = [{'text': w.get('text'), 'start': w.get('start'), 'end': w.get('end')} for w in json.load(f).get('words') or [] if w.get('text') is not None]
     sc = row.get('script') or {}
     sc = json.loads(sc or '{}') if isinstance(sc, str) else sc
     d = db.q1("SELECT to_jsonb(d) AS d FROM studio_directions d WHERE workspace_id = 'main' AND id = %s", (row.get('direction_id'),)) or {}
@@ -84,8 +91,12 @@ def check(episode_id: str, action: str = 'status', windows: str = '') -> dict:
     body = {'episode_id': row['id'], 'action': action or 'status', 'drive_file_id': row.get('drive_file_id') or '',
             'windows_ms': _windows(windows)}
     src = ''
-    if body['action'] == 'ear':
-        body['data'] = _ear_data(row['id'])
+    if body['action'] in ('ear', 'ear_final', 'lab', 'lab_final'):
+        body['data'] = _ear_data(row['id'], body['action'].endswith('_final'))
+        if body['action'].startswith('lab'):      # windows — «сколько мест/вариант», например «40/2»
+            n, _, seed = str(windows or '').partition('/')
+            body['lab'] = {'n': max(4, min(80, int(n))) if n.strip().isdigit() else 40, 'seed': int(seed) if seed.strip().isdigit() else 1}
+            body['windows_ms'] = []
     if body['action'] == 'status':
         ws, src = _rec_words(row.get('edl') or {})
         if ws:

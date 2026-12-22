@@ -2710,12 +2710,21 @@ def _la_check_fetch(d, file_id):
             json.dump({'status': 'error', 'error': str(e)[-500:]}, f, ensure_ascii=False)
 
 
-def _ear_check(d, data, audio):
+def _ear_check(d, data, src, lab=None):
+    """Фоновая проверка слуха. src — звук записи или готовый ролик (out/final.mp4): оригинал с Диска Алекс после публикации удаляет, а голос в
+    ролике тот же. lab — лаборатория (ear_lab.py): места с известным ответом, {n, seed}. Итог — ear_check.json в папке проверки."""
     p_ = os.path.join(d, 'ear_check.json')
     try:
-        os.path.isfile(p_) and os.remove(p_)
-        t0 = time.time()
-        res = dict(ear_run(d, data, audio, 600), took_s=round(time.time() - t0, 1))
+        t0, audio = time.time(), src
+        if src.endswith('.mp4'):
+            audio = os.path.join(d, 'final.mp3')
+            if not os.path.isfile(audio):
+                sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audio + '.part.mp3'], timeout=900)
+                os.replace(audio + '.part.mp3', audio)
+        sil, _lv = silence_map(audio)
+        data = dict(data, au={'screen_share': 0.02, 'silences': sil or []})
+        res = lab_run(d, dict(data, lab=lab), audio) if lab else ear_run(d, data, audio, 600)
+        res = dict(res, took_s=round(time.time() - t0, 1))
     except Exception as e:  # noqa
         res = {'status': 'error', 'error': str(e)[-500:]}
     with open(p_ + '.tmp', 'w', encoding='utf-8') as f:
@@ -2732,20 +2741,29 @@ def do_asr_check(b):
         _la_stop(d)
         shutil.rmtree(d, ignore_errors=True)
         return {'status': 'cleaned'}
-    if act == 'ear':   # 22.12 задача 71: «слух» на прошлой записи — ничего в выпуске не меняет
+    # 22.12 задача 71: «слух» на прошлой записи — ничего в выпуске не меняет. ear — запись, ear_final — готовый ролик (слова и время — ролика),
+    # lab / lab_final — подсаженные места с известным ответом; итог — <то же>_status
+    base, fin = act.replace('_status', '').replace('_final', ''), '_final' in act
+    if base in ('ear', 'lab'):
+        d2 = os.path.join(d, *(['final'] if fin else []), *(['lab'] if base == 'lab' else []))
+        if act.endswith('_status') or '_status' in act:
+            return _read_json(os.path.join(d2, 'ear_check.json')) or {'status': 'running' if os.path.isfile(os.path.join(d2, 'going')) else 'none'}
+        if not EAR_ON:
+            return {'status': 'off', 'note': 'нет модуля ear или EAR=0'}
         if any(j.get('status') == 'running' for j in JOBS.values()):
             return {'status': 'busy_montage', 'note': 'идёт монтаж — проверка подождёт'}
-        own = os.path.join(MEDIA, clean(b.get('episode_id') or 'x', 80), 'audio.mp3')
-        audio = own if os.path.isfile(own) else os.path.join(d, 'audio.mp3')
-        if not os.path.isfile(audio):
-            return {'status': 'no_audio', 'note': 'звука на сервере нет — сначала action start: возьмёт его с Диска'}
-        os.makedirs(d, exist_ok=True)
-        sil, _lv = silence_map(audio)
-        data = dict(b['data'], au={'screen_share': 0.02, 'silences': sil or []})
-        threading.Thread(target=lambda: _ear_check(d, data, audio), daemon=True).start()
-        return {'status': 'started', 'audio': 'выпуск' if audio == own else 'проверка'}
-    if act == 'ear_status':
-        return _read_json(os.path.join(d, 'ear_check.json')) or {'status': 'running' if os.path.isfile(os.path.join(d, 'ear_in.json.gz')) else 'none'}
+        ep_ = clean(b.get('episode_id') or 'x', 80)
+        own = os.path.join(MEDIA, ep_, 'audio.mp3')
+        src = os.path.join(MEDIA, ep_, 'out', 'final.mp4') if fin else own if os.path.isfile(own) else os.path.join(d, 'audio.mp3')
+        if not os.path.isfile(src):
+            return {'status': 'no_audio', 'note': 'готового ролика на сервере нет (живёт 7 дней)' if fin else 'звука на сервере нет — сначала action start: возьмёт его с Диска'}
+        os.makedirs(d2, exist_ok=True)
+        for f in ('ear_check.json',):
+            if os.path.isfile(os.path.join(d2, f)):
+                os.remove(os.path.join(d2, f))
+        open(os.path.join(d2, 'going'), 'w').close()
+        threading.Thread(target=_ear_check, args=(d2, b['data'], src, (b.get('lab') or {'n': 40}) if base == 'lab' else None), daemon=True).start()
+        return {'status': 'started', 'audio': 'ролик' if fin else 'выпуск' if src == own else 'проверка'}
     if act == 'start':
         if not LOCAL_ASR_ON:
             return {'status': 'off', 'note': 'нет модуля asr_local или LOCAL_ASR=0'}
@@ -2877,6 +2895,26 @@ def ear_run(d, data, audio, wait_s=EAR_WAIT_S):
             json.dump(res, f, ensure_ascii=False)
         os.replace(new, out)
     return res
+
+
+def lab_run(d, data, audio, wait_s=1800):
+    """Лаборатория слуха (worker/ear_lab.py) отдельным процессом: сколько ложных повторов вырезано и сколько настоящих найдено."""
+    if not EAR_ON:
+        return {'status': 'off'}
+    inp, out = os.path.join(d, 'lab_in.json.gz'), os.path.join(d, 'lab.json')
+    with gzip.open(inp, 'wt', encoding='utf-8', compresslevel=5) as f:
+        json.dump(data, f, ensure_ascii=False)
+    if os.path.isfile(out):
+        os.remove(out)
+    env = dict(os.environ, OMP_NUM_THREADS=str(asr_local.THREADS), HF_HOME=os.path.join(STATE, 'hf'), HF_HUB_DISABLE_TELEMETRY='1',
+               HF_HUB_DISABLE_PROGRESS_BARS='1', PYTHONUNBUFFERED='1')
+    try:
+        with open(os.path.join(d, 'lab.log'), 'ab') as lg:
+            subprocess.run(['nice', '-n', '10', sys.executable, os.path.join(os.path.dirname(os.path.abspath(mear.__file__)), 'ear_lab.py'), 'run', inp, audio, out,
+                            '--state', STATE], stdout=lg, stderr=subprocess.STDOUT, env=env, cwd=d, timeout=wait_s)
+    except subprocess.TimeoutExpired:
+        return {'status': 'timeout', 'waited_s': wait_s}
+    return _read_json(out) or {'status': 'error', 'error': 'нет итога (см. lab.log)'}
 
 
 def ear_for_plan(ep, data):

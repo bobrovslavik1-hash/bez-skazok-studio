@@ -455,7 +455,9 @@ async def local_asr_check(episode_id: str, action: str = 'status', windows: str 
     сколько раз быстрее звука), память, слова GigaAM в окнах windows («116-135, 200-210» — секунды записи) и сверка со словами
     AssemblyAI этого выпуска (merge: retimed — у каких слов время GigaAM и почему, inserted — какие слова вставлены); clean —
     убрать папку проверки (/data/media/_asrcheck/<выпуск>); ear — «слух» (22.12): прослушать склейки и оговорки этой записи, ear_status —
-    его итог (stats, heard — что услышано в каждом месте). rehearse, rehearse_status, rehearse_done — то же, что shorts_rehearsal."""
+    его итог (stats, heard — что услышано в каждом месте); ear_final / ear_status_final — то же по звуку готового ролика (оригинала на Диске уже нет);
+    lab / lab_final (windows — «сколько мест/вариант», «40/1»), lab_status / lab_status_final — подсаженные места с известным ответом: сколько
+    ложных повторов вырезано (должно быть 0) и сколько настоящих найдено. rehearse, rehearse_status, rehearse_done — то же, что shorts_rehearsal."""
     try:
         if action.strip().startswith('rehearse'):     # чат, открытый до 22.12, новых инструментов не видит
             return await _run(_rehearsal, action.strip(), episode_id.strip())
