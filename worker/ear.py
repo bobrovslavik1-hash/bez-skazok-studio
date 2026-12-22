@@ -638,7 +638,7 @@ def restores(S, cut, lost):
 def slip(a, b):
     """Оговорка в один звук: «сети» — «Сечи» (в слове от 8 букв — в два)."""
     n, m = len(a), len(b)
-    if a.isdigit() or b.isdigit() or min(n, m) < 4 or abs(n - m) > 1:
+    if a.isdigit() or b.isdigit() or min(n, m) < 4 or abs(n - m) > 1 or a[0] != b[0]:      # «за такой атакой» — не оговорка
         return False
     row = list(range(m + 1))
     for i in range(1, n + 1):
@@ -655,7 +655,7 @@ def double(w, kept, near):
         if w.isdigit() or z.isdigit() or w in NEG:
             if w == z or (w == '1' and z.startswith('одн')) or (w.isdigit() and z in near and len(z) > len(w) >= 2 and z.endswith(w)):
                 return k
-        elif like(w, z) >= 0.9 or (len(w) >= 2 and len(z) > len(w) and z.startswith(w)):
+        elif w == z or (len(w) >= 3 and MP.rkey(w) == MP.rkey(z)) or (len(w) >= 2 and len(z) > len(w) and z.startswith(w)):
             return k
     if not w.isdigit() and w not in NEG and not any(like(w, z) >= 0.9 for z in near):
         for k, z in enumerate(kept):
@@ -734,18 +734,18 @@ def judge_left(S, pl, got):
             continue
         # двойник — только ПОСЛЕ склейки: режем брошенный заход, а не слова, сказанные ещё раз для выразительности («семь погибших. Семь.»)
         after = [z[0] for z in g[_k:_k + len(gone) + 4]]
-        last, lost, worse = 0, '', ''
+        last, first, lost, worse = 0, 99, '', ''
         solid = [w for w in gone if (big(w) and w not in EMPTY) or w in NEG]
         for w in gone:
             if w not in solid:
-                if not solid and w not in after[:2]:      # одни короткие: «В В Шевченковском»
+                if not solid and w not in after[:1]:      # одни короткие: «В | В Шевченковском», но не «на | ссылке на Фонтанку»
                     lost = lost or w
                 continue
             j = double(w, after, ex)
             if j < 0:
                 lost = lost or w
                 continue
-            last = max(last, j)
+            last, first = max(last, j), min(first, j)
             e = ex[B['of'][_k + j]] if _k + j in B['of'] else ''
             if e and like(w, e) > like(after[j], e) + 0.15:      # первый раз сказано вернее (окончание не в счёт)
                 worse = worse or w
@@ -756,10 +756,20 @@ def judge_left(S, pl, got):
         low = [g[y][1] for y in reg]
         xs = [B['of'][y] for y in reg if y in B['of']]
         gap = [ex[x] for x in B['miss'] if xs and min(xs) - 1 <= x <= max(xs) + 1 and ((big(ex[x]) and x not in miss_a) or ex[x] in NEG)]
+        # заход начат заново сразу после склейки: «российская… поражены российские», а не «пострадали девять | человек, среди них 9-летняя»
+        far = solid and first < 99 and sum(1 for z in after[:first] if big(z)) > 1
+        # на месте вырезанного в сценарии стоит другое слово («зарядку» вместо «взрывчатку») — это оговорка, а не повтор
+        x0 = max((B['of'][y] for y in range(max(0, _k - 4), _k) if y in B['of']), default=None)
+        x1 = min((B['of'][y] for y in range(_k, min(len(g), _k + 3)) if y in B['of']), default=None)
+        hole = [ex[x] for x in range(x0 + 1, x1) if big(ex[x])] if x0 is not None and x1 is not None else []
         num = [g[y][0] for y in range(max(0, _k - 2), min(len(g), max(reg.stop, _k + 2))) if y in B['of'] and g[y][0] != ex[B['of'][y]]
                and (g[y][0].isdigit() or ex[B['of'][y]].isdigit())]      # от «639» остались «39» — это уже другая новость
         if lost:
             why = 'вырез теряет «%s»' % lost
+        elif far:
+            why = 'это не повтор: «%s» сказано ещё раз, но дальше' % after[first]
+        elif hole:
+            why = 'на этом месте в сценарии «%s»' % ' '.join(hole[:3])
         elif worse:
             why = 'первый раз сказано вернее: «%s»' % worse
         elif num:
