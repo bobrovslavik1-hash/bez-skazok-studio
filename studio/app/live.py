@@ -254,7 +254,8 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
         if st == 'recording' and rz.get('state') == 'wait':
             return dict(base, kind='rec', state='run', head='Был сбой — продолжу с того же места в течение 2 минут', pct=None, eta=None, err=None, warn=[str(rz.get('why') or '')[:200]],
                         stages=[{'k': 'found', 't': 'Запись получена', 'st': 'done', 'at': _iso(t_start), 'note': r.get('file_name') or ''},
-                                {'k': 'resume', 't': 'Продолжение после сбоя', 'st': 'run', 'label': 'готовое не переделывается, нажимать ничего не надо (повтор %s из 3)' % (rz.get('n') or 1)}],
+                                {'k': 'resume', 't': 'Продолжение после сбоя', 'st': 'run', 'label': 'готовое не переделывается, нажимать ничего не надо (повтор %s из 3)' % (rz.get('n') or 1),
+                                 'warn': [str(rz.get('why') or 'причина не записана')[:200]]}],
                         note=worker_note)
     fetch = next((j for j in reversed(jobs) if j.get('kind') == 'fetch' and (t_rs or float(j.get('created') or 0) >= t_rec - 120)), None)
     lo_r = (t_rend or now + 1) - 120
@@ -263,7 +264,7 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
     if t_rs:   # та же задача могла идти и до сбоя (упал только n8n, сервер монтажа собирал дальше)
         renders = [j for j in jobs if j.get('kind') == 'render' and t_rend and (j.get('status') in ('queued', 'running') or float(j.get('finished') or 0) >= t_rs)]
     S = {k: {'k': k, 't': t, 'st': 'wait'} for k, t in REC_STAGES}
-    S['found'].update(st='done', at=_iso(t_start), note=r.get('file_name') or '')
+    S['found'].update(st='done', at=_iso(t_start), note=r.get('file_name') or '', **({'warn': [rs_note]} if rs_note else {}))
 
     # скачивание и лёгкая копия
     if fetch:
@@ -396,7 +397,7 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
         acts.append('hide')
     elif state == 'done':
         acts.append('hide')
-    warn = ([rs_note] if rs_note else []) + [x for s in stages for x in (s.get('warn') or [])]
+    warn = [x for s in stages for x in (s.get('warn') or [])]
     return dict(base, kind='rec', state=state, head=head, pct=pct, eta=int(eta) if eta else None, stages=stages, err=err,
                 warn=warn[-6:], acts=acts, note=worker_note, t_done=t_prev, t_err=_ts(r.get('updated_at')) if state == 'err' else None)
 

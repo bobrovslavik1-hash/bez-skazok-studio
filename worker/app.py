@@ -1965,7 +1965,7 @@ async def drive_check(req: Request):
     return await bg(do_drive_check, b.get('folder_id'))
 
 
-DL_TRIES = 8                  # столько обрывов подряд без единого нового байта терпим
+DL_TRIES = 6                  # столько обрывов подряд без единого нового байта терпим (потом — повтор всего шага, steps.PAUSES)
 DL_PAUSE = (3, 5, 10, 20, 30)  # пауза перед продолжением, с
 
 
@@ -1991,7 +1991,7 @@ def drive_download(url, token, dest, jid=None):
             head = {'Authorization': 'Bearer ' + token}
             if done:
                 head['Range'] = 'bytes=%d-' % done
-            with requests.get(url, headers=head, stream=True, timeout=120) as r:
+            with requests.get(url, headers=head, stream=True, timeout=(20, 120)) as r:
                 if done and r.status_code != 206:   # с середины не отдаёт (200) или обрывок не от этого файла (416)
                     if r.status_code not in (200, 416):
                         r.raise_for_status()
