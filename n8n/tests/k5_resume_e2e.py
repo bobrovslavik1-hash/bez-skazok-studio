@@ -474,6 +474,34 @@ def t_node():
     check(((e['meta'].get('stats') or {}).get('plan_by')) == 'python p1', 'план взят у сервера', (e['meta'].get('stats') or {}).get('plan_by'))
 
 
+def t_handler_db():
+    """База легла и для обработчика сбоя: он ничего не портит, выпуск через пару минут подхватывает сторож Студии."""
+    db.x("CREATE OR REPLACE FUNCTION k_montage_failed(p_msg TEXT, p_exec TEXT DEFAULT NULL, p_id TEXT DEFAULT NULL) RETURNS JSONB LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'Connection terminated unexpectedly'; END $f$")
+    fid = new_rec('Обработчик без базы')
+    S.aai_fail = 3
+    until(lambda: S.aai_fail == 0, 120, 'AssemblyAI ответил 500 три раза')
+    time.sleep(6)
+    e = eps(fid)[0]
+    check(e['status'] == 'recording' and not e['meta'].get('resume') and not e['meta'].get('fail') and not outbox(), 'обработчик не достучался до базы — выпуск не помечен зря', (e['status'], e['meta'].get('fail')))
+    with db.pool.connection() as c:
+        c.execute(db.MIGRATIONS)
+    steps.QUIET_S = 1
+    r = until(steps.watch, 60, 'сторож')
+    check(bool(r) and r[0]['act'] == 'resume', 'сторож Студии продолжил выпуск', r)
+    good(fid, final(fid), 1, 'обработчик сбоя не сработал')
+
+
+def t_handler_old():
+    """Функции в базе нет (Студию откатили): обработчик работает, как до 22.12."""
+    db.x('ALTER FUNCTION k_montage_failed(TEXT, TEXT, TEXT) RENAME TO k_montage_failed_off')
+    fid = new_rec('Старая Студия')
+    S.aai_fail = 3
+    e = final(fid)
+    m = outbox()
+    db.x('ALTER FUNCTION k_montage_failed_off(TEXT, TEXT, TEXT) RENAME TO k_montage_failed')
+    check(e and e['status'] == 'error' and len(m) == 1 and 'Монтаж упал' in m[0], 'запасной ход: «Ошибка» и сообщение, как раньше', (e and e['status'], m))
+
+
 def t_silent():
     """В записи нет звука: повтор не поможет — сразу «Ошибка» и сообщение."""
     fid = new_rec('Без звука', audio=False)
@@ -493,7 +521,7 @@ def t_off():
     check(bool(e) and eps(fid)[0]['status'] == 'redo' and len(m) == 1 and 'один раз' in m[0], 'выключено: пересборка под новым номером, как до 22.12', [(x['id'], x['status']) for x in eps(fid)])
 
 
-ALL = [('plain', t_plain), ('db', t_db), ('worker_kill', t_worker_kill), ('worker_down', t_worker_down), ('n8n_kill', t_n8n_kill), ('aai', t_aai), ('node', t_node), ('silent', t_silent), ('off', t_off)]
+ALL = [('plain', t_plain), ('db', t_db), ('worker_kill', t_worker_kill), ('worker_down', t_worker_down), ('n8n_kill', t_n8n_kill), ('aai', t_aai), ('node', t_node), ('handler_db', t_handler_db), ('handler_old', t_handler_old), ('silent', t_silent), ('off', t_off)]
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', M_PORT), Mock)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 try:
