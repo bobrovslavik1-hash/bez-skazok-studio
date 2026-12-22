@@ -441,6 +441,18 @@ const MANUAL = (() => {
   } catch (e) { return []; }
 })();
 for (const c of MANUAL) { cuts.push(c); retakes.push(c); }
+// 22.12 «слух» (fx_ear, worker/ear.py, задача 71): сервер монтажа прослушал склейки и спорные места — вот что ещё вырезать (cuts), что вернуть
+// из вырезанного (back) и какие места остались человеку (review). Приходит с ответом «План (Python)». Нет его — всё как раньше.
+const EAR = (() => { const e = tr.ear || (PY && PY.ear); return e && Array.isArray(e.cuts) && Array.isArray(e.back) && CUT_RETAKES ? e : null; })();
+if (EAR) {
+  for (const [x, y] of EAR.back) for (const c of retakes.slice()) {
+    if (x >= c[1] || y <= c[0] || MANUAL.some(m => m[0] === c[0] && m[1] === c[1])) continue;   // твой вырез не отменяем
+    if (x <= c[0]) c[0] = Math.min(y, c[1]);
+    else if (y >= c[1]) c[1] = x;
+    else { const n = [y, c[1]]; cuts.push(n); retakes.push(n); c[1] = x; }
+  }
+  for (const [a, b] of EAR.cuts) { const c = [a, b]; cuts.push(c); retakes.push(c); }
+}
 // 05.12 заставка «Радар» (fx_stinger): после холодного открытия (cold_open_end) и перед каждой следующей темой (якорь главы) —
 // только там, где ты сам сделал паузу ≥ 2,3 с: из неё оставляем 2 с тишины, поверх — «Радар» 1,7 с. Паузы нет — «Радара» нет
 // (речь не режем и не накрываем). В начале ролика — «Радар» вместо обычной заставки; помолчал после «запись» до 4 с — он на тишине.
@@ -930,6 +942,7 @@ try {
   for (const d of saDoubt) REVIEW.push({ at_ms: Math.round(toOut(d.from)), why: 'похоже на дубль (не вырезал): «' + say(W.filter(w => w.s >= d.from && w.s < d.till).map(w => w.t).join(' ')) + '»', prio: 4 });   // 18.12 дубли по сценарию: неуверенно — не режем, а показываем
   for (const c of retakes) { if (MANUAL.some(m => m[0] === c[0])) continue; const r = said.get(Math.round(c[0] / 1000)); REVIEW.push({ at_ms: Math.round(toOut(c[0])), why: 'вырезал дубль' + (r ? ': «' + say(r.text) + '»' : ''), prio: 5 }); }
 } catch (e) { REVIEW.length = 0; }
+if (EAR && Array.isArray(EAR.review)) REVIEW.splice(0, REVIEW.length, ...EAR.review);   // 22.12 «слух»: человеку остались только эти места
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
@@ -951,6 +964,7 @@ stats.retakes = retakes.length;
 if (SALIGN) stats.script_align = SA ? { jumps: SA.jumps, found: saFound.length, doubt: saDoubt.length, doubts: saDoubt.slice(0, 30).map(d => ({ from: d.from, till: d.till, conf: Math.round(d.conf * 100) / 100 })) } : { off: 'выравнивание не вышло — дубли как раньше' };   // 18.12 дубли по сценарию
 // 15.12 (задача 50): точные слова — сверка AssemblyAI с GigaAM на сервере монтажа («Точные слова (GigaAM)» перед «Расшифровка готова»)
 stats.local_asr = (() => { try { const l = tr.local_asr; if (!l) return null; return { status: l.status, model: l.model, asr_s: l.asr_s, waited_s: l.waited_s, speed_x: l.speed_x, retimed: l.retimed_n, inserted: l.inserted_n, suspect: l.suspect || null, error: l.error ? String(l.error).slice(0, 200) : null, inserted_at: (l.inserted || []).slice(0, 20).map(x => ({ at_ms: Math.round(toOut(x.at)), text: x.text, why: x.why })) }; } catch (e) { return null; } })();
+if (EAR) stats.ear = EAR.stats || null;   // 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
 stats.stingers = inserts.filter(p => p.kind === 'stinger').length; stats.stinger_gaps = GAPS.length;   // 05.12: сколько «Радаров» встало между темами
 stats.repeats = repeats.map(r => ({ at_ms: Math.round(toOut(r.at)), kind: r.kind, text: r.text.slice(0, 100) }));   // повторы вне сценария (04.12)   // дубли (перечитанные фразы) — для разбора речи

@@ -211,6 +211,12 @@ def random_case(rnd, words, script):
     if rnd.random() < .1:
         ep['script'] = json.dumps(sc, ensure_ascii=False)
     c = case(W, sc, d, inserts(sc, rnd), au if rnd.random() < .95 else {}, ep)
+    if rnd.random() < .4:   # «слух» (22.12, задача 71): что ещё вырезать, что вернуть, какие места показать
+        end = W[-1][1]
+        spans = lambda n, m: [[x, x + rnd.randint(80, m)] for x in (rnd.randint(0, end) for _ in range(rnd.randint(0, n)))]   # noqa: E731
+        c['tr']['ear'] = {'v': 'e', 'cuts': spans(5, 4000), 'back': spans(6, 6000), 'stats': {'joints': 3, 'clean': 2}, 'review': [{'at_ms': 5, 'why': 'x', 'prio': 4}]}
+        if rnd.random() < .2:
+            c['tr']['ear'].pop(rnd.choice(['cuts', 'back', 'review', 'stats']))
     if rnd.random() < .3:
         c['tr']['local_asr'] = rnd.choice([{'status': 'error', 'error': 'нет ответа ' * 40}, {'status': 'ok', 'model': 'g', 'asr_s': 41.5, 'waited_s': 3, 'speed_x': 33.1,
                                           'retimed_n': 12, 'inserted_n': 2, 'inserted': [{'at': W[len(W) // 2][0], 'text': 'слово', 'why': 'пауза'}, {'at': 100, 'text': 'x'}]}, {}])

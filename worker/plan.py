@@ -1050,7 +1050,7 @@ class Plan:
             return
         for x, y in self.EAR['back']:
             for c in list(self.retakes):
-                if x >= c[1] or y <= c[0]:
+                if x >= c[1] or y <= c[0] or (c[0], c[1]) in self.MANUAL:   # твой вырез не отменяем
                     continue
                 if x <= c[0]:
                     c[0] = min(y, c[1])
