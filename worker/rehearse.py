@@ -48,19 +48,20 @@ def n_words(x):
 
 
 # шаблон кадра по виду вставки — как в «Промпт коротких» (КН1), «голос» и карточка — не чаще раза на сюжет (как в «Разбор коротких»)
-LAY = {'source_media': 'split', 'screenshot': 'window', 'post': 'window', 'map': 'window', 'quote': 'card', 'number': 'card', 'callout': 'card', 'card': 'card'}
+LAY = {'source_media': 'split', 'wikimedia': 'split', 'stock': 'split', 'screenshot': 'window', 'post': 'window', 'card': 'window', 'map': 'window',
+       'quote': 'card', 'number': 'card', 'callout': 'card'}
 
 
 def short_script(script, long_id, answer):
     """Ответ в виде КН1 → сценарий коротких, как его кладёт узел «Разбор коротких» (то, что нужно КН2, КН3 и монтажному столу)."""
-    ins = {str(i.get('marker')): i for i in script.get('inserts') or [] if isinstance(i, dict)}
+    ins = {str(i.get('marker')): i for i in script.get('inserts') or [] if isinstance(i, dict) and i.get('kind') in LAY}      # схемы и плашки в короткие не идут
     lay, segs, stories = {}, [], []
 
     def seg(heading, text, rubric, opinion=()):
         n = 0
         for m in MARK.findall(text):
             if m in ins:
-                lay[m] = LAY.get(str(ins[m].get('kind') or ''), 'split')
+                lay[m] = LAY[ins[m]['kind']]
                 n += lay[m] == 'card'
                 if lay[m] == 'card' and n > 1:
                     lay[m] = 'split'
@@ -84,7 +85,8 @@ def short_script(script, long_id, answer):
 def compose(words, script, stories=5, target_words=230, target_s=170.0, long_id='', known=None):
     """→ {'pieces': [[от, до] мс записи], 'answer': как отвечает Claude в КН1, 'script': сценарий коротких, 'words': слова новой записи [[от, до, слово] мс]}"""
     P, S = known or said(words, script)
-    sents = sentences(script)
+    good = {str(i.get('marker')) for i in script.get('inserts') or [] if isinstance(i, dict) and i.get('kind') in LAY}
+    sents = [(si, x, [m for m in mk if m in good]) for si, x, mk in sentences(script)]
     # предложение → слова сценария у Said (S.sw — все слова сегментов подряд)
     k, rng, at_seg = 0, [], -1
     for si, x, mk in sents:
