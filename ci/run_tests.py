@@ -85,6 +85,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     'memory_1012_check', 'memory_check', 'qc_parse_check')] + [
     ('opinion_check', None, [['node', N + 'opinion_check.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('retake_check', None, [['node', N + 'retake_check.js', K5, N + 'data_2026-12-10.json.gz']]),
+    ('retake_tail_check', None, [['node', N + 'retake_tail_check.js', K5]]),   # 22.12 задача 71: конец прошлой фразы — не дубль («и Залужный. И вот тут…»)
     ('manual_cuts_check', None, [['node', N + 'manual_cuts_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: ручные вырезы
     ('hidden_pauses_check', None, [['node', N + 'hidden_pauses_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12: запинки внутри слова
     ('review_check', None, [['node', N + 'review_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 14.12 задача 47: места для нарезки, тишина под «Радаром»

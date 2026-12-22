@@ -1,0 +1,57 @@
+{
+ "about": "К5 «Монтажный план» 22.12 (задача 71): конец прошлой фразы («…и Залужный. И вот тут») и повтор, написанный в сценарии, — не дубль. Вносит Студия: n8n_edit_node field «__file__». Проверка: n8n/tests/retake_tail_check.js, worker/tests/plan_parity_test.py",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const sentKeys = sentences.map(s => norm(s).map(rkey).filter(Boolean));",
+    "new": "const sentKeys = sentences.map(s => norm(s).map(rkey).filter(Boolean));\n// весь текст сценария ключами подряд: то, что повторяется в самом тексте («…по линии фронта. Линия фронта…»), — не дубль (22.12)\nconst SEQ = ' ' + segs.map(sg => norm(String(sg.text || '').replace(/\\[\\d+\\]/g, ' ')).map(rkey).filter(Boolean).join(' ')).filter(Boolean).join(' ') + ' ';\nconst inScript = (keys, times = 1) => { const x = ' ' + keys.filter(Boolean).join(' ') + ' '; if (x.length <= 2) return false; let n = 0, at = SEQ.indexOf(x); while (at >= 0 && n < times) { n++; at = SEQ.indexOf(x, at + 1); } return n >= times; };",
+    "why": "22.12: конец прошлой фразы и повтор из самого сценария — не дубль"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  } catch (e) { return null; }\n})();",
+    "new": "  } catch (e) { return null; }\n})();\n// 22.12: брошенная попытка должна начинаться как само предложение. «…вышли бы Зеленский и Залужный. И вот тут не сходится» — общее только «и»:\n// это конец прошлой фразы, а не дубль. С 10.12 так пропадали 2–3 конца фразы за выпуск («и Залужный», «в скандал», «на остановке»). Вырез\n// начинается с первого места, которое похоже на настоящую попытку; нет такого — не режем (вернём место повтора). Не попытка:\n//  • те же слова стоят в сценарии в конце прошлого предложения («…по линии фронта. Линия фронта не застыла»);\n//  • первое значимое слово (не число — их распознаватель путает) — не из начала предложения («в Германии. В следующем году»);\n//  • из первых четырёх значимых слов совпало мало: до 6 слов — больше половины, длиннее (внутри бывают чужие слова) — половина;\n//    два первых подряд те же, что у предложения («Коротко о вчерашнем. Верхняя Салда. Коротко о вчерашнем…») — попытка в любом случае;\n//  • начато со второго слова предложения, а повтор — с первого («Главное за сегодня»): только длинная попытка, совпавшая на 80%.\nfunction tryStart(i, A, all, fp, pp, cur) {\n  const num = (k) => /^[0-9]+$/.test(k), big = (k) => k.length >= 3 || num(k), lead = A.filter(big).slice(0, 2);\n  for (const x of all) {\n    let p = x.p;\n    if (p < fp) continue;\n    if (p >= pp) break;\n    if (A.length > 1 && p > 0 && TK[p] === A[1] && TK[p - 1] === A[0]) {\n      if (p <= cur) continue;   // это чтение прошлого предложения, оно начинается так же («По данным Генштаба, за сутки… По данным Генштаба, за неделю…»)\n      p--;                      // оборвался так рано, что поиск взял второе слово\n    }\n    const R = TK.slice(p, pp).filter(Boolean), words = R.filter(big);\n    if (!words.length) return p;   // одни предлоги: «В… в Харькове»\n    if (R.length <= 6 && i > 0) { const tail = sentKeys[i - 1].slice(-(R.length + 1)); if (words.every(k => tail.includes(k))) continue; }\n    if (lead.length === 2 && words.length >= 2 && words[0] === lead[0] && words[1] === lead[1]) return p;\n    const w0 = words.find(k => !num(k));\n    if (w0 !== undefined && !A.slice(0, 5).includes(w0)) continue;\n    const head = words.slice(0, 4), zone = A.slice(0, Math.max(8, R.length + 4)), r = head.filter(k => zone.includes(k)).length / head.length;\n    if (TK[p] !== A[0] && TK[pp] === A[0] && (R.length < 4 || r < 0.8)) continue;\n    if (r > 0.5 || (R.length > 6 && r >= 0.5)) return p;\n  }\n  return pp;\n}",
+    "why": "22.12: конец прошлой фразы и повтор из самого сценария — не дубль"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "    if (!all.length) continue;\n    const first = all[0]; let pick = first;",
+    "new": "    if (!all.length) continue;\n    let first = all[0]; let pick = first;",
+    "why": "22.12: конец прошлой фразы и повтор из самого сценария — не дубль"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      pick = m;\n    }",
+    "new": "      pick = m;\n    }\n    if (pick.p > first.p) first = { p: tryStart(i, A, all, first.p, pick.p, cur) };",
+    "why": "22.12: конец прошлой фразы и повтор из самого сценария — не дубль"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      if (!ok || T.slice(i, i + n).filter(isWord).length < 2 || W[i + n].s - W[i].s > 8000) continue;",
+    "new": "      if (!ok || T.slice(i, i + n).filter(isWord).length < 2 || W[i + n].s - W[i].s > 8000) continue;\n      if (inScript(TK.slice(i, i + 2 * n))) continue;",
+    "why": "22.12: конец прошлой фразы и повтор из самого сценария — не дубль"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      if (T[j] !== T[i] || T[j + 1] !== T[i + 1] || T[j + 2] !== T[i + 2] || !startOk(j)) continue;\n      if (W[j].s - W[i].s <= 15000) {",
+    "new": "      if (T[j] !== T[i] || T[j + 1] !== T[i + 1] || T[j + 2] !== T[i + 2] || !startOk(j)) continue;\n      if (W[j].s - W[i].s <= 15000 && !inScript(TK.slice(i, i + 3), 2)) {",
+    "why": "22.12: конец прошлой фразы и повтор из самого сценария — не дубль"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "    if (!a || a !== b || String(WT0[i] || '').length < 4 || stretched(i) || stretched(i + 1) || W[i + 1].s - W[i].e < 400) continue;",
+    "new": "    if (!a || a !== b || String(WT0[i] || '').length < 4 || stretched(i) || stretched(i + 1) || W[i + 1].s - W[i].e < 400) continue;\n    if (inScript([a, b])) continue;   // «…по инфраструктуре. Инфраструктуре нужен ремонт»",
+    "why": "22.12: конец прошлой фразы и повтор из самого сценария — не дубль"
+   }
+  ]
+ }
+}

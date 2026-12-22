@@ -144,6 +144,9 @@ const RETAKE_WIN = FX('fx_retake_window');
 const rkey = (w) => { const x = lat2cyr(String(w || '')).replace(/[йиыеэяю]/g, 'и').replace(/[оа]/g, 'а').replace(/ь|ъ/g, ''); return x.length <= 3 ? x : x.slice(0, 5); };
 const TK = WT.map(w => w ? rkey(w) : '');   // числа словами и цифрами — одно (как у вставок)
 const sentKeys = sentences.map(s => norm(s).map(rkey).filter(Boolean));
+// весь текст сценария ключами подряд: то, что повторяется в самом тексте («…по линии фронта. Линия фронта…»), — не дубль (22.12)
+const SEQ = ' ' + segs.map(sg => norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).map(rkey).filter(Boolean).join(' ')).filter(Boolean).join(' ') + ' ';
+const inScript = (keys, times = 1) => { const x = ' ' + keys.filter(Boolean).join(' ') + ' '; if (x.length <= 2) return false; let n = 0, at = SEQ.indexOf(x); while (at >= 0 && n < times) { n++; at = SEQ.indexOf(x, at + 1); } return n >= times; };
 function startsOf(A, from, to) {   // где в записи начинается предложение (первые 6 ключей, 60% по порядку, 2+ слова не короче 3 букв)
   const a = A.slice(0, 6); if (a.length < 4) return [];
   const thr = Math.max(3, Math.ceil(a.length * 0.6)); const L = a.length + 2; const res = [];
@@ -261,12 +264,42 @@ const SA = (() => {
     return { n, m, jumps: jumps.length, segStart };
   } catch (e) { return null; }
 })();
+// 22.12: брошенная попытка должна начинаться как само предложение. «…вышли бы Зеленский и Залужный. И вот тут не сходится» — общее только «и»:
+// это конец прошлой фразы, а не дубль. С 10.12 так пропадали 2–3 конца фразы за выпуск («и Залужный», «в скандал», «на остановке»). Вырез
+// начинается с первого места, которое похоже на настоящую попытку; нет такого — не режем (вернём место повтора). Не попытка:
+//  • те же слова стоят в сценарии в конце прошлого предложения («…по линии фронта. Линия фронта не застыла»);
+//  • первое значимое слово (не число — их распознаватель путает) — не из начала предложения («в Германии. В следующем году»);
+//  • из первых четырёх значимых слов совпало мало: до 6 слов — больше половины, длиннее (внутри бывают чужие слова) — половина;
+//    два первых подряд те же, что у предложения («Коротко о вчерашнем. Верхняя Салда. Коротко о вчерашнем…») — попытка в любом случае;
+//  • начато со второго слова предложения, а повтор — с первого («Главное за сегодня»): только длинная попытка, совпавшая на 80%.
+function tryStart(i, A, all, fp, pp, cur) {
+  const num = (k) => /^[0-9]+$/.test(k), big = (k) => k.length >= 3 || num(k), lead = A.filter(big).slice(0, 2);
+  for (const x of all) {
+    let p = x.p;
+    if (p < fp) continue;
+    if (p >= pp) break;
+    if (A.length > 1 && p > 0 && TK[p] === A[1] && TK[p - 1] === A[0]) {
+      if (p <= cur) continue;   // это чтение прошлого предложения, оно начинается так же («По данным Генштаба, за сутки… По данным Генштаба, за неделю…»)
+      p--;                      // оборвался так рано, что поиск взял второе слово
+    }
+    const R = TK.slice(p, pp).filter(Boolean), words = R.filter(big);
+    if (!words.length) return p;   // одни предлоги: «В… в Харькове»
+    if (R.length <= 6 && i > 0) { const tail = sentKeys[i - 1].slice(-(R.length + 1)); if (words.every(k => tail.includes(k))) continue; }
+    if (lead.length === 2 && words.length >= 2 && words[0] === lead[0] && words[1] === lead[1]) return p;
+    const w0 = words.find(k => !num(k));
+    if (w0 !== undefined && !A.slice(0, 5).includes(w0)) continue;
+    const head = words.slice(0, 4), zone = A.slice(0, Math.max(8, R.length + 4)), r = head.filter(k => zone.includes(k)).length / head.length;
+    if (TK[p] !== A[0] && TK[pp] === A[0] && (R.length < 4 || r < 0.8)) continue;
+    if (r > 0.5 || (R.length > 6 && r >= 0.5)) return p;
+  }
+  return pp;
+}
 if (RETAKE_WIN) {
   for (let i = 0; i < sentences.length; i++) {
     const A = sentKeys[i]; let all = startsOf(A, cur, cur + 400);   // сначала рядом (до 400 слов), дальше — только уверенное совпадение
     if (!all.length) { all = startsOf(A, cur + 400, TK.length); const f = all.findIndex(x => contSc(A, x.p) >= 0.7); all = f < 0 ? [] : all.slice(f); }
     if (!all.length) continue;
-    const first = all[0]; let pick = first;
+    let first = all[0]; let pick = first;
     for (const m of all.slice(1)) {
       if (m.p - first.p > 250 || W[m.p].s - W[first.p].s > 120000) break;
       if (m.sc < first.sc - 1 || contSc(A, m.p) < 0.6) continue;
@@ -280,6 +313,7 @@ if (RETAKE_WIN) {
       if (far) break;
       pick = m;
     }
+    if (pick.p > first.p) first = { p: tryStart(i, A, all, first.p, pick.p, cur) };
     let cs = first.p;   // дубль начат не с первого слова («Киев назвал мою цену… назвал свою цену») — первое слово оставляем
     if (TK[pick.p] !== A[0]) for (let q = first.p; q < Math.min(pick.p, first.p + 4); q++) if (TK[q] === TK[pick.p]) { cs = q; break; }
     if (CUT_RETAKES && pick.p > cs) { cuts.push([cs > first.p ? Math.max(W[cs].s - 120, W[cs - 1].e) : W[cs].s - 120, W[pick.p].s - 120]); retakes.push(cuts[cuts.length - 1]); }
@@ -312,6 +346,7 @@ if (CUT_RETAKES) {
       if (i + 2 * n > T.length) continue;
       let ok = true; for (let k = 0; k < n; k++) if (!T[i + k] || (HIDDEN ? TK[i + k] !== TK[i + n + k] : T[i + k] !== T[i + n + k])) { ok = false; break; }   // 14.12: «говорит … / говорил …» — по ключам
       if (!ok || T.slice(i, i + n).filter(isWord).length < 2 || W[i + n].s - W[i].s > 8000) continue;
+      if (inScript(TK.slice(i, i + 2 * n))) continue;
       const c = [W[i].s - 80, W[i + n].s - 80]; cuts.push(c); retakes.push(c);
       repeats.push({ at: W[i].s, kind: 'повтор', text: W.slice(i, i + 2 * n).map(w => w.t).join(' ') });
       i += n - 1; break;
@@ -321,7 +356,7 @@ if (CUT_RETAKES) {
     if (!startOk(i) || !T[i] || !T[i + 1] || !T[i + 2] || ![T[i], T[i + 1], T[i + 2]].some(isWord)) continue;
     for (let j = i + 4; j <= Math.min(T.length - 3, i + 30); j++) {
       if (T[j] !== T[i] || T[j + 1] !== T[i + 1] || T[j + 2] !== T[i + 2] || !startOk(j)) continue;
-      if (W[j].s - W[i].s <= 15000) {
+      if (W[j].s - W[i].s <= 15000 && !inScript(TK.slice(i, i + 3), 2)) {
         const a = T.slice(i + 3, j), bs = new Set(T.slice(j + 3, j + 3 + Math.max(4, j - i - 3)));
         const share = a.length ? a.filter(x => bs.has(x)).length / a.length : 1;
         if (share >= 0.4) {
@@ -390,6 +425,7 @@ if (HIDDEN && CUT_RETAKES) {
   for (let i = 0; i + 1 < W.length; i++) {   // «X, [пауза] X» — повтор одного слова
     const a = TK[i], b = TK[i + 1];
     if (!a || a !== b || String(WT0[i] || '').length < 4 || stretched(i) || stretched(i + 1) || W[i + 1].s - W[i].e < 400) continue;
+    if (inScript([a, b])) continue;   // «…по инфраструктуре. Инфраструктуре нужен ремонт»
     const c = [W[i].s - 80, W[i + 1].s - 80]; cuts.push(c); retakes.push(c);
     hidden.push({ at: c[0], kind: 'повтор слова', text: W[i].t + ' ' + W[i + 1].t });
   }

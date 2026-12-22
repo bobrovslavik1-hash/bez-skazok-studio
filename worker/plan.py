@@ -23,7 +23,7 @@ from functools import lru_cache
 
 import numpy as np
 
-VERSION = 'p1'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
+VERSION = 'p2'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
 
 # ---------- мелочи языка: те же правила, что у JS (иначе план разойдётся с узлом n8n) ----------
 _WS = '\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'   # что JS считает пробелом (\s)
@@ -605,6 +605,8 @@ class Plan:
         self.cuts, self.retakes, self.pauses = [], [], []   # дубли и паузы отдельно: паузы на записи экрана можно ускорить
         self.sentences = [s for sg in self.segs for s in _SENT.split(_MARK_SP.sub('', _t(sg, 'text'))) if len(norm0(s)) >= 3]
         self.sent_keys = [[k for k in (rkey(x) for x in self.norm(s)) if k] for s in self.sentences]
+        # весь текст сценария ключами подряд: то, что повторяется в самом тексте («…по линии фронта. Линия фронта…»), — не дубль (22.12)
+        self.seq = ' ' + ' '.join(k for sg in self.segs for k in (rkey(x) for x in self.norm(_MARK.sub(' ', _t(sg, 'text')))) if k) + ' '
         self.sa_found, self.sa_doubt, self.SA = [], [], None
         self.SALIGN = self.fxn('fx_script_align')
         if self.SALIGN:
@@ -665,6 +667,50 @@ class Plan:
         a = A[:12]
         return lcs(a, self.TK[p:p + len(a) + 3]) / len(a) if a else 0
 
+    # 22.12: брошенная попытка должна начинаться как само предложение. «…вышли бы Зеленский и Залужный. И вот тут не сходится» — общее только «и»:
+    # это конец прошлой фразы, а не дубль. С 10.12 так пропадали 2–3 конца фразы за выпуск («и Залужный», «в скандал», «на остановке»). Вырез
+    # начинается с первого места, которое похоже на настоящую попытку; нет такого — не режем (вернём место повтора). Не попытка:
+    #  • те же слова стоят в сценарии в конце прошлого предложения («…по линии фронта. Линия фронта не застыла»);
+    #  • первое значимое слово (не число — их распознаватель путает) — не из начала предложения («в Германии. В следующем году»);
+    #  • из первых четырёх значимых слов совпало мало: до 6 слов — больше половины, длиннее (внутри бывают чужие слова) — половина;
+    #    два первых подряд те же, что у предложения («Коротко о вчерашнем. Верхняя Салда. Коротко о вчерашнем…») — попытка в любом случае;
+    #  • начато со второго слова предложения, а повтор — с первого («Главное за сегодня»): только длинная попытка, совпавшая на 80%.
+    def try_start(self, i, A, starts, fp, pp, cur):
+        TK = self.TK
+
+        def big(k):
+            return len(k) >= 3 or bool(_DIGITS.match(k))
+        lead = [k for k in A if big(k)][:2]
+        for p in starts:
+            if p < fp:
+                continue
+            if p >= pp:
+                break
+            if len(A) > 1 and p > 0 and TK[p] == A[1] and TK[p - 1] == A[0]:
+                if p <= cur:
+                    continue   # это чтение прошлого предложения, оно начинается так же («По данным Генштаба, за сутки… По данным Генштаба, за неделю…»)
+                p -= 1     # оборвался так рано, что поиск взял второе слово
+            R = [k for k in TK[p:pp] if k]
+            words = [k for k in R if big(k)]
+            if not words:
+                return p   # одни предлоги: «В… в Харькове»
+            if len(R) <= 6 and i > 0:
+                tail = self.sent_keys[i - 1][-(len(R) + 1):]
+                if all(k in tail for k in words):
+                    continue
+            if len(lead) == 2 and words[:2] == lead:
+                return p
+            w0 = next((k for k in words if not _DIGITS.match(k)), None)
+            if w0 is not None and w0 not in A[:5]:
+                continue
+            head, zone = words[:4], A[:max(8, len(R) + 4)]
+            r = sum(1 for k in head if k in zone) / len(head)
+            if TK[p] != A[0] and TK[pp] == A[0] and (len(R) < 4 or r < 0.8):
+                continue
+            if r > 0.5 or (len(R) > 6 and r >= 0.5):
+                return p
+        return pp
+
     def retakes_window(self):
         TK, keys, s, e = self.TK, self.sent_keys, self.s, self.e
         last = len(self.sentences) - 1
@@ -693,6 +739,8 @@ class Plan:
                     break
                 pick = m
             fp, pp = first['p'], pick['p']
+            if pp > fp:
+                fp = self.try_start(i, A, [x['p'] for x in found], fp, pp, cur)
             cs = fp   # дубль начат не с первого слова («Киев назвал мою цену… назвал свою цену») — первое слово оставляем
             if TK[pp] != A[0]:
                 cs = next((q for q in range(fp, min(pp, fp + 4)) if TK[q] == TK[pp]), fp)
@@ -841,6 +889,16 @@ class Plan:
             for r in self.sa_found:
                 self.cut(max(r['from'] - 120, self.e[r['p0'] - 1] if r['p0'] > 0 else 0), r['till'] - 120)
 
+    def in_script(self, keys, times=1):
+        """Эти слова стоят в сценарии подряд (times — сколько раз): повтор написан автором, это не оговорка."""
+        x = ' ' + ' '.join(k for k in keys if k) + ' '
+        if len(x) <= 2:
+            return False
+        n, at = 0, self.seq.find(x)
+        while at >= 0 and n < times:
+            n, at = n + 1, self.seq.find(x, at + 1)
+        return n >= times
+
     # --- повторы вне сценария (04.12, разбор выпуска Алексом): «перед этим наступлением, перед этим наступлением» и брошенное начало
     # «И, знаете, люди… И знаете, люди…». Сверка со сценарием их не видит: оговорка внутри фразы, свои слова, мнение. Оставляем последнюю
     # попытку. Переключатель — тот же «Резать дубли» (cut_retakes).
@@ -857,6 +915,8 @@ class Plan:
                     continue
                 if sum(1 for x in T[i:i + n] if len(x) >= 4) < 2 or s[i + n] - s[i] > 8000:
                     continue
+                if self.in_script(self.TK[i:i + 2 * n]):
+                    continue
                 self.cut(s[i] - 80, s[i + n] - 80)
                 self.repeats.append({'at': s[i], 'kind': 'повтор', 'text': self.text(i, i + 2 * n)})
                 i += n - 1
@@ -869,7 +929,7 @@ class Plan:
                 for j in range(i + 4, min(N - 3, i + 30) + 1):
                     if T[j] != t3[0] or T[j + 1] != t3[1] or T[j + 2] != t3[2] or not start_ok(j):
                         continue
-                    if s[j] - s[i] <= 15000:
+                    if s[j] - s[i] <= 15000 and not self.in_script(self.TK[i:i + 3], 2):
                         a, bs = T[i + 3:j], set(T[j + 3:j + 3 + max(4, j - i - 3)])
                         if (sum(1 for x in a if x in bs) / len(a) if a else 1) >= 0.4:
                             self.cut(s[i] - 80, s[j] - 80)
@@ -953,6 +1013,8 @@ class Plan:
         for i in range(N - 1):   # «X, [пауза] X» — повтор одного слова
             if not TK[i] or TK[i] != TK[i + 1] or len(self.WT0[i]) < 4 or stretched(i) or stretched(i + 1) or s[i + 1] - e[i] < 400:
                 continue
+            if self.in_script(TK[i:i + 2]):
+                continue   # «…по инфраструктуре. Инфраструктуре нужен ремонт»
             c = self.cut(s[i] - 80, s[i + 1] - 80)
             self.hidden.append({'at': c[0], 'kind': 'повтор слова', 'text': js_str(t[i]) + ' ' + js_str(t[i + 1])})
 
