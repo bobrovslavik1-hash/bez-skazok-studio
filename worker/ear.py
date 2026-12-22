@@ -35,7 +35,7 @@ import time
 import asr_local as LA
 import plan as MP
 
-VERSION = 'e7'
+VERSION = 'e8'
 BEFORE_S, AFTER_S = 4.0, 4.0      # сколько оставленной речи слушаем до и после склейки
 NEAR = 4                          # слов по обе стороны склейки, которые должны быть чистыми
 MAX_CLIPS = 140                   # предел вариантов за выпуск (≈ 140 × 8 с = 19 мин звука ≈ 60 с работы)
@@ -803,6 +803,11 @@ def twice(pl, got, ex):
             like(ex[x], got[k][at[x]][0]) >= 0.9 and got[k][at[x]][1] >= 0.5 for x in range(max(0, lo), hi))
     if not full(0) or not any(full(k) for k in probe):
         return 0
+    # …и каждый раз отдельно, без соседей, слышно это же слово: по соседям модель достраивает и половинку («Мартин ска|зал, что», «Новый год|…»)
+    want = tokens(pl.get('words'))
+    for k, v in enumerate(pl['variants']):
+        if v.get('solo') and not (len(got[k]) == len(want) and all(alike(g[0], w) >= 0.85 for g, w in zip(got[k], want))):
+            return 0
     return next((k for k, v in enumerate(pl['variants']) if v.get('cuts') and not v.get('probe') and much(v, pl['gaps'][0]) and full(k)), 0)
 
 
@@ -833,7 +838,7 @@ def judge_left(S, pl, got):
     best, top, why = 0, 0.0, 'с вырезом не лучше'
     for k in range(1, len(got)):
         v, g = pl['variants'][k], got[k]
-        if len(g) < 3 or v.get('probe'):
+        if len(g) < 3 or v.get('probe') or v.get('solo'):
             continue
         c0, c1 = v['cuts'][0]
         g = got[k] = stitch(got[0], g, c0, c1, v['segs'])
@@ -989,7 +994,7 @@ def places(S, joints=()):
         x0, x1 = edges(P, a, b)
         vs = []
         for v in variants:
-            segs = clip(edit(keep, v.get('cuts') or (), v.get('back') or ()), x0, x1)
+            segs = v['solo'] if v.get('solo') else clip(edit(keep, v.get('cuts') or (), v.get('back') or ()), x0, x1)
             if segs and segs not in [z['segs'] for z in vs]:
                 vs.append(dict(v, segs=segs))
         if vs:
@@ -1016,6 +1021,10 @@ def places(S, joints=()):
                 vs.append({'cuts': [(int(P.s[i] - 80), int(P.s[j] - 80))], 'probe': True, 'word': int(P.s[i])})
                 dbl = (L['s1'], L['s1'] + m)
                 gaps = (P.s[i] - P.s[S.wi[L['a']]], P.s[j] - P.s[i])       # от первого раза до второго и от второго до следующего слова
+                if sum(len(w) for w in S.wt[L['a']:L['b']]) >= 3:           # каждый раз — отдельно, без соседей
+                    for q, z in ((L['a'], i), (L['b'], j)):
+                        end = P.e[S.wi[q + m - 1]] + 80
+                        vs.append({'solo': [(int(P.s[S.wi[q]] - 40), int(max(P.s[S.wi[q]] + 120, min(end, P.s[z] - 30))))]})
         add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl, gaps=gaps)
     out.sort(key=lambda z: z['a'])
     return out
@@ -1075,10 +1084,14 @@ def listen(clips, audio, state=None):
     audio — файл или уже раскодированный звук (16 кГц, int16)."""
     import numpy as np
     x = LA.decode(audio) if isinstance(audio, str) else audio
-    n, parts, sp, at = LA.SR // 1000, [], [], 0
+    n, parts, sp, at, pads = LA.SR // 1000, [], [], 0, []
     fade = np.linspace(0.0, 1.0, 12 * n, dtype=np.float32)      # как «мягкие склейки» при сборке: стык без щелчка
     for segs in clips:
-        t0 = at
+        t0, pad = at, 400 if sum(b - a for a, b in segs) < 1500 else 0        # одно слово — с тишиной вокруг, иначе модель его теряет
+        pads.append(pad)
+        if pad:
+            parts.append(np.zeros(pad * n, dtype=np.float32))
+            at += pad * n
         for k, (a, b) in enumerate(segs):
             y = x[max(0, a * n):b * n].astype(np.float32) / 32768.0
             if len(y) > 2 * len(fade):
@@ -1088,13 +1101,16 @@ def listen(clips, audio, state=None):
                     y[-len(fade):] *= fade[::-1]
             parts.append(y)
             at += len(y)
+        if pad:
+            parts.append(np.zeros(pad * n, dtype=np.float32))
+            at += pad * n
         sp.append((t0 / LA.SR, at / LA.SR))
     del x
     m = _MODEL.get(state) or _MODEL.setdefault(state, LA.load(state))       # процесс отдельный: память освободится вместе с ним
     xf, res = np.concatenate(parts), []
-    for (t0, _t1), seg in zip(sp, m.recognize_segments(xf, sp, sample_rate=LA.SR, batch_size=LA.BATCH)):
+    for (t0, _t1), pad, seg in zip(sp, pads, m.recognize_segments(xf, sp, sample_rate=LA.SR, batch_size=LA.BATCH)):
         ws = LA.seg_words(seg)
-        off = int(round(t0 * 1000))
+        off = int(round(t0 * 1000)) + pad
         res.append([dict(w, start=w['start'] - off, end=w['end'] - off) for w in ws])
     return res
 
@@ -1212,7 +1228,8 @@ def run(data, audio=None, state=None, hear=None):
     res, by = decide(S, pls, ears(clips), again)
     ear = result(data, S, res, round(time.time() - t0, 1), sum(len(z) for z in by))
     ear['heard'] = [{'kind': p['kind'], 'a': p['a'], 'b': p['b'], 'pick': r['pick'], 'ok': r['ok'], 'why': r.get('why'), 'words': p.get('words'), 'scores': r.get('scores'),
-                     'clips': [{'segs': v['segs'], 'cuts': v.get('cuts'), 'back': v.get('back')} for v in p['variants']]} for p, r in zip(pls, res)]
+                     'clips': [dict({'segs': v['segs'], 'cuts': v.get('cuts'), 'back': v.get('back')}, **{q: 1 for q in ('probe', 'solo') if v.get(q)}) for v in p['variants']]}
+                    for p, r in zip(pls, res)]
     for h, w in zip([c for e in ear['heard'] for c in e['clips']], [w for z in by for w in z]):
         h['text'] = [[x['start'], x.get('confidence'), x['text']] for x in w]
     return ear
