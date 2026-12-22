@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Студия «Без сказок»: восстановление на ЧИСТОМ сервере из копий в Telegram (Главный план 4.3, версия 1 от 18.12.2026).
-# ⚠️ Ещё не проверен на чистой машине — это пункт 4.4. До проверки не говорим, что восстановление работает.
+# Студия «Без сказок»: восстановление на ЧИСТОМ сервере из копий в Telegram или на Google Диске (Главный план 4.3, версия 2 от 22.12.2026).
+# ⚠️ Целиком на чистом сервере ещё не проверен — это пункт 4.4: нет копии секретов (Б1) и негде было взять Docker.
+# 22.12 по частям, без Docker, на настоящих копиях с Диска проверено: база (47 таблиц), Студия на ней, n8n 2.49.5 и все 43 процесса,
+# Студия видит n8n, сервер монтажа запускается (docs/АВАРИЯ.md, «Что проверено»). Проверка нашла две ошибки шага 8 — исправлены.
 #
 # Нужны три файла из Telegram (чат с ботом конвейера) и пароль ключа копий:
 #   bez-skazok-backup-key.age            — ключ копий (закреплён)
@@ -135,18 +137,32 @@ docker compose exec -T studio python -m app.backup restore < "$DBFILE" | tail -n
 step "8. n8n: процессы и входы"
 docker compose up -d n8n >/dev/null 2>&1 || fail "n8n не запустился"
 for _ in $(seq 1 60); do docker compose exec -T n8n wget -qO- http://127.0.0.1:5678/healthz >/dev/null 2>&1 && break; sleep 3; done
+# сначала входы, потом процессы: n8n не включает процесс, вход которого «не существует»
 docker compose cp "$W/s/n8n/credentials.json" n8n:/tmp/restore-c.json >/dev/null &&
-  docker compose exec -T n8n n8n import:credentials --input=/tmp/restore-c.json | tail -n 2 || echo "   ⚠️ входы не залились — смотри вывод выше"
+  docker compose exec -T n8n n8n import:credentials --input=/tmp/restore-c.json </dev/null | tail -n 2 || echo "   ⚠️ входы не залились — смотри вывод выше"
 docker compose cp "$W/s/n8n/workflows.json" n8n:/tmp/restore-w.json >/dev/null &&
-  docker compose exec -T n8n n8n import:workflow --input=/tmp/restore-w.json | tail -n 2 || echo "   ⚠️ процессы не залились — смотри вывод выше"
-docker compose exec -T n8n rm -f /tmp/restore-c.json /tmp/restore-w.json
+  docker compose exec -T n8n n8n import:workflow --input=/tmp/restore-w.json </dev/null | tail -n 1 || echo "   ⚠️ процессы не залились — смотри вывод выше"
+docker compose exec -T n8n rm -f /tmp/restore-c.json /tmp/restore-w.json </dev/null
+# n8n 2.x после импорта выключает ВСЕ процессы. Проверено 22.12 на 2.49.5: включает только publish:workflow по одному (update:workflow больше нет,
+# --activeState=fromJson в обычном режиме не работает), и процесс включится, лишь когда включены те, кого он вызывает (К5 → К8, К2 → К6 → К6-А), —
+# поэтому несколько кругов. Код выхода у команды всегда 0 — смотрим на текст. </dev/null — иначе docker съест список и включится только первый.
+# Ответ — сначала в переменную: «n8n … | grep -q» закрывал трубу на первой строке, n8n зависал и съедал 4 ГБ памяти (прогон 22.12).
 if [ "$STAND" = 1 ]; then
-  docker compose exec -T n8n n8n update:workflow --all --active=false >/dev/null 2>&1 || true
+  docker compose exec -T n8n n8n unpublish:workflow --all </dev/null >/dev/null 2>&1 || true
   echo "   стенд: все процессы выключены"
 else
-  # были включены на старом сервере — включаем (в n8n 2.x команда может отличаться: проверим в 4.4; запасной ход — Студия n8n_set_active)
-  python3 -I -c "import json,sys;print('\n'.join(w['id'] for w in json.load(open(sys.argv[1])) if w.get('active')))" "$W/s/n8n/workflows.json" |
-    while read -r id; do docker compose exec -T n8n n8n update:workflow --id="$id" --active=true >/dev/null 2>&1 || echo "   ⚠️ не включился $id"; done
+  TODO=$(python3 -I -c "import json,sys;print(' '.join(w['id'] for w in json.load(open(sys.argv[1])) if w.get('active')))" "$W/s/n8n/workflows.json")
+  WANT=$(echo $TODO | wc -w)
+  for _ in 1 2 3 4; do
+    LEFT=""
+    for id in $TODO; do
+      OUT=$(docker compose exec -T n8n timeout 120 n8n publish:workflow --id="$id" </dev/null 2>&1)
+      grep -qiE 'failed|cannot publish|not found|no longer exists' <<<"$OUT" && LEFT="$LEFT $id"
+    done
+    [ -z "$LEFT" ] || [ "$LEFT" = "$TODO" ] && { TODO=$LEFT; break; }
+    TODO=$LEFT
+  done
+  echo "   включено процессов: $((WANT - $(echo $TODO | wc -w))) из $WANT${TODO:+ · не включились: $TODO (в Студии: n8n_set_active, или включи руками в n8n)}"
 fi
 docker compose restart n8n >/dev/null 2>&1
 
