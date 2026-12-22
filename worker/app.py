@@ -36,6 +36,10 @@ try:  # 22.12 Главный план 10.2: шаги выпуска — гото
     import steps
 except Exception:  # noqa
     steps = None
+try:  # 22.12 задача 71: «слух» — склейки и оговорки по звуку (ear.py); нет модуля — план без него, как раньше
+    import ear as mear
+except Exception:  # noqa
+    mear = None
 try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py); нет модуля — длинные как раньше, /vertical/* отвечают «нет модуля»
     import vertical
 except Exception:  # noqa
@@ -2693,6 +2697,19 @@ def _la_check_fetch(d, file_id):
             json.dump({'status': 'error', 'error': str(e)[-500:]}, f, ensure_ascii=False)
 
 
+def _ear_check(d, data, audio):
+    p_ = os.path.join(d, 'ear_check.json')
+    try:
+        os.path.isfile(p_) and os.remove(p_)
+        t0 = time.time()
+        res = dict(ear_run(d, data, audio, 600), took_s=round(time.time() - t0, 1))
+    except Exception as e:  # noqa
+        res = {'status': 'error', 'error': str(e)[-500:]}
+    with open(p_ + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(res, f, ensure_ascii=False)
+    os.replace(p_ + '.tmp', p_)
+
+
 def do_asr_check(b):
     """Инструмент Студии local_asr_check. action: start — звук записи с Диска и GigaAM; status — итог: время, скорость, память,
     слова GigaAM в окнах windows_ms, и сверка, если переданы слова AssemblyAI (words); clean — убрать папку проверки."""
@@ -2702,6 +2719,20 @@ def do_asr_check(b):
         _la_stop(d)
         shutil.rmtree(d, ignore_errors=True)
         return {'status': 'cleaned'}
+    if act == 'ear':   # 22.12 задача 71: «слух» на прошлой записи — ничего в выпуске не меняет
+        if any(j.get('status') == 'running' for j in JOBS.values()):
+            return {'status': 'busy_montage', 'note': 'идёт монтаж — проверка подождёт'}
+        own = os.path.join(MEDIA, clean(b.get('episode_id') or 'x', 80), 'audio.mp3')
+        audio = own if os.path.isfile(own) else os.path.join(d, 'audio.mp3')
+        if not os.path.isfile(audio):
+            return {'status': 'no_audio', 'note': 'звука на сервере нет — сначала action start: возьмёт его с Диска'}
+        os.makedirs(d, exist_ok=True)
+        sil, _lv = silence_map(audio)
+        data = dict(b['data'], au={'screen_share': 0.02, 'silences': sil or []})
+        threading.Thread(target=lambda: _ear_check(d, data, audio), daemon=True).start()
+        return {'status': 'started', 'audio': 'выпуск' if audio == own else 'проверка'}
+    if act == 'ear_status':
+        return _read_json(os.path.join(d, 'ear_check.json')) or {'status': 'running' if os.path.isfile(os.path.join(d, 'ear_in.json.gz')) else 'none'}
     if act == 'start':
         if not LOCAL_ASR_ON:
             return {'status': 'off', 'note': 'нет модуля asr_local или LOCAL_ASR=0'}
@@ -2784,6 +2815,72 @@ PLAN_IN_FILE = 'plan_in.json.gz'   # всё, из чего считался пл
 PLAN_FILE = 'plan.json.gz'         # сам план
 
 
+# ---------- «слух»: склейки и оговорки по звуку (22.12, Главный план 5, задача 71; worker/ear.py) ----------
+# План готов — до сборки сервер прослушивает каждую склейку дубля и каждую оговорку (GigaAM, ≈ 20–40 с): чистое человеку не показывает,
+# слышную оговорку вырезает, вырезанное по ошибке возвращает. Отдельным процессом: память освобождается сразу. Не вышло — план как раньше.
+# Выключить на сервере: EAR=0 в worker.env; у направления — переключатель fx_ear.
+EAR_ON = mear is not None and LOCAL_ASR_ON and os.environ.get('EAR', '1') != '0'
+EAR_FILE = 'ear.json'
+EAR_WAIT_S = 170
+
+
+def ear_on(data):
+    did = str((data.get('ep') or {}).get('direction_id'))
+    d = next((x for x in data.get('dirs') or [] if isinstance(x, dict) and str(x.get('id')) == did), {})
+    return str(d.get('fx_ear') or '').upper() == 'TRUE'
+
+
+def ear_run(d, data, audio, wait_s=EAR_WAIT_S):
+    """Итог ear.py для папки d или {'status': почему не вышло}. Тот же вход и тот же звук — берём прошлый итог."""
+    if not EAR_ON:
+        return {'status': 'off'}
+    if not os.path.isfile(audio):
+        return {'status': 'no_audio'}
+    out, inp = os.path.join(d, EAR_FILE), os.path.join(d, 'ear_in.json.gz')
+    fp_ = steps.fp(mear.VERSION, mplan.VERSION, data, steps.sig(audio)) if steps is not None else None
+    old = _read_json(out)
+    if fp_ and old.get('fp') == fp_ and old.get('status') == 'done':
+        return dict(old, reused=True)
+    m = mem_info()
+    if m.get('limit_gb') and m.get('used_gb') is not None and m['limit_gb'] - m['used_gb'] < 1.2:
+        return {'status': 'low_memory', 'free_gb': round(m['limit_gb'] - m['used_gb'], 2)}
+    with gzip.open(inp, 'wt', encoding='utf-8', compresslevel=5) as f:
+        json.dump(data, f, ensure_ascii=False)
+    new = out + '.new'
+    if os.path.isfile(new):
+        os.remove(new)
+    env = dict(os.environ, OMP_NUM_THREADS=str(asr_local.THREADS), HF_HOME=os.path.join(STATE, 'hf'), HF_HUB_DISABLE_TELEMETRY='1',
+               HF_HUB_DISABLE_PROGRESS_BARS='1', PYTHONUNBUFFERED='1')
+    try:
+        with open(os.path.join(d, 'ear.log'), 'ab') as lg:
+            subprocess.run(['nice', '-n', '5', sys.executable, os.path.abspath(mear.__file__), 'run', inp, audio, new, '--state', STATE],
+                           stdout=lg, stderr=subprocess.STDOUT, env=env, cwd=d, timeout=wait_s)
+    except subprocess.TimeoutExpired:
+        return {'status': 'timeout', 'waited_s': wait_s}
+    res = _read_json(new) or {'status': 'error', 'error': 'нет итога (см. ear.log)'}
+    if res.get('status') == 'done':
+        res['fp'] = fp_
+        with open(new, 'w', encoding='utf-8') as f:
+            json.dump(res, f, ensure_ascii=False)
+        os.replace(new, out)
+    return res
+
+
+def ear_for_plan(ep, data):
+    """tr.ear для плана: что ещё вырезать, что вернуть, какие места показать. Слух не сработал — только пометка почему (план не меняется)."""
+    try:
+        e = ear_run(epdir(ep), data, os.path.join(epdir(ep), 'audio.mp3'))
+    except Exception as x:  # noqa
+        e = {'status': 'error', 'error': str(x)[-300:]}
+    if e.get('status') == 'done':
+        st = e.get('stats') or {}
+        print('слух: %s — склеек %s, чистых %s, вырезано ещё %s, возвращено %s, мест человеку %s (%s с%s)' % (
+            ep, st.get('joints'), st.get('clean'), st.get('cut'), st.get('restored'), st.get('review'), st.get('secs'), ', готовое' if e.get('reused') else ''), flush=True)
+        return {k: e.get(k) for k in ('v', 'cuts', 'back', 'review', 'stats')}
+    print('слух не сработал (%s) — план без него: %s' % (e.get('status'), e.get('error') or ''), flush=True)
+    return {'v': mear.VERSION if mear else '', 'cuts': [], 'back': [], 'stats': {'off': str(e.get('status')), 'error': str(e.get('error') or '')[:200]}}
+
+
 def do_plan(b):
     """К5 «План (Python)»: тот же план, что считает узел «Монтажный план» (plan.py — перенос один к одному). Пока у направления
     выключен «План монтажа в коде» (fx_plan_py), монтаж идёт по плану n8n, а этот — для сверки (stats.plan_py); включён — наоборот.
@@ -2802,7 +2899,16 @@ def do_plan(b):
         if st:
             steps.fail(epdir(ep), 'plan', e)
         raise
-    ms = int((time.time() - t0) * 1000)
+    ms, ear = int((time.time() - t0) * 1000), None
+    if ep and ear_on(data):
+        try:
+            ear = ear_for_plan(ep, data)
+            data = dict(data, tr=dict(data['tr'], ear=ear))
+            p = mplan.build(**data)
+        except Exception as e:  # noqa — план без слуха уже есть
+            print('план со слухом не вышел, беру без него:', e, flush=True)
+            data['tr'].pop('ear', None)
+            ear, p = None, mplan.build(**data)
     if ep:
         try:
             fn, fo = os.path.join(epdir(ep), PLAN_IN_FILE), os.path.join(epdir(ep), PLAN_FILE)
@@ -2818,7 +2924,7 @@ def do_plan(b):
         steps.done(epdir(ep), 'plan', {'ms': ms, 'v': mplan.VERSION, 'cuts': p['stats'].get('cuts'), 'inserts': p['stats'].get('inserts_placed')},
                    [os.path.join(epdir(ep), PLAN_FILE)])
     print('план на Python: %s — %d мс, вырезов %s, вставок %s' % (ep, ms, p['stats'].get('cuts'), p['stats'].get('inserts_placed')), flush=True)
-    return {'ok': True, 'version': mplan.VERSION, 'ms': ms, 'plan': p}
+    return {'ok': True, 'version': mplan.VERSION, 'ms': ms, 'plan': p, 'ear': ear}
 
 
 @app.post('/plan')
@@ -5913,6 +6019,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
            (('plan_py',) if mplan is not None else ('plan_py_missing',)) + (('steps',) if STEPS_ON else ('steps_off',)) + \
+           (('ear',) if EAR_ON else ('ear_off',)) + \
            (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 

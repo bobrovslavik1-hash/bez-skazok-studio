@@ -57,6 +57,24 @@ def _windows(text: str):
     return res[:12]
 
 
+def _ear_data(eid: str) -> dict:
+    """Вход плана для «слуха» на прошлой записи (22.12, задача 71): слова записи (asr.json в папке выпуска), сценарий, направление. Вставки —
+    из сценария, как будто все готовы: слуху важны только их места."""
+    import json
+    import os
+    row = db.q1('SELECT id, direction_id, script FROM k_episodes WHERE id = %s', (eid,)) or {}
+    p = os.path.join(config.MEDIA_DIR, eid, 'asr.json')
+    if not os.path.isfile(p):
+        raise ValueError('слов записи нет на сервере (папка выпуска живёт 7 дней)')
+    with open(p, encoding='utf-8') as f:
+        words = [{'text': w.get('text'), 'start': w.get('start'), 'end': w.get('end')} for w in json.load(f).get('words') or [] if w.get('text') is not None]
+    sc = row.get('script') or {}
+    sc = json.loads(sc or '{}') if isinstance(sc, str) else sc
+    d = db.q1("SELECT to_jsonb(d) AS d FROM studio_directions d WHERE workspace_id = 'main' AND id = %s", (row.get('direction_id'),)) or {}
+    ins = [{'marker': str(i.get('marker')), 'kind': i.get('kind'), 'path': '/x/%s.jpg' % i.get('marker'), 'status': 'ok', 'note': '', 'spec': {}} for i in sc.get('inserts') or []]
+    return {'ep': {'id': eid, 'direction_id': row.get('direction_id'), 'script': sc}, 'tr': {'words': words}, 'ins': ins, 'dirs': [dict(d.get('d') or {}, id=row.get('direction_id'))]}
+
+
 def check(episode_id: str, action: str = 'status', windows: str = '') -> dict:
     row = db.q1('SELECT id, status, drive_file_id, edl FROM k_episodes WHERE id = %s', (episode_id,))
     if not row:
@@ -66,6 +84,8 @@ def check(episode_id: str, action: str = 'status', windows: str = '') -> dict:
     body = {'episode_id': row['id'], 'action': action or 'status', 'drive_file_id': row.get('drive_file_id') or '',
             'windows_ms': _windows(windows)}
     src = ''
+    if body['action'] == 'ear':
+        body['data'] = _ear_data(row['id'])
     if body['action'] == 'status':
         ws, src = _rec_words(row.get('edl') or {})
         if ws:

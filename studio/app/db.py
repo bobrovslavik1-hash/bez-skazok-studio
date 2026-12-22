@@ -621,6 +621,10 @@ UPDATE studio_directions SET fx_plan_py = 'FALSE' WHERE fx_plan_py IS NULL;
 -- (запись, звук, слова, куски сборки) берутся готовыми. Выключено — как до 22.12: временный сбой — один раз пересборка под новым номером.
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_resume TEXT;
 UPDATE studio_directions SET fx_resume = 'TRUE' WHERE fx_resume IS NULL;
+-- 22.12, задача 71 (Главный план 5) «Слух: склейки и оговорки по звуку»: до сборки сервер монтажа прослушивает склейки дублей и оговорки
+-- (worker/ear.py) — чистое не показывает в нарезке, слышную оговорку вырезает, вырезанное по ошибке возвращает. Выключено — как раньше.
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ear TEXT;
+UPDATE studio_directions SET fx_ear = 'FALSE' WHERE fx_ear IS NULL;
 -- шаги выпуска: копия отметок сервера монтажа (steps.json в папке выпуска) и сбои К5 (шаг «k5»); пишет Студия (steps.sync) и k_montage_failed
 CREATE TABLE IF NOT EXISTS k_steps (
   episode_id TEXT NOT NULL, step TEXT NOT NULL, status TEXT, input_hash TEXT, artifact_path TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ,

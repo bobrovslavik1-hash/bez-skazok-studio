@@ -1,0 +1,42 @@
+{
+ "about": "К5 22.12 (задача 71, Л2): «слух» — worker/ear.py. Вносит Студия: n8n_edit_node field «__file__». Выключено (fx_ear) — план тот же до миллисекунды. Проверка: worker/tests/plan_parity_test.py, ear_test.py",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_plan_py', 'FALSE') AS fx_plan_py FROM studio_directions",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_plan_py', 'FALSE') AS fx_plan_py, coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear FROM studio_directions",
+    "why": "К5 видит переключатель «Слух»"
+   },
+   {
+    "node": "План (Python)",
+    "field": "parameters.options.timeout",
+    "new": "240000",
+    "why": "сервер слушает склейки до 170 с"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "for (const c of MANUAL) { cuts.push(c); retakes.push(c); }",
+    "new": "for (const c of MANUAL) { cuts.push(c); retakes.push(c); }\n// 22.12 «слух» (fx_ear, worker/ear.py, задача 71): сервер монтажа прослушал склейки и спорные места — вот что ещё вырезать (cuts), что вернуть\n// из вырезанного (back) и какие места остались человеку (review). Приходит с ответом «План (Python)». Нет его — всё как раньше.\nconst EAR = (() => { const e = tr.ear || (PY && PY.ear); return e && Array.isArray(e.cuts) && Array.isArray(e.back) && CUT_RETAKES ? e : null; })();\nif (EAR) {\n  for (const [x, y] of EAR.back) for (const c of retakes.slice()) {\n    if (x >= c[1] || y <= c[0] || MANUAL.some(m => m[0] === c[0] && m[1] === c[1])) continue;   // твой вырез не отменяем\n    if (x <= c[0]) c[0] = Math.min(y, c[1]);\n    else if (y >= c[1]) c[1] = x;\n    else { const n = [y, c[1]]; cuts.push(n); retakes.push(n); c[1] = x; }\n  }\n  for (const [a, b] of EAR.cuts) { const c = [a, b]; cuts.push(c); retakes.push(c); }\n}",
+    "why": "22.12 «слух»: лишние вырезы, возвраты и готовый список мест от сервера"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "} catch (e) { REVIEW.length = 0; }",
+    "new": "} catch (e) { REVIEW.length = 0; }\nif (EAR && Array.isArray(EAR.review)) REVIEW.splice(0, REVIEW.length, ...EAR.review);   // 22.12 «слух»: человеку остались только эти места",
+    "why": "22.12 «слух»: лишние вырезы, возвраты и готовый список мест от сервера"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "stats.local_asr = (() => { try { const l = tr.local_asr; if (!l) return null; return { status: l.status, model: l.model, asr_s: l.asr_s, waited_s: l.waited_s, speed_x: l.speed_x, retimed: l.retimed_n, inserted: l.inserted_n, suspect: l.suspect || null, error: l.error ? String(l.error).slice(0, 200) : null, inserted_at: (l.inserted || []).slice(0, 20).map(x => ({ at_ms: Math.round(toOut(x.at)), text: x.text, why: x.why })) }; } catch (e) { return null; } })();",
+    "new": "stats.local_asr = (() => { try { const l = tr.local_asr; if (!l) return null; return { status: l.status, model: l.model, asr_s: l.asr_s, waited_s: l.waited_s, speed_x: l.speed_x, retimed: l.retimed_n, inserted: l.inserted_n, suspect: l.suspect || null, error: l.error ? String(l.error).slice(0, 200) : null, inserted_at: (l.inserted || []).slice(0, 20).map(x => ({ at_ms: Math.round(toOut(x.at)), text: x.text, why: x.why })) }; } catch (e) { return null; } })();\nif (EAR) stats.ear = EAR.stats || null;   // 22.12: сколько склеек чистых, что вырезано и возвращено по звуку",
+    "why": "22.12 «слух»: лишние вырезы, возвраты и готовый список мест от сервера"
+   }
+  ]
+ }
+}

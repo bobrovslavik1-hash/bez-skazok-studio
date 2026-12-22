@@ -454,7 +454,8 @@ async def local_asr_check(episode_id: str, action: str = 'status', windows: str 
     берёт звук записи прямо с Диска и распознаёт GigaAM (минуты; идёт монтаж — откажет); status — итог: скорость (speed_x — во
     сколько раз быстрее звука), память, слова GigaAM в окнах windows («116-135, 200-210» — секунды записи) и сверка со словами
     AssemblyAI этого выпуска (merge: retimed — у каких слов время GigaAM и почему, inserted — какие слова вставлены); clean —
-    убрать папку проверки (/data/media/_asrcheck/<выпуск>)."""
+    убрать папку проверки (/data/media/_asrcheck/<выпуск>); ear — «слух» (22.12): прослушать склейки и оговорки этой записи, ear_status —
+    его итог (stats, heard — что услышано в каждом месте)."""
     try:
         return await _run(localasr.check, episode_id.strip(), action.strip() or 'status', windows)
     except Exception as e:  # noqa
