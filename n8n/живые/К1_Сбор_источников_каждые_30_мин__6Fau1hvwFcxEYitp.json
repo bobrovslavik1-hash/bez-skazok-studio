@@ -1,0 +1,269 @@
+{
+ "id": "6Fau1hvwFcxEYitp",
+ "name": "К1 · 📡 Сбор источников (каждые 30 мин)",
+ "active": false,
+ "nodes": [
+  {
+   "id": "3d172363-7854-40e1-8fa0-61dcee26ad9a",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -440
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## 📡 К1 · Сбор источников — ВЫКЛЮЧЕН 26.11.2026\nИсточники теперь живут в Студии (раздел «Источники», таблица studio_sources), и Студия сама собирает ленты раз в 30 минут в k_items.\nЛист sources в Google Таблице больше не используется.\n\nЭтот процесс оставлен как запасной: не включай его, иначе будет два сборщика.",
+    "height": 300,
+    "width": 600
+   }
+  },
+  {
+   "id": "cae98af3-f711-497e-a06f-7765bb726b61",
+   "name": "Каждые 30 минут",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "minutes",
+       "minutesInterval": 30
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "fbf884f7-ede3-46f6-bfac-df80b34da528",
+   "name": "Направления",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.7,
+   "retryOnFail": true,
+   "maxTries": 5,
+   "waitBetweenTries": 5000,
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "documentId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "1caGkXoIDHJ9ypKVzXny4zN840qyxTpBGXKjsmg6hilw"
+    },
+    "options": {},
+    "sheetName": {
+     "__rl": true,
+     "mode": "name",
+     "value": "directions"
+    }
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "5bcebdfe-dc5b-4205-88bb-d951b5a9cb84",
+   "name": "Источники",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.7,
+   "executeOnce": true,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "documentId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "1caGkXoIDHJ9ypKVzXny4zN840qyxTpBGXKjsmg6hilw"
+    },
+    "options": {},
+    "sheetName": {
+     "__rl": true,
+     "mode": "name",
+     "value": "sources"
+    }
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "1827035d-a34f-4a27-9a05-35877d54bfae",
+   "name": "Что проверять",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    320,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Какие источники проверять сейчас: только включённые направления с sources_on = TRUE\nconst on = v => String(v).toUpperCase() === 'TRUE';\nconst dirs = $('Направления').all().map(i => i.json).filter(d => d && d.id && on(d.enabled) && on(d.sources_on));\nconst ids = new Set(dirs.map(d => String(d.id)));\nconst out = [];\nfor (const s of $input.all().map(i => i.json)) {\n  if (!s || !on(s.enabled) || !ids.has(String(s.direction_id))) continue;\n  const type = String(s.type || 'rss').toLowerCase().trim();\n  const raw = String(s.url || '').trim(); if (!raw) continue;\n  let fetch_url = raw;\n  if (type === 'youtube') fetch_url = raw.startsWith('http') ? raw : 'https://www.youtube.com/feeds/videos.xml?channel_id=' + raw;\n  else if (type === 'telegram') fetch_url = 'http://rsshub:1200/telegram/channel/' + raw.replace(/^@/, '').replace(/^https?:\\/\\/t\\.me\\/(s\\/)?/, '').replace(/\\/.*$/, '');\n  else if (type === 'x') continue; // X платный — подключим отдельным узлом, когда понадобится\n  out.push({ json: { direction_id: String(s.direction_id), source_name: s.name || raw, source_type: type, fetch_url, weight: Number(s.weight) || 1 } });\n}\nreturn out;\n"
+   }
+  },
+  {
+   "id": "5b15a4c8-e0c3-4af0-922a-377997675204",
+   "name": "Читаю ленту",
+   "type": "n8n-nodes-base.rssFeedRead",
+   "typeVersion": 1.2,
+   "retryOnFail": true,
+   "maxTries": 2,
+   "waitBetweenTries": 3000,
+   "onError": "continueRegularOutput",
+   "position": [
+    540,
+    0
+   ],
+   "parameters": {
+    "options": {},
+    "url": "={{ $json.fetch_url }}"
+   }
+  },
+  {
+   "id": "ce38e2fb-59fa-4e27-b48d-8c6b786630ab",
+   "name": "Нормализация",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    760,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Приводим материалы из всех лент к одному виду; берём только свежие (48 ч)\nconst out = []; const now = Date.now();\nconst strip = s => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\n$input.all().forEach((it, i) => {\n  const r = it.json || {};\n  const link = r.link || (typeof r.guid === 'string' && r.guid.startsWith('http') ? r.guid : '');\n  if (!link) return;\n  let src; try { src = $('Что проверять').itemMatching(i).json; } catch (e) { return; }\n  const pub = r.isoDate || r.pubDate || r.published || '';\n  const t = pub ? new Date(pub).getTime() : now;\n  if (!isNaN(t) && now - t > 48 * 3600 * 1000) return;\n  const html = String(r.content || r['content:encoded'] || r.description || '');\n  let media = (r.enclosure && r.enclosure.url) || '';\n  if (!media) { const m = html.match(/<(?:video|source|img)[^>]+src=\"([^\"]+)\"/i); if (m) media = m[1]; }\n  out.push({ json: { direction_id: src.direction_id, source_name: src.source_name, source_type: src.source_type, weight: Number(src.weight) || 1, url: link, title: strip(r.title).slice(0, 300), summary: strip(r.contentSnippet || html).slice(0, 1500), media_url: media, published_at: isNaN(t) ? new Date().toISOString() : new Date(t).toISOString() } });\n});\nreturn out;\n"
+   }
+  },
+  {
+   "id": "cbe366b7-c72d-4303-ae99-9a15fc150d06",
+   "name": "Пачка для базы",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    980,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Все новые материалы одной пачкой в базу (одним запросом)\nconst rows = $input.all().map(i => i.json).filter(r => r && r.url);\nif (!rows.length) return [];\nreturn [{ json: { count: rows.length, b64: Buffer.from(JSON.stringify(rows), 'utf8').toString('base64') } }];\n"
+   }
+  },
+  {
+   "id": "4c07de40-f49a-440b-bcf0-8b8ee12a7350",
+   "name": "Сохранить новое",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    1200,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $json.b64 ] }}"
+    },
+    "query": "INSERT INTO k_items (direction_id, source_name, source_type, weight, url, title, summary, media_url, published_at) SELECT x.direction_id, x.source_name, x.source_type, COALESCE(x.weight, 1), x.url, x.title, x.summary, NULLIF(x.media_url, ''), NULLIF(x.published_at, '')::timestamptz FROM jsonb_to_recordset(convert_from(decode($1, 'base64'), 'UTF8')::jsonb) AS x(direction_id text, source_name text, source_type text, weight real, url text, title text, summary text, media_url text, published_at text) ON CONFLICT (direction_id, url) DO NOTHING"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Источники": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Что проверять",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Каждые 30 минут": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Направления",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Направления": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Источники",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Нормализация": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Пачка для базы",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Пачка для базы": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Сохранить новое",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Читаю ленту": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Нормализация",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Что проверять": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Читаю ленту",
+      "type": "main"
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

@@ -1,0 +1,169 @@
+{
+ "id": "WewBb7S9qti4dTbi",
+ "name": "Студия · 🎬 Публикация из Студии (очередь → К6)",
+ "active": true,
+ "nodes": [
+  {
+   "id": "p0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -220
+   ],
+   "parameters": {
+    "content": "## 🎬 Студия · публикация\nКнопка «Опубликовать» в Студии ставит выпуску статус publish_requested. Раз в минуту этот процесс забирает такие выпуски (до 3 за раз), ставит publishing и запускает К6 — тот же путь, что кнопка в боте.\n\nБез вебхука и лишних ключей: заявку может оставить только тот, кто вошёл в Студию.\nУспешные запуски не сохраняются (чтобы не засорять журнал), ошибки — сохраняются; сама публикация видна в журнале К6.",
+    "height": 240,
+    "width": 460
+   }
+  },
+  {
+   "id": "p1",
+   "name": "Каждую минуту",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    140,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "minutes",
+       "minutesInterval": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "p2",
+   "name": "Заявки на публикацию",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    360,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "UPDATE k_episodes SET status = 'publishing', updated_at = now() WHERE id IN (SELECT id FROM k_episodes WHERE status = 'publish_requested' ORDER BY updated_at LIMIT 3 FOR UPDATE SKIP LOCKED) RETURNING id AS episode_id"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "p3",
+   "name": "Есть заявка",
+   "type": "n8n-nodes-base.filter",
+   "typeVersion": 2.2,
+   "position": [
+    580,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "p3c1",
+       "leftValue": "={{ $json.episode_id }}",
+       "operator": {
+        "operation": "notEmpty",
+        "singleValue": true,
+        "type": "string"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "p4",
+   "name": "Публикация (К6)",
+   "type": "n8n-nodes-base.executeWorkflow",
+   "typeVersion": 1.3,
+   "position": [
+    800,
+    0
+   ],
+   "parameters": {
+    "mode": "each",
+    "options": {
+     "waitForSubWorkflow": false
+    },
+    "workflowId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "C8kXFSVvCkAlO0lt"
+    },
+    "workflowInputs": {
+     "attemptToConvertTypes": false,
+     "convertFieldsToString": true,
+     "mappingMode": "defineBelow",
+     "matchingColumns": [],
+     "schema": [],
+     "value": {}
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Есть заявка": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Публикация (К6)",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Заявки на публикацию": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Есть заявка",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Каждую минуту": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Заявки на публикацию",
+      "type": "main"
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "none",
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

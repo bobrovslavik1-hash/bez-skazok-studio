@@ -1,0 +1,192 @@
+{
+ "id": "YLJmkqV6lzdzjgNf",
+ "name": "Студия · 🔑 Проверка входа YouTube",
+ "active": true,
+ "nodes": [
+  {
+   "id": "c0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -40,
+    -260
+   ],
+   "parameters": {
+    "color": 4,
+    "height": 220,
+    "width": 620,
+    "content": "## 🔑 Проверка входа YouTube\nСтудия (раздел «Подключения») спрашивает: есть ли вход в YouTube и к какому каналу он привязан. Только чтение: список «мои каналы», ничего не публикует.\nПроверяются все входы: «YouTube — канал «Без сказок»» (новости, К6) и «YouTube — Автоматизация» (07.12). Новый канал направления — ещё один узел «мои каналы» по цепочке + строка в NODES в «Итог проверки».\nВызывает Студия по внутреннему адресу с ключом сервера монтажа. Успешные запуски не сохраняются."
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Студия спрашивает",
+   "webhookId": "3b7d9e21-6c4a-4f58-a1d2-7e9c0b5f4a13",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "options": {},
+    "path": "studio-yt-check",
+    "responseMode": "lastNode"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "c2",
+   "name": "YouTube: мои каналы",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    240,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "method": "GET",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "response": {
+      "response": {
+       "fullResponse": true,
+       "neverError": true
+      }
+     },
+     "timeout": 15000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "snippet"
+      },
+      {
+       "name": "mine",
+       "value": "true"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/channels"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "c4",
+   "name": "YouTube: мои каналы (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    480,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "method": "GET",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "response": {
+      "response": {
+       "fullResponse": true,
+       "neverError": true
+      }
+     },
+     "timeout": 15000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "snippet"
+      },
+      {
+       "name": "mine",
+       "value": "true"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/channels"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "c3",
+   "name": "Итог проверки",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    720,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Итог для Студии: вход есть? к какому каналу? Секретов здесь нет — только имя и адрес канала.\n// (07.12) Проверяем все входы YouTube: верхний уровень — вход К6 (новости, как раньше), by_cred — каждый вход по id.\nfunction sum(cid, r) {\n  r = r || {};\n  const out = { credential_id: cid, ok: false, channels: [], error: '' };\n  if (r.error) {\n    const m = String((r.error && r.error.message) || r.error || '');\n    out.error = /access token|credential/i.test(m) ? 'no_login' : m.slice(0, 300);\n  } else if (r.statusCode && r.statusCode >= 400) {\n    const e = (r.body && r.body.error) || {};\n    out.error = (r.statusCode === 401 ? 'expired: ' : '') + String(e.message || ('HTTP ' + r.statusCode)).slice(0, 300);\n  } else {\n    const items = (r.body && r.body.items) || [];\n    out.channels = items.map(c => { const s = c.snippet || {}; return { id: c.id, title: s.title || '', url: s.customUrl ? 'https://www.youtube.com/' + s.customUrl : 'https://www.youtube.com/channel/' + c.id }; });\n    out.ok = items.length > 0;\n    if (!items.length) out.error = 'no_channel';\n  }\n  return out;\n}\nconst NODES = { 'Ayp26tMcBVjCtBBM': 'YouTube: мои каналы', 'RrI6NYu65WD1L8nw': 'YouTube: мои каналы (Автоматизация)' };\nconst by_cred = {};\nfor (const [cid, node] of Object.entries(NODES)) {\n  let r; try { r = $(node).first().json; } catch (e) { r = { error: 'не выполнено: ' + e.message }; }\n  by_cred[cid] = sum(cid, r);\n}\nreturn [{ json: { ...by_cred['Ayp26tMcBVjCtBBM'], by_cred } }];\n"
+   }
+  }
+ ],
+ "connections": {
+  "Студия спрашивает": {
+   "main": [
+    [
+     {
+      "node": "YouTube: мои каналы",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: мои каналы": {
+   "main": [
+    [
+     {
+      "node": "YouTube: мои каналы (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: мои каналы (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "Итог проверки",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "none",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

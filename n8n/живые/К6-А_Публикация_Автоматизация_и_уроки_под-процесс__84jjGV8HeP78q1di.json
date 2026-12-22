@@ -1,0 +1,926 @@
+{
+ "id": "84jjGV8HeP78q1di",
+ "name": "К6-А · 🚀 Публикация «Автоматизация и уроки» (под-процесс)",
+ "active": true,
+ "nodes": [
+  {
+   "id": "591ca345-d76d-45f7-b720-7d527a49a9d0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -420
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## 🚀 К6-А · Публикация «Автоматизация и уроки»\nКопия К6 (07.12) под вход «YouTube — Автоматизация» (RrI6NYu65WD1L8nw, канал @gnosis_key). Её зовёт К6: у выпуска направление с этим входом → сюда, сам К6 такой выпуск не трогает.\nВсё остальное — как в К6: выпуск + шортсы, субтитры, отметка ИИ, итог в бот, потом Студия публикует Facebook/Threads ключами направления.\nПравка логики — в обоих процессах (К6 и К6-А).\n\nЗапускается кнопкой «Опубликовать на YouTube» в Студии или «✅ Опубликовать» под превью в боте.\n\nYouTube: выпуск + шортсы. Заголовки, описания и хэштеги — со страницы выпуска в Студии (meta.pub), хэштеги канала — из «Направлений». Нет текстов — берём из сценария. В описании шортса — ссылка на полный выпуск.\nДоступ к видео — Студия → «Направления» → Публикация (сейчас «ограниченный»: открывает Alex в YouTube Studio).\nFacebook и Threads публикует сама Студия — кнопками у площадок на странице выпуска; последний узел ставит их в очередь, только если они включены в направлении.\nПовторное нажатие безопасно: уже загруженное второй раз не грузится; если что-то не загрузилось — статус «частично», можно нажать ещё раз.\nTikTok: вручную — шортсы и подписи в Студии.\n\nЛимит YouTube API: загрузки (videos.insert) — отдельная квота, по умолчанию 100 в сутки на проект (с 2026 г.).",
+    "height": 330,
+    "width": 520
+   }
+  },
+  {
+   "id": "f3b46e53-13a2-4a3f-ade8-e875ca6d090a",
+   "name": "Старт",
+   "type": "n8n-nodes-base.executeWorkflowTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "inputSource": "passthrough"
+   }
+  },
+  {
+   "id": "db9f5e56-8bc7-472a-8f1d-b277613108b5",
+   "name": "Загрузить эпизод",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $json.episode_id ] }}"
+    },
+    "query": "SELECT e.id, e.direction_id, e.script, e.meta, e.youtube_id, (SELECT to_jsonb(d)->>'hashtags' FROM studio_directions d WHERE d.workspace_id = 'main' AND d.id = e.direction_id) AS dir_hashtags, (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.edl->'inserts') = 'array' THEN e.edl->'inserts' ELSE '[]'::jsonb END) x WHERE x->>'kind' = 'ai_image')::int AS ai_inserts FROM k_episodes e WHERE e.id = $1"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "1e5c7b6f-0b57-43f2-882f-7eb33213678a",
+   "name": "Что публикуем",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    320,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Что и куда публикуем. Повторное нажатие безопасно: уже загруженное (выпуск, шортсы) второй раз не грузим.\n// Тексты — со страницы выпуска в Студии (meta.pub: Claude пишет, человек правит); нет их — как раньше, из сценария.\nconst ep = $('Загрузить эпизод').first().json;\nconst on = v => String(v).toUpperCase() === 'TRUE';\nconst d = $input.all().map(i => i.json).find(x => x && String(x.id) === String(ep.direction_id)) || {};\nconst s = typeof ep.script === 'string' ? JSON.parse(ep.script || '{}') : (ep.script || {});\nconst meta = typeof ep.meta === 'string' ? JSON.parse(ep.meta || '{}') : (ep.meta || {});\nconst pub = meta.pub && typeof meta.pub === 'object' ? meta.pub : {};\nconst pyt = pub.youtube || {};\nconst privacy = ['public', 'unlisted', 'private'].includes(String(d.youtube_privacy || '').toLowerCase()) ? String(d.youtube_privacy).toLowerCase() : 'public';\n// хэштеги: канала (Студия → «Направления») + по темам выпуска; без повторов, до 8\nconst tagsOf = (...lists) => {\n  const seen = new Set(), out = [];\n  for (const l of lists) for (const t0 of (Array.isArray(l) ? l : String(l || '').split(/[\\s,;]+/))) {\n    const t = String(t0 || '').trim().replace(/\\s+/g, '');\n    if (!t || t === '#') continue;\n    const h = t.startsWith('#') ? t : '#' + t;\n    if (!seen.has(h.toLowerCase())) { seen.add(h.toLowerCase()); out.push(h); }\n  }\n  return out.slice(0, 8).join(' ');\n};\n// хэштеги — в конце описания, и их не отрезает потолок длины\nconst withTags = (body, tags, max) => { const tail = tags ? '\\n\\n' + tags : ''; return body.slice(0, max - tail.length) + tail; };\n// описание: текст + главы + источники фактов + авторы вставок (лицензии) + хэштеги\nconst parts = [pyt.description || s.yt_description || ''];\nif (meta.chapters_text) parts.push(meta.chapters_text);\nconst srcs = (s.source_list || []).filter(x => x.url);\nif (srcs.length) parts.push('Источники:\\n' + srcs.slice(0, 25).map(x => '• ' + (x.source_name ? x.source_name + ': ' : '') + String(x.title || '').slice(0, 90) + ' — ' + x.url).join('\\n'));\nconst credits = [...new Set((meta.credits || []).filter(Boolean))];\nif (credits.length) parts.push('Фото и видео во вставках:\\n' + credits.slice(0, 20).join('\\n'));\nconst description = withTags(parts.filter(Boolean).join('\\n\\n'), tagsOf(ep.dir_hashtags, pyt.hashtags), 4900);\nconst base = '/data/media/' + ep.id + '/out/';\nconst doneShorts = meta.yt_shorts || {};\nconst allShorts = (meta.shorts || []).map(x => {\n  const ps = (pub.shorts || {})[x.name] || {};\n  return { name: x.name, path: base + x.name + '.mp4', title: ((ps.title || x.title || s.yt_title || 'Шортс') + ' #Shorts').slice(0, 100),\n           desc: String(ps.description || ''), tags: tagsOf(ep.dir_hashtags, ps.hashtags) };\n});\n// (04.12) YouTube-канал — у каждого направления свой. Этот К6-А грузит входом K6_YT («YouTube — Автоматизация»): только выпуски направления с этим входом.\n// У направления другой канал или нет своего — YouTube пропускаем (в чужой канал не грузим). Новости без отметки — свои, как раньше.\nconst K6_YT = 'RrI6NYu65WD1L8nw';  // (07.12) копия К6 для «Автоматизация и уроки»: канал @gnosis_key\nconst ytCred = String(d.yt_credential_id || '');  // К6-А: только явно выбранный вход направления (новости сюда не идут)\nconst ytMine = ytCred === K6_YT;\n// (07.12) К6-А зовут только по заказу публикации (кнопка, бот, окно) — YouTube грузим всегда, галочка направления не нужна.\nconst ytSkip = !ytMine ? (ytCred ? 'у направления свой YouTube-канал — его публикует свой процесс (скажи Claude подключить)' : 'у направления нет своего YouTube-канала (Студия → Подключения)') : '';\nreturn [{ json: {\n  episode_id: ep.id, youtube: ytMine, yt_skip: ytSkip, tiktok: on(d.publish_tiktok), privacy,\n  main_done: ep.youtube_id || '', title: (pyt.title || s.yt_title || s.title || ep.id).slice(0, 100), description, tags: (s.tags || []).slice(0, 15).join(','),\n  final_path: base + 'final.mp4', final_url: meta.final_url || '',\n  captions: on(d.fx_yt_captions), srt_path: base + 'subs.srt',\n  synthetic: on(d.fx_ai_label === undefined ? 'TRUE' : d.fx_ai_label) && Number(ep.ai_inserts) > 0, ai_inserts: Number(ep.ai_inserts) || 0,   // картинки ИИ в выпуске → отметка на YouTube (03.12)   // дорожка субтитров на YouTube (03.12, переключатель «Субтитры на YouTube»)\n  shorts: allShorts.filter(x => !doneShorts[x.name]), shorts_total: allShorts.length, shorts_done_before: doneShorts\n} }];\n"
+   }
+  },
+  {
+   "id": "5cf94f04-a22b-4b57-95a1-52eab9f14159",
+   "name": "Начинаю публикацию",
+   "webhookId": "862b73c1-6bcc-40c4-b204-e80be3ee6c86",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    540,
+    -160
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ '🚀 Публикую ' + $json.episode_id + '…' }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "a425c2f5-04ae-4755-b10d-b0530ab1c619",
+   "name": "YouTube включён?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    540,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "f4340468-ee5b-4ebd-a5eb-04d277bb98bf",
+       "leftValue": "={{ $json.youtube }}",
+       "operator": {
+        "operation": "true",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "a10ed41f-a537-450e-b7a9-5eae9c174230",
+   "name": "Файл выпуска",
+   "type": "n8n-nodes-base.readWriteFile",
+   "typeVersion": 1,
+   "position": [
+    980,
+    -200
+   ],
+   "parameters": {
+    "fileSelector": "={{ $('Что публикуем').first().json.final_path }}",
+    "operation": "read",
+    "options": {}
+   }
+  },
+  {
+   "id": "3b64f6e8-c6ce-499d-89e1-be8673949503",
+   "name": "YouTube: выпуск",
+   "type": "n8n-nodes-base.youTube",
+   "typeVersion": 1,
+   "onError": "continueRegularOutput",
+   "position": [
+    1200,
+    -200
+   ],
+   "parameters": {
+    "binaryProperty": "data",
+    "categoryId": "25",
+    "operation": "upload",
+    "options": {
+     "defaultLanguage": "ru",
+     "description": "={{ $('Что публикуем').first().json.description }}",
+     "privacyStatus": "={{ $('Что публикуем').first().json.privacy }}",
+     "selfDeclaredMadeForKids": false,
+     "tags": "={{ $('Что публикуем').first().json.tags }}"
+    },
+    "regionCode": "US",
+    "resource": "video",
+    "title": "={{ $('Что публикуем').first().json.title }}"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "f4493ca3-8a60-4463-9839-817bf1ee28cf",
+   "name": "Шортсы списком",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1640,
+    -220
+   ],
+   "parameters": {
+    "jsCode": "// Шортсы — по одному элементу на ролик. Описание: текст со страницы выпуска, ссылка на полный выпуск, хэштеги.\nconst w = $('Что публикуем').first().json;\nconst vidOf = r => (r && (r.uploadId || r.id)) || '';\nlet vid = w.main_done || '';\ntry { vid = vidOf($('YouTube: выпуск').first().json) || vid; } catch (e) {}  // выпуск грузили раньше — номер уже в базе\nreturn (w.shorts || []).map(s => {\n  const body = [s.desc, vid ? 'Полный выпуск: https://youtu.be/' + vid : ''].filter(Boolean).join('\\n\\n');\n  const tail = s.tags ? '\\n\\n' + s.tags : '';\n  return { json: Object.assign({}, s, { description: (body.slice(0, 4900 - tail.length) + tail).trim() || w.title }) };\n});\n"
+   }
+  },
+  {
+   "id": "5b84275e-1508-4bd8-b45c-d177ae8c4b5a",
+   "name": "Файл шортса",
+   "type": "n8n-nodes-base.readWriteFile",
+   "typeVersion": 1,
+   "onError": "continueRegularOutput",
+   "position": [
+    1860,
+    -220
+   ],
+   "parameters": {
+    "fileSelector": "={{ $json.path }}",
+    "operation": "read",
+    "options": {}
+   }
+  },
+  {
+   "id": "0bd050af-4dc3-47e2-b2c7-105c710fe361",
+   "name": "YouTube: шортс",
+   "type": "n8n-nodes-base.youTube",
+   "typeVersion": 1,
+   "onError": "continueRegularOutput",
+   "position": [
+    2080,
+    -220
+   ],
+   "parameters": {
+    "binaryProperty": "data",
+    "categoryId": "25",
+    "operation": "upload",
+    "options": {
+     "defaultLanguage": "ru",
+     "description": "={{ $('Шортсы списком').item.json.description }}",
+     "privacyStatus": "={{ $('Что публикуем').first().json.privacy }}",
+     "selfDeclaredMadeForKids": false
+    },
+    "regionCode": "US",
+    "resource": "video",
+    "title": "={{ $('Шортсы списком').item.json.title }}"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "a5fa7c90-fcce-4b6f-878d-a3dceae4acdd",
+   "name": "Итог публикации",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "executeOnce": true,
+   "position": [
+    2300,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Итог публикации: честно — что загрузилось, что нет. Частичный успех можно дожать повторным «Опубликовать».\nconst w = $('Что публикуем').first().json;\n// узел YouTube отдаёт номер видео в uploadId (а не в id) — берём любой\nconst vidOf = r => (r && (r.uploadId || r.id)) || '';\nlet vidNow = ''; try { vidNow = vidOf($('YouTube: выпуск').first().json); } catch (e) {}\nconst vid = vidNow || w.main_done || '';\nconst ytShorts = Object.assign({}, w.shorts_done_before || {});\nconst failed = [];\nif (w.youtube) try {\n  const sent = $('Шортсы списком').all().map(i => i.json);\n  const res = $('YouTube: шортс').all().map(i => i.json);\n  sent.forEach((sh, i) => { const r = res[i] || {}; if (vidOf(r) && !r.error) ytShorts[sh.name] = vidOf(r); else failed.push(sh.name); });\n} catch (e) { (w.shorts || []).forEach(sh => { if (!ytShorts[sh.name]) failed.push(sh.name); }); } // шортсы не отправлялись (их нет или выпуск выключен)\nconst mainOk = !w.youtube || !!vid;\nconst allOk = mainOk && (!w.youtube || failed.length === 0);\nconst status = !mainOk ? 'preview_ready' : (allOk ? 'published' : 'partial');\nconst head = status === 'published' ? '✅ <b>Опубликовано</b>' : (status === 'partial' ? '🟠 <b>Опубликовано частично</b>' : '❌ <b>Не опубликовано</b>');\nconst lines = [head + ' · ' + w.episode_id + ' · YouTube «Автоматизация»'];\nif (w.yt_skip) lines.push('⚠️ YouTube пропущен: ' + w.yt_skip);\nif (vid) lines.push('▶️ https://youtu.be/' + vid + (w.privacy !== 'public' ? ' (' + w.privacy + ' — сделай публичным в YouTube Studio, когда проверишь)' : ''));\nObject.entries(ytShorts).forEach(([name, id]) => lines.push('📱 ' + name.replace('short_', 'Шортс ') + ': https://youtube.com/shorts/' + id));\nif (failed.length) lines.push('⚠️ Не загрузились: ' + failed.map(n => n.replace('short_', 'шортс ')).join(', ') + '. Нажми «Опубликовать» под превью ещё раз — загружу только недостающее.');\nif (w.youtube && !vid) lines.push('⚠️ YouTube не принял выпуск — проверь подключение YouTube в n8n (Credentials → «YouTube — Автоматизация») и нажми «Опубликовать» ещё раз.');\n// отметка «ИИ-контент» (если в выпуске картинки ИИ)\ntry { const ar = $('YouTube: отметка ИИ').first().json || {}; if (ar.status && ar.status.containsSyntheticMedia) lines.push('🤖 На YouTube отмечено: в выпуске картинки ИИ (' + w.ai_inserts + ')'); else lines.push('🤖 В выпуске картинки ИИ, но отметка не встала: ' + String((ar.error && (ar.error.message || ar.error)) || 'нет ответа').slice(0, 120) + '. Поставь в YouTube Studio: видео → Сведения → «Изменённый контент» → Да'); } catch (e) {}\n// дорожка субтитров (если грузили): не получилось — выпуск это не задевает\ntry { const cr = $('Субтитры: загрузить').first().json || {}; if (cr.id && !cr.error) lines.push('💬 Субтитры на YouTube загружены (кнопка «CC»)'); else lines.push('💬 Субтитры на YouTube не загрузились: ' + String((cr.error && (cr.error.message || cr.error.description || cr.error)) || 'нет ответа').slice(0, 150) + ' — выпуск это не задевает'); } catch (e) {}\nif (w.tiktok) lines.push('🎵 TikTok: шортсы и подписи — в Студии: «Выпуски» → «Подробнее» → «Публикация» («Скачать» и «Подпись для TikTok»).');\nconst metaPatch = Buffer.from(JSON.stringify({ yt_shorts: ytShorts, yt_main: vid }), 'utf8').toString('base64');\nreturn [{ json: { text: lines.join('\\n'), youtube_id: vid, episode_id: w.episode_id, status, main_ok: String(mainOk), all_ok: String(allOk), meta_b64: metaPatch } }];\n"
+   }
+  },
+  {
+   "id": "e9cc8491-a193-4abc-9b6c-23c54cb219fc",
+   "name": "Статус: опубликовано",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    2520,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $json.episode_id, $json.youtube_id, $json.status, $json.meta_b64, $json.main_ok ] }}"
+    },
+    "query": "UPDATE k_episodes SET status = $3, youtube_id = COALESCE(NULLIF($2, ''), youtube_id), meta = COALESCE(meta, '{}'::jsonb) || convert_from(decode($4, 'base64'), 'UTF8')::jsonb, updated_at = now() WHERE id = $1; UPDATE k_episodes SET status = 'used', updated_at = now() WHERE $5 = 'true' AND id = (SELECT meta->>'script_id' FROM k_episodes WHERE id = $1)"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "db8f7113-c68f-4ece-86a7-6a38e980027c",
+   "name": "Сообщить итог",
+   "webhookId": "2f19b54c-3281-4bd3-99da-7f705ff2d46b",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    2740,
+    0
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ $('Итог публикации').first().json.text }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "829b21e7-e7d1-47d9-b1dd-d73f269016dd",
+   "name": "Освободить место",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    2960,
+    0
+   ],
+   "parameters": {
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "jsonBody": "={{ { episode_id: $('Итог публикации').first().json.episode_id, delete_raw: $('Итог публикации').first().json.all_ok === 'true' } }}",
+    "method": "POST",
+    "options": {
+     "timeout": 120000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "http://worker:8080/trim"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "4da6e421-8a3f-430a-a095-689f938afc4f",
+   "name": "Выпуск уже загружен?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    760,
+    -120
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "618bc3d5-017f-4cc5-a4af-4bbda757c0ae",
+       "leftValue": "={{ $('Что публикуем').first().json.main_done }}",
+       "operator": {
+        "operation": "notEmpty",
+        "singleValue": true,
+        "type": "string"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "49fe429a-693f-44b8-af19-28c49b2f1a08",
+   "name": "Есть шортсы?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    1420,
+    -120
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "2a5b6166-b7fa-4d79-aaef-b3c35e158db6",
+       "leftValue": "={{ $('Что публикуем').first().json.shorts.length }}",
+       "operator": {
+        "operation": "gt",
+        "type": "number"
+       },
+       "rightValue": 0
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "cd965622-6a2f-485a-8a5d-1771adbc8b98",
+   "name": "Направления",
+   "notes": "Настройки направлений из Студии (раньше — Google-таблица)",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "executeOnce": true,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT (row_number() OVER (ORDER BY sort, created_at, id) + 1)::int AS row_number, id, enabled, name, mode, sources_on, inserts, ai_images, language, minutes, words_per_min, shorts, drive_folder_id, brand_color, accent_color, logo_url, style_prompt, publish_youtube, publish_telegram, publish_tiktok, youtube_privacy, stock_sources, cut_pauses, pause_cut_ms, pause_keep_ms, cut_retakes, coalesce(to_jsonb(studio_directions)->>'fx_yt_captions', 'FALSE') AS fx_yt_captions, coalesce(to_jsonb(studio_directions)->>'fx_ai_label', 'TRUE') AS fx_ai_label, coalesce(to_jsonb(studio_directions)->>'yt_credential_id', '') AS yt_credential_id FROM studio_directions WHERE workspace_id = 'main' ORDER BY sort, created_at, id"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "a3630558-2e80-45c4-b135-cc5aa2bb5a87",
+   "name": "Facebook и Threads",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    3180,
+    0
+   ],
+   "parameters": {
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "jsonBody": "={{ { episode_id: $('Итог публикации').first().json.episode_id } }}",
+    "method": "POST",
+    "options": {
+     "timeout": 30000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "http://studio:8000/internal/meta/publish"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "199dd78c-7e1e-4fb2-a5da-a7516ab779fd",
+   "name": "Субтитры на YouTube?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    1200,
+    -420
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "c1a0e001-5b1e-4c3a-9d01-0000000000c1",
+       "leftValue": "={{ !!$('Что публикуем').first().json.captions && !!($('YouTube: выпуск').first().json.uploadId || $('YouTube: выпуск').first().json.id) && !$('YouTube: выпуск').first().json.error }}",
+       "operator": {
+        "operation": "true",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "6ee8c5d8-5e18-4811-8edc-bc0fe06ad5b8",
+   "name": "Субтитры: начать",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    1420,
+    -420
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-Upload-Content-Type",
+       "value": "application/octet-stream"
+      }
+     ]
+    },
+    "jsonBody": "={{ { snippet: { videoId: $('YouTube: выпуск').first().json.uploadId || $('YouTube: выпуск').first().json.id, language: 'ru', name: 'Русский', isDraft: false } } }}",
+    "method": "POST",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "response": {
+      "response": {
+       "fullResponse": true
+      }
+     },
+     "timeout": 60000
+    },
+    "sendBody": true,
+    "sendHeaders": true,
+    "specifyBody": "json",
+    "url": "https://www.googleapis.com/upload/youtube/v3/captions?uploadType=resumable&part=snippet"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "032f7fed-cab0-4eae-bd53-e729b58224f1",
+   "name": "Файл субтитров",
+   "type": "n8n-nodes-base.readWriteFile",
+   "typeVersion": 1,
+   "onError": "continueRegularOutput",
+   "position": [
+    1640,
+    -420
+   ],
+   "parameters": {
+    "fileSelector": "={{ $('Что публикуем').first().json.srt_path }}",
+    "operation": "read",
+    "options": {}
+   }
+  },
+  {
+   "id": "32bf110c-e476-469f-99d4-1c8e13d2a4df",
+   "name": "Субтитры: загрузить",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    1860,
+    -420
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "contentType": "binaryData",
+    "inputDataFieldName": "data",
+    "method": "PUT",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "sendBody": true,
+    "url": "={{ ($('Субтитры: начать').first().json.headers || {}).location || 'https://www.googleapis.com/upload/youtube/v3/captions' }}"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "6a111c9d-dd8a-48d8-ab7a-443dd3e35082",
+   "name": "Картинки ИИ в выпуске?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    1200,
+    -640
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "c1a0e001-5b1e-4c3a-9d01-0000000000c5",
+       "leftValue": "={{ !!$('Что публикуем').first().json.synthetic && !!($json.uploadId || $json.id) && !$json.error }}",
+       "operator": {
+        "operation": "true",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "f6deb01c-faaf-4bf4-83d2-5dfd242b932e",
+   "name": "YouTube: отметка ИИ",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    1420,
+    -640
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "jsonBody": "={{ { id: $('YouTube: выпуск').first().json.uploadId || $('YouTube: выпуск').first().json.id, status: { privacyStatus: (($('YouTube: выпуск').first().json.status || {}).privacyStatus) || $('Что публикуем').first().json.privacy, selfDeclaredMadeForKids: false, containsSyntheticMedia: true } } }}",
+    "method": "PUT",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "https://www.googleapis.com/youtube/v3/videos?part=status"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "YouTube включён?": {
+   "main": [
+    [
+     {
+      "node": "Выпуск уже загружен?",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Итог публикации",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "YouTube: шортс": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Итог публикации",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Итог публикации": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Статус: опубликовано",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Старт": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Загрузить эпизод",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Статус: опубликовано": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Сообщить итог",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Файл выпуска": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "YouTube: выпуск",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Файл шортса": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "YouTube: шортс",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Что публикуем": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "YouTube включён?",
+      "type": "main"
+     },
+     {
+      "index": 0,
+      "node": "Начинаю публикацию",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Шортсы списком": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Файл шортса",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Сообщить итог": {
+   "main": [
+    [
+     {
+      "node": "Освободить место",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Выпуск уже загружен?": {
+   "main": [
+    [
+     {
+      "node": "Есть шортсы?",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Файл выпуска",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Есть шортсы?": {
+   "main": [
+    [
+     {
+      "node": "Шортсы списком",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Итог публикации",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Загрузить эпизод": {
+   "main": [
+    [
+     {
+      "node": "Направления",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Направления": {
+   "main": [
+    [
+     {
+      "node": "Что публикуем",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Освободить место": {
+   "main": [
+    [
+     {
+      "node": "Facebook и Threads",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Субтитры на YouTube?": {
+   "main": [
+    [
+     {
+      "node": "Субтитры: начать",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Есть шортсы?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Субтитры: начать": {
+   "main": [
+    [
+     {
+      "node": "Файл субтитров",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Файл субтитров": {
+   "main": [
+    [
+     {
+      "node": "Субтитры: загрузить",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Субтитры: загрузить": {
+   "main": [
+    [
+     {
+      "node": "Есть шортсы?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: выпуск": {
+   "main": [
+    [
+     {
+      "node": "Картинки ИИ в выпуске?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Картинки ИИ в выпуске?": {
+   "main": [
+    [
+     {
+      "node": "YouTube: отметка ИИ",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Субтитры на YouTube?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: отметка ИИ": {
+   "main": [
+    [
+     {
+      "node": "Субтитры на YouTube?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

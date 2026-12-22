@@ -1,0 +1,140 @@
+{
+ "id": "s1ByDfs2MmCRTxPD",
+ "name": "Студия · 🔁 Направления → Google-таблица (резервная копия)",
+ "active": true,
+ "nodes": [
+  {
+   "id": "s0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -240
+   ],
+   "parameters": {
+    "content": "## 🔁 Направления → Google-таблица\nРабочие настройки направлений живут в Студии (studio_directions). Раз в 6 часов этот процесс копирует их в старую Google-таблицу (лист directions) — запасная копия вне сервера. Строки сверяются по колонке id, новые поля добавляются колонками справа.\n\nПравить таблицу не нужно: её перезапишет следующая копия. Если база потеряется — настройки вернём из таблицы или из субботней копии базы.",
+    "height": 260,
+    "width": 460
+   }
+  },
+  {
+   "id": "s1",
+   "name": "Каждые 6 часов",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    140,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "hours",
+       "hoursInterval": 6,
+       "triggerAtMinute": 17
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "s2",
+   "name": "Направления из Студии",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "executeOnce": true,
+   "position": [
+    360,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT id, enabled, name, mode, sources_on, inserts, ai_images, language, minutes, words_per_min, shorts, drive_folder_id, brand_color, accent_color, logo_url, style_prompt, publish_youtube, publish_telegram, publish_tiktok, youtube_privacy, stock_sources, cut_pauses, pause_cut_ms, pause_keep_ms, cut_retakes FROM studio_directions WHERE workspace_id = 'main' ORDER BY sort, created_at, id"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "s3",
+   "name": "В Google-таблицу",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.7,
+   "retryOnFail": true,
+   "maxTries": 5,
+   "waitBetweenTries": 5000,
+   "position": [
+    580,
+    0
+   ],
+   "parameters": {
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "matchingColumns": [
+      "id"
+     ],
+     "schema": [],
+     "value": {}
+    },
+    "documentId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "1caGkXoIDHJ9ypKVzXny4zN840qyxTpBGXKjsmg6hilw"
+    },
+    "operation": "appendOrUpdate",
+    "options": {
+     "handlingExtraData": "insertInNewColumn"
+    },
+    "sheetName": {
+     "__rl": true,
+     "mode": "name",
+     "value": "directions"
+    }
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Каждые 6 часов": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Направления из Студии",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Направления из Студии": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "В Google-таблицу",
+      "type": "main"
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "none",
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}
