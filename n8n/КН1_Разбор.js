@@ -123,11 +123,11 @@ const stamp = st.slice(0, 8) + '-' + st.slice(8, 12);
 const id = 'short-' + stamp + '-' + Math.random().toString(36).slice(2, 5);
 const b64 = Buffer.from(JSON.stringify(script), 'utf8').toString('base64');
 const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-const base = '📱 <b>Короткие новости: сценарий готов</b>\n' + esc(script.yt_title || script.title) + '\n'
+const base = '📱 <b>КОРОТКИЙ · снимай вертикально · ' + minsRu + '</b>\nСценарий готов: ' + esc(script.yt_title || script.title) + '\n'
   + 'Сюжетов: ' + vstories.length + ' · слов: ' + W + ' (цель ' + T + ') · тезисов мнения: ' + nOp + ' · ≈ ' + mmss(estS) + '\n'
   + vstories.map(s => s.n + '. ' + esc(s.heading)).join('\n') + '\n'
-  + '🎙 Суфлёр: ' + STUDIO + '/#/prompter/view?s=' + encodeURIComponent(id) + '\n'
-  + 'Запись — вертикально, 4K 30 к/с → папка «📱 Короткие новости — записи».'
+  + '🎙 Суфлёр короткого: ' + STUDIO + '/#/prompter/view?s=' + encodeURIComponent(id) + '\n'
+  + 'Запись — вертикально, 4K 30 к/с → папка «📱 Короткие новости — записи». Вставки готовятся сами.'
   + (warn.length ? '\n⚠️ ' + warn.slice(0, 5).map(esc).join('\n⚠️ ') : '');
 const block = '\n\n📋 <b>Тексты для площадок</b> (нажми на текст — скопируется; поправить — Студия → «Короткие новости» → «📋 Тексты»)\n'
   + '▶️ YouTube, заголовок:\n<code>' + esc(ytTitle) + '</code>\n▶️ YouTube, описание:\n<pre>' + esc(pub.youtube.description) + '</pre>\n'

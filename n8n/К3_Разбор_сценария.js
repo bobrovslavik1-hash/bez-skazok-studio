@@ -152,8 +152,8 @@ return [{
     title: s.title || '', words, facts_text: memNote ? facts.slice(0, 4000 - memNote.length) + memNote : facts.slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
     script_b64: b64(JSON.stringify(s, (k, v) => typeof v === 'string' ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') : v)),   // 07.12: половинка эмодзи (обрезанный заголовок источника) ломала запись в базу — убираем
     thin, story_n: storyN,
-    summary: thinNote + lenNote + '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n' + dayNote + '⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
+    summary: '🎬 ДЛИННЫЙ · снимай горизонтально\n' + thinNote + lenNote + '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n' + dayNote + '⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
   },
-  binary: { data: { data: b64(prompter), mimeType: 'text/plain', fileName: 'суфлёр_' + c.episode_id + '.txt' } }
+  binary: { data: { data: b64(prompter), mimeType: 'text/plain', fileName: 'ДЛИННЫЙ_суфлёр_' + c.episode_id + '.txt' } }
 }];
 

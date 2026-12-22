@@ -58,7 +58,8 @@ ok(st2.markers.join() === '8,9,12' && st2.from === 2, 'сюжет 2: метки 
 ok(S.segments.slice(1, 6).every(s => s.opinion.length === 2), 'у каждого сюжета 2 тезиса мнения');
 ok(S.inserts.length === 12 && S.inserts.every(i => i.v_layout) && !S.inserts.some(i => i.marker === '7'), 'вставки — только использованные (12), с шаблоном', S.inserts.map(i => i.marker));
 ok(S.v.words >= 250 && S.v.words <= 330 && S.v.est_seconds >= 150 && S.v.est_seconds <= 190, 'слов ≈ 300, оценка длины ≈ 2:50', [S.v.words, S.v.est_seconds]);
-ok(/Суфлёр: https:\/\/studio\.[^ ]+#\/prompter\/view\?s=short-/.test(R.text) && /Сюжетов: 5/.test(R.text), 'сообщение в бот: сюжеты, слова, ссылка на суфлёр');
+ok(/Суфлёр короткого: https:\/\/studio\.[^ ]+#\/prompter\/view\?s=short-/.test(R.text) && /Сюжетов: 5/.test(R.text), 'сообщение в бот: сюжеты, слова, ссылка на суфлёр');
+ok(/^📱 <b>КОРОТКИЙ · снимай вертикально · 3 минуты<\/b>\n/.test(R.text), 'сообщение в бот: первой строкой — что это короткий и как снимать (22.12)', R.text.slice(0, 80));
 ok(S.tags[0] === 'БезСказок' && /#БезСказок/.test(S.yt_description), 'хэштеги: #БезСказок первым, в описании');
 
 // второй «голос» в одном сюжете → сплит

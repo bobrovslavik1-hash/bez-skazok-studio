@@ -49,7 +49,7 @@ const res = { status: 'done', result: { total: 3, maps: 1, ready: { 1: { path: '
   fails: [], map_fails: [] } };
 const T = run('Итог КН2', items([]), n => ({ 'Сценарий коротких без вставок': items([ep]), 'Статус КН2': items([res]) })[n])[0].json;
 ok(T.id === 'short_day-scr-1' && JSON.parse(T.ready)['12'].map916 && JSON.parse(T.kn2).ready_n === 3 && JSON.parse(T.kn2).maps === 1, 'итог: ready и kn2 — строками JSON для базы', T.kn2);
-ok(/3 из 3/.test(T.text) && /карта 9:16 1/.test(T.text) && /карточка 1/.test(T.text) && !/Не встали/.test(T.text), 'текст в бот: сколько готово и какие', T.text);
+ok(T.text === '' && /SELECT \$4::text, 'episode' WHERE coalesce\(\$4::text, ''\) <> ''/.test(N['Сохранить готовое'].parameters.query), 'всё готово — в бот не пишем (22.12)', T.text);
 const res2 = { status: 'done', result: { total: 3, maps: 0, ready: { 3: { path: '/a/c3.png', kind: 'card' } },
   fails: [{ marker: '1', why: 'у длинных вставка error' }], map_fails: [{ marker: '12', why: 'карта 9:16: место не нашлось' }] } };
 const T2 = run('Итог КН2', items([]), n => ({ 'Сценарий коротких без вставок': items([ep]), 'Статус КН2': items([res2]) })[n])[0].json;
