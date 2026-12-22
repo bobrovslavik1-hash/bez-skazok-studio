@@ -830,7 +830,7 @@ async def episode_publish_to(eid: str, platform: str, request: Request, user=Dep
     """Кнопка «Опубликовать» у площадки на странице выпуска. Facebook и Threads — сразу (в фоне), YouTube — через К6."""
     auth.require_write(request)
     _owner(user)
-    if platform == 'youtube':
+    if platform == 'youtube' or await run_in_threadpool(services.is_vertical, eid, user['workspace_id']):   # короткий — всегда целиком, через КН4
         r = await run_in_threadpool(_src_errors, services.episode_action, eid, 'publish', user['login'])
     elif platform in meta.KINDS:
         v = await run_in_threadpool(_pub_errors, pubtexts.view, eid, user['workspace_id'])

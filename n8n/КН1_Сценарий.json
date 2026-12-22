@@ -200,7 +200,7 @@
    ],
    "parameters": {
     "operation": "executeQuery",
-    "query": "INSERT INTO k_episodes (id, direction_id, mode, minutes, topic, status, script, meta, updated_at)\nVALUES ($1, $2, 'sources', 3, '', 'script_ready', convert_from(decode($3, 'base64'), 'UTF8')::jsonb, jsonb_build_object('short_of', $4::text), now())\nON CONFLICT (id) DO NOTHING;\nUPDATE k_episodes SET status = 'superseded', updated_at = now()\nWHERE direction_id = $2 AND id <> $1 AND mode = 'sources' AND status = 'script_ready' AND created_at > now() - interval '20 hours'",
+    "query": "INSERT INTO k_episodes (id, direction_id, mode, minutes, topic, status, script, meta, updated_at)\nVALUES ($1, $2, 'sources', 3, '', 'script_ready', convert_from(decode($3, 'base64'), 'UTF8')::jsonb, jsonb_build_object('short_of', $4::text), now())\nON CONFLICT (id) DO NOTHING;\nUPDATE k_episodes SET status = 'superseded', updated_at = now()\nWHERE direction_id = $2 AND id <> $1 AND mode = 'sources' AND status IN ('script_ready', 'inserts_ready')",
     "options": {
      "queryReplacement": "={{ [ $json.episode_id, $json.direction_id, $json.script_b64, $json.long_id ] }}"
     }

@@ -788,8 +788,10 @@ def _fb_publish(eid: str, title: str, description: str, ws: str, did: str | None
     from . import telegram
     d = db.q1("SELECT upper(COALESCE(to_jsonb(d)->>'fx_fb_thumb', 'TRUE')) AS flag, upper(COALESCE(to_jsonb(d)->>'fx_fb_intro', 'TRUE')) AS intro "
               "FROM studio_directions d WHERE d.workspace_id = %s AND d.id = %s", (ws, did)) or {}
-    thumb = (telegram._out(eid, 'cover.jpg') or '') if d.get('flag', 'TRUE') == 'TRUE' else ''
-    if d.get('intro', 'TRUE') == 'TRUE' and telegram._out(eid, 'cover.jpg'):
+    from . import services
+    tall = services.is_vertical(eid, ws)   # 22.12 (задача 74): обложка 1280×720 в ролике 9:16 — секунда с чёрными полями; у коротких своя заставка
+    thumb = (telegram._out(eid, 'cover.jpg') or '') if d.get('flag', 'TRUE') == 'TRUE' and not tall else ''
+    if d.get('intro', 'TRUE') == 'TRUE' and not tall and telegram._out(eid, 'cover.jpg'):
         path = _fb_version(eid) or path   # обложка первой секундой — Facebook берёт превью с первого кадра
     try:
         try:
@@ -1147,6 +1149,10 @@ def publish_all(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> d
         raise LookupError('Нет такого выпуска')
     if not (r.get('meta') or {}).get('final_url'):
         raise ValueError('Сначала нужен готовый выпуск — кнопка заработает после монтажа')
+    from . import services
+    if services.is_vertical(eid, ws):   # 22.12 (задача 74): короткий — своя очередь КН4 (YouTube Shorts, Facebook, Telegram), не К6
+        services.episode_action(eid, 'publish', actor)
+        return {'ok': True, 'youtube': 'загружается', 'targets': ['facebook', 'telegram']}
     t = all_targets(eid, ws)
     pa = {'at': _now().isoformat(), 'by': actor, 'targets': t}
     db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('publish_all', %s::jsonb) WHERE id = %s",
@@ -1154,7 +1160,6 @@ def publish_all(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> d
     if r.get('youtube_id') or not _yt_on(eid, ws):
         q = request_publish(eid, ws, t) if t else {'targets': []}
         return {'ok': True, 'youtube': 'уже там' if r.get('youtube_id') else 'выключен', 'targets': q.get('targets') or []}
-    from . import services
     services.episode_action(eid, 'publish', actor)   # YouTube — К6; после загрузки К6 позовёт request_publish, а он возьмёт publish_all
     return {'ok': True, 'youtube': 'загружается', 'targets': t}
 

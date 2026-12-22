@@ -93,6 +93,12 @@ def dir_formats(ws: str = config.WORKSPACE) -> dict:
             for r in db.q("SELECT id, to_jsonb(d)->>'format' AS format FROM studio_directions d WHERE workspace_id = %s", (ws,))}
 
 
+def is_vertical(eid: str, ws: str = config.WORKSPACE) -> bool:
+    """Выпуск вертикального направления (короткие новости) — у него свой монтаж, свои тексты и своя публикация (КН4)."""
+    r = db.q1("SELECT to_jsonb(d)->>'format' AS f FROM k_episodes e JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id WHERE e.id = %s", (ws, eid))
+    return bool(r) and r['f'] == 'vertical'
+
+
 def _dir_colors() -> dict:
     """Акцентный цвет направления — метка выпуска в Студии, как цветная изолента на пульте."""
     return {r['id']: r['accent_color'] for r in db.q('SELECT id, accent_color FROM studio_directions WHERE workspace_id = %s', (config.WORKSPACE,))} \
@@ -289,8 +295,9 @@ def episode(eid: str) -> dict | None:
         c['usd'] = float(c['usd'])
         c['at'] = _iso(c['at'])
     out['actions'] = allowed_actions(r)
-    try:
-        out['inserts_redo'] = inserts_redo_state(r)
+    out['format'] = 'vertical' if is_vertical(eid) else 'horizontal'
+    try:   # у короткого своих вставок в фабрике нет (файлы — от длинного, 9:16 делает КН2): «не получились 14 из 14» было бы неправдой
+        out['inserts_redo'] = None if out['format'] == 'vertical' else inserts_redo_state(r)
     except Exception as e:  # кнопка переделки не должна ломать карточку выпуска
         log.warning('вставки для переделки %s: %s', eid, e)
         out['inserts_redo'] = None
@@ -377,8 +384,8 @@ def _report(r: dict, sid: str | None, video: dict | None, sc: dict) -> dict:
 def _social_todo(r: dict, video: dict | None) -> list:
     """Куда этот готовый выпуск ещё можно отправить: Facebook / Threads / Telegram включены в направлении, но там его пока нет."""
     m = r.get('meta') or {}
-    if not video or r.get('status') not in ('published', 'partial') or m.get('social_pending'):
-        return []
+    if not video or r.get('status') not in ('published', 'partial') or m.get('social_pending') or r.get('mode') == 'vrec':
+        return []   # vrec — короткие: их площадки догружает КН4 («Опубликовать» ещё раз), кнопки длинных им не подходят
     from . import meta as meta_mod  # Facebook и Threads публикует Студия (meta.py)
     try:
         t = meta_mod.flag_targets(r['id'])
@@ -533,6 +540,11 @@ def episode_action(eid: str, action: str, actor: str = 'owner') -> dict:
         raise LookupError('Нет такого выпуска')
     if action not in allowed_actions(r):
         raise ValueError(f"Сейчас этого сделать нельзя: выпуск в статусе «{STATUS.get(r['status'], r['status'])}». Обнови страницу.")
+    if action == 'publish' and is_vertical(eid):   # 22.12 (задача 74): короткий уходит в КН4, а не в К6 — путь длинных
+        from . import shorts
+        shorts.request_publish(eid, actor)
+        db.notify(f"🎛 Из Студии: «{r['title']}» — короткий отправил на публикацию (YouTube Shorts, Facebook, Telegram), начнётся в течение минуты.", 'episode')
+        return episode(eid)
     allowed = list(ACTIONS[action])
     new = {'publish': 'publish_requested', 'redo': 'redo', 'cancel': 'cancelled'}[action]
     done = db.q1('UPDATE k_episodes SET status = %s, updated_at = now() WHERE id = %s AND status = ANY(%s) RETURNING id', (new, eid, allowed))
@@ -610,6 +622,8 @@ def redo_inserts(eid: str, actor: str = 'owner') -> dict:
     r = db.q1('SELECT id, mode, status, meta, script FROM k_episodes WHERE id = %s', (eid,))
     if not r:
         raise LookupError('Нет такого выпуска')
+    if is_vertical(eid):   # 22.12 (задача 74)
+        raise ValueError('У короткого вставки берутся от длинного выпуска — переделывай их там, а короткий потом пересобери')
     s = inserts_redo_state(r)
     if not s['can']:
         raise ValueError(f"Сейчас нельзя: выпуск в статусе «{STATUS.get(r['status'], r['status'])}». Подожди, пока он закончится.")

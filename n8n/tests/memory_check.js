@@ -35,8 +35,10 @@ ok((M.fatigue || []).some(t => /Саров/.test(t)) && M.fatigue.length === 1, 
 ok(rowOf(/Storm Shadow/i).every(r => ['rep', 'devp'].includes(r.cls)) && rowOf(/Storm Shadow/i).some(r => r.cls === 'rep'), 'Storm Shadow (было 7.12) — повтор');
 ok(rowOf(/Разведка Германии/i).every(r => r.cls === 'rep'), 'Разведка Германии (было 7.12) — повтор');
 ok(!M.rows.some(r => /WSJ: глава Пентагона/.test(r.t)), 'WSJ: Хегсет и шатдаун — новая (с прошлым не совпала)');
-const repLine = P.split('\n').filter(l => /⟲ ПОВТОР/.test(l)), firstRep = P.split('МАТЕРИАЛЫ:\n')[1].split('\n').findIndex(l => /⟲ ПОВТОР/.test(l));
-ok(repLine.length >= 3 && firstRep > P.split('МАТЕРИАЛЫ:\n')[1].split('\n').length - repLine.length - 1, 'повторы — в конце списка (' + repLine.length + ')');
+const LIST = P.split('МАТЕРИАЛЫ:\n')[1].split('\n\nКОНЕЦ МАТЕРИАЛОВ.')[0];   // после списка — напоминание о числе сюжетов (22.12)
+const repLine = P.split('\n').filter(l => /⟲ ПОВТОР/.test(l)), firstRep = LIST.split('\n').findIndex(l => /⟲ ПОВТОР/.test(l));
+ok(repLine.length >= 3 && firstRep > LIST.split('\n').length - repLine.length - 1, 'повторы — в конце списка (' + repLine.length + ')');
+ok(/\n\nКОНЕЦ МАТЕРИАЛОВ\. Верни от 8 до 15 сюжетов/.test(P) && P.trim().endsWith('Только JSON.'), 'просьба «от 8 до 15 сюжетов» — ещё раз в самом конце, после материалов (22.12: отбор вернул 1 сюжет)');
 const held = run('К3_Промпт_отбора.js', { 'Конфиг': [conf], 'Направления': dirOf({ memory_holds: [{ id: 1, words: 'Саров', until: '2026-12-11T00:00:00Z' }] }) }, items)[0];
 ok(held.memory.rows.filter(r => /Саров/i.test(r.t)).every(r => r.cls === 'hold' && !r.fat), '/держи Саров — тема без штрафа');
 // 3. второй эшелон: Рыбарь и Минобороны как «Пропаганда для разбора»

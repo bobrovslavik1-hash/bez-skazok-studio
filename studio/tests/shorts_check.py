@@ -170,6 +170,58 @@ try:
     check(False, 'второй раз из очереди — отказ')
 except ValueError:
     check(True, 'второй раз, пока в очереди, — отказ')
+# 22.12 (задача 74): страница выпуска и «Опубликовать везде» у короткого вели в К6 — путь длинных (publish_requested). Теперь — в КН4
+from app import meta as metamod, pubtexts, services, telegram as tgmod  # noqa: E402
+def _again(st='preview_ready', meta='{"final_url": "https://x/final.mp4"}'):  # noqa: E302
+    db.x('UPDATE k_episodes SET status = %s, meta = %s::jsonb, youtube_id = NULL WHERE id = %s', (st, meta, 'sd-rec-1'))
+def _st():  # noqa: E302
+    return db.q1("SELECT status FROM k_episodes WHERE id = 'sd-rec-1'")['status']
+_again()
+check(services.is_vertical('sd-rec-1') and not services.is_vertical('news-rec-1') and not services.is_vertical('нет-такого'), 'короткий узнаём по формату направления')
+e9 = services.episode_action('sd-rec-1', 'publish', 'alex')
+check(_st() == 'v_publish', '«Опубликовать» на странице выпуска: короткий — в очередь КН4, а не К6', _st())
+check(bool(db.q1("SELECT 1 AS x FROM k_episodes WHERE id = 'sd-rec-1' AND meta ? 'vpub'")), 'и тексты зафиксированы (meta.vpub), как кнопкой в «Коротких новостях»')
+_again()
+r9 = metamod.publish_all('sd-rec-1', actor='alex')
+check(r9['ok'] and _st() == 'v_publish', '«Опубликовать везде» у короткого — тоже КН4', (r9, _st()))
+_again('partial', '{"final_url": "https://x/final.mp4"}')
+db.x("UPDATE k_episodes SET youtube_id = 'ShortVid1' WHERE id = 'sd-rec-1'")
+metamod.publish_all('sd-rec-1', actor='alex')
+check(_st() == 'v_publish', 'вышел не везде (YouTube есть) — «Опубликовать» догружает остальное через КН4', _st())
+_again()
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, meta) VALUES ('news-rec-2', 'news', 'rec', 'preview_ready', '{\"final_url\": \"https://x/f.mp4\"}'::jsonb) "
+     "ON CONFLICT (id) DO UPDATE SET status = 'preview_ready', meta = EXCLUDED.meta")
+due9 = {x['id'] for x in pubtexts.due()}
+check('news-rec-2' in due9 and 'sd-rec-1' not in due9, 'тексты площадок Claude сам пишет только длинным: короткому их уже написал КН1', due9)
+services.episode_action('news-rec-2', 'publish', 'alex')
+check(db.q1("SELECT status FROM k_episodes WHERE id = 'news-rec-2'")['status'] == 'publish_requested', 'длинный — как раньше, через К6')
+db.x("UPDATE k_episodes SET status = 'published', meta = '{\"final_url\": \"https://x/final.mp4\"}'::jsonb WHERE id = 'sd-rec-1'")
+check(services._social_todo({'id': 'sd-rec-1', 'mode': 'vrec', 'status': 'published', 'meta': {}}, {'final_url': 'x'}) == [], 'кнопок «В Facebook», «В Telegram» от длинных у короткого нет')
+e9 = services.episode('sd-rec-1')
+check(e9['format'] == 'vertical' and e9['inserts_redo'] is None, 'страница короткого: формат есть, «не получились вставки» не пугает (файлы — от длинного)', (e9['format'], e9['inserts_redo']))
+try:
+    services.redo_inserts('sd-rec-1', 'alex')
+    check(False, 'фабрику длинных для короткого не запускаем')
+except ValueError as e:
+    check('длинного' in str(e), 'фабрику длинных для короткого не запускаем — отказ словами', e)
+# Facebook: обложка 1280×720 первой секундой — только у длинных (в ролике 9:16 она вышла бы полосой с чёрными полями)
+_keep = (metamod.conn, metamod.vault.unseal, metamod._final_path, metamod._fb_version, metamod._fb_chunked, tgmod._out)
+seen9 = []
+metamod.conn = lambda kind, did, ws=None: {'pages': [{'id': 'p1', 'enc': 'x'}], 'page_id': 'p1'}
+metamod.vault.unseal = lambda x: 'token'
+metamod._final_path = lambda eid: '/x/final.mp4'
+metamod._fb_version = lambda eid: seen9.append(('intro', eid)) or '/x/final_fb.mp4'
+metamod._fb_chunked = lambda page, token, path, title, descr, thumb: seen9.append((path, thumb)) or 'v1'
+tgmod._out = lambda eid, name: '/x/' + name
+metamod._fb_publish('sd-rec-1', 'Т', 'о', 'main', did='news')
+check(seen9 == [('/x/final.mp4', '')], 'короткий на Facebook — готовый ролик 9:16 без приклеенной обложки 16:9', seen9)
+seen9.clear()
+metamod._fb_publish('news-rec-2', 'Т', 'о', 'main', did='news')
+check(seen9 == [('intro', 'news-rec-2'), ('/x/final_fb.mp4', '/x/cover.jpg')], 'длинный на Facebook — как раньше: обложка первой секундой', seen9)
+metamod.conn, metamod.vault.unseal, metamod._final_path, metamod._fb_version, metamod._fb_chunked, tgmod._out = _keep
+db.x("DELETE FROM k_episodes WHERE id = 'news-rec-2'")
+_again(meta='{}')
+shorts.request_publish('sd-rec-1', 'alex')   # дальше тест ждёт выпуск в очереди с зафиксированными текстами
 check(shorts._long_link({'v': {'from': 'news-scr-1'}}) == 'https://youtu.be/LongVid1', 'ссылка «полный выпуск» — длинный выпуск дня на YouTube')
 check(shorts.pub_dir('short_day', 'facebook') == 'news' and shorts.pub_dir('short_day', 'telegram') == 'news', 'своих подключений нет — страница и канал длинных (news)')
 db.x("UPDATE studio_directions SET publish_facebook = 'FALSE', publish_telegram = 'TRUE', publish_threads = 'TRUE' WHERE id = 'short_day'")
@@ -661,6 +713,35 @@ check(kn2_next() == ['short-dk'], 'КН2: первая не ответила з�
 db.x(KN2['Попытка'].replace('$1', '%s'), ('short-dk',))
 db.x("UPDATE k_episodes SET meta = meta || jsonb_build_object('kn2_at', now() - interval '22 minutes') WHERE id = 'short-dk'")
 check(kn2_next() == [], 'КН2: больше двух попыток не бывает')
+
+# ---------- 22.12 (задача 74): в суфлёре ждёт записи только сегодняшний короткий ----------
+def _node(f, name):  # noqa: E302
+    j = json.load(open(os.path.join(HERE, '..', '..', 'n8n', f), encoding='utf-8'))
+    return next(n for n in j['nodes'] if n['name'] == name)['parameters']
+
+
+def _run(query, *vals):
+    """Запрос узла так, как его шлёт n8n: значения подставлены текстом, несколько команд подряд."""
+    for i, v in reversed(list(enumerate(vals, 1))):
+        query = query.replace(f'${i}', "'" + str(v).replace("'", "''") + "'")
+    for part in [x for x in query.split(';') if x.strip()]:
+        db.x(part.replace('%', '%%'))
+
+
+db.x("UPDATE k_episodes SET created_at = now() - interval '24 hours', status = 'script_ready' WHERE id = 'short-dk'")
+import base64  # noqa: E402
+_run(_node('КН1_Сценарий.json', 'Сохранить сценарий')['query'], 'short-new', 'short_day', base64.b64encode((SEG % 'Короткий новый').encode()).decode(), 'news-dk')
+st9 = {r['id']: r['status'] for r in db.q("SELECT id, status FROM k_episodes WHERE id IN ('short-dk', 'short-new', 'news-dk')")}
+check(st9 == {'short-dk': 'superseded', 'short-new': 'script_ready', 'news-dk': 'used'}, 'КН1: новый короткий снимает вчерашний незаписанный (было — только моложе 20 часов)', st9)
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, meta) VALUES ('short-rec', 'short_day', 'vrec', 'publishing', '{\"script_id\": \"short-new\"}'::jsonb)")
+SAVE4 = _node('КН4_Публикация.json', 'Сохранить итог')['query']
+_run(SAVE4, 'short-rec', 'partial', 'yt9', 'итог')
+st9 = {r['id']: (r['status'], r['youtube_id']) for r in db.q("SELECT id, status, youtube_id FROM k_episodes WHERE id IN ('short-rec', 'short-new')")}
+check(st9 == {'short-rec': ('partial', 'yt9'), 'short-new': ('used', None)}, 'КН4: короткий вышел — его сценарий «Записан», на Пульте больше не «ждёт записи»', st9)
+# К5 и КН3 смотрят «свободен ли сервер» раз в 2 минуты; стартуя в одну секунду, оба видели «свободен» и начинали два монтажа сразу
+cron3 = [n for n in json.load(open(os.path.join(HERE, '..', '..', 'n8n', 'КН3_Монтаж.json'), encoding='utf-8'))['nodes'] if n['type'].endswith('scheduleTrigger')][0]
+check(cron3['parameters']['rule']['interval'][0]['expression'] == '1-59/2 * * * *', 'КН3 — по нечётным минутам, К5 — по чётным: длинный и короткий, положенные вместе, идут по очереди')
+db.x("DELETE FROM k_episodes WHERE id IN ('short-rec', 'short-new')")
 
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')

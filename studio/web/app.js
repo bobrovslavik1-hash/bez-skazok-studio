@@ -1137,7 +1137,7 @@
     view.innerHTML = head('Выпуски', 'Сценарии, записи и готовые видео — по всем направлениям', seg) + '<div data-live-panel></div>' + loading();
     liveMount(view);
     view.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
-    const epq = params.get('ep');  // ссылка из Telegram: #/episodes?ep=ID&check=1 — открыть выпуск на сомнительных вставках
+    const epq = params.get('ep') || params.get('id');  // ссылка из Telegram: #/episodes?ep=ID&check=1 — открыть выпуск на сомнительных вставках; id — ссылки «Коротких новостей»
     if (epq) setTimeout(() => openEpisode(epq).then(() => {
       const x = params.get('check') != null && document.getElementById('ep-doubts');
       if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1481,7 +1481,7 @@
     map: 'Карта', diagram: 'Схема', stock: 'Сток', wikimedia: 'Архивное фото', ai_image: 'Картинка ИИ', icon: 'Карточка с иконкой',
     chapter: 'Заставка главы', lower: 'Плашка с названием', callout: 'Крупная надпись' };
   function bindMontage(box, id, vid) {
-    const det = box.querySelector('details.mt');
+    const det = Array.from(box.querySelectorAll('details.mt')).find(x => x.querySelector('.mt-b'));   // у короткого стола здесь нет — только «Паспорт выпуска» с тем же классом
     if (!det) return null;
     const b = det.querySelector('.mt-b');
     let ready = null, d = null;
@@ -1926,7 +1926,9 @@
     const soc = (v && v.social) || {};
     const socLink = (k, t) => soc[k] && soc[k].ok && soc[k].url ? `<a class="btn" href="${esc(soc[k].url)}" target="_blank" rel="noopener">${t}</a>` : '';
     const socErr = [['facebook', 'Facebook'], ['threads', 'Threads']].filter(([k]) => soc[k] && !soc[k].ok).map(([k, t]) => `${t}: ${esc(soc[k].error)}`);
-    const newPub = !!(e.pub && e.pub.texts);  // есть тексты публикации — публикуем кнопками у площадок
+    // (22.12, задача 74) короткий: свои тексты («📋 Тексты») и своя публикация (КН4 — YouTube Shorts, Facebook, Telegram); кнопки длинных ему не подходят
+    const short9 = e.mode === 'vrec';
+    const newPub = !!(e.pub && e.pub.texts) && !short9;  // есть тексты публикации — публикуем кнопками у площадок
     const acts = (e.actions || []).filter(a => EP_ACT[a] && !(newPub && a === 'publish'));
     const rev = v && v.rev ? '?v=' + v.rev : '';  // метка пересборки с монтажного стола
     // «Опубликовать везде» (04.12): одна кнопка под видео — YouTube, потом Facebook, Threads, Instagram, Telegram (что подключено)
@@ -1963,6 +1965,8 @@
       <div class="card"><ul class="rows">${dbt.items.map(dbtRow).join('')}</ul>
         <div class="dbt-go" hidden><span class="faint" data-dbt-gotxt></span><button class="btn primary" data-dbt-go>Пересобрать с правками</button></div></div>`
       : dbt ? '<div class="note okn" style="margin:10px 0">✅ Сомнительных вставок нет — проверка мест и кадров замечаний не оставила.</div>' : '';
+    const pubShortHTML = `<div class="section-t">Публикация</div><div class="note">${['published', 'partial'].includes(e.status) ? '' : 'Кнопка «Опубликовать» выше отправит ролик на YouTube Shorts, в Facebook и в Telegram. '}
+      Тексты под площадки уже написаны: <a href="#/shorts">«Короткие новости» → «📋 Тексты»</a>. На YouTube ролик загружается закрытым — открой его в Творческой студии, как длинный.</div>`;
     const body = `
       <div data-live-for="${esc(e.id)}"></div>
       ${stepperHTML(e)}
@@ -1991,18 +1995,18 @@
         ${review.length ? `<div class="section-t">Проверь перед публикацией</div><div class="card"><ul class="rows">${review.join('')}</ul></div>` : ''}
         ${(v.shorts || []).length ? `<div class="section-t">Шортсы · ${v.shorts.length}</div><div class="ep-shorts">${v.shorts.map(s => `<figure>
           <video controls preload="none" playsinline src="${esc(s.url + rev)}"></video><figcaption>${esc(s.title)}</figcaption></figure>`).join('')}</div>` : ''}
-        <details class="mt"${mj.status === 'running' && e.status === 'rendering' ? ' open' : ''}><summary class="section-t">Монтажный стол
+        ${short9 ? `<div class="section-t">Монтажный стол</div><a class="btn" href="#/shorts?tab=desk&ep=${encodeURIComponent(e.id)}">🎛 Открыть стол коротких</a>` : `<details class="mt"${mj.status === 'running' && e.status === 'rendering' ? ' open' : ''}><summary class="section-t">Монтажный стол
           ${mj.status === 'running' && e.status === 'rendering' ? '<span class="mt-sum">пересобираю…</span>'
             : mj.status === 'error' ? `<span class="mt-sum warntxt">${mj.partial ? 'пересобрано не до конца' : 'последняя пересборка не удалась'}</span>`
             : '<span class="mt-sum">поправить вставки без пересъёмки</span>'}</summary>
-          <div class="mt-b"><div class="faint">Загружаю вставки…</div></div></details>
-        ${pubSection(e)}
+          <div class="mt-b"><div class="faint">Загружаю вставки…</div></div></details>`}
+        ${short9 ? pubShortHTML : pubSection(e)}
         <div class="section-t">Монтаж</div><dl class="kv">
           <dt>Вставки</dt><dd>${v.inserts_placed ?? '—'}${(v.missed || []).length ? ` · не встали: ${v.missed.length}` : ''}</dd>
           <dt>Вырезано пауз и дублей</dt><dd>${v.cuts ?? 0}${v.cut_ms ? ` · ${tc(v.cut_ms)}` : ''}</dd>
           <dt>Субтитры</dt><dd><a href="${esc(v.subs_url)}" target="_blank" rel="noopener">subs.srt</a></dd></dl>
         ${v.chapters_text ? `<div class="section-t">Главы для описания</div><pre class="json">${esc(v.chapters_text)}</pre>` : ''}` : ''}
-      ${v ? '' : pubSection(e)}
+      ${v || short9 ? '' : pubSection(e)}
       ${reportSection(e.report)}
       <div class="section-t">Главное</div>
       <dl class="kv"><dt>Создан</dt><dd>${dt(e.created_at)}</dd><dt>Обновлён</dt><dd>${dt(e.updated_at)}</dd>
@@ -2116,7 +2120,8 @@
     });
     box.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
       const a = EP_ACT[b.dataset.act];
-      if (!confirm(e.kind === 'script' && a.askScript ? a.askScript : a.ask)) return;
+      const askShort = short9 && b.dataset.act === 'publish' && 'Опубликовать короткий на YouTube Shorts, в Facebook и в Telegram?\n\nВ Facebook и Telegram он выйдет сразу, для всех. На YouTube загрузится закрытым.';
+      if (!confirm(e.kind === 'script' && a.askScript ? a.askScript : askShort || a.ask)) return;
       box.querySelectorAll('[data-act]').forEach(x => { x.disabled = true; });
       try {
         await api('/api/episodes/' + encodeURIComponent(id) + '/action', { body: { action: b.dataset.act } });

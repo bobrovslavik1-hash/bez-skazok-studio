@@ -31,7 +31,7 @@
           "interval": [
             {
               "field": "cronExpression",
-              "expression": "*/2 * * * *"
+              "expression": "1-59/2 * * * *"
             }
           ]
         }

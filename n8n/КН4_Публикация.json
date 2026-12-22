@@ -238,7 +238,7 @@
    ],
    "parameters": {
     "operation": "executeQuery",
-    "query": "UPDATE k_episodes SET status = $2, youtube_id = COALESCE(NULLIF($3, ''), youtube_id), updated_at = now() WHERE id = $1; INSERT INTO studio_outbox (text, kind) VALUES ($4, 'episode')",
+    "query": "UPDATE k_episodes SET status = $2, youtube_id = COALESCE(NULLIF($3, ''), youtube_id), updated_at = now() WHERE id = $1; INSERT INTO studio_outbox (text, kind) VALUES ($4, 'episode'); UPDATE k_episodes SET status = 'used', updated_at = now() WHERE $2 IN ('published', 'partial') AND status IN ('script_ready', 'inserts_ready') AND id = (SELECT meta->>'script_id' FROM k_episodes WHERE id = $1)",
     "options": {
      "queryReplacement": "={{ [ $json.episode_id, $json.status, $json.youtube_id, $json.text ] }}"
     }

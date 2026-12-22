@@ -629,16 +629,21 @@ def _copy_from_script(eid: str, meta: dict, script_id: str) -> bool:
     return True
 
 
+def due() -> list:
+    """Выпуски, которым пора написать тексты. Короткие (mode vrec) — нет: их тексты уже написал КН1 вместе со сценарием (script.pub), лежат в
+    «Короткие новости» → «📋 Тексты» (22.12, задача 74: на репетиции Claude писал второй набор за $0,03 — с Threads, куда короткие не идут)."""
+    return db.q("SELECT id, meta FROM k_episodes WHERE meta ? 'final_url' AND NOT (meta ? 'pub') AND coalesce(mode, '') <> 'vrec' "
+                "AND status IN ('preview_ready', 'partial', 'published', 'publish_requested') "
+                "AND COALESCE((meta->>'pub_tries')::int, 0) < 2 ORDER BY updated_at DESC LIMIT 3")
+
+
 def loop() -> None:
     """Готов монтаж, а текстов нет — пишем сами (до 2 попыток на выпуск; не вышло — сообщение в Telegram)."""
     time.sleep(45)
     while True:
         try:
             if db.table_exists('k_episodes'):
-                rows = db.q("SELECT id, meta FROM k_episodes WHERE meta ? 'final_url' AND NOT (meta ? 'pub') "
-                            "AND status IN ('preview_ready', 'partial', 'published', 'publish_requested') "
-                            "AND COALESCE((meta->>'pub_tries')::int, 0) < 2 ORDER BY updated_at DESC LIMIT 3")
-                for r in rows:
+                for r in due():
                     m = r.get('meta') or {}
                     n = int(m.get('pub_tries') or 0) + 1
                     db.x("UPDATE k_episodes SET meta = meta || jsonb_build_object('pub_tries', %s::int) WHERE id = %s", (n, r['id']))
