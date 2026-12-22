@@ -1,0 +1,265 @@
+{
+ "about": "Правки живых процессов n8n 22.12 (задача 70), по порядку: node, field, old → new. Вносит Студия одной записью: n8n_edit_batch(процесс, этот файл). Проверены на своём n8n 2.49.5: n8n/tests/k5_resume_e2e.py",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_audio_master', 'FALSE') AS fx_audio_master FROM studio_directions",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_audio_master', 'FALSE') AS fx_audio_master, coalesce(to_jsonb(studio_directions)->>'fx_plan_py', 'FALSE') AS fx_plan_py FROM studio_directions",
+    "why": "К5 видит переключатель «План монтажа в коде»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const ins = $input.all().map(i => i.json).filter(r => r && r.marker && r.status === 'ok' && r.path); // готовые вставки из базы\n",
+    "new": "// готовые вставки из базы; 22.12 — по имени узла: перед этим узлом теперь «План (Python)», на входе — его ответ\nconst ins = (() => { let a = null; try { a = $('Вставки эпизода').all(); } catch (e) { a = null; } return Array.isArray(a) ? a : $input.all(); })()\n  .map(i => i.json).filter(r => r && r.marker && r.status === 'ok' && r.path);\n",
+    "why": "план сервера: взять или сверить (1 из 3)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const flag = (v, def) => (v === undefined || v === null || v === '') ? def : String(v).toUpperCase() === 'TRUE';\n",
+    "new": "const flag = (v, def) => (v === undefined || v === null || v === '') ? def : String(v).toUpperCase() === 'TRUE';\n// 22.12 (Главный план 10.3): тот же план считает сервер монтажа (worker/plan.py, узел «План (Python)») — этот код перенесён туда один\n// к одному. Включён «План монтажа в коде» (fx_plan_py) — берём его; выключен — считаем здесь и сверяем (stats.plan_py); ответа нет или\n// ошибка — тоже считаем здесь. Правишь правила плана — правь оба файла: совпадение проверяет worker/tests/plan_parity_test.py\nconst PY = (() => { try { const r = $('План (Python)').first().json; return r && typeof r === 'object' ? r : null; } catch (e) { return null; } })();\nconst PY_OK = !!(PY && PY.ok && PY.plan && PY.plan.edl && Array.isArray(PY.plan.edl.keep) && PY.plan.edl.keep.length && PY.plan.stats && PY.plan.meta);\n// сбой был на этом самом узле, и К5 продолжает тот же выпуск — план сервера берём и при выключенном переключателе (второй раз упало бы так же)\nconst PY_ON = flag(dir.fx_plan_py, false) || (() => { try { return ($('Эпизод').first().json.resume || {}).step === 'Монтажный план'; } catch (e) { return false; } })();\nif (PY_OK && PY_ON) {\n  const p = PY.plan, e64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');\n  p.stats.plan_by = 'python ' + PY.version; p.meta.stats = p.stats;\n  return [{ json: { episode_id: ep.id, edl: p.edl, chapters_text: p.chapters_text, stats: p.stats, edl_b64: e64(p.edl), meta_b64: e64(p.meta) } }];\n}\n",
+    "why": "план сервера: взять или сверить (2 из 3)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');\nreturn [{ json: { episode_id: ep.id,",
+    "new": "if (PY) try {   // 22.12 сверка с планом на Python: stats.plan_py = {same, diff}; на монтаж не влияет\n  const J = (o) => JSON.parse(JSON.stringify(o)), bad = [];\n  const cmp = (a, b, at) => {\n    if (bad.length >= 8) return;\n    if (Array.isArray(a) && Array.isArray(b)) { if (a.length !== b.length) bad.push(at + ': ' + a.length + ' → ' + b.length); for (let i = 0; i < Math.min(a.length, b.length); i++) cmp(a[i], b[i], at + '[' + i + ']'); return; }\n    if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) cmp(a[k], b[k], at ? at + '.' + k : k); return; }\n    if (a !== b) bad.push(at + ': ' + String(JSON.stringify(a)).slice(0, 80) + ' → ' + String(JSON.stringify(b)).slice(0, 80));\n  };\n  if (PY_OK) cmp(J({ edl, chapters_text: chaptersText, stats, credits, shorts: meta.shorts }), { edl: PY.plan.edl, chapters_text: PY.plan.chapters_text, stats: PY.plan.stats, credits: PY.plan.meta.credits, shorts: PY.plan.meta.shorts }, '');\n  const err = PY_OK ? null : String((PY.error && (PY.error.message || PY.error)) || 'ответа нет').slice(0, 300);\n  stats.plan_py = { v: PY.version || null, ms: PY.ms || null, same: PY_OK && !bad.length, diff: bad, error: err };\n} catch (e) { stats.plan_py = { same: false, diff: [], error: 'сверка не вышла: ' + String(e && e.message || e).slice(0, 200) }; }\nconst b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');\nreturn [{ json: { episode_id: ep.id,",
+    "why": "план сервера: взять или сверить (3 из 3)"
+   },
+   {
+    "node": "Вставки эпизода",
+    "field": "__insert__",
+    "old": "",
+    "new": "{\"node\": {\"name\": \"План (Python)\", \"type\": \"n8n-nodes-base.httpRequest\", \"typeVersion\": 4.4, \"credentials\": {\"httpHeaderAuth\": {\"id\": \"iIalyrDIP0hwQiM2\", \"name\": \"Конвейер — ключ сервера монтажа\"}}, \"parameters\": {\"method\": \"POST\", \"url\": \"http://worker:8080/plan\", \"authentication\": \"genericCredentialType\", \"genericAuthType\": \"httpHeaderAuth\", \"sendBody\": true, \"specifyBody\": \"json\", \"jsonBody\": \"={{ (() => { const one = (n) => { try { return $(n).first().json; } catch (e) { return null; } }, all = (n) => { try { return $(n).all().map(i => i.json); } catch (e) { return []; } };\\nconst e = one('Загрузить эпизод') || {}, a = one('Звук для расшифровки') || {}, au = {}; for (const k in a) if (!['url', 'asr_reuse'].includes(k)) au[k] = a[k];\\nreturn { episode_id: $('Эпизод').first().json.episode_id, ep: e, tr: one('Расшифровка готова'), ins: all('Вставки эпизода'), dirs: all('Направления').filter(d => String(d.id) === String(e.direction_id)), au }; })() }}\", \"options\": {\"timeout\": 60000}}, \"executeOnce\": true, \"onError\": \"continueRegularOutput\", \"notes\": \"22.12: тот же план считает сервер монтажа (worker/plan.py). Нет ответа — план n8n\"}, \"before\": \"Монтажный план\", \"output\": 0}",
+    "why": "сервер считает тот же план"
+   },
+   {
+    "node": "Монтаж занят?",
+    "field": "parameters.query",
+    "old": "WHERE status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours'",
+    "new": "WHERE status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours' AND coalesce(meta->'resume'->>'state', '') <> 'wait'",
+    "why": "выпуск, который ждёт продолжения, монтаж не занимает"
+   },
+   {
+    "node": "Найти сценарий",
+    "field": "parameters.query",
+    "old": "SELECT e.id, coalesce((SELECT jsonb_agg(t) FROM (SELECT DISTINCT t FROM (\n  SELECT btrim(regexp_replace(split_part(v, ',', 1), '\\s*\\(.*$', '')) AS t FROM (\n    SELECT x->>'label' AS v FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x WHERE x->>'kind' IN ('lower', 'quote')\n    UNION ALL SELECT x->>'person' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x\n    UNION ALL SELECT x->>'place' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x\n    UNION ALL SELECT x->>'channel' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x\n    UNION ALL SELECT i.spec->>'source' FROM k_inserts i WHERE i.episode_id = e.id\n  ) s) s2 WHERE length(t) BETWEEN 3 AND 60 AND t !~ '[ієїґІЄЇҐ]' AND array_length(regexp_split_to_array(t, '\\s+'), 1) <= 6 LIMIT 100) q), '[]'::jsonb) AS keyterms\nFROM k_episodes e WHERE e.direction_id = $1 AND e.mode IN ('sources', 'topic') AND e.status IN ('script_ready', 'inserts_ready') AND e.created_at > now() - interval '3 days' ORDER BY e.created_at DESC LIMIT 1",
+    "new": "-- 22.12: этот файл ждёт продолжения после сбоя (r) — тот же номер выпуска и его же сценарий; иначе — последний неиспользованный сценарий\nWITH r AS (SELECT k.id, NULLIF(k.meta->>'script_id', '') AS script_id, k.meta->'resume' AS rs FROM k_episodes k\n  WHERE k.drive_file_id = $2 AND k.status = 'recording' AND k.meta->'resume'->>'state' = 'wait' ORDER BY k.updated_at DESC LIMIT 1),\ne AS (SELECT s.* FROM k_episodes s WHERE CASE WHEN EXISTS (SELECT 1 FROM r) THEN s.id = (SELECT script_id FROM r)\n  ELSE s.direction_id = $1 AND s.mode IN ('sources', 'topic') AND s.status IN ('script_ready', 'inserts_ready') AND s.created_at > now() - interval '3 days' END ORDER BY s.created_at DESC LIMIT 1)\nSELECT e.id, coalesce((SELECT jsonb_agg(t) FROM (SELECT DISTINCT t FROM (\n  SELECT btrim(regexp_replace(split_part(v, ',', 1), '\\s*\\(.*$', '')) AS t FROM (\n    SELECT x->>'label' AS v FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x WHERE x->>'kind' IN ('lower', 'quote')\n    UNION ALL SELECT x->>'person' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x\n    UNION ALL SELECT x->>'place' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x\n    UNION ALL SELECT x->>'channel' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x\n    UNION ALL SELECT i.spec->>'source' FROM k_inserts i WHERE i.episode_id = e.id\n  ) s) s2 WHERE length(t) BETWEEN 3 AND 60 AND t !~ '[ієїґІЄЇҐ]' AND array_length(regexp_split_to_array(t, '\\s+'), 1) <= 6 LIMIT 100) q), '[]'::jsonb) AS keyterms, r.id AS resume_id, r.script_id AS resume_script, r.rs AS resume\nFROM (SELECT 1) one LEFT JOIN e ON TRUE LEFT JOIN r ON TRUE",
+    "why": "какой выпуск продолжить после сбоя"
+   },
+   {
+    "node": "Найти сценарий",
+    "field": "parameters.options.queryReplacement",
+    "old": "={{ [ $('Новая запись').first().json.direction_id ] }}",
+    "new": "={{ [ $('Новая запись').first().json.direction_id, $('Новая запись').first().json.file_id ] }}",
+    "why": "файл записи — чтобы найти её выпуск"
+   },
+   {
+    "node": "Эпизод",
+    "field": "parameters.jsCode",
+    "old": "// У каждой записи — свой номер выпуска-монтажа. Сценарий — только ссылка (script_id) на последний\n// неиспользованный сценарий направления за 3 дня; после расшифровки запись сверяется с ним.\nconst f = $('Новая запись').first().json;\nconst found = ($input.first() && $input.first().json && $input.first().json.id) ? $input.first().json : null;\nconst st = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' }).replace(/\\D/g, '');\nconst id = f.direction_id + '-' + st.slice(0, 8) + '-' + st.slice(8, 12) + '-r' + Math.random().toString(36).slice(2, 5);\nreturn [{ json: { episode_id: id, script_id: found ? String(found.id) : '', has_script: !!found, direction_id: f.direction_id, language: f.language || 'ru', file_id: f.file_id, file_name: f.name, size_mb: Math.round(f.size / 1e6) } }];\n",
+    "new": "// У каждой записи — свой номер выпуска-монтажа. Сценарий — только ссылка (script_id) на последний\n// неиспользованный сценарий направления за 3 дня; после расшифровки запись сверяется с ним.\nconst f = $('Новая запись').first().json;\nconst got = ($input.first() && $input.first().json) || {};\n// 22.12: после сбоя (k_montage_failed) запись снова «новая», а её выпуск ждёт продолжения — тот же номер и сценарий: готовые шаги сервер\n// монтажа не переделывает (запись, звук, слова, куски сборки), повторяется только тот, на котором упало\nconst resume = got.resume_id ? Object.assign({ n: 1 }, typeof got.resume === 'string' ? JSON.parse(got.resume || '{}') : (got.resume || {})) : null;\nconst found = got.id ? got : (resume && got.resume_script ? { id: got.resume_script } : null);\nconst st = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' }).replace(/\\D/g, '');\nconst id = resume ? String(got.resume_id) : f.direction_id + '-' + st.slice(0, 8) + '-' + st.slice(8, 12) + '-r' + Math.random().toString(36).slice(2, 5);\nreturn [{ json: { episode_id: id, resume, script_id: found ? String(found.id) : '', has_script: !!found, direction_id: f.direction_id, language: f.language || 'ru', file_id: f.file_id, file_name: f.name, size_mb: Math.round(f.size / 1e6) } }];\n",
+    "why": "после сбоя — тот же номер выпуска"
+   },
+   {
+    "node": "Статус: запись получена",
+    "field": "parameters.query",
+    "old": "'file_name', $5::text), now()) ON CONFLICT (id) DO NOTHING;",
+    "new": "'file_name', $5::text, 'k5_exec', $6::text), now()) ON CONFLICT (id) DO UPDATE SET updated_at = now(), meta = coalesce(k_episodes.meta, '{}'::jsonb) || jsonb_build_object('k5_exec', $6::text, 'resume', coalesce(k_episodes.meta->'resume', '{}'::jsonb) || '{\"state\": \"run\"}'::jsonb) WHERE k_episodes.status = 'recording';",
+    "why": "номер запуска n8n — в выпуск: по нему находим, чей сбой; продолжение — та же строка"
+   },
+   {
+    "node": "Статус: запись получена",
+    "field": "parameters.options.queryReplacement",
+    "old": "={{ [ $json.episode_id, $json.direction_id, $json.file_id, $json.script_id || '', $json.file_name || '' ] }}",
+    "new": "={{ [ $json.episode_id, $json.direction_id, $json.file_id, $json.script_id || '', $json.file_name || '', String($execution.id || '') ] }}",
+    "why": "номер запуска n8n"
+   },
+   {
+    "node": "Принял запись",
+    "field": "parameters.text",
+    "old": "={{ '🎬 Получил запись «' + $('Эпизод').first().json.file_name + '» (' + $('Эпизод').first().json.size_mb + ' МБ) → монтирую выпуск ' + $('Эпизод').first().json.episode_id + ($('Эпизод').first().json.has_script ? ' по сценарию ' + $('Эпизод').first().json.script_id + ' (после расшифровки сверю, что запись читалась по нему).' : ' без сценария: вставки подберу по смыслу.') + ' Пришлю превью.' }}",
+    "new": "={{ $('Эпизод').first().json.resume ? '🔁 Монтаж споткнулся — продолжаю с того же места: ' + $('Эпизод').first().json.episode_id + '\\n' + String($('Эпизод').first().json.resume.why || '').replace(/[<>&]/g, ' ').slice(0, 300) + '\\nГотовое не переделываю (повтор ' + ($('Эпизод').first().json.resume.n || 1) + ' из 3). Нажимать ничего не надо, превью пришлю как обычно.' : '🎬 Получил запись «' + $('Эпизод').first().json.file_name + '» (' + $('Эпизод').first().json.size_mb + ' МБ) → монтирую выпуск ' + $('Эпизод').first().json.episode_id + ($('Эпизод').first().json.has_script ? ' по сценарию ' + $('Эпизод').first().json.script_id + ' (после расшифровки сверю, что запись читалась по нему).' : ' без сценария: вставки подберу по смыслу.') + ' Пришлю превью.' }}",
+    "why": "одно сообщение о продолжении вместо «получил запись»"
+   },
+   {
+    "node": "Звук для расшифровки",
+    "field": "parameters.jsonBody",
+    "old": "={{ { episode_id: $('Эпизод').first().json.episode_id, asr_reuse:",
+    "new": "={{ { episode_id: $('Эпизод').first().json.episode_id, resume: !!$('Эпизод').first().json.resume, asr_reuse:",
+    "why": "после сбоя — свои же готовые слова, без новой расшифровки"
+   },
+   {
+    "node": "Сценарий для сверки",
+    "field": "parameters.query",
+    "old": "SELECT script FROM k_episodes WHERE id = $1",
+    "new": "SELECT e.script, e.mode, (SELECT count(*)::int FROM k_inserts i WHERE i.episode_id = e.id) AS ins_n FROM k_episodes e WHERE e.id = $1",
+    "why": "сколько вставок уже сделано"
+   },
+   {
+    "node": "Сверка со сценарием",
+    "field": "parameters.jsCode",
+    "old": "// Сверка: запись правда читалась по этому сценарию? Считаем, какая доля предложений сценария прозвучала\n// (совпадение хотя бы одной тройки слов подряд из начала предложения). Мало совпало — монтируем как запись без сценария.\nconst e = $('Эпизод').first().json;\nconst tr = $('Расшифровка готова').first().json;\nconst row = ($input.first() && $input.first().json) || {};\nconst script = typeof row.script === 'string' ? JSON.parse(row.script || '{}') : (row.script || {});\nconst norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\\p{L}\\p{N}\\s]/gu, ' ').split(/\\s+/).filter(Boolean);\nconst W = (tr.words || []).map(w => norm(w.text)[0] || '').filter(Boolean);\nconst said = new Set();\nfor (let i = 0; i + 2 < W.length; i++) said.add(W[i] + ' ' + W[i + 1] + ' ' + W[i + 2]);\nconst sentences = [];\nfor (const sg of (Array.isArray(script.segments) ? script.segments : []))\n  for (const s of String(sg.text || '').replace(/\\s*\\[\\d+\\]/g, '').split(/(?<=[.!?…])\\s+/)) { const t = norm(s); if (t.length >= 5) sentences.push(t); }\nlet hit = 0;\nfor (const t of sentences) {\n  let ok = false;\n  for (let i = 0; i + 2 < Math.min(t.length, 12); i++) if (said.has(t[i] + ' ' + t[i + 1] + ' ' + t[i + 2])) { ok = true; break; }\n  if (ok) hit++;\n}\nconst coverage = sentences.length ? hit / sentences.length : 0;\nconst use_script = !!e.has_script && sentences.length > 0 && coverage >= 0.35;\nreturn [{ json: { use_script, mismatch: !!e.has_script && !use_script, coverage: Math.round(coverage * 100), sentences: sentences.length, inserts_from: use_script ? e.script_id : e.episode_id } }];\n",
+    "new": "// Сверка: запись правда читалась по этому сценарию? Считаем, какая доля предложений сценария прозвучала\n// (совпадение хотя бы одной тройки слов подряд из начала предложения). Мало совпало — монтируем как запись без сценария.\nconst e = $('Эпизод').first().json;\nconst tr = $('Расшифровка готова').first().json;\nconst row = ($input.first() && $input.first().json) || {};\nconst script = typeof row.script === 'string' ? JSON.parse(row.script || '{}') : (row.script || {});\nconst norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\\p{L}\\p{N}\\s]/gu, ' ').split(/\\s+/).filter(Boolean);\nconst W = (tr.words || []).map(w => norm(w.text)[0] || '').filter(Boolean);\nconst said = new Set();\nfor (let i = 0; i + 2 < W.length; i++) said.add(W[i] + ' ' + W[i + 1] + ' ' + W[i + 2]);\nconst sentences = [];\nfor (const sg of (Array.isArray(script.segments) ? script.segments : []))\n  for (const s of String(sg.text || '').replace(/\\s*\\[\\d+\\]/g, '').split(/(?<=[.!?…])\\s+/)) { const t = norm(s); if (t.length >= 5) sentences.push(t); }\nlet hit = 0;\nfor (const t of sentences) {\n  let ok = false;\n  for (let i = 0; i + 2 < Math.min(t.length, 12); i++) if (said.has(t[i] + ' ' + t[i + 1] + ' ' + t[i + 2])) { ok = true; break; }\n  if (ok) hit++;\n}\nconst coverage = sentences.length ? hit / sentences.length : 0;\nconst use_script = !!e.has_script && sentences.length > 0 && coverage >= 0.35;\n// 22.12: продолжение после сбоя записи без сценария: план вставок сохранён и все вставки сделаны — дальше сразу к монтажному плану\nconst own = (Array.isArray(script.inserts) ? script.inserts : []).length;\nconst ready_free = !!e.resume && !use_script && row.mode === 'free' && own > 0 && Number(row.ins_n || 0) >= own;\nreturn [{ json: { use_script: use_script || ready_free, ready_free, mismatch: !!e.has_script && !use_script, coverage: Math.round(coverage * 100), sentences: sentences.length, inserts_from: use_script ? e.script_id : e.episode_id } }];\n",
+    "why": "запись без сценария: готовые вставки не делаем второй раз"
+   },
+   {
+    "node": "Монтаж занят?",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Направления",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Уже видели?",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Отметить файл",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Найти сценарий",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Статус: запись получена",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Сценарий для сверки",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Сохранить план вставок",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Загрузить эпизод",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Вставки эпизода",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Сохранить план",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Сохранить превью",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "база моргнула — повтор узла, а не сбой монтажа"
+   },
+   {
+    "node": "Скачать на сервер",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}",
+    "why": "сервер монтажа перезапускается за 10–20 с — переждать"
+   },
+   {
+    "node": "Звук для расшифровки",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}",
+    "why": "сервер монтажа перезапускается за 10–20 с — переждать"
+   },
+   {
+    "node": "Рендер",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}",
+    "why": "сервер монтажа перезапускается за 10–20 с — переждать"
+   },
+   {
+    "node": "Статус: загрузка",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}",
+    "why": "сервер монтажа перезапускается за 10–20 с — переждать"
+   },
+   {
+    "node": "Статус: монтаж",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}",
+    "why": "сервер монтажа перезапускается за 10–20 с — переждать"
+   }
+  ]
+ },
+ "К5 сбой": {
+  "id": "P4dpsHFBCEFezCXj",
+  "edits": [
+   {
+    "node": "Пометить выпуск и сообщить",
+    "field": "parameters.query",
+    "old": "WITH f AS (SELECT left($1::text, 300) AS msg, ($1::text ~* '(503|502|504|429|service unavailable|bad gateway|gateway time-?out|timed? ?out|etimedout|econnreset|econnrefused|eai_again|socket hang up|overloaded|try again later|temporarily unavailable)') AS transient), e AS (SELECT k.id, k.direction_id, coalesce(k.meta->>'file_name', '') AS file_name FROM k_episodes k WHERE k.status IN ('recording', 'rendering') AND k.updated_at > now() - interval '3 hours' AND coalesce(k.meta->>'montage_job', '') = ''), r AS (SELECT e.id FROM e, f WHERE f.transient AND e.file_name <> '' AND NOT EXISTS (SELECT 1 FROM k_episodes o WHERE o.direction_id = e.direction_id AND o.meta->>'file_name' = e.file_name AND o.meta->>'auto_redo' = 'true' AND o.created_at > now() - interval '12 hours')), u_redo AS (UPDATE k_episodes k SET status = 'redo', updated_at = now(), meta = coalesce(k.meta, '{}'::jsonb) || jsonb_build_object('fail', (SELECT msg FROM f), 'auto_redo', true) WHERE k.id IN (SELECT id FROM r) RETURNING k.id), d AS (DELETE FROM k_files WHERE episode_id IN (SELECT id FROM u_redo) RETURNING 1), u_err AS (UPDATE k_episodes k SET status = 'error', updated_at = now(), meta = coalesce(k.meta, '{}'::jsonb) || jsonb_build_object('fail', (SELECT msg FROM f)) WHERE k.id IN (SELECT id FROM e) AND k.id NOT IN (SELECT id FROM r) RETURNING k.id), n AS (INSERT INTO studio_outbox (text, kind) SELECT '🔁 Монтаж споткнулся о временный сбой внешнего сервиса (запись тут ни при чём): ' || id || E'\\n' || (SELECT msg FROM f) || E'\\nПересобираю сам — один раз. Превью придёт как обычно, нажимать ничего не надо.', 'episode' FROM u_redo UNION ALL SELECT '⚠️ Монтаж упал: ' || id || E'\\n' || (SELECT msg FROM f) || E'\\nВыпуск помечен «Ошибка» — в Студии можно нажать «Пересобрать».', 'episode' FROM u_err RETURNING 1) SELECT (SELECT count(*) FROM u_redo) AS auto_redo, (SELECT count(*) FROM u_err) AS marked, (SELECT count(*) FROM n) AS notified, (SELECT count(*) FROM d) AS files_reset",
+    "new": "-- 22.12: решает функция базы k_montage_failed (Студия, db.py): продолжить тот же выпуск, «Ошибка» или пересборка, как раньше\nSELECT k_montage_failed($1, $2) AS r",
+    "why": "решение о сбое — в одном месте"
+   },
+   {
+    "node": "Пометить выпуск и сообщить",
+    "field": "parameters.options.queryReplacement",
+    "old": "={{ [ String((($json.execution || {}).lastNodeExecuted || '') + ': ' + ((($json.execution || {}).error || {}).message || '')) ] }}",
+    "new": "={{ [ String((($json.execution || {}).lastNodeExecuted || '') + ': ' + ((($json.execution || {}).error || {}).message || '')), String(($json.execution || {}).id || '') ] }}",
+    "why": "номер запуска"
+   },
+   {
+    "node": "Пометить выпуск и сообщить",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"onError\": \"continueErrorOutput\"}",
+    "why": "функция не ответила — запасной ход"
+   },
+   {
+    "node": "Пометить выпуск и сообщить",
+    "field": "__insert__",
+    "old": "",
+    "new": "{\"node\": {\"name\": \"Запасной ход (как до 22.12)\", \"type\": \"n8n-nodes-base.postgres\", \"typeVersion\": 2.6, \"credentials\": {\"postgres\": {\"id\": \"MCI2CqUz3TyG0shK\", \"name\": \"Postgres — память бота\"}}, \"parameters\": {\"operation\": \"executeQuery\", \"query\": \"-- 22.12: запасной ход — в базе нет функции k_montage_failed или она сломалась. $2 — почему; база просто не отвечала — ничего не помечаем, выпуск подхватит сторож Студии\\nWITH f AS (SELECT left($1::text, 300) AS msg, ($1::text ~* '(503|502|504|429|service unavailable|bad gateway|gateway time-?out|timed? ?out|etimedout|econnreset|econnrefused|eai_again|socket hang up|overloaded|try again later|temporarily unavailable)') AS transient), e AS (SELECT k.id, k.direction_id, coalesce(k.meta->>'file_name', '') AS file_name FROM k_episodes k WHERE k.status IN ('recording', 'rendering') AND k.updated_at > now() - interval '3 hours' AND coalesce(k.meta->>'montage_job', '') = '' AND k.mode IN ('rec', 'free') AND NOT ($2::text ~* '(connect|terminat|timeout|timed out|econn|enotfound|eai_again|shutting down|starting up|too many clients|recovery)')), r AS (SELECT e.id FROM e, f WHERE f.transient AND e.file_name <> '' AND NOT EXISTS (SELECT 1 FROM k_episodes o WHERE o.direction_id = e.direction_id AND o.meta->>'file_name' = e.file_name AND o.meta->>'auto_redo' = 'true' AND o.created_at > now() - interval '12 hours')), u_redo AS (UPDATE k_episodes k SET status = 'redo', updated_at = now(), meta = coalesce(k.meta, '{}'::jsonb) || jsonb_build_object('fail', (SELECT msg FROM f), 'auto_redo', true) WHERE k.id IN (SELECT id FROM r) RETURNING k.id), d AS (DELETE FROM k_files WHERE episode_id IN (SELECT id FROM u_redo) RETURNING 1), u_err AS (UPDATE k_episodes k SET status = 'error', updated_at = now(), meta = coalesce(k.meta, '{}'::jsonb) || jsonb_build_object('fail', (SELECT msg FROM f)) WHERE k.id IN (SELECT id FROM e) AND k.id NOT IN (SELECT id FROM r) RETURNING k.id), n AS (INSERT INTO studio_outbox (text, kind) SELECT '🔁 Монтаж споткнулся о временный сбой внешнего сервиса (запись тут ни при чём): ' || id || E'\\\\n' || (SELECT msg FROM f) || E'\\\\nПересобираю сам — один раз. Превью придёт как обычно, нажимать ничего не надо.', 'episode' FROM u_redo UNION ALL SELECT '⚠️ Монтаж упал: ' || id || E'\\\\n' || (SELECT msg FROM f) || E'\\\\nВыпуск помечен «Ошибка» — в Студии можно нажать «Пересобрать».', 'episode' FROM u_err RETURNING 1) SELECT (SELECT count(*) FROM u_redo) AS auto_redo, (SELECT count(*) FROM u_err) AS marked, (SELECT count(*) FROM n) AS notified, (SELECT count(*) FROM d) AS files_reset\", \"options\": {\"queryReplacement\": \"={{ [ String((($('Монтаж упал').first().json.execution || {}).lastNodeExecuted || '') + ': ' + ((($('Монтаж упал').first().json.execution || {}).error || {}).message || '')), (String($json.message || '') + ' ' + String(($json.error || {}).message || '')).slice(0, 800) ] }}\"}}, \"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}, \"before\": \"\", \"output\": 1}",
+    "why": "функции в базе нет или она сломалась — прежний запрос"
+   }
+  ]
+ }
+}

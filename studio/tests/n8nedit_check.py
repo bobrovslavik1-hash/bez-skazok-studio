@@ -76,6 +76,25 @@ for bad_edits in (E, [{'node': 'Код', 'field': 'parameters.jsCode', 'old': 'a
     except n8nedit.EditError:
         pass
 assert len(state['puts']) == puts + 1 and state['w']['nodes'][0]['parameters']['jsCode'] == 'const a = 2;', 'одна правка не подошла — не записано ничего'
+# 22.12: та же пачка — файлом, который выложен вместе со Студией
+import json, pathlib, tempfile
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+assert (n8nedit.EDITS_DIR / 'k5_2212.json').read_bytes() == (ROOT / 'n8n' / 'К5_правки_22.12.json').read_bytes(), 'файл в Студии = файл, который проверяла репетиция К5'
+real, n8nedit.EDITS_DIR = n8nedit.EDITS_DIR, pathlib.Path(tempfile.mkdtemp())
+(n8nedit.EDITS_DIR / 'x.json').write_text(json.dumps({'К9': {'id': 'w1', 'edits': [{'node': 'Код', 'field': 'parameters.jsCode', 'old': 'a = 2', 'new': 'a = 7'}]}}), 'utf-8')
+n_put = len(state['puts'])
+r = n8nedit.edit_node('w1', '*', '__file__', 'x.json', 'dry')
+assert r['dry'] and r['file'] == 'x.json' and len(state['puts']) == n_put, r
+r = n8nedit.edit_node('w1', '*', '__file__', 'x.json')
+assert r['ok'] and r['edits'] == 1 and len(state['puts']) == n_put + 1 and state['w']['nodes'][0]['parameters']['jsCode'] == 'const a = 7;', r
+for bad_name in ('нет.json', '../n8nedit.py', ''):
+    try:
+        n8nedit.edit_node('w1', '*', '__file__', bad_name)
+        raise SystemExit('ожидалась ошибка: ' + bad_name)
+    except n8nedit.EditError:
+        pass
+n8nedit.EDITS_DIR = real
+state['w']['nodes'][0]['parameters']['jsCode'] = 'const a = 2;'
 # 18.12 (Главный план 3): поля узла пачкой и настройка процесса
 r = n8nedit.edit_node('w1', 'Дальше', '__merge__', '{"retryOnFail": true, "maxTries": 3, "waitBetweenTries": 5000, "onError": null}')
 dn = [n for n in state['w']['nodes'] if n['name'] == 'Дальше'][0]

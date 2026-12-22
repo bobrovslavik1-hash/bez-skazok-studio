@@ -3,6 +3,7 @@
 публикуется заново и проверяется, что живая версия = сохранённой."""
 import json
 import logging
+import pathlib
 import uuid
 
 from psycopg.types.json import Jsonb
@@ -14,6 +15,7 @@ log = logging.getLogger('studio.n8nedit')
 SETTINGS = ('executionOrder', 'timezone', 'saveDataErrorExecution', 'saveDataSuccessExecution', 'saveManualExecutions',
             'saveExecutionProgress', 'executionTimeout', 'errorWorkflow', 'callerPolicy', 'callerIds')
 # 18.12 (Главный план 3): поля узла, которые можно менять пачкой (field «__merge__») — повторы, «продолжать при сбое» и т. п.
+EDITS_DIR = pathlib.Path(__file__).parent / 'n8n_edits'   # 22.12: пачки правок, приехавшие вместе со Студией (field «__file__»)
 NODE_KEYS = ('retryOnFail', 'maxTries', 'waitBetweenTries', 'onError', 'alwaysOutputData', 'executeOnce', 'notes', 'notesInFlow', 'disabled')
 
 
@@ -212,7 +214,10 @@ def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: s
     """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value.
     field «__insert__» (15.12): вставить новый узел после node в его связь с узлом before (new — JSON, см. _insert).
     field «__merge__» (18.12): new — JSON-объект полей узла из NODE_KEYS (retryOnFail, maxTries, waitBetweenTries, onError…)
-    одной правкой; null — убрать поле. field «__settings__.errorWorkflow» (18.12): настройка процесса, node — любое."""
+    одной правкой; null — убрать поле. field «__settings__.errorWorkflow» (18.12): настройка процесса, node — любое.
+    field «__file__» (22.12): new — имя файла из studio/app/n8n_edits (см. edit_file), old «dry» — только проверить; node — любое."""
+    if field == '__file__':
+        return edit_file(ref, new, str(old or '').strip().lower() == 'dry', actor)
     wid, _ = find(ref)
     w = n8n.workflow(wid)
     if str(field or '').startswith('__settings__.'):
@@ -244,6 +249,15 @@ def edit_many(ref: str, text, actor: str = 'claude-mcp', dry: bool = False) -> d
     if dry:
         return {'ok': True, 'id': wid, 'name': name, 'dry': True, 'edits': len(done), 'what': done}
     return {**_save(wid, w, actor, f'{len(done)} правок сразу: ' + '; '.join(dict.fromkeys(done))), 'edits': len(done)}
+
+
+def edit_file(ref: str, name: str, dry: bool = False, actor: str = 'claude-mcp') -> dict:
+    """22.12 (задача 70): пачка правок файлом, который выложен вместе со Студией (studio/app/n8n_edits/<имя>.json — копия файла из n8n/).
+    Записывается ровно то, что проверено тестами, без пересылки кода через чат. Дальше — как edit_many: всё или ничего, одна копия."""
+    have = sorted(p.name for p in EDITS_DIR.glob('*.json'))
+    if name not in have:
+        raise EditError(f'нет файла правок «{name}», есть: ' + (', '.join(have) or 'ни одного'))
+    return {**edit_many(ref, (EDITS_DIR / name).read_text('utf-8'), actor, dry), 'file': name}
 
 
 def replace_graph(ref: str, graph: str, actor: str = 'claude-mcp') -> dict:

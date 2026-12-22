@@ -330,7 +330,8 @@ async def n8n_edit_node(workflow: str, node: str, field: str, new: str, old: str
     С old — заменить ровно одно вхождение текста old на new (для кода и промптов). Без old — записать new целиком
     (JSON-значение или текст). Перед записью Студия сохраняет копию процесса; опубликованный процесс публикуется заново.
     Особые field: «__insert__» — новый узел в связь; «__merge__» — new JSON-объект полей узла одной правкой (retryOnFail, maxTries,
-    waitBetweenTries, onError…; null — убрать); «__settings__.errorWorkflow» — настройка процесса (node — любое)."""
+    waitBetweenTries, onError…; null — убрать); «__settings__.errorWorkflow» — настройка процесса (node — любое);
+    «__file__» — пачка правок одной записью из файла studio/app/n8n_edits (new — имя файла, old «dry» — только проверить)."""
     return await _ed(n8nedit.edit_node, workflow, node, field, new, old)
 
 
