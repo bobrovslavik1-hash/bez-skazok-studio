@@ -105,7 +105,7 @@ def show(eid: str = '', limit: int = 5) -> list:
         e = db.q1("SELECT status, meta->'resume' AS resume FROM k_episodes WHERE id = %s", (i,)) or {}
         out.append({'id': i, 'status': e.get('status'), 'resume': e.get('resume'), 'steps': [
             {'step': x['step'], 'name': NAMES.get(x['step'], x['step']), 'status': x['status'], 'seconds': x['seconds'], 'attempt': x['attempt'], 'fails': x['fails'],
-             'reused': x['reused'], 'started_at': x['started_at'], 'error': x['error'], 'note': x['note'], 'files': x['artifact_path']} for x in rows]})
+             'reused': x['reused'], 'started_at': x['started_at'].isoformat() if x['started_at'] else None, 'error': x['error'], 'note': x['note'], 'files': x['artifact_path']} for x in rows]})
     return out
 
 
