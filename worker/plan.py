@@ -628,6 +628,7 @@ class Plan:
         self.MANUAL = self.manual_cuts()
         for a, b in self.MANUAL:
             self.cut(a, b)
+        self.take_ear()
         self.stinger_places()
         if self.CUT_PAUSES:
             for i in range(self.n - 1):
@@ -1039,6 +1040,27 @@ class Plan:
             return out
         except Exception:  # noqa
             return []
+
+    # 22.12 «слух» (fx_ear, worker/ear.py, задача 71): сервер монтажа прослушал склейки и спорные места — вот что ещё вырезать (cuts), что вернуть
+    # из вырезанного (back) и какие места остались человеку (review). Нет его — всё как раньше.
+    def take_ear(self):
+        e = self.tr.get('ear')
+        self.EAR = e if isinstance(e, dict) and isinstance(e.get('cuts'), list) and isinstance(e.get('back'), list) and self.CUT_RETAKES else None
+        if not self.EAR:
+            return
+        for x, y in self.EAR['back']:
+            for c in list(self.retakes):
+                if x >= c[1] or y <= c[0]:
+                    continue
+                if x <= c[0]:
+                    c[0] = min(y, c[1])
+                elif y >= c[1]:
+                    c[1] = x
+                else:
+                    self.cut(y, c[1])
+                    c[1] = x
+        for a, b in self.EAR['cuts']:
+            self.cut(a, b)
 
     # 05.12 заставка «Радар» (fx_stinger): после холодного открытия (cold_open_end) и перед каждой следующей темой (якорь главы) —
     # только там, где ты сам сделал паузу ≥ 2,3 с: из неё оставляем 2 с тишины, поверх — «Радар» 1,7 с. Паузы нет — «Радара» нет
@@ -1839,6 +1861,8 @@ class Plan:
         except Exception:  # noqa
             out = []
         self.review = out
+        if self.EAR and isinstance(self.EAR.get('review'), list):   # 22.12 «слух»: сервер прослушал склейки — человеку остались только эти места
+            self.review = self.EAR['review']
 
     # ================= итог =================
     def local_asr_note(self):   # 15.12 (задача 50): точные слова — сверка AssemblyAI с GigaAM на сервере монтажа
@@ -1892,6 +1916,8 @@ class Plan:
                                      'doubts': [{'from': x['from'], 'till': x['till'], 'conf': jround(x['conf'] * 100) / 100} for x in self.sa_doubt[:30]]} \
                 if self.SA else {'off': 'выравнивание не вышло — дубли как раньше'}
         stats['local_asr'] = self.local_asr_note()
+        if self.EAR:
+            stats['ear'] = _or(self.EAR.get('stats'), None)   # 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
         stats['host_fills'] = len(self.fills)   # 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
         stats['stingers'] = sum(1 for p in inserts if p['kind'] == 'stinger')   # 05.12: сколько «Радаров» встало между темами
         stats['stinger_gaps'] = len(self.GAPS)

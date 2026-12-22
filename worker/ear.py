@@ -1,0 +1,847 @@
+#!/usr/bin/env python3
+"""Слух (22.12, Главный план 5 «дубли по звуку», Л2, задача 71). Сервер монтажа сам прослушивает склейки и спорные места до сборки —
+чтобы Алексу осталось проверить только то, где машина правда не уверена.
+
+Зачем. «Нарезка мест для проверки» показывала каждый вырезанный дубль и каждую вставку «под вопросом»: 19–25 мест в день, почти все
+в порядке. А оговорки в одно-два слова («должны рас… должна рассмотреть», «Отсрочка от мили— отсрочки от мобилизации») план не видел:
+по словам расшифровки не отличить настоящий повтор от ошибки распознавания. Отличает звук.
+
+Как устроено.
+  1) План (plan.py) уже решил, что вырезать. Берём звук записи и СОБИРАЕМ МЕСТО ТАК, КАК ЕГО УСЛЫШИТ ЗРИТЕЛЬ: ~4 с до склейки и ~4 с после.
+  2) Распознаём этот кусочек GigaAM (та же бесплатная модель, что «Точные слова») и сверяем с текстом сценария, а где ведущий
+     говорит своими словами — со словами записи.
+  3) Склейка чистая — слова на месте, ничего лишнего, вырезано только повторённое — в нарезку не идёт.
+  4) Остаточный повтор: слушаем два варианта — как есть и с вырезом. Вырезаем, только если с вырезом слышен ровно текст сценария,
+     ни одно слово не пропало, а без выреза повтор правда слышен. Любое сомнение — не режем.
+  5) Вставка «под вопросом»: если слова вокруг метки прочитаны по сценарию, место верное — «50-летняя» и «пятидесятилетняя» одно и то же.
+
+Итог — словарь ear: {'cuts': [[от, до мс записи], …], 'review': [{at_ms, why, prio}, …] — места, которые остались человеку, 'stats': {…},
+'log': [...]}. Его берут оба плана (Python и узел n8n): лишние вырезы и готовый список мест. Сбой, нет модели, долго — всё как раньше.
+
+    python3 worker/ear.py run <plan_in.json.gz> <звук> <итог.json> [--state DIR]     отдельным процессом: память освобождается сразу
+"""
+import difflib
+import gzip
+import json
+import os
+import re
+import sys
+import time
+
+import asr_local as LA
+import plan as MP
+
+VERSION = 'e1'
+BEFORE_S, AFTER_S = 4.0, 4.0      # сколько оставленной речи слушаем до и после склейки
+NEAR = 4                          # слов по обе стороны склейки, которые должны быть чистыми
+MAX_CLIPS = 90                    # предел мест за выпуск (≈ 90 × 8 с = 12 мин звука ≈ 40 с работы)
+
+# ---------- слова к одному виду: то, что звучит одинаково, должно и сравниваться одинаково ----------
+_ROMAN = {'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100}
+_ABBR = {'км': 'километров', 'кв': 'квадратных', 'млн': 'миллионов', 'млрд': 'миллиардов', 'трлн': 'триллионов', 'тыс': 'тысяч', 'руб': 'рублей',
+         'долл': 'долларов', 'обл': 'области', 'ул': 'улица', 'им': 'имени', 'чел': 'человек', 'мин': 'минут', 'сек': 'секунд', 'см': 'сантиметров',
+         'мм': 'миллиметров', 'кг': 'килограммов', 'гг': 'годов'}
+_GEN = {'одно': 1, 'двух': 2, 'трех': 3, 'четырех': 4, 'пяти': 5, 'шести': 6, 'семи': 7, 'восьми': 8, 'девяти': 9, 'десяти': 10, 'одиннадцати': 11, 'двенадцати': 12,
+        'тринадцати': 13, 'четырнадцати': 14, 'пятнадцати': 15, 'шестнадцати': 16, 'семнадцати': 17, 'восемнадцати': 18, 'девятнадцати': 19,
+        'двадцати': 20, 'тридцати': 30, 'сорока': 40, 'пятидесяти': 50, 'шестидесяти': 60, 'семидесяти': 70, 'восьмидесяти': 80, 'девяносто': 90, 'сто': 100,
+        'двухсот': 200, 'трехсот': 300, 'четырехсот': 400, 'пятисот': 500, 'шестисот': 600, 'семисот': 700, 'восьмисот': 800, 'девятисот': 900}
+_GEN_KEYS = sorted(_GEN, key=len, reverse=True)
+NEG = {'не', 'ни', 'нет', 'без'}      # потерять или добавить такое слово — перевернуть смысл
+_GEN_TAIL = ('летн', 'тысячн', 'миллионн', 'миллиардн', 'метров', 'километров', 'миллиметров', 'процентн', 'этажн', 'часов', 'дневн', 'минутн', 'местн', 'градусн',
+             'кратн', 'тонн', 'сторонн', 'месячн')
+_TOK = re.compile(r'[^\W\d_]+|\d+')
+_ORD_TAIL = ('й', 'я', 'е', 'го', 'му', 'м', 'х', 'ю', 'ти', 'ый', 'ой', 'ая', 'ое', 'ые', 'ых', 'ого', 'ому', 'ую', 'ми')
+
+
+def _compound(w):
+    """«пятидесятилетняя» → ['50', 'летняя'], «двадцатипятитысячный» → ['25', 'тысячный']; не числовое — None."""
+    v, rest, n = 0, w, 0
+    while n < 3:
+        k = next((k for k in _GEN_KEYS if rest.startswith(k) and len(rest) > len(k)), None)
+        if not k:
+            break
+        v, rest, n = v + _GEN[k], rest[len(k):], n + 1
+        if rest.startswith(_GEN_TAIL):
+            return [str(v), rest]
+    return None
+
+
+def tokens(text):
+    """Текст → слова для сверки: строчные, числа цифрами, «50-летняя» = «пятидесятилетняя» = 50 летняя, «кв. км», XVIII = 18."""
+    raw = []
+    for m in _TOK.finditer(MP._FRAC.sub(r'\1', str(text or ''))):
+        w = m.group(0)
+        if 2 <= len(w) <= 6 and all(c in _ROMAN for c in w):
+            v = 0
+            for a, b in zip(w, w[1:] + '\0'):
+                v += -_ROMAN[a] if _ROMAN.get(b, 0) > _ROMAN[a] else _ROMAN[a]
+            raw.append(str(v))
+            continue
+        w = w.lower().replace('ё', 'е')
+        if raw and raw[-1].isdigit() and w in _ORD_TAIL and m.start() and text[m.start() - 1] == '-':
+            continue   # «10-го», «5-й» — окончание
+        if w in ('полтора', 'полутора', 'полторы'):
+            raw.append('1')
+            continue
+        c = _compound(w)
+        raw += c if c else [_ABBR.get(w, w)]
+    return [x for x in MP.canon_nums(raw) if x]
+
+
+def like(a, b):
+    """Похожесть слов 0…1. Числа: равны — 1; одно — хвост другого («27» и «2027») — 0,8."""
+    if a == b:
+        return 1.0
+    if a.isdigit() or b.isdigit():
+        if a.isdigit() and b.isdigit():
+            x, y = sorted((a, b), key=len)
+            return 0.8 if len(x) >= 2 and y.endswith(x) else 0.0
+        return 0.0
+    ka, kb = MP.rkey(a), MP.rkey(b)
+    if ka == kb:
+        return 0.95 if len(ka) >= 3 else 0.9
+    x, y = MP.lat2cyr(a), MP.lat2cyr(b)
+    if min(len(x), len(y)) >= 4 and (x.startswith(y) or y.startswith(x)):
+        return 0.8
+    if min(len(x), len(y)) <= 2:
+        return 0.0
+    r = difflib.SequenceMatcher(None, x, y).ratio()
+    return r if r >= 0.62 else 0.0
+
+
+def big(w):
+    """Значимое слово: не «и», «в», «на»."""
+    return len(w) >= 3 or w.isdigit()
+
+
+def pair(exp, got, free=True):
+    """exp напротив got строго по порядку. free — края exp бесплатны (кусочек звука начался и кончился посреди текста).
+    Вернёт список пар (номер exp или −1, номер got или −1) по порядку."""
+    n, m = len(exp), len(got)
+    if not n or not m:
+        return [(i, -1) for i in range(n)] + [(-1, j) for j in range(m)]
+    miss = [(-1.0 if big(w) else -0.4) for w in exp]
+    more = [(-0.9 if big(w) else -0.4) for w in got]
+    D = [[0.0] * (m + 1) for _ in range(n + 1)]
+    B = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        D[i][0], B[i][0] = (0.0 if free else D[i - 1][0] + miss[i - 1]), 1
+    for j in range(1, m + 1):
+        D[0][j], B[0][j] = D[0][j - 1] + more[j - 1], 2
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            s = like(exp[i - 1], got[j - 1])
+            w = 2.0 if big(exp[i - 1]) and big(got[j - 1]) else 1.0
+            best, b = D[i - 1][j - 1] + (w * s if s else -1.6), 0
+            u = D[i - 1][j] + (0.0 if (free and j == m) else miss[i - 1])
+            if u > best:
+                best, b = u, 1
+            v = D[i][j - 1] + more[j - 1]
+            if v > best:
+                best, b = v, 2
+            D[i][j], B[i][j] = best, b
+    out, i, j = [], n, m
+    while i > 0 or j > 0:
+        b = B[i][j]
+        if b == 0 and i and j:
+            if like(exp[i - 1], got[j - 1]):
+                out.append((i - 1, j - 1))
+            else:
+                out += [(-1, j - 1), (i - 1, -1)]
+            i, j = i - 1, j - 1
+        elif b == 1 and i:
+            out.append((i - 1, -1))
+            i -= 1
+        else:
+            out.append((-1, j - 1))
+            j -= 1
+    out.reverse()
+    return out
+
+
+# ---------- сценарий и оставленная речь ----------
+class Said:
+    """Оставленная планом речь напротив сценария: какое слово записи — какое слово сценария."""
+
+    def __init__(self, P):
+        self.P = P
+        self.sw, self.skip, self.at_mark, self.sent = [], [], {}, []   # слова сценария; цена пропуска; метка вставки → сколько слов перед ней; предложение
+        k = 0
+        for sg in P.segs:
+            hd = tokens(MP._t(sg, 'heading'))      # заголовок ведущий часто читает вслух; пропустить его почти бесплатно
+            self.sw += hd
+            self.skip += [-0.15] * len(hd)
+            self.sent += [k] * len(hd)
+            k += 1
+            for part in MP._MARK_SPLIT.split(MP._t(sg, 'text')):
+                mm = MP._MARK_NUM.fullmatch(part)
+                if mm:
+                    self.at_mark[mm.group(1)] = len(self.sw)
+                    continue
+                for st in MP._SENT.split(part):
+                    tk = tokens(st)
+                    if tk:
+                        self.sw += tk
+                        self.skip += [-1.0] * len(tk)
+                        self.sent += [k] * len(tk)
+                        k += 1
+            k += 1
+        # слова записи, которые останутся в ролике; одно слово расшифровки может дать два («50-летняя»)
+        self.wi, self.wt = [], []       # номер слова записи; его вид для сверки
+        for i in range(P.n):
+            if P.in_keep(P.s[i]):
+                for x in tokens(MP.js_str(P.t[i])):
+                    self.wi.append(i)
+                    self.wt.append(x)
+        self.match()
+
+    def match(self):
+        """Сначала грубо — по ключам слов, строго по порядку (numpy); потом промежутки между найденными — по похожести слов:
+        «гречаноподовской» и «Греченоподовской» — одно слово, а не лишнее и пропущенное."""
+        sk, wk = [MP.rkey(x) for x in self.sw], [MP.rkey(x) for x in self.wt]
+        n, m = len(sk), len(wk)
+        self.s2w, self.w2s = [-1] * n, [-1] * m
+        if not n or not m or n * m > 60e6:
+            return
+        bt, j = MP.align_back(sk, self.skip, wk, back=1, jump=-1e9)
+        i = m
+        while i > 0:
+            b = int(bt[i, j])
+            if b == 0:
+                if sk[j - 1] == wk[i - 1]:
+                    self.s2w[j - 1], self.w2s[i - 1] = i - 1, j - 1
+                i, j = i - 1, j - 1
+            elif b == 1:
+                j -= 1
+            else:
+                i -= 1
+        # промежутки
+        a = b = 0          # слово сценария и слово речи, с которых начинается промежуток
+        for q in range(m + 1):
+            if q < m and self.w2s[q] < 0:
+                continue
+            z = self.w2s[q] if q < m else n
+            if q > b and z > a and (q - b) * (z - a) <= 4000:
+                for x, y in pair(self.sw[a:z], self.wt[b:q], free=False):
+                    if x >= 0 and y >= 0:
+                        self.s2w[a + x], self.w2s[b + y] = b + y, a + x
+            a, b = z + 1, q + 1
+
+    def pos(self, ms):
+        """Номер первого оставленного слова, начавшегося не раньше ms."""
+        lo, hi = 0, len(self.wi)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self.P.s[self.wi[mid]] < ms:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+
+    def scripted(self, a, b):
+        """Доля значимых слов речи [a, b), прочитанных по сценарию."""
+        x = [q for q in range(max(0, a), min(len(self.wt), b)) if big(self.wt[q])]
+        return sum(1 for q in x if self.w2s[q] >= 0) / len(x) if x else 0.0
+
+    def script_range(self, a, b):
+        """Кусок сценария, который читали словами речи [a, b): (от, до) или None."""
+        x = [self.w2s[q] for q in range(max(0, a), min(len(self.wt), b)) if self.w2s[q] >= 0]
+        return (min(x), max(x) + 1) if x else None
+
+
+# ---------- кусочки звука «как услышит зритель» ----------
+def base_keep(P):
+    return [(x, y) for x, y, sp in P.keep if sp == 1]
+
+
+def edit(keep, cuts=(), back=()):
+    """Что останется, если вырезать ещё cuts и вернуть back (мс записи)."""
+    for c0, c1 in cuts:
+        keep = [z for x, y in keep for z in ((x, min(y, c0)), (max(x, c1), y)) if z[1] - z[0] >= 40]
+    if back:
+        z = []
+        for x, y in sorted(list(keep) + [tuple(b) for b in back]):
+            if z and x <= z[-1][1] + 1:
+                z[-1] = (z[-1][0], max(z[-1][1], y))
+            else:
+                z.append((x, y))
+        keep = z
+    return keep
+
+
+def edges(P, a, b, before=BEFORE_S, after=AFTER_S):
+    """Края кусочка (мс записи): before/after секунд оставленной речи от места [a, b], по паузе между словами, если она рядом."""
+    keep = base_keep(P)
+
+    def edge(t):
+        best, bt = -1, t
+        for i in range(1, P.n):
+            g0, g1 = P.e[i - 1], P.s[i]
+            m = (g0 + g1) / 2
+            if m < t - 1400:
+                continue
+            if m > t + 1400:
+                break
+            v = min(g1 - g0, 600) - abs(m - t) / 6
+            if g1 > g0 - 60 and v > best:
+                best, bt = v, m
+        return bt
+    x0, need = a, before * 1000
+    for x, y in reversed([z for z in keep if z[0] < a]):
+        y = min(y, a)
+        if y - x >= need:
+            x0 = max(x, min(edge(y - need), y - 400))
+            break
+        x0, need = x, need - (y - x)
+    x1, need = b, after * 1000
+    for x, y in [z for z in keep if z[1] > b]:
+        x = max(x, b)
+        if y - x >= need:
+            x1 = min(y, max(edge(x + need), x + 400))
+            break
+        x1, need = y, need - (y - x)
+    return int(x0), int(x1)
+
+
+def clip(keep, x0, x1):
+    """Отрезки записи внутри [x0, x1]: [(от, до), …] мс."""
+    out = []
+    for x, y in keep:
+        x, y = max(x, x0), min(y, x1)
+        if y - x < 40:
+            continue
+        if out and x - out[-1][1] <= 1:
+            out[-1] = (out[-1][0], int(y))
+        else:
+            out.append((int(x), int(y)))
+    return out
+
+
+def to_rec(segs, ms):
+    """Время в кусочке → время записи."""
+    for x, y in segs:
+        if ms <= y - x:
+            return x + ms
+        ms -= y - x
+    return segs[-1][1] + ms if segs else ms
+
+
+def to_clip(segs, t):
+    """Время записи → время в кусочке (вырезанное — к началу следующего отрезка)."""
+    acc = 0
+    for x, y in segs:
+        if t < x:
+            return acc
+        if t <= y:
+            return acc + t - x
+        acc += y - x
+    return acc
+
+
+def heard(words, segs):
+    """Слова распознавателя в кусочке → [(вид слова, уверенность, начало мс записи, начало мс в кусочке)]."""
+    out = []
+    for w in words or []:
+        for x in tokens(w.get('text')):
+            out.append((x, w.get('confidence') if w.get('confidence') is not None else 1.0, to_rec(segs, w['start']), w['start']))
+    return out
+
+
+# ---------- что проверяем ----------
+def spots(P):
+    """Склейки, которые план показывал бы человеку: вырезанные дубли, запинки, повторы. Одинаковые места — одно."""
+    out = []
+    manual = {a for a, _b in P.MANUAL}
+    for a, b in P.merged:
+        if not any(ra < b and rb > a and ra not in manual for ra, rb in P.retakes):
+            continue          # обычная пауза
+        if any(a <= m <= b for m in manual):
+            continue          # вырез Алекса — он его и посмотрит
+        out.append((a, b))
+    return out
+
+
+def leftovers(S):
+    """Остаточные повторы в прочитанном по сценарию: лишние слова речи, которые на самом деле — брошенная попытка того же места.
+    Вернёт [{'a','b' — номера слов речи [a, b) первого варианта выреза, 'alts' — другие варианты, 'why'}]."""
+    wt, w2s, sw, out = S.wt, S.w2s, S.sw, []
+    n, q = len(wt), 0
+    while q < n:
+        if w2s[q] >= 0:
+            q += 1
+            continue
+        x = q
+        while q < n and w2s[q] < 0:
+            q += 1
+        y = q                       # лишние слова [x, y)
+        if y - x > 24 or y >= n or w2s[y] < 0:
+            continue
+        # вокруг правда читают сценарий: 3 из 4 следующих значимых слов и хоть одно из 3 прошлых (или начало предложения)
+        nxt = [k for k in range(y, min(n, y + 9)) if big(wt[k])][:4]
+        if sum(1 for k in nxt if w2s[k] >= 0) < min(3, len(nxt)):
+            continue
+        s1 = w2s[y]                 # слово сценария сразу после лишнего
+        s0 = max((w2s[k] for k in range(max(0, x - 6), x) if w2s[k] >= 0), default=-1)
+        if s0 < 0 and x > 3 and not (s1 and S.sent[s1] != S.sent[s1 - 1]):
+            continue
+        # повтор одинаков, если сдвинуть вырез: «должны рас.. должна» → режем первую попытку, оставляем последнюю
+        lo, hi = x, y
+        while lo > 0 and x - lo < 8 and (like(wt[hi - 1], wt[lo - 1]) >= 0.8 and w2s[lo - 1] >= 0):
+            lo, hi = lo - 1, hi - 1
+        near = sw[max(0, s1 - (y - x) - 3):s1 + (y - x) + 3]
+        body = [k for k in range(lo, hi)]
+        if any(wt[k] in NEG and wt[k] not in near for k in body):
+            continue                # «…может закончиться, а может и НЕ закончиться» — смысл, а не оговорка
+        words = [wt[k] for k in body if big(wt[k])]
+
+        def said_near(w):
+            if any(like(w, z) >= 0.75 for z in near):
+                return True
+            return len(w) >= 2 and not w.isdigit() and any(len(z) > len(w) and z.startswith(w) for z in near)   # обрывок
+        hit = [w for w in words if said_near(w)]
+        if words:
+            if len(hit) < 0.6 * len(words):
+                continue            # свои слова, а не повтор
+        else:                       # только короткие: «В В Шевченковском»
+            if not all(any(wt[k] == wt[z] for z in range(hi, min(n, hi + 2))) for k in body):
+                continue
+        # «О» + «братите» — одно слово, разбитое распознавателем
+        joined = ''.join(wt[lo:hi]) + wt[hi]
+        if len(joined) >= 4 and any(joined == z or MP.rkey(joined) == MP.rkey(z) for z in near) and hi - lo <= 2 and len(''.join(wt[lo:hi])) <= 3:
+            continue
+        alts = []
+        if (lo, hi) != (x, y):
+            alts.append((x, y))
+        out.append({'a': lo, 'b': hi, 'alts': alts, 's1': s1})
+    return out
+
+
+# ---------- приговор ----------
+def expect(S, x0, x1, more=()):
+    """Кусок сценария, который читают в отрезке записи [x0, x1]: (от, до) или None. more — ещё номера слов сценария (пропавшие с вырезом)."""
+    q = [k for k in range(S.pos(x0 - 60), S.pos(x1 - 60)) if S.w2s[k] >= 0]
+    z = [S.w2s[k] for k in q] + list(more)
+    if len(q) < 3 or not z:
+        return None
+    return max(0, min(z) - 3), min(len(S.sw), max(z) + 4)
+
+
+def match_text(exp, got):
+    """exp — слова, got — услышанное [(слово, уверенность, …)]. → {ok: сумма похожести, miss: [слова], more: [номера got], of: got → exp}."""
+    r = {'ok': 0.0, 'miss': [], 'more': [], 'of': {}}
+    pp = pair(exp, [g[0] for g in got])
+    ys = [y for x, y in pp if x >= 0 and y >= 0]
+    lo = min((x for x, y in pp if x >= 0 and y >= 0), default=0)
+    hi = max((x for x, y in pp if x >= 0 and y >= 0), default=-1)
+    for x, y in pp:
+        if x >= 0 and y >= 0:
+            r['ok'] += like(exp[x], got[y][0]) * (1.0 if big(exp[x]) else 0.3)
+            r['of'][y] = x
+        elif y >= 0:
+            r['more'].append(y)
+        elif lo < x < hi:           # края сценария за пределами кусочка — не пропажа
+            r['miss'].append(x)
+    r['n'] = len(ys)
+    return r
+
+
+def _w(tok):
+    return 1.0 if big(tok) else 0.3
+
+
+def score(exp, got):
+    m = match_text(exp, got)
+    m['score'] = m['ok'] - sum(_w(exp[x]) for x in m['miss']) - sum(_w(got[y][0]) for y in m['more'])
+    return m
+
+
+def region(got, at, near=NEAR):
+    """Номера услышанных слов вокруг места at (мс кусочка): near до и near после."""
+    k = next((i for i, g in enumerate(got) if g[3] >= at - 60), len(got))
+    return range(max(0, k - near), min(len(got), k + near)), k
+
+
+def echo(got, reg, known=()):
+    """Слышен ли повтор рядом со склейкой: то же значимое слово дважды в пределах 4 слов. known — номера услышанных слов, которые так и
+    стоят в сценарии («тысячу на тысячу», «ранены… ранен») — это не повтор. Вернёт слово или ''."""
+    for y in reg:
+        w = got[y][0]
+        if len(w) < 4 and not (w.isdigit() and len(w) >= 2):
+            continue
+        for z in range(y + 1, min(len(got), y + 5)):
+            if like(w, got[z][0]) >= 0.9 and not (y in known and z in known):
+                return w
+    return ''
+
+
+def clean(S, segs, got, at_rec, exp, x0, x1):
+    """Чисто ли на слух рядом с местом at_rec (мс записи): слова на месте, ничего лишнего, повтора нет.
+    Сверяем со сценарием (exp), а где ведущий говорит своими словами — со словами записи. → {'ok', 'why', 'text', 'by'}."""
+    at = to_clip(segs, at_rec)
+    reg, k = region(got, at)
+    res = {'ok': False, 'text': ' '.join(g[0] for g in got[max(0, k - 6):k]) + ' | ' + ' '.join(g[0] for g in got[k:k + 6])}
+    if len(got) < 4 or k == 0 or k >= len(got):
+        return dict(res, why='мало слов вокруг')
+    P = S.P
+    said = [x for i in range(P.n) if any(x_ - 60 <= P.s[i] <= y_ - 60 for x_, y_ in segs) for x in tokens(MP.js_str(P.t[i]))]
+    best, known = None, set()
+    for name, ex in (('сценарий', S.sw[exp[0]:exp[1]] if exp else []), ('слова записи', said)):
+        if len(ex) < 4:
+            continue
+        m = match_text(ex, got)
+        if name == 'сценарий':
+            known = set(m['of'])
+        more = [got[y][0] for y in m['more'] if y in reg and big(got[y][0])]
+        xs = [m['of'][y] for y in reg if y in m['of']]       # пропало: слово между услышанными соседями склейки
+        miss = [ex[x] for x in m['miss'] if xs and min(xs) < x < max(xs) and big(ex[x])]
+        if best is None or len(more) + len(miss) < best[0]:
+            best = (len(more) + len(miss), name, more, miss)
+    if best is None:
+        return dict(res, why='не с чем сверить')
+    _n, name, more, miss = best
+    res['by'] = name
+    e = echo(got, reg, known)
+    low = [got[y][1] for y in reg if big(got[y][0])]
+    if e:
+        res['why'] = 'слышен повтор «%s»' % e
+    elif more:
+        res['why'] = 'лишнее: «%s»' % ' '.join(more[:4])
+    elif miss:
+        res['why'] = 'не слышно: «%s»' % ' '.join(miss[:4])
+    elif low and min(low) < 0.35:
+        res['why'] = 'неразборчиво на склейке'
+    else:
+        res['ok'] = True
+    return res
+
+
+ASIDE = re.compile(r'^(бля|хуй|хуя|хуе|пизд|еба|ебу|ебы|сук[аи]|нахуй|мудак|пидор|ой|алло|извин|прошу|прощен|стоп|заново|снова|блин|черт|тест)')   # сбился, отвлёкся
+
+
+def lost_words(S, cut):
+    """Что пропало вместе с вырезом: (номера слов сценария, которых в ролике больше нет; свои слова ведущего, если их много и он не сбивался)."""
+    P, a, b = S.P, cut[0], cut[1]
+    gone = [x for i in range(P.n) if a - 40 <= P.s[i] < b - 40 for x in tokens(MP.js_str(P.t[i]))]
+    if not gone:
+        return [], []
+    k = S.pos(b - 60)
+    p0 = next((S.w2s[q] for q in range(k - 1, max(-1, k - 25), -1) if S.w2s[q] >= 0), None)
+    p1 = next((S.w2s[q] for q in range(k, min(len(S.wt), k + 25)) if S.w2s[q] >= 0), None)
+    lost, used = [], set()
+    if p0 is not None or p1 is not None:
+        lo = max(0, (p0 if p0 is not None else p1) - 4)
+        hi = min(len(S.sw), (p1 if p1 is not None else p0) + len(gone) + 6)
+        for x, y in pair(S.sw[lo:hi], gone):
+            if x >= 0 and y >= 0:
+                used.add(y)
+                if S.s2w[lo + x] < 0 and big(S.sw[lo + x]) and S.skip[lo + x] <= -1:   # заголовок пропустить можно
+                    lost.append(lo + x)
+    kept = S.wt[max(0, k - 8):k + len(gone) + 12]
+    own = [w for y, w in enumerate(gone) if y not in used and big(w) and not w.isdigit() and w not in LA.FILLERS
+           and not any(like(w, z) >= 0.75 or (len(z) > len(w) and z.startswith(w)) for z in kept)]
+    if len(own) < 6 or any(ASIDE.match(w) for w in gone):
+        own = []
+    return lost, own
+
+
+def restores(S, cut, lost):
+    """Вырез захватил нужное: что вернуть. Конец выреза — «А теперь Россия», перечитанное вместе со следующим предложением; начало — последние
+    слова прошлой фразы; короткий вырез — целиком. → [(от, до) мс записи, …], первым — самое короткое."""
+    P, (a, b), out = S.P, cut, []
+    idx = [i for i in range(P.n) if a - 40 <= P.s[i] < b - 40]
+    if not idx or not lost:
+        return out
+    want = {MP.rkey(S.sw[x]) for x in lost}
+
+    def key(i):
+        return [MP.rkey(x) for x in tokens(MP.js_str(P.t[i]))]
+    # хвост: слова прямо перед повтором, которые читают сценарий подряд
+    sb = next((S.w2s[q] for q in range(S.pos(b - 60), min(len(S.wt), S.pos(b - 60) + 4)) if S.w2s[q] >= 0), None)
+    if sb is not None:
+        i, x, hit = idx[-1], sb - 1, 0
+        while i >= idx[0] and x >= 0:
+            ks = key(i)
+            if not ks:
+                i -= 1
+                continue
+            if any(like(t, S.sw[x - d]) >= 0.75 for t in tokens(MP.js_str(P.t[i])) for d in range(0, len(ks)) if x - d >= 0):
+                hit += sum(1 for t in ks if t in want)
+                x -= len(ks)
+                i -= 1
+                continue
+            break
+        if hit and i + 1 <= idx[-1]:
+            out.append((max(a, P.s[i + 1] - 80), b))
+    # голова: первые слова выреза, которые продолжают прошлую фразу
+    q = S.pos(a - 60) - 1
+    sa = S.w2s[q] if 0 <= q < len(S.wt) else -1
+    if sa >= 0:
+        i, x, hit = idx[0], sa + 1, 0
+        while i <= idx[-1] and x < len(S.sw):
+            tk = tokens(MP.js_str(P.t[i]))
+            if not tk:
+                i += 1
+                continue
+            if like(tk[0], S.sw[x]) >= 0.75:
+                hit += sum(1 for t in tk if MP.rkey(t) in want)
+                x += len(tk)
+                i += 1
+                continue
+            break
+        if hit and i - 1 >= idx[0]:
+            out.append((a, min(b, P.s[i] - 80 if i < P.n else b)))
+    if b - a <= 4000:
+        out.append((a, b))
+    return list(dict.fromkeys((int(x), int(y)) for x, y in out if y - x >= 120))
+
+
+def judge_joint(S, pl, got):
+    """Склейка: оставить вырез как есть или вернуть часть. pl — место из places(), got — услышанное по вариантам."""
+    v0 = pl['variants'][0]
+    exp = pl['exp']
+    base = clean(S, v0['segs'], got[0], pl['b'], exp, pl['x0'], pl['x1'])
+    res = dict(kind='joint', pick=0, **base)
+    lost = [S.sw[x] for x in pl['lost']]
+    if lost and exp:
+        ex = S.sw[exp[0]:exp[1]]
+        sc = [score(ex, g) for g in got]
+        top = 0
+        for k in range(1, len(got)):
+            v = pl['variants'][k]
+            c = [clean(S, v['segs'], got[k], t, exp, pl['x0'], pl['x1']) for t in (v['back'][0][0], v['back'][0][1])]
+            if sc[k]['score'] >= sc[0]['score'] + 0.8 and all(z['ok'] for z in c) and sc[k]['score'] > sc[top]['score'] + (0.3 if top else 0):
+                top = k
+                res.update(pick=k, ok=True, text=c[0]['text'], why='вернул: «%s»' % ' '.join(lost[:8]))
+        res['scores'] = [round(x['score'], 1) for x in sc]
+        if not top and len(lost) >= (1 if pl['b'] - pl['a'] <= 3000 else 2):
+            res.update(ok=False, why='вместе с повтором вырезано: «%s»' % ' '.join(lost[:8]), lost=True)
+    if res['pick'] == 0 and pl['own']:
+        res.update(ok=False, why='вырезаны твои слова: «%s»' % ' '.join(pl['own'][:8]), lost=True)
+    return res
+
+
+def judge_left(S, pl, got):
+    """Остаточный повтор: как есть (вариант 0) или с вырезом. Вырезаем, только если с вырезом слышен ровно сценарий, без выреза
+    повтор слышен, и ни одно слово сценария не пропало."""
+    exp = pl['exp']
+    res = {'kind': 'left', 'pick': 0, 'ok': False}
+    if not exp or len(got[0]) < 4:
+        return dict(res, why='мало слов вокруг')
+    ex = S.sw[exp[0]:exp[1]]
+    A = score(ex, got[0])
+    segs = pl['variants'][0]['segs']
+    lo, hi = to_clip(segs, pl['a']) - 700, to_clip(segs, pl['b']) + 1200
+    extra = [got[0][y][0] for y in A['more'] if lo <= got[0][y][3] <= hi]
+    res['text'] = ' '.join(g[0] for g in got[0] if lo - 1200 <= g[3] <= hi + 1200)
+    if not extra:
+        return dict(res, ok=True, why='повтора не слышно')
+    miss_a = {x for x in A['miss'] if big(ex[x])}
+    near_a = [got[0][y][0] for y in A['more']]
+    for w in tokens(pl.get('words')):
+        if w in near_a:
+            near_a.remove(w)
+    best, why = 0, 'с вырезом не лучше'
+    for k in range(1, len(got)):
+        v, g = pl['variants'][k], got[k]
+        if len(g) < 3:
+            continue
+        B = score(ex, g)
+        reg, _k = region(g, to_clip(v['segs'], v['cuts'][0][1]), 3)
+        reg = range(reg.start, min(len(g), _k + max(3, len(pl['words'].split()) + 2)))
+        # до склейки чужая ошибка (она есть и без выреза) вырезу не в вину; сам повтор после склейки — ровно сценарий, ни одного лишнего слова:
+        # «война может закончиться, а может и НЕ закончиться» — не дубль, вырез перевернул бы смысл
+        more = [g[y][0] for y in B['more'] if y in reg and (y >= _k or g[y][0] not in near_a)]
+        low = [g[y][1] for y in reg]
+        xs = [B['of'][y] for y in reg if y in B['of']]
+        gap = [ex[x] for x in B['miss'] if xs and min(xs) - 1 <= x <= max(xs) + 1 and ((big(ex[x]) and x not in miss_a) or ex[x] in NEG)]
+        if more:
+            why = 'с вырезом лишнее: «%s»' % ' '.join(more[:3])
+        elif gap or len([x for x in B['miss'] if big(ex[x])]) > len(miss_a):
+            why = 'с вырезом пропадает слово'
+        elif not low or min(low) < 0.4:
+            why = 'неразборчиво на склейке'
+        elif B['score'] >= A['score'] + 0.25 * max(1, len(extra)) and (not best or B['score'] > score(ex, got[best])['score'] + 0.2):
+            best = k
+            res.update(pick=k, ok=True, text=' '.join(z[0] for z in g[max(0, _k - 6):_k]) + ' | ' + ' '.join(z[0] for z in g[_k:_k + 6]))
+    return res if best else dict(res, why=why, heard=' '.join(extra[:8]))
+
+
+# ---------- вставки «под вопросом» ----------
+def insert_ok(S, marker, at_ms=None):
+    """Место вставки верное, если вокруг её метки прочитан сценарий: из 10 значимых слов рядом (6 до, 4 после) нашлись 8+,
+    и среди двух ближних с каждой стороны — хотя бы по одному. Слова сравниваются по смыслу записи («50-летняя» = «пятидесятилетняя»)."""
+    k = S.at_mark.get(str(marker))
+    if k is None:
+        return False
+    L = [x for x in range(max(0, k - 12), k) if big(S.sw[x])][-6:]
+    R = [x for x in range(k, min(len(S.sw), k + 9)) if big(S.sw[x])][:4]
+    if len(L) < 3 or len(R) < 2:
+        return False
+    hit = [x for x in L + R if S.s2w[x] >= 0]
+    if len(hit) < 0.8 * len(L + R) or not any(S.s2w[x] >= 0 for x in L[-2:]) or not any(S.s2w[x] >= 0 for x in R[:2]):
+        return False
+    w = [S.s2w[x] for x in hit]     # слова идут подряд, а не разбросаны по записи
+    return max(w) - min(w) <= 40
+
+
+# ---------- места и варианты ----------
+def places(S):
+    """Что слушать: склейки дублей (как есть / вернуть часть) и остаточные повторы (как есть / с вырезом)."""
+    P, out = S.P, []
+    keep = base_keep(P)
+
+    def add(kind, a, b, variants, **kw):
+        x0, x1 = edges(P, a, b)
+        vs = []
+        for v in variants:
+            segs = clip(edit(keep, v.get('cuts') or (), v.get('back') or ()), x0, x1)
+            if segs and segs not in [z['segs'] for z in vs]:
+                vs.append(dict(v, segs=segs))
+        if vs:
+            out.append(dict(kw, kind=kind, a=a, b=b, x0=x0, x1=x1, variants=vs, exp=expect(S, x0, x1, kw.get('lost') or ())))
+    for a, b in spots(P):
+        lost, own = lost_words(S, (a, b))
+        add('joint', a, b, [{}] + [{'back': [r]} for r in restores(S, (a, b), lost)[:3]], lost=lost, own=own)
+    for L in leftovers(S):
+        cs = []
+        for x, y in [(L['a'], L['b'])] + L['alts']:
+            i, j = S.wi[x], S.wi[y]
+            c0 = max(P.s[i] - 80, P.e[i - 1] if i and P.e[i - 1] <= P.s[i] else 0)
+            c1 = P.s[j] - 80
+            if c1 - c0 >= 80:
+                cs.append((int(c0), int(c1)))
+        if cs:
+            add('left', cs[0][0], cs[0][1], [{}] + [{'cuts': [c]} for c in cs], words=' '.join(S.wt[L['a']:L['b']]))
+    out.sort(key=lambda z: z['a'])
+    return out
+
+
+# ---------- распознать кусочки ----------
+def listen(clips, audio, state=None):
+    """clips — [[(от, до), …], …] мс записи → для каждого кусочка слова распознавателя {text, start, end, confidence}, время — от его начала."""
+    import numpy as np
+    x = LA.decode(audio)
+    n, parts, sp, at = LA.SR // 1000, [], [], 0
+    fade = np.linspace(0.0, 1.0, 12 * n, dtype=np.float32)      # как «мягкие склейки» при сборке: стык без щелчка
+    for segs in clips:
+        t0 = at
+        for k, (a, b) in enumerate(segs):
+            y = x[max(0, a * n):b * n].astype(np.float32) / 32768.0
+            if len(y) > 2 * len(fade):
+                if k:
+                    y[:len(fade)] *= fade
+                if k + 1 < len(segs):
+                    y[-len(fade):] *= fade[::-1]
+            parts.append(y)
+            at += len(y)
+        sp.append((t0 / LA.SR, at / LA.SR))
+    del x
+    m = LA.load(state)
+    xf, res = np.concatenate(parts), []
+    for (t0, _t1), seg in zip(sp, m.recognize_segments(xf, sp, sample_rate=LA.SR, batch_size=LA.BATCH)):
+        ws = LA.seg_words(seg)
+        off = int(round(t0 * 1000))
+        res.append([dict(w, start=w['start'] - off, end=w['end'] - off) for w in ws])
+    return res
+
+
+# ---------- всё вместе ----------
+def decide(S, pls, words):
+    """Приговоры по услышанному: words — слова распознавателя по кусочкам, в порядке clips_of(pls)."""
+    it, res = iter(words), []
+    for pl in pls:
+        got = [heard(next(it), v['segs']) for v in pl['variants']]
+        r = judge_joint(S, pl, got) if pl['kind'] == 'joint' else judge_left(S, pl, got)
+        v = pl['variants'][r['pick']]
+        res.append(dict(r, a=pl['a'], b=pl['b'], cuts=v.get('cuts') or [], back=v.get('back') or [], words=pl.get('words') or ''))
+    return res
+
+
+def clips_of(pls):
+    return [v['segs'] for pl in pls for v in pl['variants']]
+
+
+def result(data, S, res, secs=None, n_clips=0):
+    """Приговоры → ear для плана: лишние вырезы, возвраты и готовый список мест для человека (время — уже по новому плану)."""
+    cuts = sorted([int(a), int(b)] for r in res if r['kind'] == 'left' for a, b in r['cuts'])
+    back = sorted([int(a), int(b)] for r in res if r['kind'] == 'joint' for a, b in r['back'])
+    ear = {'v': VERSION, 'cuts': cuts, 'back': back}
+    P = MP.Plan(**dict(data, tr=dict(data['tr'], ear=ear)))
+    P.run()
+
+    def say(x):
+        return ' '.join(str(x or '').split())[:42]
+
+    def put(at, why, prio):
+        rv.append({'at_ms': MP.jround(P.to_out(at)), 'why': why, 'prio': prio})
+    rv = []
+    for a, _b in P.MANUAL:
+        put(a, 'твой вырез', 1)
+    for r in res:
+        if r['ok']:
+            continue
+        if r['kind'] == 'joint':
+            put(r['a'], ('вырезал дубль — ' if not r.get('lost') else '') + str(r.get('why') or 'проверь склейку')[:80], 2 if r.get('lost') else 4)
+        elif len(r['words'].split()) >= 3:
+            put(r['a'], 'похоже на дубль (не вырезал): «%s»' % say(r['words']), 4)
+    n_ins = 0
+    S1 = Said(P)
+    for p in P.inserts:
+        if p['conf'] < 0.8 and p['kind'] not in ('chapter', 'stinger'):
+            if insert_ok(S1, p['marker']):
+                n_ins += 1
+            else:
+                rv.append({'at_ms': p['at_ms'], 'why': 'вставка №' + p['marker'] + ' — место под вопросом', 'prio': 3})
+    rv.sort(key=lambda x: (x['prio'], x['at_ms']))
+    J, Lf = [r for r in res if r['kind'] == 'joint'], [r for r in res if r['kind'] == 'left']
+    ear['review'] = rv
+    ear['stats'] = {'v': VERSION, 'joints': len(J), 'clean': sum(1 for r in J if r['ok']), 'restored': len(back), 'left': len(Lf), 'cut': len(cuts),
+                    'inserts_ok': n_ins, 'review': len(rv), 'clips': n_clips, 'secs': secs,
+                    'log': [{'at_ms': MP.jround(P.to_out(r['a'])), 'kind': 'вернул' if r['back'] else 'вырезал' if r['cuts'] else 'проверь', 'text': str(r.get('why') if r['back'] or not r['cuts'] else r['words'])[:90]}
+                            for r in res if r['back'] or r['cuts'] or not r['ok']][:40]}
+    return ear
+
+
+def run(data, audio=None, state=None, hear=None):
+    """Весь ход. hear(clips) — подмена распознавателя в тестах. Нечего слушать — тоже итог (вставки проверяются по словам)."""
+    t0 = time.time()
+    P = MP.Plan(**data)
+    P.run()
+    S = Said(P)
+    pls = places(S)
+    clips = clips_of(pls)
+    if len(clips) > MAX_CLIPS:        # испорченная запись: слушаем склейки, остаточные повторы — сколько влезет
+        pls = [p for p in pls if p['kind'] == 'joint'] + [p for p in pls if p['kind'] == 'left']
+        while pls and len(clips_of(pls)) > MAX_CLIPS:
+            pls.pop()
+        pls.sort(key=lambda z: z['a'])
+        clips = clips_of(pls)
+    words = (hear(clips) if hear else listen(clips, audio, state)) if clips else []
+    res = decide(S, pls, words)
+    ear = result(data, S, res, round(time.time() - t0, 1), len(clips))
+    ear['heard'] = [{'kind': p['kind'], 'a': p['a'], 'b': p['b'], 'pick': r['pick'], 'ok': r['ok'], 'why': r.get('why'), 'words': p.get('words'), 'scores': r.get('scores'),
+                     'clips': [{'segs': v['segs'], 'cuts': v.get('cuts'), 'back': v.get('back')} for v in p['variants']]} for p, r in zip(pls, res)]
+    for h, w in zip([c for e in ear['heard'] for c in e['clips']], words):
+        h['text'] = [[x['start'], x.get('confidence'), x['text']] for x in w]
+    return ear
+
+
+def main(argv):
+    if len(argv) < 4 or argv[0] != 'run':
+        print('ear.py run <plan_in.json.gz> <звук> <итог.json> [--state DIR]')
+        return 2
+    state = argv[argv.index('--state') + 1] if '--state' in argv else None
+    try:
+        with gzip.open(argv[1], 'rt', encoding='utf-8') as f:
+            data = json.load(f)
+        out = dict(run(data, argv[2], state), status='done', peak_mb=LA._peak_mb())
+    except Exception as e:  # noqa — сервер монтажа увидит ошибку и отдаст план без слуха
+        out = {'status': 'error', 'error': LA.why(e)[-800:]}
+    with open(argv[3] + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False)
+    os.replace(argv[3] + '.tmp', argv[3])
+    return 0 if out['status'] == 'done' else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
