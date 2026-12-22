@@ -627,7 +627,7 @@ CREATE TABLE IF NOT EXISTS k_steps (
   seconds REAL, attempt INT NOT NULL DEFAULT 1, fails INT NOT NULL DEFAULT 0, reused INT NOT NULL DEFAULT 0, error TEXT, note TEXT,
   updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (episode_id, step));
 -- Монтаж К5 остановился: p_msg — «узел: ошибка», p_exec — запуск n8n, p_id — выпуск (знает только сторож Студии steps.watch).
--- Зовут: обработчик «К5 · 🚑 Сбой монтажа» и Студия (n8n перезапустился — обработчик не сработал). Один запуск разбирается один раз.
+-- Зовут: обработчик «К5 · 🚑 Сбой монтажа» и Студия (обработчик не сработал — steps.watch). Один запуск разбирается один раз.
 -- Решение: продолжить с того же места (state = wait, запись снова «новая» — К5 возьмёт её в течение 2 минут) или «Ошибка» и сообщение.
 -- Не продолжаем: дело в самой записи или ключе; сервер монтажа сам уже повторял шаг и не смог; та же ошибка второй раз; продолжали уже 3 раза.
 CREATE OR REPLACE FUNCTION k_montage_failed(p_msg TEXT, p_exec TEXT DEFAULT NULL, p_id TEXT DEFAULT NULL) RETURNS JSONB LANGUAGE plpgsql AS $f$
@@ -636,13 +636,16 @@ DECLARE
   node TEXT := left(btrim(split_part(coalesce(p_msg, ''), ':', 1)), 80);   -- узел К5, на котором упало
   ex TEXT := coalesce(p_exec, '');
   -- временное: сеть, перегрузка, перезапуск — по кодам и по словам узлов n8n («The service refused the connection - perhaps it is offline»)
-  trans BOOLEAN := coalesce(p_msg, '') ~* '(\y(500|502|503|504|520|522|524|529|429)\y|service unavailable|internal server error|bad gateway|gateway time-?out|timed? ?-?out|etimedout|econnreset|econnrefused|econnaborted|enotfound|epipe|eai_again|socket hang up|fetch failed|overloaded|too many requests|failed to process your request|refused the connection|cannot be established|perhaps it is offline|closed unexpectedly|closed the connection|currently not available|try again later|temporarily unavailable|connection (terminated|reset|refused|aborted|broken|error)|terminating connection|перезапус|оборвал|не ответил)';
+  trans BOOLEAN := coalesce(p_msg, '') ~* '(\y(500|502|503|504|520|522|524|529|429)\y|service unavailable|internal server error|bad gateway|gateway time-?out|timed? ?-?out|etimedout|econnreset|econnrefused|econnaborted|enotfound|epipe|eai_again|socket hang up|fetch failed|overloaded|too many requests|(not able|failed) to (process|handle) your request|refused the connection|cannot be established|is offline|closed unexpectedly|closed the connection|currently not available|out-of-memory|did not finish|try again later|temporarily unavailable|connection (terminated|reset|refused|aborted|broken|error)|terminating connection|перезапус|оборвал|не ответил)';
   -- повтор не поможет: дело в записи, доступе, ключе или деньгах на счёте; остановил человек
-  dead BOOLEAN := coalesce(p_msg, '') ~* '(нет видео или звука|\y40[134]\y|notfound|not found for url|forbidden|insufficient|credit balance|invalid x-api-key|authorization failed|остановлен вручную|больше 2,5 часа)';
+  dead BOOLEAN := coalesce(p_msg, '') ~* '(нет видео или звука|\y40[134]\y|notfound|not found for url|forbidden|insufficient|payment required|credit balance|invalid x-api-key|authorization failed|остановлен вручную|больше 2,5 часа)';
   e RECORD; f RECORD; prev JSONB; n INT; act TEXT; res JSONB := '[]'::jsonb; took INT := 0;
 BEGIN
   IF node IN ('Ошибка', 'Статус', 'AssemblyAI', 'Claude', 'Слот', 'Ждём', 'Готово', 'Сбой', 'Сообщить') THEN   -- «Ошибка: монтаж: …» — двоеточие в самом имени узла
     node := left(btrim(split_part(p_msg, ':', 1) || ':' || split_part(p_msg, ':', 2)), 80);
+  END IF;
+  IF msg ~* '(out-of-memory issue|did not finish)' THEN   -- так n8n называет запуск, оборванный его же перезапуском
+    msg := CASE WHEN node = '' OR node = msg THEN '' ELSE node || ': ' END || 'n8n перезапускался посреди монтажа';
   END IF;
   IF node LIKE 'Статус: %' THEN dead := FALSE; END IF;   -- 404 на вопрос о задаче: сервер её забыл — продолжить как раз поможет
   FOR e IN

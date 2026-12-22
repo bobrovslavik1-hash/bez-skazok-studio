@@ -7,12 +7,13 @@ const fs = require('fs'), zlib = require('zlib');
 const [codeFile, dataFile] = process.argv.slice(2);
 const D = JSON.parse(zlib.gunzipSync(fs.readFileSync(dataFile)).toString('utf8'));
 const code = fs.readFileSync(codeFile, 'utf8');
-function run(py, flag) {
+function run(py, flag, resume) {
   const dir = Object.assign({ id: 'news', name: 'Без сказок', fx_stinger: 'TRUE', fx_align: 'TRUE', fx_script_align: 'TRUE' }, flag ? { fx_plan_py: flag } : {});
   const ins = D.script.inserts.map(i => ({ json: { marker: String(i.marker), kind: i.kind, path: '/x/ins_' + i.marker + '.jpg', status: 'ok', note: 'n' + i.marker, spec: {} } }));
   const nodes = { 'Загрузить эпизод': [{ json: { id: 'replay', direction_id: 'news', script: D.script } }], 'Расшифровка готова': [{ json: { words: D.words.map(([s, e, t]) => ({ text: t, start: s, end: e })) } }],
     'Звук для расшифровки': [{ json: { screen_share: 0.08 } }], 'Направления': [{ json: dir }], 'Вставки эпизода': ins };
   if (py !== undefined) nodes['План (Python)'] = [{ json: py }];
+  if (resume) nodes['Эпизод'] = [{ json: { episode_id: 'replay', resume } }];
   const $ = (n) => { if (!nodes[n]) throw new Error('узел не выполнялся: ' + n); return { first: () => nodes[n][0], all: () => nodes[n] }; };
   return new Function('$', '$input', 'Buffer', code)($, { all: () => (py !== undefined ? nodes['План (Python)'] : ins) }, Buffer)[0].json;
 }
@@ -38,4 +39,7 @@ for (const [n, x] of [['ошибка', { error: 'timeout' }], ['пустой о�
   const r = run(x, 'TRUE');
   ok(JSON.stringify(r.edl) === JSON.stringify(base.edl) && r.stats.plan_by === undefined, 'включён, но ' + n + ' — запасной ход: план n8n');
 }
+const rs = good(); rs.plan.edl.duration_ms = 555;
+ok(run(rs, 'FALSE', { n: 1, step: 'Монтажный план' }).edl.duration_ms === 555, 'К5 продолжает после сбоя на этом узле — план сервера, хотя переключатель выключен');
+ok(JSON.stringify(run(rs, 'FALSE', { n: 1, step: 'Рендер' }).edl) === JSON.stringify(base.edl), 'сбой был на другом узле — план n8n, как обычно');
 process.exit(bad ? 1 : 0);

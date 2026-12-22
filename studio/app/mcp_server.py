@@ -335,6 +335,14 @@ async def n8n_edit_node(workflow: str, node: str, field: str, new: str, old: str
 
 
 @mcp.tool()
+async def n8n_edit_batch(workflow: str, text: str, dry_run: bool = False) -> dict:
+    """Много правок одного процесса одной записью: одна копия (один n8n_undo) и одна публикация, а не подошла хоть одна — не пишется ничего.
+    text — JSON: список {node, field, new, old} (как у n8n_edit_node) или файл правок репозитория целиком (берётся часть с id этого процесса).
+    dry_run — только проверить, что правки подходят к живому процессу."""
+    return await _ed(n8nedit.edit_many, workflow, text, 'claude-mcp', dry_run)
+
+
+@mcp.tool()
 async def n8n_replace_graph(workflow: str, graph_json: str) -> dict:
     """Записать процесс целиком: JSON {nodes, connections[, settings]} (добавить/удалить узлы, связи). Копия до записи сохраняется."""
     return await _ed(n8nedit.replace_graph, workflow, graph_json)

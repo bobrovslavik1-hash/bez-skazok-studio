@@ -99,10 +99,11 @@ def _walk(obj, path: list):
     return obj, (int(last) if isinstance(obj, list) else last)
 
 
-def _insert(wid: str, w: dict, src: dict, spec: str, actor: str) -> dict:
+def _insert(w: dict, src: dict, spec: str) -> str:
     """15.12 (задача 50): вставить новый узел в существующую связь «src → before» (выход output). spec — JSON
     {"node": {name, type, typeVersion, parameters[, credentials, onError, retryOnFail, …]}, "before": "имя узла", "output": 0}.
-    Узел встаёт между ними: src → новый → before; остальные связи src не трогаются. Копия до правки — как у любой правки."""
+    Узел встаёт между ними: src → новый → before; остальные связи src не трогаются. Копия до правки — как у любой правки.
+    22.12: before пустой — новый узел последним на свободный выход src (например запасной ход на выход ошибки, output 1)."""
     try:
         sp = json.loads(spec) if isinstance(spec, str) else spec
     except (ValueError, TypeError):
@@ -113,8 +114,22 @@ def _insert(wid: str, w: dict, src: dict, spec: str, actor: str) -> dict:
     names = {n.get('name') for n in w.get('nodes') or []}
     if nd['name'] in names:
         raise EditError(f'узел «{nd["name"]}» уже есть')
-    dst = _node(w, before)
     conns = w.setdefault('connections', {})
+    if not before:
+        outs = conns.setdefault(src['name'], {}).setdefault('main', [])
+        while len(outs) <= out:
+            outs.append([])
+        if outs[out]:
+            raise EditError(f'выход {out} узла «{src["name"]}» занят — укажи before')
+        p1 = src.get('position') or [0, 0]
+        nd.setdefault('id', str(uuid.uuid4()))
+        nd.setdefault('typeVersion', 1)
+        nd.setdefault('parameters', {})
+        nd['position'] = [int(p1[0]) + 260, int(p1[1]) + 180 * out]
+        w['nodes'].append(nd)
+        outs[out] = [{'node': nd['name'], 'type': 'main', 'index': 0}]
+        return f'новый узел «{nd["name"]}» на выход {out} узла «{src["name"]}»'
+    dst = _node(w, before)
     outs = (conns.get(src['name']) or {}).get('main') or []
     if out >= len(outs) or not any(c.get('node') == dst['name'] for c in (outs[out] or [])):
         raise EditError(f'нет связи «{src["name"]}» (выход {out}) → «{dst["name"]}»')
@@ -128,7 +143,7 @@ def _insert(wid: str, w: dict, src: dict, spec: str, actor: str) -> dict:
         if c.get('node') == dst['name']:
             c['node'] = nd['name']
     conns[nd['name']] = {'main': [[{'node': dst['name'], 'type': 'main', 'index': 0}]]}
-    return _save(wid, w, actor, f'новый узел «{nd["name"]}» между «{src["name"]}» и «{dst["name"]}»')
+    return f'новый узел «{nd["name"]}» между «{src["name"]}» и «{dst["name"]}»'
 
 
 def _set_setting(wid: str, w: dict, key: str, new: str, actor: str) -> dict:
@@ -152,18 +167,11 @@ def _set_setting(wid: str, w: dict, key: str, new: str, actor: str) -> dict:
     return {**res, 'settings': {key: got}}
 
 
-def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: str = 'claude-mcp') -> dict:
-    """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value.
-    field «__insert__» (15.12): вставить новый узел после node в его связь с узлом before (new — JSON, см. _insert).
-    field «__merge__» (18.12): new — JSON-объект полей узла из NODE_KEYS (retryOnFail, maxTries, waitBetweenTries, onError…)
-    одной правкой; null — убрать поле. field «__settings__.errorWorkflow» (18.12): настройка процесса, node — любое."""
-    wid, _ = find(ref)
-    w = n8n.workflow(wid)
-    if str(field or '').startswith('__settings__.'):
-        return _set_setting(wid, w, str(field).split('.', 1)[1], new, actor)
+def _apply(w: dict, node: str, field: str, new: str, old: str = '') -> str:
+    """Одна правка в памяти (без записи в n8n). Вернёт, что сделано, — для копии и журнала."""
     n = _node(w, node)
     if field == '__insert__':
-        return _insert(wid, w, n, new, actor)
+        return _insert(w, n, new)
     if field == '__merge__':
         try:
             patch = json.loads(new)
@@ -179,7 +187,7 @@ def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: s
                 n.pop(k, None)
             else:
                 n[k] = v
-        return _save(wid, w, actor, 'узел «%s», поля %s' % (n['name'], ', '.join(patch)))
+        return 'узел «%s», поля %s' % (n['name'], ', '.join(patch))
     path = [p for p in str(field or '').split('.') if p]
     if not path or path[0] in ('id', 'name', 'type'):
         raise EditError('укажи поле узла, например parameters.jsCode (id, name, type не меняем)')
@@ -197,7 +205,45 @@ def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: s
             parent[key] = json.loads(new)
         except (ValueError, TypeError):
             parent[key] = new
-    return _save(wid, w, actor, f'узел «{n["name"]}», поле {field}')
+    return f'узел «{n["name"]}», поле {field}'
+
+
+def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: str = 'claude-mcp') -> dict:
+    """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value.
+    field «__insert__» (15.12): вставить новый узел после node в его связь с узлом before (new — JSON, см. _insert).
+    field «__merge__» (18.12): new — JSON-объект полей узла из NODE_KEYS (retryOnFail, maxTries, waitBetweenTries, onError…)
+    одной правкой; null — убрать поле. field «__settings__.errorWorkflow» (18.12): настройка процесса, node — любое."""
+    wid, _ = find(ref)
+    w = n8n.workflow(wid)
+    if str(field or '').startswith('__settings__.'):
+        return _set_setting(wid, w, str(field).split('.', 1)[1], new, actor)
+    return _save(wid, w, actor, _apply(w, node, field, new, old))
+
+
+def edit_many(ref: str, text, actor: str = 'claude-mcp', dry: bool = False) -> dict:
+    """22.12 (задача 70): много правок одного процесса одной записью — одна копия (один n8n_undo) и одна публикация; не подошла хоть
+    одна — не пишем ничего. text — JSON: список {node, field, new, old} или файл правок репозитория {имя: {id, edits: [...]}, …}.
+    dry — только проверить, что все правки подходят к живому процессу."""
+    wid, name = find(ref)
+    try:
+        d = json.loads(text) if isinstance(text, str) else text
+    except (ValueError, TypeError):
+        raise EditError('нужен JSON со списком правок')
+    if isinstance(d, dict):
+        d = next((x.get('edits') for x in d.values() if isinstance(x, dict) and x.get('id') == wid), None)
+    if not isinstance(d, list) or not d or not all(isinstance(x, dict) and x.get('node') and x.get('field') for x in d):
+        raise EditError(f'в JSON нет списка правок для «{name}» ({wid})')
+    w, done = n8n.workflow(wid), []
+    for i, x in enumerate(d):
+        try:
+            if str(x['field']).startswith('__settings__.'):
+                raise EditError('настройки процесса — отдельной правкой n8n_edit_node')
+            done.append(_apply(w, x['node'], x['field'], x.get('new') if isinstance(x.get('new'), str) else json.dumps(x.get('new'), ensure_ascii=False), x.get('old') or ''))
+        except EditError as e:
+            raise EditError(f'правка {i + 1} из {len(d)} («{x["node"]}», {x["field"]}): {e}. Ничего не записано')
+    if dry:
+        return {'ok': True, 'id': wid, 'name': name, 'dry': True, 'edits': len(done), 'what': done}
+    return {**_save(wid, w, actor, f'{len(done)} правок сразу: ' + '; '.join(dict.fromkeys(done))), 'edits': len(done)}
 
 
 def replace_graph(ref: str, graph: str, actor: str = 'claude-mcp') -> dict:

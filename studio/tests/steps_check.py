@@ -137,10 +137,16 @@ for name, msg, want in (
         ('сервер забыл задачу (404) — продолжаем', 'Статус: монтаж: Request failed with status code 404', 'resume'),
         ('сервер монтажа перезапускался — продолжаем', 'Ошибка: монтаж: Сервер монтажа: монтаж не выполнен — сервер монтажа перезапускался', 'resume'),
         ('AssemblyAI не расшифровал — ещё раз', 'Ошибка: расшифровка: AssemblyAI не расшифровал запись (ошибка или дольше 30 минут).', 'resume'),
+        ('n8n перезапускался — продолжаем', 'План (Python): Workflow did not finish, possible out-of-memory issue', 'resume'),
+        ('сервис ответил 500 — продолжаем', 'AssemblyAI: старт: The service was not able to process your request', 'resume'),
+        ('сервер не виден (EHOSTUNREACH) — продолжаем', 'Рендер: The host is unreachable, perhaps the server is offline', 'resume'),
+        ('нечем платить (402) — «Ошибка»', 'Claude: план вставок: Payment required - perhaps check your payment details?', 'error'),
         ('ошибка в коде узла — один повтор', "Монтажный план: Cannot read properties of undefined (reading 'words') [line 12]", 'resume')):
     rec('b1')
     r = failed(msg)
     check(r[0]['act'] == want, name, r)
+    if 'did not finish' in msg:
+        check(row('b1')[1]['why'] == 'План (Python): n8n перезапускался посреди монтажа' and row('b1')[1]['step'] == 'План (Python)', 'причина — по-русски', row('b1')[1])
 take('b1', 'e2')
 r = failed("Монтажный план: Cannot read properties of undefined (reading 'words') [line 12]", 'e2')
 check(r[0]['act'] == 'error', 'та же ошибка второй раз — больше не повторяем', r)

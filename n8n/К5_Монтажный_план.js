@@ -13,7 +13,9 @@ const flag = (v, def) => (v === undefined || v === null || v === '') ? def : Str
 // ошибка — тоже считаем здесь. Правишь правила плана — правь оба файла: совпадение проверяет worker/tests/plan_parity_test.py
 const PY = (() => { try { const r = $('План (Python)').first().json; return r && typeof r === 'object' ? r : null; } catch (e) { return null; } })();
 const PY_OK = !!(PY && PY.ok && PY.plan && PY.plan.edl && Array.isArray(PY.plan.edl.keep) && PY.plan.edl.keep.length && PY.plan.stats && PY.plan.meta);
-if (PY_OK && flag(dir.fx_plan_py, false)) {
+// сбой был на этом самом узле, и К5 продолжает тот же выпуск — план сервера берём и при выключенном переключателе (второй раз упало бы так же)
+const PY_ON = flag(dir.fx_plan_py, false) || (() => { try { return ($('Эпизод').first().json.resume || {}).step === 'Монтажный план'; } catch (e) { return false; } })();
+if (PY_OK && PY_ON) {
   const p = PY.plan, e64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');
   p.stats.plan_by = 'python ' + PY.version; p.meta.stats = p.stats;
   return [{ json: { episode_id: ep.id, edl: p.edl, chapters_text: p.chapters_text, stats: p.stats, edl_b64: e64(p.edl), meta_b64: e64(p.meta) } }];

@@ -50,6 +50,32 @@ for bad_spec in ('{"node": {"name": "Новый", "type": "x"}, "before": "Да�
         raise SystemExit('ожидалась ошибка: ' + bad_spec)
     except n8nedit.EditError:
         pass
+# 22.12 (задача 70): новый узел последним на свободный выход (запасной ход на выход ошибки)
+r = n8nedit.edit_node('w1', 'Дальше', '__insert__', '{"node": {"name": "Запасной", "type": "n8n-nodes-base.postgres"}, "output": 1}')
+c = state['w']['connections']
+assert r['ok'] and c['Дальше']['main'] == [[], [{'node': 'Запасной', 'type': 'main', 'index': 0}]] and [n for n in state['w']['nodes'] if n['name'] == 'Запасной'][0]['position'] == [660, 180], c
+try:
+    n8nedit.edit_node('w1', 'Код', '__insert__', '{"node": {"name": "Пятый", "type": "x"}, "output": 0}')
+    raise SystemExit('ожидалась ошибка: выход занят')
+except n8nedit.EditError:
+    pass
+# 22.12: много правок одной записью: всё или ничего
+puts, n_bk = len(state['puts']), len(bk)
+state['w']['nodes'][0]['parameters']['jsCode'] = 'const a = 1;'
+E = [{'node': 'Код', 'field': 'parameters.jsCode', 'old': 'a = 1', 'new': 'a = 2'}, {'node': 'Код', 'field': '__merge__', 'new': '{"retryOnFail": true}'},
+     {'node': 'Дальше', 'field': '__insert__', 'new': {'node': {'name': 'Третий', 'type': 'x'}, 'output': 2}}]
+r = n8nedit.edit_many('w1', __import__('json').dumps({'about': 'x', 'К5': {'id': 'w1', 'edits': E}, 'другой': {'id': 'w9', 'edits': []}}), dry=True)
+assert r['dry'] and r['edits'] == 3 and len(state['puts']) == puts, 'проверка ничего не пишет'
+r = n8nedit.edit_many('w1', E)
+assert r['ok'] and r['edits'] == 3 and len(state['puts']) == puts + 1 and len(bk) == n_bk + 1, 'одна запись и одна копия на все правки'
+assert state['w']['nodes'][0]['parameters']['jsCode'] == 'const a = 2;' and state['w']['nodes'][0]['retryOnFail'] is True and state['w']['connections']['Дальше']['main'][2][0]['node'] == 'Третий'
+for bad_edits in (E, [{'node': 'Код', 'field': 'parameters.jsCode', 'old': 'a = 2', 'new': 'a = 3'}, {'node': 'Нет такого', 'field': 'disabled', 'new': 'true'}], [], 'не json', {'К5': {'id': 'w9', 'edits': E}}):
+    try:
+        n8nedit.edit_many('w1', bad_edits)
+        raise SystemExit('ожидалась ошибка: %r' % (bad_edits,))
+    except n8nedit.EditError:
+        pass
+assert len(state['puts']) == puts + 1 and state['w']['nodes'][0]['parameters']['jsCode'] == 'const a = 2;', 'одна правка не подошла — не записано ничего'
 # 18.12 (Главный план 3): поля узла пачкой и настройка процесса
 r = n8nedit.edit_node('w1', 'Дальше', '__merge__', '{"retryOnFail": true, "maxTries": 3, "waitBetweenTries": 5000, "onError": null}')
 dn = [n for n in state['w']['nodes'] if n['name'] == 'Дальше'][0]
