@@ -84,13 +84,13 @@ const parse = cf => run('К3_Разбор_сценария.js', { 'Конфиг'
   'Промпт отбора': [{}], 'Статьи для чтения': [{}] }, claude(scr))[0];
 let r = parse({ len_variant: 'short', minutes: 15, words: 1950 });
 let saved = JSON.parse(Buffer.from(r.script_b64, 'base64').toString('utf8'));
-ok(saved.len_variant === 'short' && /^🧪 Тест длины: КОРОТКИЙ выпуск/.test(r.summary) && /💡 Мысль дня: Война всё сильнее/.test(r.summary) && !r.thin,
+ok(saved.len_variant === 'short' && /^🎬 ДЛИННЫЙ · снимай горизонтально\n🧪 Тест длины: длинный, но покороче/.test(r.summary) && /💡 Мысль дня: Война всё сильнее/.test(r.summary) && !r.thin,
   'разбор: len_variant в сценарии, 🧪 и 💡 в «Сценарий готов», короткий — не «мало»');
 r = parse({ len_variant: 'long' });
 ok(JSON.parse(Buffer.from(r.script_b64, 'base64').toString('utf8')).len_variant === 'long' && /🧪 Тест длины: обычный выпуск/.test(r.summary), 'разбор: обычный вариант помечен');
 r = parse({});
 saved = JSON.parse(Buffer.from(r.script_b64, 'base64').toString('utf8'));
-ok(!('len_variant' in saved) && !/🧪/.test(r.summary) && /^📝 Сценарий готов/.test(r.summary.replace(/^⚠️[^\n]*\n\n/, '')), 'разбор без теста — без варианта и без строки 🧪');
+ok(!('len_variant' in saved) && !/🧪/.test(r.summary) && /^📝 Сценарий готов/.test(r.summary.replace(/^🎬[^\n]*\n/, '').replace(/^⚠️[^\n]*\n\n/, '')), 'разбор без теста — без варианта и без строки 🧪');
 
 console.log(fails ? `\nОШИБОК: ${fails}` : '\nВсё ОК');
 process.exit(fails ? 1 : 0);
