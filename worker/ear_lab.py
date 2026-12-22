@@ -137,7 +137,7 @@ def build(data, x, n=40, seed=1):
         truth.append(words[-1])
         i += 1
     parts.append(x[last * ms:])
-    return dict(data, tr=dict(data['tr'], words=words)), np.concatenate(parts), marks, truth
+    return dict(data, tr=dict(data['tr'], words=words, joints=[])), np.concatenate(parts), marks, truth
 
 
 def judge(data, ear, marks):

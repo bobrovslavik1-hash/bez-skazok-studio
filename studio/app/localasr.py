@@ -69,6 +69,8 @@ def _ear_data(eid: str, final: bool = False) -> dict:
         words = [{'text': str(w[2]), 'start': int(w[0]), 'end': int(w[1])} for w in edl.get('words') or [] if isinstance(w, (list, tuple)) and len(w) >= 3]
         if not words:
             raise ValueError('у этого выпуска нет слов готового ролика')
+        # склейки, которые план отдавал человеку («вырезал дубль», «запинка»), — в готовом ролике они уже в звуке: слушаем, чисто ли
+        joints = [int(r['at_ms']) for r in edl.get('review') or [] if isinstance(r, dict) and r.get('at_ms') is not None and str(r.get('why') or '').startswith(('вырезал', 'запинка'))]
     else:
         p = os.path.join(config.MEDIA_DIR, eid, 'asr.json')
         if not os.path.isfile(p):
@@ -79,7 +81,7 @@ def _ear_data(eid: str, final: bool = False) -> dict:
     sc = json.loads(sc or '{}') if isinstance(sc, str) else sc
     d = db.q1("SELECT to_jsonb(d) AS d FROM studio_directions d WHERE workspace_id = 'main' AND id = %s", (row.get('direction_id'),)) or {}
     ins = [{'marker': str(i.get('marker')), 'kind': i.get('kind'), 'path': '/x/%s.jpg' % i.get('marker'), 'status': 'ok', 'note': '', 'spec': {}} for i in sc.get('inserts') or []]
-    return {'ep': {'id': eid, 'direction_id': row.get('direction_id'), 'script': sc}, 'tr': {'words': words}, 'ins': ins, 'dirs': [dict(d.get('d') or {}, id=row.get('direction_id'))]}
+    return {'ep': {'id': eid, 'direction_id': row.get('direction_id'), 'script': sc}, 'tr': dict({'words': words}, **({'joints': joints} if final else {})), 'ins': ins, 'dirs': [dict(d.get('d') or {}, id=row.get('direction_id'))]}
 
 
 def check(episode_id: str, action: str = 'status', windows: str = '') -> dict:

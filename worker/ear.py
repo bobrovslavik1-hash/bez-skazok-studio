@@ -955,8 +955,9 @@ def whole(S, a, b):
     return min(P.e[S.wi[z + n - 1]] - P.s[S.wi[z]] for z in (a, b)) >= max(120 if let > 2 else 60, 42 * let, 0.65 * min(pace, 100) * let)
 
 
-def places(S):
-    """Что слушать: склейки дублей (как есть / вернуть часть) и остаточные повторы (как есть / с вырезом)."""
+def places(S, joints=()):
+    """Что слушать: склейки дублей (как есть / вернуть часть) и остаточные повторы (как есть / с вырезом). joints — готовый ролик (проверка
+    на прошлом выпуске): времена склеек, которые в нём уже сделаны; слушаем, чисто ли, вернуть там нечего."""
     P, out = S.P, []
     keep = base_keep(P)
 
@@ -972,6 +973,8 @@ def places(S):
     for a, b in spots(P):
         lost, own = lost_words(S, (a, b))
         add('joint', a, b, [{}] + [{'back': [r]} for r in restores(S, (a, b), lost)[:4]], lost=lost, own=own)
+    for t in sorted({int(t) for t in joints or ()}):
+        add('joint', t, t, [{}], lost=[], own=[])
     for L in leftovers(S):
         cs = []
         for x, y in [(L['a'], L['b'])] + L['alts']:
@@ -1156,7 +1159,7 @@ def run(data, audio=None, state=None, hear=None):
     P = MP.Plan(**data)
     P.run()
     S = Said(P)
-    pls = places(S)
+    pls = places(S, (data.get('tr') or {}).get('joints'))
     if pls and audio is not None and not hear:
         audio = LA.decode(audio) if isinstance(audio, str) else audio
         pls = snap(S, pls, audio)
