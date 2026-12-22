@@ -51,6 +51,6 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ffmpeg postgresql-client
       - name: Зависимости Студии
-        run: pip install -q -r studio/requirements.txt pyflakes
+        run: pip install -q -r studio/requirements.txt pyflakes numpy   # numpy — plan_parity_test (worker/plan.py)
       - name: Тесты
         run: python ci/run_tests.py lint studio n8n

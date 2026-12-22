@@ -611,6 +611,12 @@ UPDATE studio_directions SET fx_pulse = 'FALSE' WHERE fx_pulse IS NULL;
 UPDATE studio_directions SET fx_pulse = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_pulse_1812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_pulse_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 22.12, задача 70 (Главный план 10.3) «План монтажа в коде»: монтажный план (вырезы, места вставок, главы, шортсы, субтитры) считает
+-- сервер монтажа (worker/plan.py — перенос узла К5 «Монтажный план» один к одному). Выключено — монтаж по плану n8n, а сервер считает
+-- рядом для сверки (stats.plan_py); после 5 записей подряд без отличий Студия включает сама один раз (steps.plan_check).
+-- Включено — план сервера, нет ответа — план n8n. Узел «Направления» К5 передаёт его с 22.12
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_plan_py TEXT;
+UPDATE studio_directions SET fx_plan_py = 'FALSE' WHERE fx_plan_py IS NULL;
 -- 22.12, задача 69: Fable 5.2 ($8/$40) до сегодня считалась по цене Sonnet ($2/$10) — один раз поправить записанное (тест моделей 16.12)
 UPDATE studio_costs SET usd = round((input_tokens * 8.0 + output_tokens * 40.0) / 1e6, 5)
   WHERE model ILIKE '%fable%' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:fable_price_2212');

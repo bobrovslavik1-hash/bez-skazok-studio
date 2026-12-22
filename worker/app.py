@@ -1,7 +1,7 @@
 """«Без сказок» — сервер монтажа (worker) для конвейера n8n.
 Контракт API — в README конвейера. Тяжёлое (скачивание записи, рендер, доработка) выполняется строго по одному.
 Доступ: заголовок X-Worker-Key. Внешние адреса: только http(s), внутренние/частные сети запрещены (защита от SSRF)."""
-import io, os, re, sys, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
+import io, os, re, sys, gzip, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
 import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -28,6 +28,10 @@ try:  # 15.12 задача 50: точные слова — второй расп
     import asr_local
 except Exception:  # noqa
     asr_local = None
+try:  # 22.12 Главный план 10.3: «Монтажный план» на Python (plan.py); нет модуля — план считает узел n8n, как раньше
+    import plan as mplan
+except Exception:  # noqa
+    mplan = None
 try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py); нет модуля — длинные как раньше, /vertical/* отвечают «нет модуля»
     import vertical
 except Exception:  # noqa
@@ -2593,6 +2597,38 @@ async def asr_local_check(req: Request):
 async def audio(req: Request):
     b = await req.json()
     return await bg(do_audio, b.get('episode_id'), bool(b.get('asr_reuse')), bool(b.get('local_asr')))
+
+
+# ---------- план монтажа на Python (22.12, Главный план 10.3, задача 70) ----------
+PLAN_IN_FILE = 'plan_in.json.gz'   # всё, из чего считался план: повторить у себя — python3 worker/plan.py <файл>
+
+
+def do_plan(b):
+    """К5 «План (Python)»: тот же план, что считает узел «Монтажный план» (plan.py — перенос один к одному). Пока у направления
+    выключен «План монтажа в коде» (fx_plan_py), монтаж идёт по плану n8n, а этот — для сверки (stats.plan_py); включён — наоборот.
+    b: ep {id, direction_id, script, manual_cuts}, tr {words, local_asr}, ins, dirs, au {screen_share, silences}."""
+    if mplan is None:
+        raise RuntimeError('на сервере нет модуля plan')
+    t0 = time.time()
+    data = {k: b.get(k) for k in ('ep', 'tr', 'ins', 'dirs', 'au')}
+    p = mplan.build(**data)
+    ms = int((time.time() - t0) * 1000)
+    ep = b.get('episode_id')
+    if ep:
+        try:
+            fn = os.path.join(epdir(ep), PLAN_IN_FILE)
+            with gzip.open(fn + '.tmp', 'wt', encoding='utf-8', compresslevel=5) as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(fn + '.tmp', fn)
+        except Exception as e:  # noqa — вход для разбора не сохранился: план всё равно отдаём
+            print('вход плана не сохранился:', e, flush=True)
+    print('план на Python: %s — %d мс, вырезов %s, вставок %s' % (ep, ms, p['stats'].get('cuts'), p['stats'].get('inserts_placed')), flush=True)
+    return {'ok': True, 'version': mplan.VERSION, 'ms': ms, 'plan': p}
+
+
+@app.post('/plan')
+async def plan_ep(req: Request):
+    return await bg(do_plan, await req.json())
 
 
 # ---------- рендер ----------
@@ -5639,6 +5675,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
+           (('plan_py',) if mplan is not None else ('plan_py_missing',)) + \
            (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 

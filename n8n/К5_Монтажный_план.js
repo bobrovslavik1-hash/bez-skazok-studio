@@ -1,11 +1,23 @@
 // K5 · Монтажный план: сверка записи со сценарием → что вырезать, где ставить вставки, шортсы, субтитры, главы
 const ep = $('Загрузить эпизод').first().json;
 const tr = $('Расшифровка готова').first().json;            // ответ AssemblyAI
-const ins = $input.all().map(i => i.json).filter(r => r && r.marker && r.status === 'ok' && r.path); // готовые вставки из базы
+// готовые вставки из базы; 22.12 — по имени узла: перед этим узлом теперь «План (Python)», на входе — его ответ
+const ins = (() => { let a = null; try { a = $('Вставки эпизода').all(); } catch (e) { a = null; } return Array.isArray(a) ? a : $input.all(); })()
+  .map(i => i.json).filter(r => r && r.marker && r.status === 'ok' && r.path);
 const script = typeof ep.script === 'string' ? JSON.parse(ep.script || '{}') : (ep.script || {});
 // настройки направления (колонки таблицы; пусто = по умолчанию)
 const dir = $('Направления').all().map(i => i.json).find(d => String(d.id) === String(ep.direction_id)) || {};
 const flag = (v, def) => (v === undefined || v === null || v === '') ? def : String(v).toUpperCase() === 'TRUE';
+// 22.12 (Главный план 10.3): тот же план считает сервер монтажа (worker/plan.py, узел «План (Python)») — этот код перенесён туда один
+// к одному. Включён «План монтажа в коде» (fx_plan_py) — берём его; выключен — считаем здесь и сверяем (stats.plan_py); ответа нет или
+// ошибка — тоже считаем здесь. Правишь правила плана — правь оба файла: совпадение проверяет worker/tests/plan_parity_test.py
+const PY = (() => { try { const r = $('План (Python)').first().json; return r && typeof r === 'object' ? r : null; } catch (e) { return null; } })();
+const PY_OK = !!(PY && PY.ok && PY.plan && PY.plan.edl && Array.isArray(PY.plan.edl.keep) && PY.plan.edl.keep.length && PY.plan.stats && PY.plan.meta);
+if (PY_OK && flag(dir.fx_plan_py, false)) {
+  const p = PY.plan, e64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');
+  p.stats.plan_by = 'python ' + PY.version; p.meta.stats = p.stats;
+  return [{ json: { episode_id: ep.id, edl: p.edl, chapters_text: p.chapters_text, stats: p.stats, edl_b64: e64(p.edl), meta_b64: e64(p.meta) } }];
+}
 const CUT_PAUSES = flag(dir.cut_pauses, true), CUT_RETAKES = flag(dir.cut_retakes, true);
 const HOST_CAM = flag(dir.host_on_camera, true);
 const FX = (k) => flag(dir[k], true);   // эффекты монтажа — переключатели у направления в Студии (fx_*)
@@ -908,5 +920,17 @@ if (OPS.length) { stats.opinion = OPR.map(r => ({ seg: r.seg + 1, from_ms: Math.
 const credits = [...new Set(ins.filter(r => inserts.some(p => p.marker === String(r.marker))).map(r => r.note).filter(Boolean))];
 const meta = { stats, chapters_text: chaptersText, credits, shorts: shorts.map(x => Object.assign({ name: x.name, title: x.title },
   opShorts.has(x.name) ? { opinion: true, text: x.words.map(w => w.w).join(' ').slice(0, 1500) } : {})) };
+if (PY) try {   // 22.12 сверка с планом на Python: stats.plan_py = {same, diff}; на монтаж не влияет
+  const J = (o) => JSON.parse(JSON.stringify(o)), bad = [];
+  const cmp = (a, b, at) => {
+    if (bad.length >= 8) return;
+    if (Array.isArray(a) && Array.isArray(b)) { if (a.length !== b.length) bad.push(at + ': ' + a.length + ' → ' + b.length); for (let i = 0; i < Math.min(a.length, b.length); i++) cmp(a[i], b[i], at + '[' + i + ']'); return; }
+    if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) cmp(a[k], b[k], at ? at + '.' + k : k); return; }
+    if (a !== b) bad.push(at + ': ' + String(JSON.stringify(a)).slice(0, 80) + ' → ' + String(JSON.stringify(b)).slice(0, 80));
+  };
+  if (PY_OK) cmp(J({ edl, chapters_text: chaptersText, stats, credits, shorts: meta.shorts }), { edl: PY.plan.edl, chapters_text: PY.plan.chapters_text, stats: PY.plan.stats, credits: PY.plan.meta.credits, shorts: PY.plan.meta.shorts }, '');
+  const err = PY_OK ? null : String((PY.error && (PY.error.message || PY.error)) || 'ответа нет').slice(0, 300);
+  stats.plan_py = { v: PY.version || null, ms: PY.ms || null, same: PY_OK && !bad.length, diff: bad, error: err };
+} catch (e) { stats.plan_py = { same: false, diff: [], error: 'сверка не вышла: ' + String(e && e.message || e).slice(0, 200) }; }
 const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');
 return [{ json: { episode_id: ep.id, edl, chapters_text: chaptersText, stats, edl_b64: b64(edl), meta_b64: b64(meta) } }];
