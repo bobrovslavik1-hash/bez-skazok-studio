@@ -579,6 +579,53 @@ check(pv['url'].startswith('/api/shorts/asset?p=vlooks') and shorts.asset_path('
       'превью вида: лист — через Студию (папка vlooks)', pv['url'])
 check(shorts.looks_calendar(7)['last']['episode'] == LK, 'последнее превью видно во вкладке')
 
+# ---------- репетиция (22.12, задача 72, Л1) ----------
+rcalls = []
+
+
+def fake_reh(method, path, timeout=60, **kw):
+    rcalls.append((method, path, kw.get('json')))
+    if path == '/vertical/rehearse_plan':
+        return {'script': {'title': 'РЕПЕТИЦИЯ — не публиковать', 'segments': [{'heading': 'Крючок', 'text': 'Раз [1]'}], 'inserts': [{'marker': '1'}],
+                           'v': {'from': 'news-reh-script', 'rehearsal': True, 'layouts': {'1': 'split'}}}, 'pieces': [[1000, 5000], [9000, 20000]], 'raw_s': 15, 'total_s': 170, 'stories': []}
+    if path == '/vertical/rehearse':
+        return {'job_id': 'jreh'}
+    return {'status': 'done', 'result': {'duration': 15}}
+
+
+montage._worker = fake_reh
+db.x("UPDATE studio_directions SET fx_v_montage = 'TRUE', enabled = 'TRUE' WHERE id = 'short_day'")
+db.x("DELETE FROM k_episodes WHERE id = 'news-reh-long'")
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, drive_file_id, script, meta) VALUES ('news-reh-long', 'news', 'rec', 'rendering', 'DRV9', '{\"segments\": []}', "
+     "'{\"script_id\": \"news-reh-script\"}')")
+try:
+    shorts.rehearse('news-reh-long')
+    check(False, 'идёт монтаж — репетиция отказывает')
+except ValueError as e:
+    check('Идёт монтаж' in str(e), 'идёт монтаж — репетиция отказывает словами', str(e))
+db.x("UPDATE k_episodes SET status = 'cancelled' WHERE status IN ('recording', 'rendering') AND id <> 'news-reh-long'")
+db.x("UPDATE k_episodes SET status = 'published' WHERE id = 'news-reh-long'")
+rh = shorts.rehearse('news-reh-long')
+row = db.q1('SELECT direction_id, mode, status, script, meta FROM k_episodes WHERE id = %s', (rh['id'],))
+check(row and row['mode'] == 'sources' and row['status'] == 'script_ready' and row['meta'].get('rehearsal') is True and row['script']['v']['rehearsal'],
+      'репетиция: сценарий коротких в базе, с пометкой', rh['id'])
+check(rcalls[0][2]['long_id'] == 'news-reh-script' and rcalls[1][2] == {'id': rh['id'], 'file_id': 'DRV9', 'pieces': [[1000, 5000], [9000, 20000]],
+      'folder_id': db.q1("SELECT drive_folder_id AS f FROM studio_directions WHERE id = 'short_day'")['f']}, 'репетиция: серверу монтажа — запись с Диска, куски и папка коротких')
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script, meta) VALUES ('short_day-reh-v1', 'short_day', 'vrec', 'preview_ready', %s::jsonb, %s::jsonb)",
+     (json.dumps(row['script']), json.dumps({'script_id': rh['id']})))
+stt = shorts.rehearse_status()
+check(stt['montage']['id'] == 'short_day-reh-v1' and stt['recording_job']['status'] == 'done', 'репетиция: ход и готовое превью видны')
+db.x("UPDATE studio_directions SET fx_v_publish = 'TRUE' WHERE id = 'short_day'")
+try:
+    shorts.request_publish('short_day-reh-v1')
+    check(False, 'репетиция не публикуется')
+except ValueError as e:
+    check('репетиция' in str(e), 'репетиция не публикуется', str(e))
+dn = shorts.rehearse_done()
+check(dn['cancelled'] == 2 and db.q1('SELECT status FROM k_episodes WHERE id = %s', (rh['id'],))['status'] == 'cancelled', 'репетицию убрали: сценарий и монтаж «Отменён»', dn)
+from app import mcp_server as _mcp  # noqa: E402
+check(_mcp._rehearsal('rehearse_status')['rehearsal']['id'] == rh['id'], 'коннектор: ход репетиции')
+
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

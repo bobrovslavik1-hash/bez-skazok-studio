@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
+from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -455,9 +455,31 @@ async def local_asr_check(episode_id: str, action: str = 'status', windows: str 
     сколько раз быстрее звука), память, слова GigaAM в окнах windows («116-135, 200-210» — секунды записи) и сверка со словами
     AssemblyAI этого выпуска (merge: retimed — у каких слов время GigaAM и почему, inserted — какие слова вставлены); clean —
     убрать папку проверки (/data/media/_asrcheck/<выпуск>); ear — «слух» (22.12): прослушать склейки и оговорки этой записи, ear_status —
-    его итог (stats, heard — что услышано в каждом месте)."""
+    его итог (stats, heard — что услышано в каждом месте). rehearse, rehearse_status, rehearse_done — то же, что shorts_rehearsal."""
     try:
+        if action.strip().startswith('rehearse'):     # чат, открытый до 22.12, новых инструментов не видит
+            return await _run(_rehearsal, action.strip(), episode_id.strip())
         return await _run(localasr.check, episode_id.strip(), action.strip() or 'status', windows)
+    except Exception as e:  # noqa
+        return {'error': str(e)[-400:]}
+
+
+def _rehearsal(action: str, episode_id: str = '') -> dict:
+    if action in ('start', 'rehearse'):
+        return shorts.rehearse(episode_id)
+    if action in ('done', 'rehearse_done'):
+        return shorts.rehearse_done()
+    return shorts.rehearse_status()
+
+
+@mcp.tool()
+async def shorts_rehearsal(action: str = 'status', episode_id: str = '') -> dict:
+    """Репетиция коротких (22.12, Главный план Л1): весь путь КН2 → КН3 без новой записи и без публикации. action: start — из длинной записи
+    episode_id (номер выпуска-монтажа не старше 7 дней; идёт монтаж — откажет) сервер вырезает 7 кусков в вертикальный файл «как с iPhone»,
+    дальше всё само, превью — в бот; status — ход и итог (время шагов — montage.meta.timeline, итог — meta.v_result); done — убрать репетицию
+    («Отменён»). Занимает сервер монтажа на 15–30 минут — не запускать перед записью Алекса."""
+    try:
+        return await _run(_rehearsal, action.strip() or 'status', episode_id.strip())
     except Exception as e:  # noqa
         return {'error': str(e)[-400:]}
 

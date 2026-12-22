@@ -227,9 +227,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT id, script FROM k_episodes WHERE direction_id = $1 AND mode = 'sources' AND script IS NOT NULL AND status IN ('script_ready', 'inserts_ready', 'used') AND created_at > now() - interval '36 hours' ORDER BY created_at DESC LIMIT 1",
+        "query": "SELECT id, script FROM k_episodes WHERE direction_id = $1 AND mode = 'sources' AND script IS NOT NULL AND status IN ('script_ready', 'inserts_ready', 'used') AND created_at > now() - interval '36 hours' AND (coalesce(meta->>'rehearsal', '') <> 'true' OR position(id in $2::text) > 0) ORDER BY (position(id in $2::text) > 0) DESC, created_at DESC LIMIT 1",
         "options": {
-          "queryReplacement": "={{ [ $('Новая запись').first().json.direction_id ] }}"
+          "queryReplacement": "={{ [ $('Новая запись').first().json.direction_id, String($('Новая запись').first().json.name || '') ] }}"
         }
       },
       "credentials": {

@@ -508,12 +508,83 @@ def texts_save(eid: str, body: dict, actor: str = 'owner', ws: str = config.WORK
     return dict(texts_view(eid, ws), warn=warn)
 
 
+# ---------- репетиция (22.12, задача 72, Главный план Л1) ----------
+# Весь путь коротких на настоящих процессах без новой записи: из длинной записи сервер монтажа выбирает крючок, 5 сюжетов и концовку, вырезает эти
+# куски с Диска в вертикальный файл «как с iPhone» и показывает его КН3 в папке коротких. КН2 готовит вставки, КН3 расшифровывает и собирает,
+# превью приходит в бот. Публикации нет: request_publish репетицию не берёт. КН3 отдаёт сценарий репетиции только её файлу (номер — в имени).
+REH = 'shorts:rehearsal'
+
+
+def is_rehearsal(script) -> bool:
+    if isinstance(script, str):
+        try:
+            script = json.loads(script or '{}')
+        except ValueError:
+            return False
+    return bool(((script or {}).get('v') or {}).get('rehearsal'))
+
+
+def rehearse(eid: str, ws: str = config.WORKSPACE, actor: str = 'claude') -> dict:
+    """Начать репетицию из длинной записи eid (смонтированной не больше 7 дней назад). Идёт монтаж — отказ: сервер один."""
+    L = db.q1('SELECT id, direction_id, drive_file_id, script, meta FROM k_episodes WHERE id = %s', (eid,)) or {}
+    if not L.get('drive_file_id'):
+        raise ValueError('Нужна длинная запись с Диска: номер выпуска-монтажа')
+    d = db.q1("SELECT * FROM studio_directions WHERE workspace_id = %s AND format = 'vertical' AND enabled = 'TRUE' AND fx_v_montage = 'TRUE' "
+              "AND coalesce(drive_folder_id, '') <> '' ORDER BY sort, id LIMIT 1", (ws,))
+    if not d:
+        raise ValueError('Нет включённых коротких с «Монтаж из папки (КН3)»')
+    if (db.q1("SELECT count(*) AS n FROM k_episodes WHERE status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours'") or {}).get('n'):
+        raise ValueError('Идёт монтаж — репетиция подождёт')
+    sc, meta = L.get('script') or {}, L.get('meta') or {}
+    sc = json.loads(sc or '{}') if isinstance(sc, str) else sc
+    meta = json.loads(meta or '{}') if isinstance(meta, str) else meta
+    from . import montage
+    r = montage._worker('POST', '/vertical/rehearse_plan', timeout=120,
+                        json={'episode_id': eid, 'script': sc, 'long_id': meta.get('script_id') or eid, 'seconds': d.get('v_seconds') or 170})
+    rid = 'short-' + time.strftime('%Y%m%d-%H%M', time.gmtime(time.time())) + '-reh'
+    db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script, meta, updated_at) VALUES (%s, %s, 'sources', 'script_ready', %s::jsonb, %s::jsonb, now()) "
+         'ON CONFLICT (id) DO NOTHING', (rid, d['id'], json.dumps(r['script'], ensure_ascii=False),
+                                         json.dumps({'rehearsal': True, 'rehearsal_of': eid})))
+    job = montage._worker('POST', '/vertical/rehearse', json={'id': rid, 'file_id': L['drive_file_id'], 'pieces': r['pieces'], 'folder_id': d['drive_folder_id']})
+    st = {'id': rid, 'from': eid, 'job': job.get('job_id'), 'at': time.time(), 'raw_s': r.get('raw_s'), 'total_s': r.get('total_s'), 'pieces': len(r['pieces'])}
+    db.set_setting(REH, st, ws)
+    db.audit(actor, 'shorts_rehearse', {'id': rid, 'from': eid}, ws)
+    return dict(st, stories=r.get('stories'), note='дальше само: запись 4K — минуты, потом КН3 увидит её в папке коротких; ход — rehearse_status')
+
+
+def rehearse_status(ws: str = config.WORKSPACE) -> dict:
+    st = db.get_setting(REH, None, ws)
+    if not st:
+        return {'status': 'none'}
+    try:
+        from . import montage
+        j = montage._worker('GET', '/jobs/' + str(st.get('job') or ''), timeout=30)
+    except Exception as e:  # noqa — задача уже забыта сервером
+        j = {'status': 'unknown', 'error': str(e)[:200]}
+    sc = db.q1("SELECT status, script->'v'->'kn2' AS kn2 FROM k_episodes WHERE id = %s", (st['id'],)) or {}
+    rec = db.q1("SELECT id, status, preview_url, meta FROM k_episodes WHERE mode = 'vrec' AND meta->>'script_id' = %s ORDER BY created_at DESC LIMIT 1", (st['id'],))
+    return {'rehearsal': st, 'recording_job': {k: j.get(k) for k in ('status', 'error', 'result', 'progress', 'started', 'finished')}, 'script': sc, 'montage': rec}
+
+
+def rehearse_done(ws: str = config.WORKSPACE, actor: str = 'claude') -> dict:
+    """Убрать репетицию из работы: сценарий и монтаж — «Отменён» (файлы уберёт обычная уборка через 7 дней)."""
+    st = db.get_setting(REH, None, ws)
+    if not st:
+        return {'status': 'none'}
+    n = db.x("UPDATE k_episodes SET status = 'cancelled', updated_at = now() WHERE (id = %s OR (mode = 'vrec' AND meta->>'script_id' = %s)) "
+             "AND status NOT IN ('recording', 'rendering', 'published', 'publishing', 'cancelled')", (st['id'], st['id']))
+    db.audit(actor, 'shorts_rehearse_done', {'id': st['id'], 'n': n}, ws)
+    return {'ok': True, 'cancelled': n}
+
+
 def request_publish(eid: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
     """«Опубликовать» у превью коротких: в очередь КН4. Без переключателя «Публикация одной кнопкой (КН4)» — ошибка словами.
     Тексты фиксируются здесь (meta.vpub): YouTube грузит КН4, Facebook и Telegram — Студия, и все берут одно и то же."""
     ep, d = _vertical_ep(eid, ws)
     if str(d.get('fx_v_publish') or '').upper() != 'TRUE':
         raise ValueError('Публикация коротких выключена: включи «Публикация одной кнопкой (КН4)» у направления (и процесс КН4 в n8n)')
+    if is_rehearsal(ep.get('script')):
+        raise ValueError('Это репетиция коротких — она не публикуется')
     if ep['status'] not in OK_TO_PUBLISH:
         raise ValueError(f'Опубликовать можно готовое превью (сейчас: {ep["status"]})')
     n = db.x("UPDATE k_episodes SET status = 'v_publish', updated_at = now(), meta = COALESCE(meta, '{}'::jsonb) || %s::jsonb "

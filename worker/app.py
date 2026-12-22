@@ -1884,6 +1884,19 @@ def folder_ready(vids, now=None):
     return (now - last >= MC_WAIT_S), 'одна запись — жду телефон %d мин' % int(MC_WAIT_S // 60)
 
 
+# 22.12 (задача 72, Л1) репетиция коротких: вертикальная «запись» лежит на сервере, но КН3 видит её в папке коротких как обычный файл с Диска
+# (id «rehearse_…») — весь путь настоящий, кроме самого скачивания. Забрал запись — файла в списке больше нет.
+def _rehearse_files(folder):
+    d, out = os.path.join(MEDIA, '_rehearse'), []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        m = _read_json(os.path.join(d, n)) if n.endswith('.json') else {}
+        p = os.path.join(d, clean(m.get('id')) + '.mov')
+        if m.get('folder_id') and str(m['folder_id']) == str(folder) and os.path.isfile(p):
+            out.append({'id': 'rehearse_' + clean(m['id']), 'name': str(m.get('name') or 'РЕПЕТИЦИЯ.mov'), 'mimeType': 'video/quicktime',
+                        'size': str(os.path.getsize(p)), 'createdTime': str(m.get('created') or '')})
+    return out
+
+
 MC_SEEN = {}   # 06.12: подпапки выпусков, которые видел К5 (для «Хода выпуска»: «вижу 2 записи, начну через минуту»)
 
 
@@ -1891,7 +1904,7 @@ def do_drive_list(folder, subfolders=False):
     token = gtoken()
     files = _drive_children(folder, token)
     if not subfolders:
-        return {'files': files}
+        return {'files': files + _rehearse_files(folder)}
     # 06.12 NODA: подпапка = выпуск из нескольких записей (ноутбук + телефон). Готовая подпапка отдаётся К5 одним «видео»
     # с id «folder:<id подпапки>» — дальше К5 работает как с обычной записью. Папки на «_» (например «_тест») не берём.
     out, waiting = [f for f in files if f.get('mimeType') != 'application/vnd.google-apps.folder'], []
@@ -5801,7 +5814,13 @@ def do_vertical_fetch(ep, file_id):
     raw = os.path.join(epdir(ep), 'v_raw.mp4')
     url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
     prog(label='Скачиваю вертикальную запись с Диска', expect=['dl'], rule='min', bars=[])
-    drive_download(url, gtoken(), raw, jid=cur_job())
+    if str(file_id or '').startswith('rehearse_'):      # репетиция: файл уже здесь — забираем, из списка папки он пропадает
+        base = os.path.join(MEDIA, '_rehearse', clean(str(file_id)[len('rehearse_'):]))
+        os.replace(base + '.mov', raw)
+        if os.path.isfile(base + '.json'):
+            os.remove(base + '.json')
+    else:
+        drive_download(url, gtoken(), raw, jid=cur_job())
     p = probe(raw)
     if not p['video'] or not p['audio']:
         raise RuntimeError('в файле нет видео или звука')
@@ -5909,36 +5928,40 @@ def do_vertical_inserts(ep, job, loop):
     return res
 
 
-def do_vertical_rehearse(ep, b):
-    """Репетиция коротких (22.12, задача 72, Л1; worker/rehearse.py): куски длинной записи с Диска → вертикальная «запись с телефона» 4K → в папку
-    записей коротких. Дальше — обычный путь: КН3 видит новый файл. Сервер монтажа читает Диск, но писать не может, поэтому загрузку начинает
-    n8n и передаёт её адрес (upload_url). Без upload_url файл остаётся в папке ep."""
+def do_rehearse_plan(ep, b):
+    """Репетиция коротких (22.12, задача 72, Л1; worker/rehearse.py): слова длинной записи (asr.json её папки) и сценарий → сценарий коротких и
+    куски записи, из которых получится вертикальная «запись». Ничего не меняет."""
     import rehearse
-    ep = clean(ep, 80)
-    if not ep.startswith('rehearse-'):
-        raise ValueError('номер репетиции начинается с rehearse-')
+    a = _read_json(os.path.join(MEDIA, clean(ep), ASR_FILE))
+    words = [[w.get('start'), w.get('end'), w.get('text')] for w in a.get('words') or [] if w.get('text') is not None]
+    if not words:
+        raise ValueError('слов записи нет на сервере (папка выпуска живёт 7 дней)')
+    r = rehearse.fit(words, b.get('script') or {}, target_s=float(b.get('seconds') or 170), long_id=str(b.get('long_id') or ''))
+    return {k: r[k] for k in ('script', 'pieces', 'raw_s', 'total_s', 'stories')}
+
+
+def do_vertical_rehearse(rid, b):
+    """Куски длинной записи прямо с Диска → вертикальный файл «как с iPhone» (4K, HEVC, повёрнут меткой) → КН3 увидит его в папке коротких."""
+    import rehearse
+    rid = clean(rid, 60)
     pieces = [[int(x[0]), int(x[1])] for x in (b.get('pieces') or [])]
     if not pieces or len(pieces) > 20 or any(y <= x or x < 0 for x, y in pieces) or sum(y - x for x, y in pieces) > 420000:
         raise ValueError('куски записи: от 1 до 20, вместе до 7 минут')
-    up = str(b.get('upload_url') or '')
-    if up and not up.startswith('https://www.googleapis.com/upload/drive/v3/files?'):
-        raise ValueError('адрес загрузки — только Google Диск')
+    if not b.get('folder_id'):
+        raise ValueError('нет папки коротких')
     url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(b.get('file_id'), 120)
-    out = os.path.join(epdir(ep), 'rehearse.mov')
+    d = os.path.join(MEDIA, '_rehearse')
+    os.makedirs(d, exist_ok=True)
+    t0, tmp = time.time(), os.path.join(d, rid + '.part.mov')
     prog(label='Репетиция коротких: собираю вертикальную запись', pct=1)
-    dur = rehearse.cut_vertical(url, pieces, out, headers='Authorization: Bearer %s\r\n' % gtoken(),
-                                step=lambda i, n: prog(label=f'Репетиция коротких: кусок {i} из {n}', pct=round(90.0 * i / n, 1)))
-    res = {'duration': dur, 'bytes': os.path.getsize(out), 'path': out}
-    if up:
-        prog(label='Репетиция коротких: кладу запись на Диск', pct=92)
-        with open(out, 'rb') as f:
-            r = requests.put(up, data=f, headers={'Content-Type': 'video/quicktime'}, timeout=(20, 1800))
-        if r.status_code not in (200, 201):
-            raise RuntimeError('Диск не принял запись: %d %s' % (r.status_code, r.text[:200]))
-        res['drive'] = {k: v for k, v in (r.json() or {}).items() if k in ('id', 'name', 'size')}
-        os.remove(out)
-        res['path'] = ''
-    return res
+    dur = rehearse.cut_vertical(url, pieces, tmp, headers='Authorization: Bearer %s\r\n' % gtoken(),
+                                step=lambda i, n: prog(label=f'Репетиция коротких: кусок {i} из {n}', pct=round(98.0 * i / n, 1)))
+    os.replace(tmp, os.path.join(d, rid + '.mov'))
+    meta = {'id': rid, 'name': 'РЕПЕТИЦИЯ ' + rid + '.mov', 'folder_id': str(b['folder_id']),
+            'created': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')}
+    with open(os.path.join(d, rid + '.json'), 'w', encoding='utf-8') as f:
+        json.dump(meta, f, ensure_ascii=False)
+    return dict(meta, duration=dur, bytes=os.path.getsize(os.path.join(d, rid + '.mov')), seconds=round(time.time() - t0, 1))
 
 
 def do_vertical_mockups(ep, host_png=''):
@@ -5955,11 +5978,21 @@ async def vertical_fetch(req: Request):
     return submit(do_vertical_fetch, b.get('episode_id'), b.get('file_id'), ep=b.get('episode_id'), kind='vfetch')
 
 
+@app.post('/vertical/rehearse_plan')
+async def vertical_rehearse_plan(req: Request):
+    """Репетиция коротких, шаг 1: {episode_id — длинная запись, script — её сценарий} → {script — сценарий коротких, pieces — куски записи, мс}."""
+    b = await req.json()
+    try:
+        return await bg(do_rehearse_plan, b.get('episode_id'), b)
+    except Exception as e:  # noqa — причина словами
+        return JSONResponse({'error': str(e)[-300:]}, status_code=400)
+
+
 @app.post('/vertical/rehearse')
 async def vertical_rehearse(req: Request):
-    """Репетиция коротких: {episode_id: 'rehearse-…', file_id — длинная запись на Диске, pieces: [[от, до] мс], upload_url — начатая загрузка Диска}."""
+    """Репетиция коротких, шаг 2 (задача): {id — номер сценария репетиции, file_id — длинная запись на Диске, pieces, folder_id — папка коротких}."""
     b = await req.json()
-    return submit(do_vertical_rehearse, b.get('episode_id'), b, ep=b.get('episode_id'), kind='vrehearse')
+    return submit(do_vertical_rehearse, b.get('id'), b, ep='_rehearse', kind='vrehearse')
 
 
 @app.post('/vertical/render')

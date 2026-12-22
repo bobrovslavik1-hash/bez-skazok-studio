@@ -30,6 +30,20 @@
     "old": "soft_cuts: r.soft_cuts, ",
     "new": "soft_cuts: r.soft_cuts, cuts_by: r.cuts_by || null, cuts_note: r.cuts_note || null, ear: r.ear || null, ",
     "why": "строка про слух и про запасной ход"
+   },
+   {
+    "node": "Сценарий коротких",
+    "field": "parameters.query",
+    "old": "AND created_at > now() - interval '36 hours' ORDER BY created_at DESC LIMIT 1",
+    "new": "AND created_at > now() - interval '36 hours' AND (coalesce(meta->>'rehearsal', '') <> 'true' OR position(id in $2::text) > 0) ORDER BY (position(id in $2::text) > 0) DESC, created_at DESC LIMIT 1",
+    "why": "репетиция (22.12): её сценарий — только её файлу (номер в имени), настоящей записи он не достанется"
+   },
+   {
+    "node": "Сценарий коротких",
+    "field": "parameters.options.queryReplacement",
+    "old": "$('Новая запись').first().json.direction_id ] }}",
+    "new": "$('Новая запись').first().json.direction_id, String($('Новая запись').first().json.name || '') ] }}",
+    "why": "репетиция (22.12): её сценарий — только её файлу (номер в имени), настоящей записи он не достанется"
    }
   ]
  }

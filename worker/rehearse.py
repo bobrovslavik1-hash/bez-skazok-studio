@@ -47,9 +47,43 @@ def n_words(x):
     return len([w for w in MARK.sub(' ', x).split() if re.search(r'[0-9A-Za-zА-Яа-яЁё]', w)])
 
 
-def compose(words, script, stories=5, target_words=230, target_s=170.0):
-    """→ {'pieces': [[от, до] мс записи], 'answer': {… как отвечает Claude в КН1}, 'words': слова новой записи [[от, до, слово] мс], 'truth': …}"""
-    P, S = said(words, script)
+# шаблон кадра по виду вставки — как в «Промпт коротких» (КН1), «голос» и карточка — не чаще раза на сюжет (как в «Разбор коротких»)
+LAY = {'source_media': 'split', 'screenshot': 'window', 'post': 'window', 'map': 'window', 'quote': 'card', 'number': 'card', 'callout': 'card', 'card': 'card'}
+
+
+def short_script(script, long_id, answer):
+    """Ответ в виде КН1 → сценарий коротких, как его кладёт узел «Разбор коротких» (то, что нужно КН2, КН3 и монтажному столу)."""
+    ins = {str(i.get('marker')): i for i in script.get('inserts') or [] if isinstance(i, dict)}
+    lay, segs, stories = {}, [], []
+
+    def seg(heading, text, rubric, opinion=()):
+        n = 0
+        for m in MARK.findall(text):
+            if m in ins:
+                lay[m] = LAY.get(str(ins[m].get('kind') or ''), 'split')
+                n += lay[m] == 'card'
+                if lay[m] == 'card' and n > 1:
+                    lay[m] = 'split'
+        text = MARK.sub(lambda z: z.group(0) if z.group(1) in ins else '', text)
+        segs.append({'heading': heading, 'text': re.sub(r'\s+', ' ', text).strip(), 'opinion': list(opinion), 'rubric': rubric})
+        return [m for m in MARK.findall(text)]
+    if answer.get('hook'):
+        seg('Крючок', answer['hook'], 'hook')
+    for k, st in enumerate(answer['stories']):
+        mk = seg(st['heading'], st['text'], '', st['opinion'])
+        stories.append({'n': k + 1, 'from': st['from'], 'heading': st['heading'], 'markers': mk})
+    if answer.get('outro'):
+        seg('Концовка', answer['outro'], 'outro')
+    title = 'РЕПЕТИЦИЯ — не публиковать'
+    return {'title': title, 'yt_title': title, 'yt_description': title, 'tags': [], 'format': 'vertical', 'segments': segs, 'chapters': [], 'shorts': [],
+            'inserts': [dict(ins[m], v_layout=lay[m]) for m in lay], 'claims': [], 'sources': {},
+            'v': {'from': long_id, 'seconds': 170, 'wpm': 150, 'words': sum(n_words(x['text']) for x in segs), 'layouts': lay, 'stories': stories, 'warnings': [],
+                  'cover': [str(x['heading']).upper()[:22] for x in stories[:2]], 'rehearsal': True}}
+
+
+def compose(words, script, stories=5, target_words=230, target_s=170.0, long_id='', known=None):
+    """→ {'pieces': [[от, до] мс записи], 'answer': как отвечает Claude в КН1, 'script': сценарий коротких, 'words': слова новой записи [[от, до, слово] мс]}"""
+    P, S = known or said(words, script)
     sents = sentences(script)
     # предложение → слова сценария у Said (S.sw — все слова сегментов подряд)
     k, rng, at_seg = 0, [], -1
@@ -156,8 +190,25 @@ def compose(words, script, stories=5, target_words=230, target_s=170.0):
     if outro is not None:
         take(R[outro][1], R[outro][2])
         ans['outro'] = sents[outro][1]
-    return {'pieces': pieces, 'answer': ans, 'words': ws, 'raw_s': round(at / 1000.0, 1),
+    return {'pieces': pieces, 'answer': ans, 'script': short_script(script, long_id, ans), 'words': ws, 'raw_s': round(at / 1000.0, 1),
             'stories': [{k2: c[k2] for k2 in ('si', 'nw', 'own', 'mk')} for c in best]}
+
+
+def fit(words, script, target_s=170.0, long_id=''):
+    """Репетиция нужной длины: сколько слов взять, чтобы после вырезанных пауз и дублей вышло ближе всего к target_s."""
+    import vertical as V
+    known, best = said(words, script), None
+    for tw in range(200, 341, 20):
+        try:
+            c = compose(words, script, target_words=tw, target_s=target_s, long_id=long_id, known=known)
+        except ValueError:
+            continue
+        c['total_s'] = V.edit_plan([[w[0] / 1000.0, w[1] / 1000.0, w[2]] for w in c['words']], c['script'])['total']
+        if best is None or abs(c['total_s'] - target_s) < abs(best['total_s'] - target_s):
+            best = c
+    if best is None:
+        raise ValueError('из этой записи репетиция не собирается: мало прочитанных подряд сюжетов со вставками')
+    return best
 
 
 # ---------- видео: куски длинной записи → вертикальная «запись с телефона» ----------
