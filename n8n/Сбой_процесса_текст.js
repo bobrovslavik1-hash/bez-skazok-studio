@@ -12,7 +12,7 @@ const node = String(ex.lastNodeExecuted || (err.node && err.node.name) || '—')
 let msg = String(err.message || err.description || 'без текста').replace(/\s+/g, ' ').trim();
 if (msg.length > 300) msg = msg.slice(0, 300) + '…';
 const when = new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-const pipe = /^\s*(К\d|Студия|💾|Бэкап)/i.test(wf);
+const pipe = /^\s*(КН?\d|Студия|💾|Бэкап)/i.test(wf);   // КН1–КН4 — короткие новости (22.12: раньше их сбои уходили боту Mario)
 const route = !pipe ? 'mario' : /Уведомления/i.test(wf) ? 'direct' : 'queue';
 const text = '🚨 Сбой: ' + wf + ' · узел «' + node + '»\n' +
   'Ошибка: ' + msg + '\n' +

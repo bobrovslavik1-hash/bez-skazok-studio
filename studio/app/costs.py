@@ -6,7 +6,10 @@ from . import config, db, logs, n8n
 log = logging.getLogger('studio.costs')
 
 # $ за 1 млн токенов: вход, выход. Запись в кэш ×1.25 от входа, чтение из кэша ×0.1.
-PRICES = [('opus', 4.0, 20.0), ('sonnet', 2.0, 10.0), ('haiku', 0.10, 0.50)]
+# Проверено 22.12.2026 (platform.claude.com → Pricing): Opus 5.5 и 5.6 — $4/$20, Sonnet 5.5 и 5.6 — $2/$10, Haiku 5.5 — $0,10/$0,50
+# (запрос длиннее 100 тыс. токенов — $0,50/$2,50), Fable 5.2 — $8/$40 (до 22.12 её не было в списке — считалась по цене Sonnet)
+PRICES = [('fable', 8.0, 40.0), ('opus', 4.0, 20.0), ('sonnet', 2.0, 10.0), ('haiku', 0.10, 0.50)]
+HAIKU_LONG = (100_000, 0.50, 2.50)
 FINISHED = ('success', 'error', 'crashed', 'canceled')
 
 
@@ -20,6 +23,8 @@ def price(model: str) -> tuple:
 
 def usd(model, inp=0, outp=0, cw=0, cr=0) -> float:
     pin, pout = price(model)
+    if 'haiku' in (model or '').lower() and inp + cw + cr > HAIKU_LONG[0]:
+        pin, pout = HAIKU_LONG[1:]
     return round((inp * pin + outp * pout + cw * pin * 1.25 + cr * pin * 0.10) / 1e6, 5)
 
 

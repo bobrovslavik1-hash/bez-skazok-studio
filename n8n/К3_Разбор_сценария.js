@@ -16,9 +16,12 @@ for (const x of segs) {
 const opN = segs.reduce((n, x) => n + (x && Array.isArray(x.opinion) ? x.opinion.length : 0), 0);
 const full = segs.map(x => String(x.text || '')).join('\n');
 const used = new Set([...full.matchAll(/\[(\d+)\]/g)].map(x => x[1]));
+// 22.12 (задача 69): пустые поля модель не пишет (COMPACT в «Промпте сценария») — подставляем сами: фабрика вставок и монтаж видят вставку как раньше
+const EMPTY = { source: '', source_url: '', quote: '', label: '', sub: '', kicker: '', number: '', place: '', diagram: [], query: '', seconds: 6, role: '', person: '', channel: '',
+  post_text: '', lang: '', lat: '', lon: '', region: '', country: '', cc: '', place_type: '', strike: false, from_place: '', from_gen: '', from_lat: '', from_lon: '' };
 const inserts = (Array.isArray(s.inserts) ? s.inserts : []).filter(it => used.has(String(it.marker))).map(it => {
   const src = sources[it.source] || {};
-  return Object.assign({}, it, { marker: String(it.marker), source_url: it.source_url || src.url || '', source_name: src.source_name || '', source_date: src.date || '', source_title: src.title || '', media_url: src.media_url || '' });
+  return Object.assign({}, EMPTY, { diagram: [] }, it, { marker: String(it.marker), source_url: it.source_url || src.url || '', source_name: src.source_name || '', source_date: src.date || '', source_title: src.title || '', media_url: src.media_url || '' });
 });
 // заголовок сюжета: заставка в фирменном дизайне на начало каждого сюжета («Сюжет 2» + название). Метки 101, 102… — монтаж ставит их по началу главы
 const kicker = c.mode === 'topic' ? 'Часть' : 'Сюжет';

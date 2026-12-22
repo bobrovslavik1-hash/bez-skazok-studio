@@ -3611,7 +3611,9 @@
         <div class="faint">${esc(dt(e.created_at))} · ${esc(SH_EST[e.status] || e.status || '')}${info ? ' · ' + esc(info) : ''}${e.youtube_id ? ' · ▶️ YouTube' : ''}${soc ? ' · ' + soc : ''}</div></div>
         <div class="sh-ep-a">${e.preview_url ? `<a class="btn small" href="${esc(e.preview_url)}" target="_blank" rel="noopener">${I.ext}Смотреть</a>` : ''}
         ${rec && e.v && e.v.plan ? `<a class="btn small" href="#/shorts?tab=desk&ep=${encodeURIComponent(e.id)}">🎛 Стол</a>` : ''}
-        ${rec && ['preview_ready', 'partial'].includes(e.status) ? `<button class="btn small primary" data-pub="${esc(e.id)}">Опубликовать</button>` : ''}</div></div>`; }).join('');
+        <button class="btn small" data-tx="${esc(e.id)}" aria-expanded="false">📋 Тексты</button>
+        ${rec && ['preview_ready', 'partial'].includes(e.status) ? `<button class="btn small primary" data-pub="${esc(e.id)}">Опубликовать</button>` : ''}</div></div>
+        <div class="sh-tx" data-txbox="${esc(e.id)}" hidden></div>`; }).join('');
     view.lastElementChild.outerHTML = `
       <div class="card"><div class="card-h"><h2>Как идёт день</h2></div><div class="card-b"><ol class="sh-flow">
         <li><b>≈ 14:00</b> сценарий длинных → сразу за ним КН1 пишет сценарий коротких из тех же сюжетов → суфлёр и файл в бот</li>
@@ -3663,6 +3665,12 @@
         toast(r.same ? 'Без изменений — версия та же' : 'Сохранено: v' + r.version); route(); }
       catch (e) { errs.innerHTML = `<div class="note warnnote">${esc(e.message)}</div>`; }
     });
+    // (22.12, задача 69) «📋 Тексты»: заголовок, описание, Facebook, Telegram, закреп — посмотреть, поправить, скопировать
+    view.querySelectorAll('[data-tx]').forEach(b => b.addEventListener('click', () => {
+      const box = view.querySelector(`[data-txbox="${CSS.escape(b.dataset.tx)}"]`), open = box.hidden;
+      box.hidden = !open; b.setAttribute('aria-expanded', String(open));
+      if (open) shTexts(box, b.dataset.tx);
+    }));
     view.querySelectorAll('[data-pub]').forEach(b => b.addEventListener('click', async () => {
       if (!confirm('Опубликовать короткие? YouTube (Shorts), Facebook и Telegram — как включено у направления. Threads — нет.')) return;
       b.disabled = true;
@@ -3674,6 +3682,39 @@
       try { await api('/api/shorts/presets/' + encodeURIComponent(name) + '/activate', { body: { version: Number(b.dataset.act) } }); toast('Вернул v' + b.dataset.act); route(); }
       catch (e) { toast(e.message, true); }
     }));
+  }
+
+  // ---------- (22.12, задача 69) тексты короткого под площадки: их пишет КН1 вместе со сценарием, публикуется ровно сохранённое ----------
+  async function shTexts(box, id) {
+    box.innerHTML = '<div class="faint">Загружаю тексты…</div>';
+    let t;
+    try { t = await api('/api/shorts/episodes/' + encodeURIComponent(id) + '/texts'); } catch (e) { box.innerHTML = `<div class="note warnnote">${esc(e.message)}</div>`; return; }
+    const L = t.limits || {}, ro = t.can_edit ? '' : ' readonly';
+    const F = [['youtube', 'title', '▶️ YouTube — заголовок', t.youtube.title, L.yt_title, 2], ['youtube', 'description', '▶️ YouTube — описание', t.youtube.description, L.yt_desc, 9],
+      ['facebook', 'text', '📘 Facebook', t.facebook.text, L.fb, 7], ['telegram', 'text', '✈️ Telegram', t.telegram.text, L.tg, 5], ['pin', '', '📌 Закреплённый комментарий', t.pin, L.pin, 2]];
+    box.innerHTML = F.map(([a, k, label, v, lim, rows]) => `<div class="sh-tx-f"><div class="sh-tx-h"><b>${label}</b><span class="faint" data-n></span>
+        <button class="btn small" data-cp>Скопировать</button></div>
+        <textarea class="input area" rows="${rows}" maxlength="${lim || 4500}" data-a="${a}" data-f="${k}"${ro}>${esc(v || '')}</textarea></div>`).join('')
+      + `<div class="faint">${t.by === 'old' ? 'Сценарий написан до 22.12 — тексты собраны из старого описания. ' : ''}В Shorts ссылки в описании не нажимаются. После публикации: Творческая студия YouTube → «Контент» → этот Shorts → «Видео по теме» → длинный выпуск → «Сохранить».</div>`
+      + (t.can_edit ? '<div class="foot"><button class="btn primary" data-sv>Сохранить тексты</button><span class="faint">уйдут при «Опубликовать»</span></div>' : '<div class="faint">Ролик уже ушёл на публикацию — поменять можно на самих площадках.</div>')
+      + '<div data-warn></div>';
+    box.querySelectorAll('.sh-tx-f').forEach(f => {
+      const ta = f.querySelector('textarea'), n = f.querySelector('[data-n]');
+      const cnt = () => { n.textContent = ta.value.length + ' / ' + ta.maxLength; ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 4 + 'px'; };   // поле — по длине текста
+      cnt(); ta.addEventListener('input', cnt);
+      f.querySelector('[data-cp]').addEventListener('click', () => copyText(ta.value));
+    });
+    const sv = box.querySelector('[data-sv]');
+    if (sv) sv.addEventListener('click', async () => {
+      const body = {};
+      box.querySelectorAll('textarea[data-a]').forEach(x => { if (x.dataset.f) (body[x.dataset.a] = body[x.dataset.a] || {})[x.dataset.f] = x.value; else body[x.dataset.a] = x.value; });
+      sv.disabled = true;
+      try {
+        const r = await api('/api/shorts/episodes/' + encodeURIComponent(id) + '/texts', { method: 'PUT', body });
+        toast('Тексты сохранены');
+        box.querySelector('[data-warn]').innerHTML = (r.warn || []).length ? `<div class="note warnnote">${r.warn.map(esc).join('<br>')}</div>` : '';
+      } catch (e) { toast(e.message, true); } finally { sv.disabled = false; }
+    });
   }
 
   // ---------- новости: длинный и короткий выпуск рядом (19.12): реакции и комментарии на 1000 просмотров, досмотр — по площадкам ----------

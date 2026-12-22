@@ -16,6 +16,7 @@ studio/tests/shorts_check.py следит, чтобы они совпадали)
 import copy
 import json
 import os
+import re
 import time
 
 from . import config, db
@@ -374,15 +375,144 @@ def pub_dir(did: str, kind: str, ws: str = config.WORKSPACE) -> str:
     return did if own else PARENT
 
 
+# ---------- тексты под площадки (22.12, задача 69) ----------
+# КН1 пишет их тем же вызовом, что и сценарий: script.pub = {youtube: {title, description}, facebook: {text}, telegram: {text}, pin,
+# question, topics (заголовки сюжетов), tags}. Студия показывает их («📋 Тексты» у выпуска), даёт поправить и публикует ровно сохранённое.
+# Правила — исследование 22.12: ссылки в описании Shorts не нажимаются (справка YouTube) — длинный выпуск ведёт «Видео по теме»;
+# Facebook — без ссылок, без капса, до 5 хэштегов (Meta, «Combating unoriginal content»). У старых сценариев pub нет — собираем по-старому.
+PUB_LIM = {'yt_title': 100, 'yt_desc': 4500, 'fb': 2000, 'tg': 800, 'pin': 500}
+MAX_TAGS = 5
+_URL = re.compile(r'https?://\S+', re.I)
+_TAG = re.compile(r'#[^\s#]+')
+
+
+def _tags(script: dict, d: dict) -> list:
+    """До 5 хэштегов: канал первым, темы ролика, потом общие направления; без повторов."""
+    own = [t for t in str(d.get('hashtags') or '').split() if t.startswith('#')]
+    pub = script.get('pub') if isinstance(script.get('pub'), dict) else {}
+    mine = pub.get('tags') or ['#' + str(x).lstrip('#').replace(' ', '') for x in (script.get('tags') or [])]
+    out, seen = [], set()
+    for t in own[:1] + [str(x) for x in mine] + own[1:]:
+        if len(t) > 1 and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out[:MAX_TAGS]
+
+
+def _story_times(ep: dict, ws: str) -> dict:
+    """{заголовок сюжета: секунда начала в готовом ролике} — из плана монтажа (со сдвигом на заставку); плана нет — пусто."""
+    m = ep.get('meta') or {}
+    if not isinstance(m.get('v_result'), dict):
+        return {}
+    plan, _auto = _plan_now(ep['id'], ws)
+    it = (m.get('v_result') or {}).get('intro') or {}
+    shift = float(it.get('seconds') or 0) if it.get('style') in ('stamp', 'cover') and not it.get('skipped') and not it.get('error') else 0.0
+    out = {}
+    for x in (plan or {}).get('stories') or []:
+        t = str(x.get('title') or '').strip()
+        if t and t not in out:
+            out[t] = float(x.get('t0') or 0) + shift
+    return out
+
+
+def _timed(text: str, times: dict) -> str:
+    """Строки списка «— Крымский мост: …» → «0:38 Крымский мост: …», если монтаж знает, где сюжет начинается.
+    Время ставим всем строкам или ни одной: половина списка со временем выглядит ошибкой."""
+    lines = str(text or '').split('\n')
+    rows = [i for i, x in enumerate(lines) if x.startswith('— ')]
+    if not rows or any(lines[i][2:].strip() not in times for i in rows):
+        return text
+    for i in rows:
+        t = int(times[lines[i][2:].strip()])
+        lines[i] = f'{t // 60}:{t % 60:02d} ' + lines[i][2:].strip()
+    return '\n'.join(lines)
+
+
+def _untimed(text: str, topics) -> str:
+    """Обратно: «0:38 Крымский мост: …» → «— Крымский мост: …» (храним без времени: после пересборки оно другое)."""
+    known = {str(t).strip() for t in topics or []}
+    out = []
+    for ln in str(text or '').split('\n'):
+        m = re.match(r'^\d{1,2}:\d{2} (.+)$', ln)
+        out.append('— ' + m.group(1).strip() if m and m.group(1).strip() in known else ln)
+    return '\n'.join(out)
+
+
+def pub_texts(ep: dict, d: dict, ws: str = config.WORKSPACE, timed: bool = True) -> dict:
+    """Готовые тексты короткого. by: kn1 — написал КН1 (или поправлены в Студии), old — сценарий до 22.12, собраны по-старому."""
+    s = ep.get('script') if isinstance(ep.get('script'), dict) else {}
+    pub = s.get('pub') if isinstance(s.get('pub'), dict) else {}
+    tags = _tags(s, d)
+    title = str((pub.get('youtube') or {}).get('title') or s.get('yt_title') or s.get('title') or '').strip()
+    if pub.get('youtube'):
+        yt = str(pub['youtube'].get('description') or '').strip()
+        fb = str((pub.get('facebook') or {}).get('text') or '').strip()
+        tg = str((pub.get('telegram') or {}).get('text') or '').strip()
+        by = 'kn1'
+    else:
+        body = '\n'.join(x for x in (_TAG.sub('', ln).strip() for ln in str(s.get('yt_description') or '').split('\n')) if x and 'ссылк' not in x.lower())
+        yt = '\n\n'.join(x for x in (body, 'Полный разбор — в длинном выпуске на канале.', ' '.join(tags)) if x)
+        fb = '\n\n'.join(x for x in (body, ' '.join(tags)) if x)
+        tg, by = body, 'old'
+    if timed:
+        times = _story_times(ep, ws)
+        yt, tg = _timed(yt, times), _timed(tg, times)
+    return {'id': ep['id'], 'by': by, 'youtube': {'title': title[:PUB_LIM['yt_title']], 'description': yt[:PUB_LIM['yt_desc']]},
+            'facebook': {'text': fb[:PUB_LIM['fb']]}, 'telegram': {'text': tg[:PUB_LIM['tg']]}, 'tags': tags,
+            'question': str(pub.get('question') or ''), 'pin': str(pub.get('pin') or '')[:PUB_LIM['pin']]}
+
+
+def texts_view(eid: str, ws: str = config.WORKSPACE) -> dict:
+    ep, d = _vertical_ep(eid, ws)
+    out = pub_texts(ep, d, ws)
+    if not out['youtube']['title'] and not out['youtube']['description']:
+        raise ValueError('Текстов нет: у этой записи нет сценария коротких')
+    out.update(status=ep['status'], can_edit=ep['status'] not in ('v_publish', 'publishing', 'published'), limits=PUB_LIM)
+    return out
+
+
+def texts_save(eid: str, body: dict, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+    """Правка текстов в Студии: сохраняем в script.pub этого выпуска. Публикуется ровно сохранённое; что выбивается из правил площадок —
+    подсказкой (warn), без запрета."""
+    ep, d = _vertical_ep(eid, ws)
+    if ep['status'] in ('v_publish', 'publishing', 'published'):
+        raise ValueError('Ролик уже ушёл на публикацию — тексты поменяй на самих площадках')
+    cur = pub_texts(ep, d, ws)
+    get = lambda a, b, old, lim: str(((body.get(a) or {}) if isinstance(body.get(a), dict) else {}).get(b, old) or '').strip()[:lim]  # noqa: E731
+    title = get('youtube', 'title', cur['youtube']['title'], PUB_LIM['yt_title'])
+    if not title:
+        raise ValueError('Заголовок YouTube пустой')
+    s = ep.get('script') if isinstance(ep.get('script'), dict) else {}
+    pub = dict(s.get('pub') if isinstance(s.get('pub'), dict) else {})
+    topics = list(pub.get('topics') or []) + list(_story_times(ep, ws))
+    yt = _untimed(get('youtube', 'description', cur['youtube']['description'], PUB_LIM['yt_desc']), topics)
+    fb = get('facebook', 'text', cur['facebook']['text'], PUB_LIM['fb'])
+    tg = _untimed(get('telegram', 'text', cur['telegram']['text'], PUB_LIM['tg']), topics)
+    pub.update(v=1, youtube={'title': title, 'description': yt}, facebook={'text': fb}, telegram={'text': tg}, tags=cur['tags'],
+               pin=str(body.get('pin', cur['pin']) or '').strip()[:PUB_LIM['pin']], question=cur['question'], edited_by=actor)
+    db.x("UPDATE k_episodes SET script = COALESCE(script, '{}'::jsonb) || jsonb_build_object('pub', %s::jsonb, 'yt_title', %s::text, 'yt_description', %s::text), "
+         'updated_at = now() WHERE id = %s', (json.dumps(pub, ensure_ascii=False), title, yt, eid))
+    db.audit(actor, 'shorts_texts', {'id': eid}, ws)
+    warn = []
+    if _URL.search(yt):
+        warn.append('YouTube: ссылка в описании Shorts не нажимается — длинный выпуск ставь в «Видео по теме»')
+    if _URL.search(fb):
+        warn.append('Facebook: подписи без ссылок набирают больше (совет Meta)')
+    if len(_TAG.findall(fb)) > MAX_TAGS:
+        warn.append(f'Facebook: хэштегов больше {MAX_TAGS} — Meta советует не больше')
+    return dict(texts_view(eid, ws), warn=warn)
+
+
 def request_publish(eid: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
-    """«Опубликовать» у превью коротких: в очередь КН4. Без переключателя «Публикация одной кнопкой (КН4)» — ошибка словами."""
+    """«Опубликовать» у превью коротких: в очередь КН4. Без переключателя «Публикация одной кнопкой (КН4)» — ошибка словами.
+    Тексты фиксируются здесь (meta.vpub): YouTube грузит КН4, Facebook и Telegram — Студия, и все берут одно и то же."""
     ep, d = _vertical_ep(eid, ws)
     if str(d.get('fx_v_publish') or '').upper() != 'TRUE':
         raise ValueError('Публикация коротких выключена: включи «Публикация одной кнопкой (КН4)» у направления (и процесс КН4 в n8n)')
     if ep['status'] not in OK_TO_PUBLISH:
         raise ValueError(f'Опубликовать можно готовое превью (сейчас: {ep["status"]})')
     n = db.x("UPDATE k_episodes SET status = 'v_publish', updated_at = now(), meta = COALESCE(meta, '{}'::jsonb) || %s::jsonb "
-             'WHERE id = %s AND status = ANY(%s)', (json.dumps({'v_publish_by': actor}), eid, list(OK_TO_PUBLISH)))
+             'WHERE id = %s AND status = ANY(%s)', (json.dumps({'v_publish_by': actor, 'vpub': pub_texts(ep, d, ws)}, ensure_ascii=False), eid, list(OK_TO_PUBLISH)))
     db.audit(actor, 'shorts_publish', {'id': eid}, ws)
     return {'ok': bool(n), 'status': 'v_publish'}
 
@@ -421,11 +551,10 @@ def publish_social(eid: str, ws: str = config.WORKSPACE) -> dict:
     on = lambda k: str(d.get(k) or '').upper() == 'TRUE'  # noqa: E731
     s = ep.get('script') or {}
     m = ep.get('meta') or {}
-    title = str(s.get('yt_title') or s.get('title') or eid)[:250]
-    desc = str(s.get('yt_description') or '').strip()
-    body = desc.split('\n\n#')[0].strip() if desc else ''
-    tags = ' '.join(t if t.startswith('#') else '#' + t for t in (str(d.get('hashtags') or '').split() + ['#' + x for x in (s.get('tags') or [])]))
-    tags = ' '.join(dict.fromkeys(tags.split()))[:200]
+    tx = m.get('vpub') if isinstance(m.get('vpub'), dict) and (m.get('vpub') or {}).get('youtube') else pub_texts(ep, d, ws)
+    title = str(tx['youtube'].get('title') or eid)[:250]
+    body = str(tx['telegram'].get('text') or '')
+    tags = ' '.join(tx.get('tags') or [])[:200]
     link = _long_link(s)
     go = (lambda plat: go_link(eid, ep['direction_id'], plat, link, ws)) if on('fx_v_go') else (lambda plat: link)  # noqa: E731 — шаг 9: счёт переходов
     out, patch = {}, {}
@@ -433,8 +562,7 @@ def publish_social(eid: str, ws: str = config.WORKSPACE) -> dict:
         if m.get('fb_video_id'):
             out['facebook'] = {'ok': True, 'again': True, 'url': m.get('fb_url') or ''}
         else:
-            fl = go('facebook')
-            text = '\n\n'.join(x for x in (body, ('▶️ Полный выпуск: ' + fl) if fl else '', tags) if x)
+            text = str(tx['facebook'].get('text') or '')   # 22.12: без ссылки — подписи без ссылок на Facebook набирают больше (совет Meta)
             try:
                 r = M._fb_publish(eid, title, text, ws, did=pub_dir(ep['direction_id'], 'facebook', ws))
             except Exception as e:  # noqa — площадка не должна ронять остальные
@@ -600,7 +728,8 @@ def _vs_cut(vdirs: list, ws: str) -> list:
     sh_eps = [e for d in vdirs for e, _t in peers._episodes(d, ws)][:30]
     cut_eps = [e for e, _t in peers._episodes(PARENT, ws)][:20]
     sh = peers._series(sh_eps, 'youtube', ws)
-    cut = peers._series(cut_eps, 'youtube_short', ws)
+    # (22.12) закрытые нарезки (их забыли открыть) — не «ровесники»: с ними медиана была около нуля
+    cut = {k: p for k, p in peers._series(cut_eps, 'youtube_short', ws).items() if not peers.looks_closed(p)}
     out = []
     for key, age in peers.AGES:
         a = [v for v in (peers.value_at(p, age) for p in sh.values()) if v is not None]

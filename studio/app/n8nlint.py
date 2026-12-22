@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from . import n8n
 
-PIPE = re.compile(r'^\s*(К\d|Студия|Бэкап)', re.I)   # процессы конвейера; личный помощник Mario и прочее — мимо
+PIPE = re.compile(r'^\s*(КН?\d|Студия|Бэкап)', re.I)   # процессы конвейера, КН1–КН4 — короткие (22.12); личный помощник Mario и прочее — мимо
 EXT_TYPES = {
     'n8n-nodes-base.googleSheets': 'Google Таблицы', 'n8n-nodes-base.googleDrive': 'Google Диск', 'n8n-nodes-base.youTube': 'YouTube',
     'n8n-nodes-base.telegram': 'Telegram', 'n8n-nodes-base.gmail': 'Gmail', 'n8n-nodes-base.openAi': 'OpenAI',

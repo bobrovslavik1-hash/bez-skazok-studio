@@ -1648,6 +1648,19 @@ async def shorts_publish(eid: str, request: Request, user=Depends(auth.current_u
     return _preset_errors(shorts.request_publish, eid, user['login'], user['workspace_id'])
 
 
+@app.get('/api/shorts/episodes/{eid}/texts')
+def shorts_texts(eid: str, user=Depends(auth.current_user)):
+    """Тексты короткого под площадки (22.12): заголовок и описание YouTube, Facebook, Telegram, закреплённый комментарий, хэштеги."""
+    return _desk_errors(shorts.texts_view, eid, user['workspace_id'])
+
+
+@app.put('/api/shorts/episodes/{eid}/texts')
+async def shorts_texts_save(eid: str, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_desk_errors, shorts.texts_save, eid, b, user['login'], user['workspace_id'])
+
+
 @app.post('/internal/shorts/publish')
 async def shorts_publish_internal(request: Request):
     """КН4 после YouTube: Facebook и Telegram коротких. Ключ — тот же, что у сервера монтажа."""

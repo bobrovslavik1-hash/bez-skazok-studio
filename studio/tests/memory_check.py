@@ -40,6 +40,9 @@ for r in fx['recs']:
 db.x("""INSERT INTO k_episodes (id, direction_id, mode, status, meta, created_at, updated_at)
         SELECT id || '-old', direction_id, mode, 'superseded', meta, created_at - interval '1 hour', updated_at FROM k_episodes WHERE id = %s""",
      (P + 'news-20261207-1632-rq4d',))
+# (22.12) записи теста — за 7–8.12, а паспорта строятся за KEEP_DAYS = 14 дней: с 21.12 тест краснел сам по себе. Даты сдвигать
+# нельзя (по ним сверяются числа и сроки) — раздвигаем окно только здесь
+memory.KEEP_DAYS = 36500
 res = memory.run_once()
 check(res.get('built', 0) >= 2, 'паспорта построены: %s' % res)
 check(memory.run_once().get('built') == 0, 'второй проход ничего не перестраивает')

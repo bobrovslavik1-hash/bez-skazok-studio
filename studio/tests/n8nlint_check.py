@@ -36,12 +36,17 @@ WF = {
         {'name': 'YouTube: загрузка', 'type': 'n8n-nodes-base.httpRequest',
          'parameters': {'url': 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable'}},
     ]},
+    'a4': {'name': 'КН1 · 📱 Сценарий коротких новостей', 'active': True, 'nodes': [   # 22.12: шаблон «К + цифра» короткие не видел
+        {'name': 'Opus: короткие', 'type': 'n8n-nodes-base.httpRequest', 'retryOnFail': True, 'maxTries': 3,
+         'onError': 'continueRegularOutput', 'parameters': {'url': 'https://api.anthropic.com/v1/messages'}},
+    ]},
     'z9': {'name': 'МЕНТОР · личный', 'active': True, 'nodes': [
         {'name': 'Google', 'type': 'n8n-nodes-base.googleSheets', 'parameters': {}}]},
 }
 r = n8nlint.audit(wf=WF)
 by = {(x['workflow'].split(' ')[0], x['node']): x for x in r['nodes']}
-check('процессов конвейера 3 (личный — мимо)', r['workflows'] == 3, r['workflows'])
+check('процессов конвейера 4: К…, КН… (личный — мимо)', r['workflows'] == 4, r['workflows'])
+check('короткие новости (КН1) — в проверке', by.get(('КН1', 'Opus: короткие'), {}).get('risk') == 'yellow', by.get(('КН1', 'Opus: короткие')))
 check('Google Sheets без повторов — red (как 14.12)', by.get(('К8', 'Направления'), {}).get('risk') == 'red', by.get(('К8', 'Направления')))
 check('сервер монтажа и база — не внешние', ('К8', 'Сервер: доработка') not in by and ('К5', 'Монтаж занят?') not in by)
 check('повтор + продолжать при сбое — yellow', by.get(('К5', 'Принял запись'), {}).get('risk') == 'yellow')

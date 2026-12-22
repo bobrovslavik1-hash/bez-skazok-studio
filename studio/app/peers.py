@@ -36,7 +36,7 @@ PLATS = ('youtube', 'facebook', 'threads', 'telegram', 'youtube_short')
 PLAT_RU = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'telegram': 'Telegram', 'youtube_short': 'шортсы YouTube'}
 DEFAULTS = {'peers_n': 20, 'peers_min': 5, 'z': 3.5, 'up_x': 1.8, 'down_x': 0.55, 'up_min': 100, 'down_base': 50,
             'spike_x': 3.0, 'spike_min': 200, 'short_x': 3.0, 'short_min': 300, 'ctr_x': 0.7, 'ctr_impr': 1000,
-            'cost_x': 2.0}
+            'cost_x': 2.0, 'closed_after': 120}   # closed_after — через сколько минут после публикации напомнить о закрытых шортсах
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS studio_stats_early (
@@ -206,6 +206,17 @@ def _is_down(cmp: dict, c: dict) -> bool:
                 and (cmp['z'] is None or cmp['z'] < -float(c['z'])))
 
 
+CLOSED_MAX = 2   # просмотров у шортса, который ещё закрыт (сам Алекс открыл посмотреть)
+
+
+def looks_closed(pts: list, after: int = 180) -> bool:
+    """Шортс, который не открыли: замеры позже after минут есть, а просмотров не больше 2. Загрузка через API всегда закрытая (проект
+    Google без аудита), открывает Алекс. 22.12: из 35 шортсов за 03–21.12 открыты 10; закрытые попадали в «ровесников», медиана была 1,
+    и «Шортс выстрелил» приходило почти каждый день на обычные 900 просмотров."""
+    late = [v for a, v in pts if a >= after and v is not None]
+    return bool(late) and max(late) <= CLOSED_MAX
+
+
 def peers_at(did: str, platform: str, age: int, before: dt.datetime, exclude: str = '', ws: str = config.WORKSPACE,
              c: dict | None = None, eps: list | None = None, ser: dict | None = None) -> list:
     """Значения в возрасте age у последних N выпусков направления, вышедших раньше before (у шортсов — все шортсы этих выпусков)."""
@@ -215,7 +226,7 @@ def peers_at(did: str, platform: str, age: int, before: dt.datetime, exclude: st
     ser = ser if ser is not None else _series([e for e, _ in prev], platform, ws)
     vals = []
     for e, _ in prev:
-        got = [value_at(pts, age) for (eid, _item), pts in ser.items() if eid == e]
+        got = [value_at(pts, age) for (eid, _item), pts in ser.items() if eid == e and not (platform == 'youtube_short' and looks_closed(pts))]
         vals += [v for v in got if v is not None]
         if len(vals) >= int(c['peers_n']):
             break
@@ -241,7 +252,7 @@ def vs_peers(eid: str, ws: str = config.WORKSPACE) -> dict | None:
         for k, a in AGES:
             if a > age_now:
                 continue
-            vals = [value_at(pts, a) for pts in own.values()]
+            vals = [value_at(pts, a) for pts in own.values() if not (p == 'youtube_short' and looks_closed(pts))]
             vals = [v for v in vals if v is not None]
             if not vals:
                 continue
@@ -394,6 +405,31 @@ def rule_short_hit(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
     return sent
 
 
+def rule_short_closed(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
+    """17 — шортсы ещё закрыты (22.12, задача 69): через 2 часа после публикации выпуска — одно сообщение со ссылками, какие открыть."""
+    c, sent = cfg(ws), 0
+    after = int(c['closed_after'])
+    for d, e, t, age in _young_eps(dirs, now, ws, YOUNG):
+        if age < after:
+            continue
+        own = {item: pts for (_eid, item), pts in _series([e], 'youtube_short', ws).items()}
+        shut = sorted(i for i, pts in own.items() if looks_closed(pts, after - 30))
+        if not shut:
+            continue
+        m = (db.q1('SELECT meta FROM k_episodes WHERE id = %s', (e,)) or {}).get('meta') or {}
+        ids = m.get('yt_shorts') or {}
+        pub = (m.get('pub') or {}).get('shorts') or {}
+        names = {str(x.get('name')): str(x.get('title') or '') for x in (m.get('shorts') or []) if isinstance(x, dict)}
+        rows = [f"• {(pub.get(i) or {}).get('title') or names.get(i) or i}" + (f"\n  https://studio.youtube.com/video/{ids[i]}/edit" if ids.get(i) else '') for i in shut]
+        base = sorted(max(v for _a, v in pts) for (eid, _i), pts in _series([x for x, _ in _episodes(d, ws)[:12]], 'youtube_short', ws).items()
+                      if eid != e and pts and not looks_closed(pts) and max(a for a, _v in pts) >= 600)
+        usual = f' Открытый обычно набирает около {int(statistics.median(base))} за сутки, закрытый — ноль.' if len(base) >= 3 else ''
+        txt = (f"🔒 Шортсы ещё закрыты: {len(shut)} из {len(own)} у «{_title(e)}».{usual}\n"
+               'Открой доступ в Творческой студии YouTube (с телефона тоже можно):\n' + '\n'.join(rows))
+        sent += _fire_once('short_closed', e, txt, True, d, {'items': shut}, now, ws) == 'sent'
+    return sent
+
+
 def rule_day_total(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
     """6 — итог суток вне «медиана ± 3,5 MAD» (на логарифме). Только запись."""
     c, n = cfg(ws), 0
@@ -503,7 +539,7 @@ def rule_cost(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
     return n
 
 
-RULES = [('4/5 взлёт и провал', rule_rise_fall), ('9 всплеск FB/Threads', rule_social_spike), ('10 шортс', rule_short_hit)]
+RULES = [('4/5 взлёт и провал', rule_rise_fall), ('9 всплеск FB/Threads', rule_social_spike), ('10 шортс', rule_short_hit), ('17 шортсы закрыты', rule_short_closed)]
 SLOW = [('6 итог суток', rule_day_total), ('7 CTR', rule_ctr), ('8 крючок', rule_hook), ('11 отписки', rule_unsubs), ('13 стоимость', rule_cost)]
 # SLOW — только запись в таблицу, без Telegram: проверяются раз в час (alerts.run_once)
 

@@ -46,6 +46,7 @@ STUDIO = [
     # botstats берёт данные, которые оставил monthpack (MONTHPACK_KEEP=1), — одной цепочкой в одной базе
     ('monthpack_check + botstats_check', 'pg', [['env', 'MONTHPACK_KEEP=1', PY, T + 'monthpack_check.py'], [PY, T + 'botstats_check.py']]),
     ('peers_check', 'pg', [[PY, T + 'peers_check.py']]),
+    ('costs_check', 'pg', [[PY, T + 'costs_check.py']]),   # 22.12 задача 69: цены Fable и длинных запросов Haiku, запуски КН1 не «пустые»
     ('len_test_check', 'pg', [[PY, T + 'len_test_check.py']]),   # 18.12 задача 66: тест длины — len_next в К3 «Направления», метки эксперимента сами
     ('reportcheck_check', 'pg', [[PY, T + 'reportcheck_check.py']]),
     ('social_deep_check', 'pg', [[PY, T + 'social_deep_check.py']]),
@@ -92,6 +93,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
     ('k3_len_test_check', None, [['node', N + 'len_test_check.js']]),   # 18.12 задача 66: тест длины и мысль дня в К3 («Конфиг», «Промпт сценария», «Разбор»)   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
+    ('k3_compact_check', None, [['node', N + 'k3_compact_check.js']]),   # 22.12 задача 69: ответ сценария без пустых полей — тот же сценарий после разбора
     ('kn1_check', None, [['node', N + 'kn1_check.js']]),   # 18.12 задача 68: короткие новости, шаг 6 — КН1, сценарий 2:50 из сценария длинных
     ('kn2_check', None, [['node', N + 'kn2_check.js']]),   # 19.12 задача 68: короткие новости, шаг 5 — КН2, вставки 9:16 до записи (граф и код узлов)
     ('kn3_check', None, [['node', N + 'kn3_check.js']]),

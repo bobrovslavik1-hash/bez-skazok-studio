@@ -42,8 +42,19 @@ const W3 = run('Что публикуем', one({ id: 'y', direction_id: 'short_
 ok(/#КрымскийМост #Shorts$/.test(W3.title), 'тема — в заголовке перед #Shorts', W3.title);
 ok(W3.description.includes('youtu.be/LongId1') && !/ссылка/.test(W3.description) && /^#БезСказок/m.test(W3.description.split('\n\n').pop()), 'ссылка на длинный, без слова-заглушки, #БезСказок первым', W3.description);
 ok(W3.yt_tags.split(',').includes('Крымский мост') && W3.yt_tags.includes('Без сказок'), 'теги YouTube заполнены', W3.yt_tags);
+// (22.12, задача 69) готовые тексты из Студии (meta.vpub): YouTube грузит ровно их, тема — в заголовке, ссылок нет, закреп — в сообщении
+ok(/k\.meta->'vpub' AS vpub/.test(q), 'очередь отдаёт готовые тексты (meta.vpub)');
+const vp = { youtube: { title: 'Крымский мост: поездов нет', description: 'Крючок.\n\n0:04 Крымский мост: 20+ попаданий\n\nЧинить или нет?\n\n#БезСказок #КрымскийМост #ГлавноеЗаДень' }, tags: ['#БезСказок', '#КрымскийМост', '#ГлавноеЗаДень'], pin: 'Чинить или нет?' };
+for (const [v, how] of [[vp, 'объектом'], [JSON.stringify(vp), 'строкой']]) {
+  const W4 = run('Что публикуем', one({ id: 'z', direction_id: 'short_day', youtube_id: '', publish_youtube: 'TRUE', youtube_privacy: 'private', hashtags: '#БезСказок #ГлавноеЗаДень #новости', long_yt: 'LongId1',
+    script: { yt_title: 'старый', yt_description: 'старое', tags: ['Крымский мост'] }, vpub: v }), () => null)[0].json;
+  ok(W4.title === 'Крымский мост: поездов нет #КрымскийМост #Shorts' && W4.description === vp.youtube.description && !/youtu/.test(W4.description) && W4.pin === vp.pin, 'готовые тексты Студии (' + how + ') — как есть, без ссылки', W4.title);
+}
+ok(run('Что публикуем', one({ id: 'z2', youtube_id: '', publish_youtube: 'TRUE', hashtags: '#БезСказок', vpub: 'битый', script: { yt_title: 'Старый', yt_description: 'Текст' } }), () => null)[0].json.title.startsWith('Старый'), 'vpub нет или битый — собираем, как раньше');
 const I = (w, yt, soc) => run('Итог', one({}), n => ({ 'Что публикуем': one(w), 'YouTube: шортс': one(yt), 'Facebook и Telegram': one({ social: soc }) })[n])[0].json;
 let R = I(W, { uploadId: 'Vid123' }, { facebook: { ok: true, url: 'fb' }, telegram: { ok: true, url: 'tg' } });
+ok(/«Видео по теме»/.test(R.text) && !/📌/.test(R.text), 'сообщение: как поставить «Видео по теме»; нет закрепа — нет строки', R.text);
+ok(/📌 Закрепи комментарий: Чинить/.test(I(Object.assign({}, W, { pin: 'Чинить или нет?', long_yt: 'L1' }), { uploadId: 'V' }, {}).text), 'сообщение: текст закреплённого комментария');
 ok(R.status === 'published' && R.youtube_id === 'Vid123' && /shorts\/Vid123/.test(R.text) && /unlisted/.test(R.text), 'всё вышло — published, ссылка на Shorts', R.text);
 R = I(W, { error: { message: 'quotaExceeded' } }, { telegram: { ok: false, error: 'канал не подключён' } });
 ok(R.status === 'partial' && /quotaExceeded/.test(R.text) && /Telegram: канал не подключён/.test(R.text) && /ещё раз/.test(R.text), 'YouTube и Telegram не вышли — partial с причинами', R.text);

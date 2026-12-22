@@ -147,6 +147,24 @@ db.x("UPDATE studio_alerts SET day = day - 1 WHERE rule IN ('short_hit', 'social
 check(peers.rule_short_hit(dirs, NOW, {}, 'main') == 0 and peers.rule_social_spike(dirs, NOW, {}, 'main') == 0
       and peers.rule_rise_fall(dirs, NOW, {}, 'main') == 0 and len(outbox()) == n_ob,
       'шортс, всплеск и взлёт на следующий день не повторяются (одно сообщение на событие выпуска)')
+# 22.12 (задача 69): шортсы, которые забыли открыть (0–2 просмотра), — не «ровесники», и о них одно напоминание со ссылками
+check(peers.looks_closed([(60, 0), (190, 1), (400, 1)]) and not peers.looks_closed([(60, 0), (120, 0)]) and not peers.looks_closed([(60, 40), (190, 900)]),
+      'закрытый шортс: после 3 ч не больше 2 просмотров; раньше 3 ч — не судим')
+for i in range(8):
+    for a in (60, 200, 400):
+        peers.note(f'{P}p{i}', 'youtube_short', 1, item='s3', now=NOW - dt.timedelta(minutes=(i + 2) * 1440) + dt.timedelta(minutes=a))
+pv = peers.peers_at(D, 'youtube_short', 180, NOW, '', 'main', peers.cfg())
+check(bool(pv) and min(pv) > 100, 'закрытые шортсы не тянут медиану к 1')
+t = ep(P + 'shut', 150, {'yt_shorts': {'s1': 'OpenId', 's2': 'ShutId'}, 'shorts': [{'name': 's2', 'title': 'Мост закрыт'}]})
+for a, v1, v2 in ((60, 300, 0), (140, 700, 1)):
+    peers.note(P + 'shut', 'youtube_short', v1, item='s1', now=t + dt.timedelta(minutes=a))
+    peers.note(P + 'shut', 'youtube_short', v2, item='s2', now=t + dt.timedelta(minutes=a))
+n = peers.rule_short_closed(dirs, NOW, {}, 'main')
+last = outbox()[-1]
+check(n == 1 and 'Шортсы ещё закрыты: 1 из 2' in last and 'Мост закрыт' in last and 'studio.youtube.com/video/ShutId/edit' in last and 'OpenId' not in last,
+      'через 2 ч: какие шортсы ещё закрыты и ссылка, где открыть')
+check('около' in last, 'сколько обычно набирает открытый — из своих чисел')
+check(peers.rule_short_closed(dirs, NOW, {}, 'main') == 0, 'напоминание — одно на выпуск')
 # 18.12: «×912 к обычному шортсу» при медиане 1 — вместо кратности честное «обычно около N»
 check(peers.vs_usual({'x': 912, 'med': 1.0, 'ratio': 912.0}, 'шортс', 'шортсу') == 'а обычно шортс к этому времени набирает около 1'
       and peers.vs_usual({'x': 330, 'med': 60.0, 'ratio': 5.5}, 'шортс', 'шортсу') == '×5.5 к обычному шортсу',

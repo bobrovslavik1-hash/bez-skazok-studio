@@ -611,6 +611,10 @@ UPDATE studio_directions SET fx_pulse = 'FALSE' WHERE fx_pulse IS NULL;
 UPDATE studio_directions SET fx_pulse = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_pulse_1812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_pulse_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 22.12, задача 69: Fable 5.2 ($8/$40) до сегодня считалась по цене Sonnet ($2/$10) — один раз поправить записанное (тест моделей 16.12)
+UPDATE studio_costs SET usd = round((input_tokens * 8.0 + output_tokens * 40.0) / 1e6, 5)
+  WHERE model ILIKE '%fable%' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:fable_price_2212');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:fable_price_2212', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 68 «Короткие новости, шаг 1» (docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md): вертикальная часть студии.
 -- format — 'horizontal' (как было) или 'vertical' (короткие новости 9:16: свои процессы КН1–КН4, монтаж worker/vertical.py).
 -- К5 вертикальные направления не берёт (узел «Направления» К5: format <> 'vertical', правка 18.12).

@@ -179,7 +179,60 @@ check(out['social'].get('telegram', {}).get('ok') is False and out['social']['te
 m = db.q1("SELECT meta FROM k_episodes WHERE id = 'sd-rec-1'")['meta']
 check((m.get('social') or {}).get('telegram', {}).get('ok') is False, 'итог площадок — в meta.social выпуска')
 db.x("UPDATE studio_directions SET publish_telegram = 'FALSE', publish_threads = 'FALSE' WHERE id = 'short_day'")
-db.x("DELETE FROM k_episodes WHERE id IN ('sd-rec-1', 'news-rec-1')")
+
+# ---------- тексты под площадки (22.12, задача 69) ----------
+vp = db.q1("SELECT meta->'vpub' AS v FROM k_episodes WHERE id = 'sd-rec-1'")['v']
+check(vp and vp['youtube']['title'] == 'Главное за день' and vp['by'] == 'old' and '#БезСказок' in vp['youtube']['description'],
+      'старый сценарий (без script.pub): «Опубликовать» всё равно фиксирует тексты в meta.vpub', vp)
+PUB = {'v': 1, 'question': 'Чинить мост или нет?', 'topics': ['Крымский мост: 20+ попаданий', 'Запорожье: 782 удара'], 'tags': ['#КрымскийМост', '#Запорожье'],
+       'youtube': {'title': 'Крымский мост: поездов нет', 'description': 'Поезда объявили — и тихо стёрли.\n\nЗа 3 минуты:\n— Крымский мост: 20+ попаданий\n— Запорожье: 782 удара\n\nЧинить мост или нет?\n\n#БезСказок #КрымскийМост'},
+       'facebook': {'text': 'Мост: больше 20 попаданий.\n\nЧинить мост или нет?\n\n#БезСказок #КрымскийМост'}, 'telegram': {'text': '— Крымский мост: 20+ попаданий\n— Запорожье: 782 удара'}, 'pin': 'Чинить мост или нет?'}
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script, meta) VALUES ('sd-rec-2', 'short_day', 'vrec', 'preview_ready', %s, %s)",
+     (json.dumps({'title': 'Мост', 'yt_title': 'старый заголовок', 'yt_description': 'старое', 'v': {'from': 'news-scr-1'}, 'pub': PUB}, ensure_ascii=False),
+      json.dumps({'v_result': {'duration': 170, 'intro': {'style': 'stamp', 'seconds': 1.2}}})))
+plan_now = shorts._plan_now
+shorts._plan_now = lambda eid, ws: ({'stories': [{'title': 'Крымский мост: 20+ попаданий', 't0': 3.1}, {'title': 'Запорожье: 782 удара', 't0': 64.9}]}, None)
+t = shorts.texts_view('sd-rec-2')
+check(t['by'] == 'kn1' and t['can_edit'] and t['youtube']['title'] == 'Крымский мост: поездов нет', 'тексты пишет КН1 — Студия показывает их, а не старое описание', t['youtube'])
+check('0:04 Крымский мост: 20+ попаданий' in t['youtube']['description'] and '1:06 Запорожье: 782 удара' in t['youtube']['description'],
+      'после монтажа у тем стоит время (со сдвигом на заставку)', t['youtube']['description'])
+check(len(t['tags']) <= 5 and t['tags'][0] == '#БезСказок' and '#КрымскийМост' in t['tags'], 'хэштеги: не больше 5, канал первым', t['tags'])
+r = shorts.texts_save('sd-rec-2', {'youtube': {'title': 'Мост: поезда отменили', 'description': t['youtube']['description'] + '\nhttps://youtu.be/X'}, 'facebook': {'text': 'Коротко. https://a.b #1 #2 #3 #4 #5 #6'}, 'pin': 'А вы как думаете?'}, 'alex')
+raw = db.q1("SELECT script FROM k_episodes WHERE id = 'sd-rec-2'")['script']
+check(raw['pub']['youtube']['title'] == raw['yt_title'] == 'Мост: поезда отменили' and '— Крымский мост: 20+ попаданий' in raw['pub']['youtube']['description']
+      and '0:04' not in raw['pub']['youtube']['description'], 'правка сохраняется, время тем не «впекается» (после пересборки оно другое)', raw['pub']['youtube'])
+check(raw['title'] == 'Мост' and raw['v'] == {'from': 'news-scr-1'} and raw['pub']['telegram']['text'].startswith('— Крымский'), 'остальной сценарий и непоправленные тексты — как были')
+check(len(r['warn']) == 3 and r['pin'] == 'А вы как думаете?', 'ссылки и лишние хэштеги — подсказкой, не запретом', r['warn'])
+try:
+    shorts.texts_save('sd-rec-2', {'youtube': {'title': '  '}})
+    check(False, 'пустой заголовок — ошибка')
+except ValueError:
+    check(True, 'пустой заголовок — ошибка')
+shorts.texts_save('sd-rec-2', {'facebook': {'text': PUB['facebook']['text']}, 'youtube': {'title': 'Мост: поезда отменили', 'description': PUB['youtube']['description']}}, 'alex')
+shorts.request_publish('sd-rec-2', 'alex')
+vp = db.q1("SELECT meta->'vpub' AS v FROM k_episodes WHERE id = 'sd-rec-2'")['v']
+check(vp['youtube']['title'] == 'Мост: поезда отменили' and '0:04 Крымский мост' in vp['youtube']['description'] and vp['pin'] == 'А вы как думаете?', '«Опубликовать» — в КН4 уходит ровно поправленное', vp['youtube'])
+try:
+    shorts.texts_save('sd-rec-2', {'pin': 'поздно'})
+    check(False, 'в очереди на публикацию тексты не меняются')
+except ValueError:
+    check(True, 'в очереди на публикацию тексты не меняются')
+from app import meta as _meta  # noqa: E402
+sent, fb_publish, tg_video = {}, _meta._fb_publish, shorts._tg_video
+_meta._fb_publish = lambda eid, title, text, ws, did='': sent.update(fb=(title, text)) or {'ok': True, 'id': 'FB1', 'url': 'https://fb/1'}
+shorts._tg_video = lambda eid, ws, did, title, body, link, tags: sent.update(tg=(title, body, link, tags)) or {'ok': True, 'id': 5, 'url': 'https://t.me/x/5'}
+db.x("UPDATE studio_directions SET publish_facebook = 'TRUE', publish_telegram = 'TRUE' WHERE id = 'short_day'")
+out = shorts.publish_social('sd-rec-2')
+_meta._fb_publish, shorts._tg_video, shorts._plan_now = fb_publish, tg_video, plan_now
+check(out['ok'] and sent['fb'][1] == PUB['facebook']['text'] and 'http' not in sent['fb'][1], 'Facebook — свой текст, без ссылки', sent.get('fb'))
+check(sent['tg'][2].endswith('LongVid1') and '0:04 Крымский мост' in sent['tg'][1], 'Telegram — темы со временем и ссылка на длинный (там она нажимается)', sent.get('tg'))
+try:
+    shorts.texts_view('news-rec-1')
+    check(False, 'тексты длинного выпуска здесь не показываем')
+except (ValueError, LookupError):
+    check(True, 'тексты длинного выпуска здесь не показываем')
+db.x("UPDATE studio_directions SET publish_facebook = 'FALSE', publish_telegram = 'FALSE' WHERE id = 'short_day'")
+db.x("DELETE FROM k_episodes WHERE id IN ('sd-rec-1', 'sd-rec-2', 'news-rec-1')")
 
 # ---------- статистика коротких (шаг 9, 19.12) ----------
 import datetime as _dt  # noqa: E402
@@ -213,7 +266,8 @@ peers.ensure()
 for eid, plat, item, pts in (('short_day-20261210-1900-va', 'youtube', '', [(60, 300), (180, 900), (360, 1300), (1440, 2000)]),
                              ('short_day-20261218-1900-vb', 'youtube', '', [(60, 100), (180, 400), (360, 600)]),
                              ('news-20261215-1500-rx', 'youtube_short', 's1', [(60, 150), (180, 450), (360, 700)]),
-                             ('news-20261215-1500-rx', 'youtube_short', 's2', [(60, 50), (180, 150), (360, 300)])):
+                             ('news-20261215-1500-rx', 'youtube_short', 's2', [(60, 50), (180, 150), (360, 300)]),
+                             ('news-20261215-1500-rx', 'youtube_short', 's3', [(60, 0), (180, 1), (360, 1)])):   # закрытый — не ровесник
     for a, v in pts:
         db.x("INSERT INTO studio_stats_early (workspace_id, episode_id, platform, item, age_min, views) VALUES ('main', %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
              (eid, plat, item, a, v))

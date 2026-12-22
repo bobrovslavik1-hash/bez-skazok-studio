@@ -146,10 +146,20 @@ def run_details(eid: str, samples: bool = False) -> dict:
     return s
 
 
+QUIET_S = 5.0
+QUIET_DB_S = 1.0   # КН1: «пусто» — один запрос к своей базе (сотые доли секунды), а короткий ответ Claude занимает 3–4 с
+
+
+def quiet_limit(wid) -> float:
+    """Короче скольки секунд запуск по расписанию считаем пустым. 21.12 два запуска КН1 с вызовом Claude уложились в 3,5 с и
+    посчитались пустыми: их не было ни в расходах, ни среди важных запусков журнала (22.12, задача 69)."""
+    return QUIET_DB_S if str(n8n.workflow_name(wid) or '').startswith('КН1') else QUIET_S
+
+
 def is_quiet(e: dict) -> bool:
-    """«Пустой» запуск по расписанию: проверка папки или ленты, где делать было нечего (успех меньше чем за 5 секунд)."""
+    """«Пустой» запуск по расписанию: проверка папки или ленты, где делать было нечего (успех быстрее quiet_limit)."""
     d = _duration(e.get('startedAt'), e.get('stoppedAt'))
-    return e.get('status') == 'success' and e.get('mode') == 'trigger' and d is not None and d < 5
+    return e.get('status') == 'success' and e.get('mode') == 'trigger' and d is not None and d < quiet_limit(e.get('workflowId'))
 
 
 def _row(e: dict) -> dict:

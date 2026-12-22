@@ -20,4 +20,5 @@ ok(c.route === 'mario' && c.node === 'Расписание' && c.error.length ==
 const d = run({});
 ok(d.route === 'mario' && d.text.startsWith('🚨 Сбой: — · узел «—»') && d.text.includes('без текста'), 'пустые данные — не падает');
 ok(run({ workflow: { name: '💾 Бэкап: база' }, execution: {} }).route === 'queue' && run({ workflow: { name: 'К10 · 🧮 Аналитик' } }).route === 'queue', 'Бэкап и К10 — конвейер');
+ok(run({ workflow: { name: 'КН1 · 📱 Сценарий коротких новостей' } }).route === 'queue' && run({ workflow: { name: 'КН4 · 📱 Публикация' } }).route === 'queue', 'короткие новости (КН1–КН4) — конвейер, а не бот Mario (22.12)');
 console.log(fails ? `\nИТОГ: ошибок ${fails}` : '\nИТОГ: всё ОК'); process.exit(fails ? 1 : 0);
