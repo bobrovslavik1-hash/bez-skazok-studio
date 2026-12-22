@@ -1331,6 +1331,36 @@ def loudness(path):
     return json.loads(m.group(0)) if m else None
 
 
+def loud_peak(path):
+    """(громкость LUFS, истинный пик dBTP) готовой дорожки — ebur128, как у длинных."""
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-v', 'info', '-i', path, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+                       capture_output=True, text=True, timeout=600)
+    num = lambda rx: next((float(x) for x in reversed(re.findall(rx, r.stderr or '', re.M)) if x != '-inf'), None)
+    return num(r'^\s*I:\s*(-?[\d.]+|-inf)\s*LUFS'), num(r'^\s*Peak:\s*(-?[\d.]+|-inf)\s*dBFS')
+
+
+def tame_peak(mix, af, out, tp_max=-1.0, tries=3):
+    """22.12 (задача 74): сжатие в AAC само поднимает пики (у длинных 22.12 +1,3 дБ), на громких местах это хрип. Мерим готовую дорожку:
+    пик не выше −1 dBTP — не трогаем; выше — собираем ещё раз с лимитером, каждый раз ниже (не ниже −5 дБ). Берём, только если стало лучше."""
+    i, tp = loud_peak(out)
+    limit, fixes, tmp = -2.0, 0, out + '.tp.m4a'
+    try:
+        for _ in range(tries):
+            if tp is None or tp <= tp_max or limit < -5:
+                break
+            lim = ',aresample=192000,alimiter=limit=%.4f:attack=1:release=60:level=0,aresample=%d' % (10 ** (limit / 20.0), SR)
+            sh(['ffmpeg', '-y', '-v', 'error', '-i', mix, '-af', af + lim, '-c:a', 'aac', '-b:a', '160k', '-ar', str(SR), tmp])
+            i2, tp2 = loud_peak(tmp)
+            if tp2 is not None and tp2 < tp:
+                os.replace(tmp, out)
+                i, tp, fixes = i2, tp2, fixes + 1
+            limit -= max(0.7, (tp2 if tp2 is not None else tp) - tp_max + 0.2)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return {'i_out': i, 'tp_out': tp, 'tp_fixes': fixes}
+
+
 def build_audio(plan, ctx, total, out):
     """Звук ролика: голос ведущего целиком + звук чужих видео на foreign_db (−22 дБ) под голосом, −14 LUFS в два прохода."""
     p = ctx['preset']
@@ -1365,7 +1395,12 @@ def build_audio(plan, ctx, total, out):
     else:
         af = f'loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample={SR}'
     sh(['ffmpeg', '-y', '-v', 'error', '-i', mix, '-af', af, '-c:a', 'aac', '-b:a', '160k', '-ar', str(SR), out])
-    return {'measured_i': (m or {}).get('input_i'), 'foreign': k - 1}
+    info = {'measured_i': (m or {}).get('input_i'), 'foreign': k - 1}
+    try:
+        info.update(tame_peak(mix, af, out))
+    except Exception as e:  # noqa — звук уже собран, это только поправка пика: не вышла — ролик как раньше
+        info['tp_error'] = str(e)[:200]
+    return info
 
 
 # ---------- ролик целиком ----------
