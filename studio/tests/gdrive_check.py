@@ -57,10 +57,16 @@ morning = dt.datetime(2026, 12, 18, 4, 0, tzinfo=UTC)    # 06:00 по Софии
 p = gd.plan(night)
 check(p['todo'] is False and '05:00' in p['why'], 'до 05:00 по Софии — ждём ночные копии')
 hb.put('workflows', gzip.compress(WF))
+import importlib.util  # noqa: E402
+_s = importlib.util.spec_from_file_location('hosthb', os.path.join(HERE, '..', '..', 'deploy', 'hostbackup.py'))
+_h = importlib.util.module_from_spec(_s)
+_s.loader.exec_module(_h)
+CODE = _h.code_archive(os.path.join(HERE, '..', '..'))
+hb.put('code', CODE)
 db.x("UPDATE studio_host_backups SET created_at = %s", (morning - dt.timedelta(hours=2),))
 p = gd.plan(morning)
 kinds = [i['item'] for i in p['items']]
-check(p['todo'] and kinds == ['db', 'workflows', 'manifest'], f'набор без ключа: база + процессы + опись ({kinds})')
+check(p['todo'] and kinds == ['db', 'workflows', 'code', 'manifest'], f'набор без ключа: база + процессы + код + опись ({kinds})')
 check(any('ключ копий не создан' in n for n in p['notes']), 'без ключа — пометка «ключ копий не создан»')
 check(p['folder_name'] == gd.FOLDER_NAME and p['folder_id'] is None and all(i['app']['day'] == '2026-12-18' and i['app']['bsk'] == 'copy' for i in p['items']),
       'папка «Без сказок — копии сервера», у файлов метки bsk=copy и день набора')
@@ -75,7 +81,9 @@ hb.create_key(PW, 'test')
 db.x("DELETE FROM studio_settings WHERE key = %s", (gd.PENDING,))
 p = gd.plan(morning)
 kinds = [i['item'] for i in p['items']]
-check(kinds == ['db', 'workflows', 'key', 'manifest'], f'ключ создан — в наборе и ключ копий ({kinds})')
+check(kinds == ['db', 'workflows', 'code', 'key', 'manifest'], f'ключ создан — в наборе и ключ копий ({kinds})')
+codename, codebody = gd.file(p['items'][2]['id'])
+check(codename.startswith('bez-skazok-code_') and codename.endswith('.tar.gz') and codebody == CODE, 'код в наборе — тот же архив, что сделал сервер')
 for it in p['items']:
     name, body = gd.file(it['id'])
     if hashlib.sha256(body).hexdigest() != it['sha256'] or len(body) != it['bytes'] or name != it['name']:
@@ -84,7 +92,7 @@ check(True, 'file(): у каждого файла байты, размер и и
 dbname, dbbody = gd.file(p['items'][0]['id'])
 check(dbname == 'bez-skazok-db_2026-12-18.json.gz' and json.loads(gzip.decompress(dbbody))['format'] == 'bez-skazok-backup', 'копия базы — настоящая (.json.gz, формат копии)')
 man = json.loads(gd.file('manifest')[1])
-check(man['day'] == '2026-12-18' and len(man['files']) == 3 and 'АВАРИЯ' in man['how_to'], 'опись: день, 3 файла с суммами, как восстановить')
+check(man['day'] == '2026-12-18' and len(man['files']) == 4 and 'АВАРИЯ' in man['how_to'], 'опись: день, 4 файла с суммами, как восстановить')
 try:
     gd.file('999999')
     check(False, 'чужой номер должен быть отказом')
@@ -139,7 +147,7 @@ check(r['ok'] and gd.plan(morning + dt.timedelta(hours=2))['todo'] is False, 'с
 gd.deleted(r['delete'], morning)
 s = gd.status()
 check(s['folder_id'] == 'F1' and 'drive.google.com/drive/folders/F1' in s['folder_url'] and s['last']['ok'] and s['last']['deleted'] == len(r['delete'])
-      and s['last_ok']['files'] == 4, 'status: папка, ссылка, последний набор сверен, сколько убрано')
+      and s['last_ok']['files'] == 5, 'status: папка, ссылка, последний набор сверен, сколько убрано')
 check((hb.status()['second_place'] or {}).get('folder_id') == 'F1', 'backup_check → host_copies.second_place = Google Диск')
 check(gd.plan(dt.datetime(2026, 12, 19, 4, 0, tzinfo=UTC))['todo'], 'на следующий день — новый набор')
 

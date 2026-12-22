@@ -21,6 +21,8 @@
 Как открыть копию на новом сервере — docs/АВАРИЯ.md («Открыть копию секретов»): age -d -i ключ.age копия.tar.gz.age
 (age спросит пароль) или `python -m app.hostbackup decrypt ключ.age копия.tar.gz.age > архив.tar.gz` в контейнере Студии.
 Второе место хранения (Б2, решение Алекса 18.12) — Google Диск: gdrive.py, поколения 7/4/6, сверка каждой копии.
+22.12 (задача 74, «да» Алекса): туда же — код студии целиком (вид code: `git archive` папки studio-src с сервера, секретов в нём нет).
+В Telegram код не шлём: он и так на GitHub, а 12 МБ каждую ночь — лишний шум.
 """
 import base64
 import datetime as dt
@@ -40,13 +42,18 @@ log = logging.getLogger('studio.hostbackup')
 TZ = ZoneInfo('Europe/Sofia')
 KEY = 'backup:key'            # {recipient, identity_age_b64, created_at, created_by, sent_at, previous: [...]}
 RUN = 'host:backup_run'       # отчёт хоста о последнем запуске (deploy/hostbackup.py)
-KINDS = ('workflows', 'secrets')
+KINDS = ('workflows', 'secrets')   # уходят в Telegram и на Google Диск
+DRIVE_KINDS = KINDS + ('code',)    # на Google Диск — ещё и код (22.12)
+KEEP_CODE = 2                      # кода в базе — две последние копии (по 12 МБ), остальное — на Диске
 KEEP_DAYS = 3                 # в базе держим 3 дня; навсегда — в Telegram, поколениями 7/4/6 — на Google Диске (gdrive.py)
 MAX_BYTES = 45 * 1024 * 1024  # бот Telegram шлёт файлы до 50 МБ
 FRESH_H = 26                  # копия «за эту ночь»
 MIN_PASSWORD = 12
 FORMAT = 'bez-skazok-secrets'
-NAMES = {'workflows': 'bez-skazok-n8n_{d}.json.gz', 'secrets': 'bez-skazok-secrets_{d}.tar.gz.age'}
+NAMES = {'workflows': 'bez-skazok-n8n_{d}.json.gz', 'secrets': 'bez-skazok-secrets_{d}.tar.gz.age', 'code': 'bez-skazok-code_{d}.tar.gz'}
+# без этого студию из кода не поднять: Студия, сервер монтажа, таблицы базы, процессы коротких, скрипты сервера, инструкция
+CODE_MUST = ('studio/app/main.py', 'studio/web/app.js', 'worker/app.py', 'worker/plan.py', 'worker/vertical.py', 'worker/schema.sql',
+             'deploy/restore.sh', 'deploy/update.sh', 'docs/АВАРИЯ.md', 'CLAUDE.md')
 KEY_FILE = 'bez-skazok-backup-key.age'
 
 SCHEMA = """
@@ -161,6 +168,20 @@ def check_secrets(raw: bytes) -> dict:
             'n8n_version': man.get('n8n_version'), 'host': man.get('host'), 'created_at': man.get('created_at'), **counts}
 
 
+def check_code(raw: bytes) -> dict:
+    """Архив кода (git archive --format=tar.gz): читается до конца, главное на месте; commit — из заголовка архива."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as tf:
+            names = {m.name for m in tf.getmembers() if m.isfile()}
+            commit = str(tf.pax_headers.get('comment') or '')
+    except (tarfile.TarError, OSError, EOFError) as e:
+        raise CopyError(f'архив кода не читается: {str(e)[:120]}') from e
+    lost = [x for x in CODE_MUST if x not in names]
+    if lost:
+        raise CopyError('в архиве кода нет: ' + ', '.join(lost[:5]))
+    return {'files': len(names), 'commit': commit[:12]}
+
+
 def file_name(kind: str, at: dt.datetime | None = None) -> str:
     at = at or dt.datetime.now(dt.timezone.utc)
     return NAMES[kind].format(d=at.astimezone(TZ).strftime('%Y-%m-%d'))
@@ -235,11 +256,11 @@ def check_password(password: str, ws: str = config.WORKSPACE) -> dict:
 
 # ---------- копии ----------
 def put(kind: str, raw: bytes, meta: dict | None = None, ws: str = config.WORKSPACE) -> dict:
-    if kind not in KINDS:
+    if kind not in DRIVE_KINDS:
         raise CopyError('неизвестный вид копии')
     if not raw:
         raise CopyError('пустой файл')
-    info = check_workflows(raw) if kind == 'workflows' else check_secrets(raw)
+    info = {'workflows': check_workflows, 'secrets': check_secrets, 'code': check_code}[kind](raw)
     blob, enc = raw, False
     if kind == 'secrets':
         k = db.get_setting(KEY, None, ws) or {}
@@ -259,7 +280,10 @@ def put(kind: str, raw: bytes, meta: dict | None = None, ws: str = config.WORKSP
     db.x('DELETE FROM studio_host_backups WHERE workspace_id = %s AND kind = %s AND created_at < now() - %s * interval \'1 day\' '
          'AND id NOT IN (SELECT id FROM studio_host_backups WHERE workspace_id = %s AND kind = %s ORDER BY created_at DESC LIMIT 2)',
          (ws, kind, KEEP_DAYS, ws, kind))
-    return {**row, 'created_at': row['created_at'].isoformat(), **{x: info.get(x) for x in ('workflows', 'credentials', 'files', 'missing')}}
+    if kind == 'code':
+        db.x('DELETE FROM studio_host_backups WHERE workspace_id = %s AND kind = %s AND id NOT IN '
+             '(SELECT id FROM studio_host_backups WHERE workspace_id = %s AND kind = %s ORDER BY created_at DESC LIMIT %s)', (ws, kind, ws, kind, KEEP_CODE))
+    return {**row, 'created_at': row['created_at'].isoformat(), **{x: info.get(x) for x in ('workflows', 'credentials', 'files', 'missing', 'commit') if x != 'commit' or kind == 'code'}}
 
 
 def plan(ws: str = config.WORKSPACE) -> dict:
@@ -317,14 +341,14 @@ def status(ws: str = config.WORKSPACE) -> dict:
         m = r['meta'] or {}
         last[r['kind']] = {'name': r['name'], 'at': r['created_at'].isoformat(), 'bytes': r['bytes'], 'sha256_tail': r['sha256'][-8:],
                            'encrypted': r['encrypted'], 'sent_at': r['sent_at'].isoformat() if r['sent_at'] else None,
-                           **{x: m.get(x) for x in ('workflows', 'active', 'credentials', 'files', 'missing', 'n8n_version') if x in m}}
+                           **{x: m.get(x) for x in ('workflows', 'active', 'credentials', 'files', 'missing', 'n8n_version', 'commit') if x in m}}
     from . import gdrive   # второе место (Б2, 18.12): Google Диск
     return {'key': key_status(ws), 'last': last, 'host_run': db.get_setting(RUN, None, ws),
             'kept_days': KEEP_DAYS, 'second_place': gdrive.status(ws)}
 
 
 # ---------- командная строка (хост и восстановление) ----------
-USAGE = """python -m app.hostbackup put workflows|secrets [--meta '{json}'] < файл   — принять копию от хоста
+USAGE = """python -m app.hostbackup put workflows|secrets|code [--meta '{json}'] < файл   — принять копию от хоста
 python -m app.hostbackup report < отчёт.json                                   — отчёт хоста о запуске
 python -m app.hostbackup status                                                — что есть
 python -m app.hostbackup decrypt ключ.age копия.tar.gz.age > архив.tar.gz      — открыть копию (спросит пароль; база не нужна)"""

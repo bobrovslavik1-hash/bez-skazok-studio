@@ -13,6 +13,8 @@
 #     --ip     новый адрес сервера (по умолчанию — первый адрес этой машины); домены станут <IP>.sslip.io, studio.<IP>…, media.<IP>…
 #     --stand  пробный стенд (4.4): все процессы n8n выключены, сообщения Студии в Telegram не уходят, автообновление не ставится
 #     --plain  копия секретов уже расшифрована (secrets.tar.gz) — тогда --key не нужен
+#     --code ФАЙЛ  взять код не с GitHub, а из копии bez-skazok-code_ГГГГ-ММ-ДД.tar.gz (Google Диск) — если GitHub недоступен.
+#              Сам restore.sh тогда тоже оттуда: tar -xzf bez-skazok-code_….tar.gz -C /root/bz
 #     --dry ПАПКА  только открыть копию, сверить с manifest и разложить файлы в ПАПКУ с новым адресом (без Docker и пакетов) —
 #              проверить копию на любом Linux; так же её проверяет тест restore_dry_check
 # Пароль спрашивает программа age в окне сервера. В чат его не писать.
@@ -20,11 +22,11 @@
 set -uo pipefail
 DIR=/opt/n8n
 REPO=https://github.com/bobrovslavik1-hash/bez-skazok-studio.git
-KEY="" SECRETS="" DBFILE="" NEWIP="" STAND=0 PLAIN=0 DRY=""
+KEY="" SECRETS="" DBFILE="" NEWIP="" STAND=0 PLAIN=0 DRY="" CODE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) KEY=$2; shift 2 ;; --secrets) SECRETS=$2; shift 2 ;; --db) DBFILE=$2; shift 2 ;; --ip) NEWIP=$2; shift 2 ;;
-    --stand) STAND=1; shift ;; --plain) PLAIN=1; shift ;; --dry) DRY=$2; shift 2 ;;
+    --stand) STAND=1; shift ;; --plain) PLAIN=1; shift ;; --dry) DRY=$2; shift 2 ;; --code) CODE=$2; shift 2 ;;
     *) echo "Неизвестный параметр: $1"; exit 1 ;;
   esac
 done
@@ -40,10 +42,22 @@ step() {  # step "название" — печатает, сколько зан�
 [ -f "$SECRETS" ] || fail "Нет файла копии секретов (--secrets)"
 [ -n "$DRY" ] || [ -f "$DBFILE" ] || fail "Нет файла копии базы (--db)"
 [ "$PLAIN" = 1 ] || [ -f "$KEY" ] || fail "Нет файла ключа копий (--key)"
+[ -z "$CODE" ] || [ -f "$CODE" ] || fail "Нет файла копии кода (--code)"
 [ -e "$DIR/docker-compose.yml" ] && fail "$DIR/docker-compose.yml уже есть — это не чистый сервер. Остановился, чтобы ничего не затереть."
-SECRETS=$(readlink -f "$SECRETS"); [ -n "$DBFILE" ] && DBFILE=$(readlink -f "$DBFILE"); [ -n "$KEY" ] && KEY=$(readlink -f "$KEY")
+SECRETS=$(readlink -f "$SECRETS"); [ -n "$DBFILE" ] && DBFILE=$(readlink -f "$DBFILE"); [ -n "$KEY" ] && KEY=$(readlink -f "$KEY"); [ -n "$CODE" ] && CODE=$(readlink -f "$CODE")
 mkdir -p "$DIR" && cd "$DIR" || fail "нет $DIR"
 echo "Восстановление $(date '+%F %T'), стенд: $STAND" > "$DIR/restore-report.txt"
+
+# Код из копии (22.12): распаковать и сделать из него репозиторий с тем же содержимым — тогда номера папок studio/ и worker/ те же, что на
+# GitHub, и автообновление подхватит main, как только GitHub снова доступен
+code_from_copy() {
+  mkdir -p "$DIR/studio-src" && tar -xzf "$CODE" -C "$DIR/studio-src" || fail "копия кода не распаковалась"
+  [ -f "$DIR/studio-src/deploy/verify.sh" ] || fail "это не копия кода студии: нет deploy/verify.sh"
+  local c; c=$(gzip -dc "$CODE" | git get-tar-commit-id 2>/dev/null | cut -c1-7)
+  ( cd "$DIR/studio-src" && git init -q -b main . && git add -A -f . &&
+    git -c user.name=restore -c user.email=restore@localhost commit -q -m "Код из копии: ${c:-номер неизвестен}" && git remote add origin "$REPO" ) || fail "репозиторий из копии кода не собрался"
+  echo "   код из копии: коммит ${c:-?}, файлов $(git -C "$DIR/studio-src" ls-files | wc -l)"
+}
 
 step "1. Пакеты: Docker, age, git, python3"
 if [ -n "$DRY" ]; then
@@ -89,13 +103,14 @@ if [ "$STAND" = 1 ]; then  # стенд: Студия не пишет в Telegra
   sed -i 's/^OWNER_CHAT_ID=.*/OWNER_CHAT_ID=/' "$DIR/studio.env"
 fi
 if [ -n "$DRY" ]; then
+  if [ -n "$CODE" ]; then step "4. Код из копии"; code_from_copy; fi
   step "готово (сухой прогон)"
   echo "Файлы копии разложены в $DIR, адрес заменён. Docker, база и n8n не трогались."
   exit 0
 fi
 
-step "4. Код с GitHub"
-git clone -q "$REPO" "$DIR/studio-src" || fail "git clone не вышел"
+if [ -n "$CODE" ]; then step "4. Код из копии"; code_from_copy
+else step "4. Код с GitHub"; git clone -q "$REPO" "$DIR/studio-src" || fail "git clone не вышел (GitHub недоступен — запусти с --code копия_кода.tar.gz)"; fi
 # shellcheck source=/dev/null
 . "$DIR/.studio-state" 2>/dev/null
 : "${PG_SERVICE:=postgres}" "${PG_USER:=bot}" "${PG_DB:=bot_memory}"

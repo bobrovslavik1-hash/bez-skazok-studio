@@ -117,10 +117,17 @@ check(hb.check_secrets(hb.decrypt(blob, ident)) ['files'] == 8, 'ключ отк
 check(raises(lambda: hb.put('workflows', b'not gzip'), 'не читается'), 'испорченный файл процессов не принят')
 w = hb.put('workflows', gzip.compress(WF))
 check(w['workflows'] == 2, 'копия процессов принята: 2 процесса')
+# код (22.12, задача 74): архив репозитория, как его делает сервер ночью
+ROOT = os.path.join(HERE, '..', '..')
+code = host.code_archive(ROOT)
+cc = [hb.put('code', code, {'host': 'test'}) for _ in range(3)][-1]
+check(cc['files'] > 300 and len(cc['commit']) == 12, f"копия кода принята: файлов {cc['files']}, коммит {cc['commit']}")
+check(db.q1("SELECT count(*) AS n FROM studio_host_backups WHERE kind = 'code'")['n'] == hb.KEEP_CODE, 'кода в базе — только две последние копии')
+check(raises(lambda: hb.put('code', arch), 'нет:') and raises(lambda: hb.put('code', code[:len(code) // 2]), 'не читается'), 'чужой или обрезанный архив вместо кода не принят')
 
 # 3) план, отправка, файлы
 p = hb.plan()['items']
-check([i['kind'] for i in p] == ['key', 'workflows', 'secrets'], f'план: ключ + процессы + секреты ({[i["kind"] for i in p]})')
+check([i['kind'] for i in p] == ['key', 'workflows', 'secrets'], f'план: ключ + процессы + секреты, кода в Telegram нет ({[i["kind"] for i in p]})')
 check('процессов 2' in p[1]['caption'] and 'входы n8n (3)' in p[2]['caption'] and 'Закрепи' in p[0]['caption'], 'подписи файлов понятные')
 name, body = hb.file('key')
 check(name == hb.KEY_FILE and body.startswith(b'age-encryption.org/v1') and b'scrypt' in body[:200], 'файл ключа — age с паролем (scrypt)')
@@ -167,7 +174,7 @@ db.set_setting(hb.KEY, {**k, 'created_at': (now - dt.timedelta(days=2)).isoforma
 alerts.rule_copies({'news'}, later, c, config.WORKSPACE)   # ночью — копится до утра, но запись есть
 texts = [r['text'] for r in db.q("SELECT text FROM studio_alerts WHERE rule = 'copies'")]
 check(len(texts) == 2 and all('не делалась' in t for t in texts), f'копий нет 31 ч — два сообщения (процессы и секреты): {len(texts)}')
-db.x('UPDATE studio_host_backups SET sent_at = NULL, created_at = now() - interval \'7 hours\'')
+db.x('UPDATE studio_host_backups SET sent_at = NULL, created_at = now() - interval \'7 hours\'')   # у кода sent_at пуст всегда — о нём алерта быть не должно
 db.x("DELETE FROM studio_alerts")
 alerts.rule_copies({'news'}, now.replace(hour=12) if now.hour < 7 else now, c, config.WORKSPACE)
 texts = [r['text'] for r in db.q("SELECT text FROM studio_alerts WHERE rule = 'copies'")]

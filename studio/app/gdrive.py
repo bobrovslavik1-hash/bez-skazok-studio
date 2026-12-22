@@ -8,6 +8,7 @@
   • bez-skazok-n8n_ДАТА.json.gz         — процессы n8n (свежая копия хоста, не старше 26 ч);
   • bez-skazok-secrets_ДАТА.tar.gz.age  — секреты сервера, зашифрованы ключом копий (есть, когда ключ создан — Б1);
   • bez-skazok-backup-key_ДАТА.age      — ключ копий (сам зашифрован паролем Алекса, без пароля бесполезен);
+  • bez-skazok-code_ДАТА.tar.gz         — код студии целиком, как на GitHub в этот день (22.12, «да» Алекса): пропадёт GitHub — код у Алекса;
   • bez-skazok-copies_ДАТА.json         — опись набора: файлы, размеры, SHA-256, что делать дальше (docs/АВАРИЯ.md, 2б).
 Пароля нет ни на сервере, ни на Диске: секреты на Диске открываются только паролем Алекса.
 
@@ -19,7 +20,7 @@
     есть что — находит или создаёт папку, по одному файлу: сессия загрузки Диска → байты из Студии → загрузка; потом
     список папки → report() → старые наборы — в корзину Диска (30 дней можно вернуть), не насовсем.
     Ходит на Диск входом n8n «Google Sheets — bobrovslavik1» (доступ drive.file: видит и меняет только файлы, которые
-    создал сам; остальной Диск Алекса ему не виден). Место — из 15 ГБ Диска Алекса; набор ≈ 7 МБ, 17 наборов ≈ 120 МБ.
+    создал сам; остальной Диск Алекса ему не виден). Место — из 15 ГБ Диска Алекса; набор ≈ 20 МБ (с кодом), 17 наборов ≈ 340 МБ.
 
 Поколения (как restic --keep-daily 7 --keep-weekly 4 --keep-monthly 6): последние 7 дней с копией; из 4 последних недель
 и 6 последних месяцев — самый свежий набор каждой. Уборка — только когда набор этого дня загружен и сверен, только среди
@@ -112,7 +113,7 @@ def _manifest(day: str, items: list, notes: list, now: dt.datetime) -> bytes:
     body = {'format': 'bez-skazok-copies', 'version': 1, 'day': day, 'made_at': now.isoformat(timespec='seconds'),
             'folder': FOLDER_NAME, 'files': [{k: i[k] for k in ('item', 'name', 'bytes', 'sha256', 'made_at')} for i in items],
             'notes': notes,
-            'how_to': 'Как открыть и восстановить — docs/АВАРИЯ.md в репозитории bez-skazok-studio, раздел «Копии на Google Диске». '
+            'how_to': 'Как открыть и восстановить — docs/АВАРИЯ.md (в репозитории bez-skazok-studio и внутри архива bez-skazok-code_ДАТА.tar.gz), раздел «Копии на Google Диске». '
                       'Секреты (.tar.gz.age) открываются только паролем ключа копий: age -d -i bez-skazok-backup-key_ДАТА.age файл.age'}
     return json.dumps(body, ensure_ascii=False, indent=1).encode('utf-8')
 
@@ -142,7 +143,7 @@ def _build(day: str, now: dt.datetime, ws: str) -> dict:
     r, data = _db_copy(now, ws)
     items.append(_item('db', r, data, day))
     hostbackup.ensure()
-    for kind in hostbackup.KINDS:
+    for kind in hostbackup.DRIVE_KINDS:
         r = db.q1('SELECT id, name, created_at, data FROM studio_host_backups WHERE workspace_id = %s AND kind = %s '
                   "AND created_at > %s - %s * interval '1 hour' ORDER BY created_at DESC LIMIT 1", (ws, kind, now, FRESH_H))
         if r:
@@ -150,7 +151,7 @@ def _build(day: str, now: dt.datetime, ws: str) -> dict:
         elif kind == 'secrets' and not hostbackup.key_status(ws).get('set'):
             notes.append('секретов нет: ключ копий не создан (Б1 — Студия → Настройки → «🔐 Ключ копий»)')
         else:
-            notes.append(('процессов n8n' if kind == 'workflows' else 'секретов') + f' нет: хост не сделал копию за {FRESH_H} ч')
+            notes.append({'workflows': 'процессов n8n', 'secrets': 'секретов', 'code': 'кода'}[kind] + f' нет: хост не сделал копию за {FRESH_H} ч')
     if hostbackup.key_status(ws).get('set'):
         kb = hostbackup.key_file(ws)
         sha, md5 = _hash(kb)

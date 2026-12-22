@@ -10,7 +10,9 @@
      konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n + manifest.json (размер и sha256 каждого
      файла, версия n8n, коммит, имя сервера) → проверка, что архив читается → Студия (`put secrets`) шифрует ключом копий.
      Ключа копий ещё нет — Студия отвечает «ключ не создан», это не сбой.
-  4. Отчёт о запуске → Студия (`python -m app.hostbackup report`): MCP backup_check, Настройки, правило алертов 16.
+  4. Код студии целиком — `git archive` папки studio-src (секретов в репозитории нет) → Студия (`put code`) → ночью на Google Диск
+     вместе с базой и процессами (22.12, задача 74, «да» Алекса). Не сделался — остальные копии от этого не зависят.
+  5. Отчёт о запуске → Студия (`python -m app.hostbackup report`): MCP backup_check, Настройки, правило алертов 16.
 Ничего на сервере не меняет и не удаляет, кроме своей временной папки. Секреты не печатает.
 
     python3 -I deploy/hostbackup.py --dir /opt/n8n
@@ -65,6 +67,17 @@ def n8n_export(d: str, tmp: str, what: str) -> bytes:
         return body
     finally:
         sh(['docker', 'compose', 'exec', '-T', 'n8n', 'rm', '-f', inside], d, timeout=60)
+
+
+def code_archive(src: str) -> bytes:
+    """Код как на GitHub: tar.gz всех файлов последнего коммита (без .git), номер коммита — в заголовке архива."""
+    r = sh(['git', '-C', src, 'archive', '--format=tar.gz', '-9', 'HEAD'], src, timeout=300)
+    if r.returncode or not r.stdout:
+        raise RuntimeError(f'git archive: код {r.returncode} {r.stderr.decode("utf-8", "replace")[-160:]}')
+    with tarfile.open(fileobj=io.BytesIO(r.stdout), mode='r:gz') as tf:
+        if not any(m.name == 'deploy/restore.sh' for m in tf.getmembers()):
+            raise RuntimeError('git archive: в архиве нет deploy/restore.sh')
+    return r.stdout
 
 
 def build_archive(d: str, extra: dict, meta: dict) -> tuple:
@@ -150,6 +163,10 @@ def run(d: str) -> dict:
             rep['steps']['secrets'] = put(d, 'secrets', raw, meta) | {'missing': man['missing']}
         except Exception as e:   # noqa
             rep['steps']['secrets'] = {'error': str(e)[:300]}
+        try:
+            rep['steps']['code'] = put(d, 'code', code_archive(os.path.join(d, 'studio-src')), meta)
+        except Exception as e:   # noqa
+            rep['steps']['code'] = {'error': str(e)[:300]}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     rep['seconds'] = round(time.time() - t0, 1)
@@ -199,10 +216,10 @@ def main() -> int:
     if a.selftest:
         return selftest()
     rep = run(a.dir)
-    w, s = rep['steps'].get('workflows') or {}, rep['steps'].get('secrets') or {}
+    w, s, c = rep['steps'].get('workflows') or {}, rep['steps'].get('secrets') or {}, rep['steps'].get('code') or {}
     print(f"{dt.datetime.now():%F %T} копии хоста: процессы — {'ошибка: ' + w['error'] if w.get('error') else str(w.get('workflows')) + ' шт.'}; "
           f"секреты — {'нет ключа копий' if rep['no_key'] else ('ошибка: ' + s['error']) if s.get('error') else str(s.get('files')) + ' файлов'}; "
-          f"{rep['seconds']} с")
+          f"код — {'ошибка: ' + c['error'] if c.get('error') else str(c.get('files')) + ' файлов'}; {rep['seconds']} с")
     return 0 if rep['ok'] else 2
 
 

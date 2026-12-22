@@ -69,6 +69,24 @@ check('2.49.5' in r.stdout and 'адрес: 194.146.12.84.sslip.io → 10.20.30.
 r2 = run('--plain', '--secrets', os.path.join(W, 's.tar.gz'), '--dry', new, '--ip', '10.20.30.40')
 check(r2.returncode != 0 and 'не чистый сервер' in r2.stdout, 'в ту же папку второй раз — отказ («не чистый сервер»)')
 
+# код из копии (22.12, задача 74): архив, как его делает сервер ночью, → та же папка studio-src с теми же номерами папок, что в репозитории
+code = host.code_archive(ROOT)
+open(os.path.join(W, 'code.tar.gz'), 'wb').write(code)
+new5 = os.path.join(W, 'new5')
+r5 = run('--plain', '--secrets', os.path.join(W, 's.tar.gz'), '--dry', new5, '--ip', '10.20.30.40', '--code', os.path.join(W, 'code.tar.gz'))
+check(r5.returncode == 0 and os.path.isfile(os.path.join(new5, 'studio-src', 'deploy', 'verify.sh')), 'код из копии разложен'
+      + ('' if r5.returncode == 0 else ': ' + (r5.stdout + r5.stderr)[-400:]))
+
+
+def tree(repo, what):
+    return subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD:' + what], capture_output=True, text=True).stdout.strip()
+
+
+check(all(tree(ROOT, x) and tree(ROOT, x) == tree(os.path.join(new5, 'studio-src'), x) for x in ('studio', 'worker', 'n8n', 'deploy', 'docs')),
+      'код из копии — тот же, что в репозитории (studio, worker, n8n, deploy, docs)')
+r6 = run('--plain', '--secrets', os.path.join(W, 's.tar.gz'), '--dry', os.path.join(W, 'new6'), '--ip', '10.20.30.40', '--code', os.path.join(W, 's.tar.gz'))
+check(r6.returncode != 0 and 'не копия кода' in r6.stdout, 'чужой архив вместо кода — отказ')
+
 # испорченная копия: файл не сходится с manifest
 buf = io.BytesIO()
 with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as src, tarfile.open(fileobj=buf, mode='w:gz') as dst:
