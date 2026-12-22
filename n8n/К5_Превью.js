@@ -34,7 +34,15 @@ if (missed.length) msg += '⚠️ <b>Не встали ' + missed.length + ' и�
 if ((st.low_conf || []).length) msg += '🎯 Проверь место вставок: ' + st.low_conf.map(x => x.marker + ' на ' + mm(x.at_ms)).join(', ') + '\n';
 // 14.12 (задача 46): где монтаж сам вырезал запинки (тишина и второй заход внутри растянутого слова, повтор) и сколько вырезано
 // по твоим таймкодам — глянуть только эти стыки, а не весь ролик
-if ((st.hidden_cuts || []).length) msg += '✂️ Вырезал запинки — глянь стыки: ' + st.hidden_cuts.slice(0, 12).map(x => mm(x.at_ms) + (x.kind === 'второй заход' ? ' (второй заход)' : (x.kind === 'повтор слова' ? ' (повтор)' : ''))).join(', ') + (st.hidden_cuts.length > 12 ? ' …ещё ' + (st.hidden_cuts.length - 12) : '') + '\n';
+// 22.12 (задача 71, Л2) «слух» (fx_ear, worker/ear.py): сервер сам прослушал склейки и сверил со сценарием — стыки «глянь» уже проверены,
+// сомнительные остались в нарезке. Не сработал — прежняя строка про запинки и пометка почему
+const er = st.ear && st.ear.joints != null ? st.ear : null;
+if (er) {
+  const erAt = (k) => (er.log || []).filter(x => x.kind === k).slice(0, 8).map(x => mm(x.at_ms)).join(', ');
+  msg += '👂 Склейки на слух: чистых ' + er.clean + ' из ' + er.joints + (er.cut ? '; вырезал оговорок: ' + er.cut + ' — ' + erAt('вырезал') : '')
+    + (er.restored ? '; вернул слова: ' + er.restored + ' — ' + erAt('вернул') : '') + '\n';
+} else if (st.ear && st.ear.off) msg += 'ℹ️ Слух не сработал (' + esc(st.ear.off) + ') — места для проверки по тексту, как раньше.\n';
+if (!er && (st.hidden_cuts || []).length) msg += '✂️ Вырезал запинки — глянь стыки: ' + st.hidden_cuts.slice(0, 12).map(x => mm(x.at_ms) + (x.kind === 'второй заход' ? ' (второй заход)' : (x.kind === 'повтор слова' ? ' (повтор)' : ''))).join(', ') + (st.hidden_cuts.length > 12 ? ' …ещё ' + (st.hidden_cuts.length - 12) : '') + '\n';
 if (st.manual_cuts) msg += '✂️ По твоим таймкодам вырезано кусков: ' + st.manual_cuts + '\n';
 // 15.12 (задача 50): точные слова — второй распознаватель GigaAM на сервере монтажа рядом с AssemblyAI
 const la = st.local_asr;
