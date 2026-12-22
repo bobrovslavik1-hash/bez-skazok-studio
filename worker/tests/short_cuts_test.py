@@ -109,6 +109,35 @@ check(pl['aligned'] >= 0.93, 'сценарий репетиции совпал �
 check(len(pl['used']) >= len(set(mk)) - 1, 'вставки репетиции встали', '%d из %d' % (len(pl['used']), len(set(mk))))
 check(pl['check']['ok'], 'план проходит правила кадра', pl['check']['errors'])
 
+# 22.12, репетиция на сервере: крючок и первый сюжет — видео из источников подряд, 9,7 с при пределе 9, и монтаж падал («план не прошёл проверку»).
+# Любые виды и длины вставок — план обязан пройти правила; раньше падал каждый восьмой
+import random  # noqa: E402
+
+bad, short, n = [], 0, 0
+al = V.align_words(sc, ed['words'])
+real_align, V.align_words = V.align_words, lambda s, w: al
+for seed in range(300):
+    rnd = random.Random(seed)
+    kinds = {m: ('video' if not seed else rnd.choice(('video', 'video', 'video', 'image', 'card'))) for m in mk}
+    ii = {m: dict({'path': '/x/%s.mp4' % m, 'kind': k}, **({'duration': 60.0 if not seed else rnd.choice((2.2, 3.1, 4.0, 5.5, 8.0, 40.0))} if k == 'video' else {})) for m, k in kinds.items()}
+    sc['v'] = {'layouts': {m: ('card' if kinds[m] == 'card' else rnd.choice(('split', 'split', 'window', 'voice'))) for m in mk}}
+    q = V.auto_plan(sc, [list(w) for w in ed['words']], ii, ed['total'])
+    n += len(q['used'])
+    if [e for e in q['check']['errors'] if 'подряд' in e]:
+        bad.append((seed, q['check']['errors'][:2]))
+    short += sum(1 for a, b in zip(q['segments'], q['segments'][1:]) if abs(a['t1'] - b['t0']) > 1e-6)
+V.align_words = real_align
+check(not bad, 'чужое видео подряд не дольше 9 с при любых вставках (300 планов)', bad[:3])
+check(not short and n / 300 >= len(set(mk)) - 1.5, 'дыр между кадрами нет, вставки на месте', round(n / 300, 1))
+vid = lambda a, b: {'t0': a, 't1': b, 'layout': 'split', 'insert': {'path': '/x.mp4', 'kind': 'video'}}  # noqa: E731
+fx = V._break_foreign([vid(0.0, 5.3), vid(5.3, 9.7), vid(9.7, 14.0), vid(14.0, 26.0)], 9.0, 2.0)
+run = worst = 0.0
+for s_ in fx:
+    run = run + s_['t1'] - s_['t0'] if s_.get('insert') else 0.0
+    worst = max(worst, run)
+check(worst <= 9.05 and fx[0]['t0'] == 0 and fx[-1]['t1'] == 26.0 and all(a['t1'] == b['t0'] and a['t1'] - a['t0'] >= 1.95 for a, b in zip(fx, fx[1:])),
+      'страховка: лишнее видео сменяет ведущий, кадры без дыр и не короче 2 с', [round(s_['t1'] - s_['t0'], 1) for s_ in fx])
+
 # ---------- репетиция: кадр как у iPhone ----------
 src = os.path.join(tmp, 'long.mp4')
 subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-t', '6', '-i', 'color=c=red:s=640x360:r=30', '-f', 'lavfi', '-t', '6', '-i', 'sine=f=300:r=48000',

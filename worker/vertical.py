@@ -1873,7 +1873,9 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     events = []   # (t0, t1, layout, insert)
     used, missed = [], []
     fv_max, mins = float(r.get('max_foreign_video_s', 9)), float(r.get('min_shot_s', 2))
-    fv_run, fv_end = 0.0, -1.0   # чужое видео подряд: сколько секунд и где кончилось
+    # чужое видео подряд считаем временем ролика, а не суммой вставок: дырку короче min_shot_s занимает прошлый кадр, а первый кадр начинается
+    # с нуля (22.12, репетиция: 5,3 + 4,4 с стали 9,7 с при пределе 9 — и монтаж не собрался). block — с какой секунды идёт
+    last_end, last_foreign, block = 0.0, False, 0.0
     for k, si in enumerate(order):
         s_t0 = starts[si]
         s_t1 = ends.get(si, s_t0)
@@ -1904,15 +1906,17 @@ def auto_plan(script, words, inserts, total=None, preset=None):
             a = max(cur, s_t0, phrase_a if phrase_b - phrase_a <= cap else phrase_b - cap)
             d = max(d, min(cap, phrase_b + 0.3 - a))
             foreign = ins.get('kind') == 'video' and not ins.get('own')
-            run = fv_run if a - fv_end < mins - 0.05 else 0.0
-            if foreign and run + d > fv_max:          # чужое видео подряд дольше 9 с — сначала ведущий
-                a = max(a, fv_end + mins)
-                run = 0.0
+            near = a - last_end < mins - 0.05      # ведущий между ними не успеет: дырку займёт прошлый кадр
+            start = a if not near else block if last_foreign else a if events else 0.0
+            if foreign and a + d - start > fv_max:
+                if near and last_foreign:          # чужое видео подряд дольше 9 с — сначала ведущий
+                    a = start = last_end + mins
+                d = min(d, fv_max - (a - start))
             b = min(a + d, max(s_t1 + 0.3, a + mins), nxt)
             if b - a < mins - 0.05:
                 missed.append({'marker': t[3], 'why': 'не хватило времени: рядом другая вставка или конец сюжета'})
                 continue
-            fv_run, fv_end = (run + (b - a), b) if foreign else (0.0, fv_end)
+            last_end, last_foreign, block = b, foreign, start
             events.append((a, b, lay, {k2: v for k2, v in ins.items() if k2 in ('path', 'kind', 'source', 'ss', 'own', 'mute', 'marker')}))
             used.append(t[3])
             cur = b
@@ -1986,6 +1990,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     plan = {'segments': out, 'words': words, 'preset': p,
             'stories': [dict({'t0': round(a, 3), 'title': segs_s[si].get('heading') or ''},
                              **({'place': _story_place(script, segs_s[si])} if _story_place(script, segs_s[si]) else {})) for a, _, _, si in stories]}
+    out = plan['segments'] = _break_foreign(out, fv_max, mins)
     # правила: чужое видео подряд, «голос» и лицо ≥ половины — чиним заменой шаблона (не выкидываем вставку)
     for _ in range(3):
         chk = check_plan(plan, p)
@@ -2002,6 +2007,30 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     seen = set(used) | {x['marker'] for x in missed}     # сюжет не прочитан целиком — его меток нет ни там, ни там
     plan['missed'] = missed + [{'marker': mk, 'why': 'сюжета нет в записи'} for mk in (inserts or {}) if mk not in seen and any(t[3] == mk for t in toks)]
     return plan
+
+
+def _break_foreign(segs, fv_max, mins):
+    """Страховка правила «чужое видео подряд не дольше fv_max»: где счёт переполнился, кусок начинается с ведущего (mins секунд), дальше — то же
+    видео; остаток короче mins — весь кусок ведущему. Остальные куски не трогаем."""
+    out, run, todo = [], 0.0, list(segs)
+    while todo:
+        s = todo.pop(0)
+        d, ins = s['t1'] - s['t0'], s.get('insert') or {}
+        if not (ins.get('kind') == 'video' and not ins.get('own') and s.get('layout') in ('split', 'window', 'voice')):
+            run = 0.0
+        elif run + d <= fv_max + 0.04:
+            run += d
+        elif run <= 0:                     # один кадр длиннее предела: до предела — видео, остальное разбираем заново
+            cut = round(min(s['t0'] + fv_max, s['t1'] - mins), 3)
+            todo.insert(0, dict(s, t0=cut))
+            s, run = dict(s, t1=cut), fv_max
+        else:
+            cut = round(s['t0'] + mins, 3) if d - mins >= mins else s['t1']
+            if cut < s['t1']:
+                todo.insert(0, dict(s, t0=cut))
+            s, run = {'t0': s['t0'], 't1': cut, 'layout': 'host'}, 0.0
+        out.append(s)
+    return out
 
 
 # ---------- паузы и дубли (шаг 7): что оставить из записи ----------
