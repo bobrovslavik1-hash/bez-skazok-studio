@@ -4782,6 +4782,8 @@ def _spans(txt, start_re, end_re):
 # ---------- звук готового ролика: громкость и потолок пиков (18.12, Главный план 6.1, задача 65, edl.audio_master) ----------
 MASTER_I = -14.0          # цель громкости выпуска, LUFS (YouTube −14)
 MASTER_LIMIT_DB = -2.0    # потолок лимитера на 4× частоте: с запасом на AAC — истинный пик готового файла не выше −1 dBTP
+MASTER_TP_MAX = -1.0      # истинный пик готового файла, dBTP: выше — ещё один заход с потолком пониже (22.12: AAC добавил 1,3 дБ, вышло −0,7)
+MASTER_LIMIT_MIN = -4.0   # ниже потолок не опускаем: лучше пик −0,9, чем сдавленный голос
 MASTER_GAIN_MAX = 6.0     # поправка громкости не больше ±6 дБ (больше — что-то не так с записью, не «чиним» молча)
 
 
@@ -4808,6 +4810,7 @@ def master_filter(gain_db, limit_db=MASTER_LIMIT_DB):
 def audio_master(src, dst, target_i=MASTER_I, limit_db=MASTER_LIMIT_DB):
     """Второй проход звука готового ролика: замер всего ролика (голос + звуки монтажа + «Радар»), одно усиление до −14 LUFS
     и лимитер. Лимитер на громких местах немного снижает громкость — тогда ещё один заход с поправкой (только звук, секунды).
+    То же с пиком (22.12): сжатие в AAC само поднимает пики, поэтому мерим уже сжатый звук и, если вышло громче −1 dBTP, опускаем потолок.
     Видео не пережимается (копия). Пики 16–18.12 были +0,2…+0,6 dBFS («может хрипеть»): первый проход loudnorm идёт по кускам
     голоса, а звуки монтажа ложатся сверху уже после него. Ошибка — исключение: вызывающий оставляет ролик как был."""
     t0 = time.time()
@@ -4817,14 +4820,17 @@ def audio_master(src, dst, target_i=MASTER_I, limit_db=MASTER_LIMIT_DB):
     aud = dst + '.a.m4a'
     clamp = lambda g: max(-MASTER_GAIN_MAX, min(MASTER_GAIN_MAX, g))
     gain, i_out, tp_out, tries = clamp(target_i - i_in), None, None, 0
+    nxt = (gain, limit_db)
     try:
-        for tries in (1, 2):
+        for tries in (1, 2, 3):
+            gain, limit_db = nxt
             sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-map', '0:a:0', '-vn', '-af', master_filter(gain, limit_db),
                 '-c:a', 'aac', '-b:a', '160k', aud], timeout=1800)
             i_out, tp_out = _loudness(aud)
-            if i_out is None or abs(target_i - i_out) <= 0.5 or clamp(gain + target_i - i_out) == gain:
+            nxt = (gain if i_out is None or abs(target_i - i_out) <= 0.5 else clamp(gain + target_i - i_out),   # лимитер «съел» часть громкости
+                   limit_db if tp_out is None or tp_out <= MASTER_TP_MAX else max(MASTER_LIMIT_MIN, limit_db - (tp_out - MASTER_TP_MAX) - 0.2))
+            if nxt == (gain, limit_db):
                 break
-            gain = clamp(gain + target_i - i_out)   # лимитер «съел» часть громкости — добавляем и собираем ещё раз
         sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-i', aud, '-map', '0:v?', '-map', '1:a:0', '-c', 'copy',
             '-movflags', '+faststart', dst], timeout=1800)
     finally:
@@ -4835,7 +4841,7 @@ def audio_master(src, dst, target_i=MASTER_I, limit_db=MASTER_LIMIT_DB):
         raise RuntimeError('после выравнивания звука длина %.1f с вместо %.1f' % (d1, d0))
     rnd = lambda v: None if v is None else round(v, 1)
     return {'i_in': rnd(i_in), 'tp_in': rnd(tp_in), 'gain_db': round(gain, 2), 'i_out': rnd(i_out), 'tp_out': rnd(tp_out),
-            'tries': tries, 'limit_db': limit_db, 'secs': int(time.time() - t0)}
+            'tries': tries, 'limit_db': round(limit_db, 2), 'secs': int(time.time() - t0)}
 
 
 def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0):

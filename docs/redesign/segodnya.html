@@ -1,0 +1,266 @@
+<!doctype html>
+<!-- Макет экрана «Сегодня» (Главный план 8.1, 22.12.2026, задача 74). Не код Студии: картинка для «да» Алекса.
+     Стили — настоящие (studio/web/style.css, тема Ex Libris), поэтому так и будет выглядеть. Снимки — docs/redesign/shoot_segodnya.py.
+     Данные — выпуск 22.12 для примера, места для проверки выдуманы. -->
+<html lang="ru" data-theme="libris" data-family="libris">
+<head>
+<meta charset="utf-8">
+<title>Макет «Сегодня»</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  html, body { margin: 0; }
+  body { background: #0b0a08 !important; }
+  body::before, body::after { display: none !important; }
+  .z-stage { display: flex; flex-wrap: wrap; gap: 40px; padding: 40px; }
+  .z-ph { position: relative; width: 390px; height: 844px; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column;
+    background: radial-gradient(560px 420px at 10% -8%, rgba(226,162,74,.11), transparent 62%), radial-gradient(520px 420px at 105% 104%, rgba(95,183,168,.08), transparent 60%), var(--bg);
+    color: var(--text); font: 15px/1.45 var(--font); }
+  .z-ph *, .z-pc * { box-sizing: border-box; }
+  .z-ph svg, .z-pc svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  svg.z-fr, .z-wave svg { stroke: none !important; }
+  .z-top { display: flex; align-items: flex-end; justify-content: space-between; padding: 26px 20px 14px; }
+  h1.z-t { font: italic 400 36px/1 var(--display); letter-spacing: -.02em; margin: 0; }
+  .z-date { color: var(--muted); font-size: 13.5px; margin-top: 7px; }
+  .z-now { font: 600 19px/1 var(--mono); color: var(--clock); letter-spacing: -.02em; }
+  .z-body { flex: 1; padding: 0 16px; display: flex; flex-direction: column; gap: 14px; }
+  .z-bx { background: var(--panel); border: 1px solid var(--line-2); border-radius: 18px; box-shadow: var(--card-sh); padding: 16px; }
+  .z-act { background: linear-gradient(165deg, rgba(226,162,74,.17), rgba(226,162,74,.05) 55%), var(--panel); border-color: rgba(226,162,74,.34); padding: 18px; }
+  .z-lbl { font-size: 12.5px; color: var(--accent); font-weight: 600; }
+  .z-big { font: italic 500 27px/1.12 var(--display); letter-spacing: -.01em; margin: 7px 0 7px; text-wrap: balance; }
+  .z-sub { color: var(--muted); font-size: 14.5px; }
+  .z-b { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 52px; border-radius: 14px; font: 600 16px/1.2 var(--font); border: 1px solid var(--line); color: var(--text); background: transparent; padding: 0 14px; }
+  .z-b.z-p { background: var(--accent-fill); border-color: transparent; color: var(--accent-ink); box-shadow: 0 12px 26px -14px var(--accent-fill); }
+  .z-b.z-off { color: var(--faint); border-style: dashed; }
+  .z-b svg { width: 20px; height: 20px; flex: none; }
+  .z-row { display: flex; gap: 10px; }
+  .z-row > * { flex: 1; }
+  .z-rel { display: grid; grid-template-columns: 30px 1fr; gap: 12px; }
+  .z-let { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font: 700 15px/1 var(--font); background: #d8412f; color: #fff; }
+  .z-let.z-k { background: #2f7f73; }
+  .z-ttl { font: 500 16.5px/1.28 var(--display); }
+  .z-st { display: grid; grid-template-columns: repeat(5, 1fr); margin: 13px 0 0 -8px; }
+  .z-st span { position: relative; display: grid; justify-items: center; gap: 7px; font-size: 11.5px; color: var(--faint); }
+  .z-st i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel); position: relative; z-index: 1; }
+  .z-st span + span::before { content: ""; position: absolute; top: 5px; right: 50%; width: 100%; height: 2px; background: var(--line); }
+  .z-st .z-lit::before { background: var(--ok) !important; }
+  .z-st .z-ok { color: var(--ok); } .z-st .z-ok i { background: var(--ok); border-color: var(--ok); }
+  .z-st .z-on { color: var(--accent); font-weight: 600; } .z-st .z-on i { background: var(--accent-fill); border-color: var(--accent-fill); box-shadow: 0 0 0 5px rgba(226,162,74,.18); }
+  .z-eta { color: var(--muted); font-size: 13.5px; margin-top: 9px; }
+  .z-eta b { color: var(--text); font: 600 14px/1 var(--mono); letter-spacing: -.02em; }
+  .z-fine { display: flex; gap: 9px; align-items: center; color: var(--muted); font-size: 13.5px; padding: 0 4px; }
+  .z-fine svg { width: 17px; height: 17px; color: var(--ok); flex: none; }
+  .z-bar { height: 7px; border-radius: 9px; background: var(--line-2); overflow: hidden; margin: 15px 0 13px; }
+  .z-bar u { display: block; height: 100%; border-radius: 9px; background: linear-gradient(90deg, var(--accent-2), var(--accent-fill)); }
+  .z-steps { display: grid; gap: 9px; font-size: 14.5px; }
+  .z-steps div { display: grid; grid-template-columns: 20px 1fr auto; gap: 9px; align-items: center; color: var(--muted); }
+  .z-steps .z-on { color: var(--text); font-weight: 600; }
+  .z-steps .z-wait { color: var(--faint); }
+  .z-steps svg { width: 17px; height: 17px; }
+  .z-steps em { font: 500 13.5px/1 var(--mono); color: var(--muted); }
+  .z-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent-fill); margin: 0 auto; box-shadow: 0 0 0 5px rgba(226,162,74,.18); }
+  .z-dot.z-w { background: none; border: 2px solid var(--line); box-shadow: none; }
+  .z-nav { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line-2); background: var(--nav-bg); padding: 9px 6px 14px; margin-top: 14px; }
+  .z-nav span { display: grid; justify-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); }
+  .z-nav .z-on { color: var(--accent); }
+  .z-nav svg { width: 22px; height: 22px; }
+  .z-vid { position: relative; border-radius: 15px; overflow: hidden; background: #0d0c0a; border: 1px solid var(--line-2); aspect-ratio: 16 / 9; }
+  .z-vid svg.z-fr { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .z-play { position: absolute; right: 12px; bottom: 12px; width: 52px; height: 52px; border-radius: 50%; background: rgba(237,230,216,.94); color: #17140f; display: grid; place-items: center; }
+  .z-play svg { width: 25px; height: 25px; margin-left: 3px; }
+  .z-tc { position: absolute; left: 12px; bottom: 12px; background: rgba(10,9,7,.78); border-radius: 7px; padding: 5px 8px; font: 600 12.5px/1 var(--mono); }
+  .z-wave { position: relative; height: 54px; margin: 13px 0 4px; }
+  .z-wave svg { width: 100%; height: 100%; display: block; }
+  .z-say { font: 400 18.5px/1.5 var(--display); margin: 8px 0 0; }
+  .z-say del { color: var(--err); text-decoration-thickness: 2px; background: var(--err-soft); border-radius: 5px; padding: 1px 4px; }
+  .z-why { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .z-dots { display: flex; gap: 6px; }
+  .z-dots u { width: 26px; height: 5px; border-radius: 5px; background: var(--line); }
+  .z-dots u.z-ok { background: var(--ok); } .z-dots u.z-on { background: var(--accent-fill); }
+  .z-cov { border-radius: 12px; overflow: hidden; position: relative; background: linear-gradient(120deg, #2a1310, #100d0b 62%); }
+  .z-cov b { position: absolute; left: 11px; bottom: 9px; font: 800 17px/1.05 'Rubik', var(--font); color: #fff; text-transform: uppercase; }
+  .z-cov b em { font-style: normal; color: #ffcf4a; }
+  .z-rdy { display: grid; grid-template-columns: 128px 1fr; gap: 13px; align-items: center; }
+  .z-meta { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .z-meta .z-g { color: var(--ok); }
+  .z-todo { display: grid; gap: 0; }
+  .z-todo div { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; min-height: 45px; border-top: 1px solid var(--line-2); font-size: 14.5px; }
+  .z-todo div:first-child { border-top: 0; }
+  .z-todo a { color: var(--accent); font-weight: 600; font-size: 14px; text-decoration: none; }
+  .z-todo i { width: 18px; height: 18px; border-radius: 6px; border: 2px solid var(--line); }
+  .z-hd { font: italic 500 18px/1.2 var(--display); margin: 0 0 4px; }
+
+  .z-pc { width: 1360px; height: 850px; overflow: hidden; display: grid; grid-template-columns: 78px 1fr; color: var(--text); font: 15px/1.45 var(--font);
+    background: radial-gradient(900px 560px at 12% -10%, rgba(226,162,74,.1), transparent 62%), radial-gradient(900px 600px at 102% 108%, rgba(95,183,168,.07), transparent 60%), var(--bg); }
+  .z-rail { background: var(--nav-bg); border-right: 1px solid var(--line-2); display: grid; align-content: start; gap: 22px; justify-items: center; padding: 24px 0; }
+  .z-rail span { display: grid; justify-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .z-rail .z-on { color: var(--accent); } .z-rail svg { width: 23px; height: 23px; }
+  .z-mk { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #1a140b; background: radial-gradient(circle at 30% 22%, #f6cb86, #e2a24a 52%, #9a611c); margin-bottom: 6px; }
+  .z-main { padding: 26px 30px; display: grid; grid-template-rows: auto 1fr; gap: 20px; }
+  .z-cols { display: grid; grid-template-columns: 318px 1fr 318px; gap: 18px; align-items: start; }
+  .z-col { display: grid; gap: 16px; }
+  .z-pc .z-b { min-height: 46px; font-size: 15px; }
+  .z-pc .z-st { margin-left: -42px; }
+  .z-pc .z-st span { font-size: 11.3px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <symbol id="home" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></symbol>
+  <symbol id="read" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M7 9h10M7 13h6M9 21h6"/></symbol>
+  <symbol id="film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M8 4v16M16 4v16M3 9h5M3 15h5M16 9h5M16 15h5"/></symbol>
+  <symbol id="stat" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+  <symbol id="ok" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="cut" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.6"/><circle cx="6" cy="17" r="2.6"/><path d="M8.3 8.4 20 16M8.3 15.6 20 8"/></symbol>
+  <symbol id="mute" viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6l-4.5 4H4zM16 10l4 4M20 10l-4 4"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M7 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8a.8.8 0 0 0-1.2.7z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="M20.5 3.5 3.5 10l7 3.5L14 20.5z"/><path d="m10.5 13.5 4-4"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+  <symbol id="man" viewBox="0 0 320 180"><defs><linearGradient id="bgm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d2620"/><stop offset="1" stop-color="#13110e"/></linearGradient></defs>
+    <rect width="320" height="180" fill="url(#bgm)"/><rect x="22" y="22" width="74" height="92" rx="4" fill="#3a3026"/><rect x="30" y="34" width="58" height="5" fill="#51432f"/><rect x="30" y="54" width="58" height="5" fill="#51432f"/><rect x="30" y="74" width="58" height="5" fill="#51432f"/>
+    <circle cx="258" cy="50" r="26" fill="#e2a24a" opacity=".16"/><circle cx="258" cy="50" r="10" fill="#e2a24a" opacity=".5"/>
+    <path d="M92 180c4-40 30-56 68-56s64 16 68 56z" fill="#49525a"/><path d="M146 116h28v18a14 14 0 0 1-28 0z" fill="#b98c6b"/><ellipse cx="160" cy="84" rx="28" ry="35" fill="#c99a77"/><path d="M131 80c-2-30 14-38 30-38s31 9 28 38c-5-14-12-20-28-20s-25 6-30 20z" fill="#2b221b"/></symbol>
+</svg>
+<div class="z-stage">
+
+<!-- 1. Утро: сценарии готовы -->
+<section class="z-ph" id="p1">
+  <div class="z-top"><div><h1 class="z-t">Сегодня</h1><div class="z-date">вторник, 22 декабря</div></div><div class="z-now">14:45</div></div>
+  <div class="z-body">
+    <div class="z-bx z-act">
+      <div class="z-lbl">Сделай сейчас</div>
+      <div class="z-big">Запиши длинный</div>
+      <div class="z-sub">23 минуты, телефон горизонтально. Потом сразу короткий: 2:50, вертикально.</div>
+      <div class="z-b z-p" style="margin-top:16px"><svg><use href="#read"/></svg>Открыть суфлёр</div>
+    </div>
+    <div class="z-bx z-rel"><div class="z-let">Д</div><div>
+      <div class="z-ttl">Первый удар ракетой FP-7. Запорожье без 2 мостов</div>
+      <div class="z-st"><span class="z-ok"><i></i>сценарий</span><span class="z-on z-lit"><i></i>запись</span><span class="z-no"><i></i>монтаж</span><span class="z-no"><i></i>проверка</span><span class="z-no"><i></i>эфир</span></div>
+      <div class="z-eta">Вставки проверены: 58 из 58</div></div></div>
+    <div class="z-bx z-rel"><div class="z-let z-k">К</div><div>
+      <div class="z-ttl">Украинская баллистика впервые поразила цель</div>
+      <div class="z-st"><span class="z-ok"><i></i>сценарий</span><span class="z-on z-lit"><i></i>запись</span><span class="z-no"><i></i>монтаж</span><span class="z-no"><i></i>проверка</span><span class="z-no"><i></i>эфир</span></div>
+      <div class="z-eta">Вставки проверены: 14 из 14</div></div></div>
+    <div class="z-fine"><svg stroke-width="2.4"><use href="#ok"/></svg>Сервер, бот и копии в порядке</div>
+  </div>
+  <div class="z-nav"><span class="z-on"><svg><use href="#home"/></svg>Сегодня</span><span><svg><use href="#read"/></svg>Суфлёр</span><span><svg><use href="#film"/></svg>Выпуски</span><span><svg><use href="#stat"/></svg>Статистика</span><span><svg><use href="#more"/></svg>Ещё</span></div>
+</section>
+
+<!-- 2. Монтаж идёт -->
+<section class="z-ph" id="p2">
+  <div class="z-top"><div><h1 class="z-t">Сегодня</h1><div class="z-date">вторник, 22 декабря</div></div><div class="z-now">16:09</div></div>
+  <div class="z-body">
+    <div class="z-bx">
+      <div class="z-lbl" style="color:var(--ok)">Делать ничего не надо</div>
+      <div class="z-big">Длинный будет готов около 16:28</div>
+      <div class="z-sub">Напишу в Telegram, когда можно смотреть.</div>
+      <div class="z-bar"><u style="width:56%"></u></div>
+      <div class="z-steps">
+        <div><svg style="color:var(--ok)" stroke-width="2.4"><use href="#ok"/></svg>Скачал с Диска<em>15:59</em></div>
+        <div><svg style="color:var(--ok)" stroke-width="2.4"><use href="#ok"/></svg>Расшифровал, убрал дубли<em>16:03</em></div>
+        <div class="z-on"><span class="z-dot"></span>Собираю ролик<em>34 %</em></div>
+        <div class="z-wait"><span class="z-dot z-w"></span>Проверю картинку и звук<em>16:27</em></div>
+      </div>
+    </div>
+    <div class="z-bx z-rel"><div class="z-let">Д</div><div>
+      <div class="z-ttl">Первый удар ракетой FP-7. Запорожье без 2 мостов</div>
+      <div class="z-st"><span class="z-ok"><i></i>сценарий</span><span class="z-ok z-lit"><i></i>запись</span><span class="z-on z-lit"><i></i>монтаж</span><span class="z-no"><i></i>проверка</span><span class="z-no"><i></i>эфир</span></div></div></div>
+    <div class="z-bx z-rel"><div class="z-let z-k">К</div><div>
+      <div class="z-ttl">Украинская баллистика впервые поразила цель</div>
+      <div class="z-st"><span class="z-ok"><i></i>сценарий</span><span class="z-ok z-lit"><i></i>запись</span><span class="z-no"><i></i>монтаж</span><span class="z-no"><i></i>проверка</span><span class="z-no"><i></i>эфир</span></div>
+      <div class="z-eta">Запись пришла, ждёт очереди. Готов около <b>16:40</b></div></div></div>
+  </div>
+  <div class="z-nav"><span class="z-on"><svg><use href="#home"/></svg>Сегодня</span><span><svg><use href="#read"/></svg>Суфлёр</span><span><svg><use href="#film"/></svg>Выпуски</span><span><svg><use href="#stat"/></svg>Статистика</span><span><svg><use href="#more"/></svg>Ещё</span></div>
+</section>
+
+<!-- 3. Проверь места -->
+<section class="z-ph" id="p3">
+  <div class="z-top" style="align-items:center;padding-bottom:12px"><div><div class="z-big" style="margin:0">Место 2 из 4</div><div class="z-date" style="margin-top:4px">длинный · ещё около 40 секунд</div></div><div class="z-dots"><u class="z-ok"></u><u class="z-on"></u><u></u><u></u></div></div>
+  <div class="z-body" style="gap:12px">
+    <div class="z-vid"><svg class="z-fr" preserveAspectRatio="xMidYMid slice"><use href="#man"/></svg><div class="z-play"><svg><use href="#play"/></svg></div><div class="z-tc">07:42</div></div>
+    <div class="z-bx" style="padding:12px 16px 16px">
+      <div class="z-wave" data-wave></div>
+      <div class="z-say">«Этой ночью <del>ракета, ракета пора…</del> ракета впервые поразила цель»</div>
+      <div class="z-why">Похоже на повтор: начало фразы сказано дважды.</div>
+    </div>
+    <div class="z-b z-p" style="min-height:60px;font-size:17px"><svg><use href="#cut"/></svg>Вырезать зачёркнутое</div>
+    <div class="z-row"><div class="z-b"><svg><use href="#ok"/></svg>Оставить</div><div class="z-b"><svg><use href="#mute"/></svg>Заглушить</div></div>
+    <div class="z-sub" style="font-size:13.5px;text-align:center;padding:0 8px">После последнего места пересоберу только эти куски, это около двух минут.</div>
+  </div>
+  <div class="z-nav"><span class="z-on"><svg><use href="#home"/></svg>Сегодня</span><span><svg><use href="#read"/></svg>Суфлёр</span><span><svg><use href="#film"/></svg>Выпуски</span><span><svg><use href="#stat"/></svg>Статистика</span><span><svg><use href="#more"/></svg>Ещё</span></div>
+</section>
+
+<!-- 4. Публикуй -->
+<section class="z-ph" id="p4">
+  <div class="z-top"><div><h1 class="z-t">Сегодня</h1><div class="z-date">вторник, 22 декабря</div></div><div class="z-now">16:42</div></div>
+  <div class="z-body" style="gap:12px">
+    <div class="z-bx z-act" style="padding:16px">
+      <div class="z-rdy"><div class="z-cov" style="aspect-ratio:16/9"><b>Первый<br>удар <em>FP-7</em></b></div><div><div class="z-ttl">Длинный готов</div><div class="z-meta">23:01, все места проверены<br><span class="z-g">звук и картинка в норме</span></div></div></div>
+      <div class="z-b z-p" style="margin-top:14px"><svg><use href="#send"/></svg>Опубликовать везде</div>
+      <div class="z-row" style="margin-top:10px"><div class="z-b" style="min-height:44px;font-size:14.5px"><svg><use href="#play"/></svg>Посмотреть</div><div class="z-b" style="min-height:44px;font-size:14.5px"><svg><use href="#clock"/></svg>В 17:00</div></div>
+    </div>
+    <div class="z-bx" style="padding:14px 16px">
+      <div style="display:grid;grid-template-columns:50px 1fr;gap:13px;align-items:center"><div class="z-cov" style="aspect-ratio:9/16;width:50px"><b style="font-size:9.5px;left:6px;bottom:6px">Удар<br><em>FP-7</em></b></div><div><div class="z-ttl">Короткий готов</div><div class="z-meta">2:51. Выйдет сам сразу после длинного: пост в Telegram ссылается на него.</div></div></div>
+    </div>
+    <div class="z-bx" style="padding:14px 16px 6px">
+      <div class="z-hd">Потом на YouTube, 2 минуты</div>
+      <div class="z-todo"><div><i></i>Открыть длинный для всех<a>Открыть</a></div><div><i></i>Открыть короткий и 3 нарезки<a>Открыть</a></div><div><i></i>Выбрать «Видео по теме»<a>Как</a></div></div>
+    </div>
+  </div>
+  <div class="z-nav"><span class="z-on"><svg><use href="#home"/></svg>Сегодня</span><span><svg><use href="#read"/></svg>Суфлёр</span><span><svg><use href="#film"/></svg>Выпуски</span><span><svg><use href="#stat"/></svg>Статистика</span><span><svg><use href="#more"/></svg>Ещё</span></div>
+</section>
+
+<!-- 5. Компьютер: всё на одном экране -->
+<section class="z-pc" id="pc">
+  <div class="z-rail"><div class="z-mk"><svg><use href="#play"/></svg></div><span class="z-on"><svg><use href="#home"/></svg>Сегодня</span><span><svg><use href="#read"/></svg>Суфлёр</span><span><svg><use href="#film"/></svg>Выпуски</span><span><svg><use href="#stat"/></svg>Статистика</span><span><svg><use href="#more"/></svg>Ещё</span></div>
+  <div class="z-main">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between"><div><h1 class="z-t" style="font-size:42px">Сегодня</h1><div class="z-date" style="font-size:15px">вторник, 22 декабря. Осталось: проверить 3 места и опубликовать</div></div><div class="z-now" style="font-size:30px">16:30</div></div>
+    <div class="z-cols">
+      <div class="z-col">
+        <div class="z-bx z-rel"><div class="z-let">Д</div><div>
+          <div class="z-ttl">Первый удар ракетой FP-7. Запорожье без 2 мостов</div>
+          <div class="z-st"><span class="z-ok"><i></i>сценарий</span><span class="z-ok z-lit"><i></i>запись</span><span class="z-ok z-lit"><i></i>монтаж</span><span class="z-on z-lit"><i></i>проверка</span><span class="z-no"><i></i>эфир</span></div>
+          <div class="z-eta">Готов в <b>16:28</b>, длина <b>23:01</b></div></div></div>
+        <div class="z-bx z-rel"><div class="z-let z-k">К</div><div>
+          <div class="z-ttl">Украинская баллистика впервые поразила цель</div>
+          <div class="z-st"><span class="z-ok"><i></i>сценарий</span><span class="z-ok z-lit"><i></i>запись</span><span class="z-on z-lit"><i></i>монтаж</span><span class="z-no"><i></i>проверка</span><span class="z-no"><i></i>эфир</span></div>
+          <div class="z-eta">Собирается, готов около <b>16:40</b></div></div></div>
+        <div class="z-bx" style="padding:14px 16px"><div class="z-hd">Настройки выпуска</div><div class="z-sub">Набор «Новости». Всё как обычно, отличий нет.</div></div>
+        <div class="z-fine"><svg stroke-width="2.4"><use href="#ok"/></svg>Сервер, бот и копии в порядке</div>
+      </div>
+      <div class="z-bx" style="padding:18px 20px 20px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div class="z-big" style="margin:0;font-size:24px">Место 2 из 4</div><div class="z-dots"><u class="z-ok"></u><u class="z-on"></u><u></u><u></u></div></div>
+        <div class="z-vid" style="max-height:308px;width:100%"><svg class="z-fr" preserveAspectRatio="xMidYMid slice"><use href="#man"/></svg><div class="z-play"><svg><use href="#play"/></svg></div><div class="z-tc">07:42</div></div>
+        <div class="z-wave" data-wave></div>
+        <div class="z-say" style="font-size:19px;margin-top:6px">«Этой ночью <del>ракета, ракета пора…</del> ракета впервые поразила цель»</div>
+        <div class="z-why">Похоже на повтор: начало фразы сказано дважды.</div>
+        <div class="z-row" style="margin-top:14px"><div class="z-b z-p" style="flex:1.5"><svg><use href="#cut"/></svg>Вырезать</div><div class="z-b"><svg><use href="#ok"/></svg>Оставить</div><div class="z-b"><svg><use href="#mute"/></svg>Заглушить</div></div>
+      </div>
+      <div class="z-col">
+        <div class="z-bx"><div class="z-cov" style="aspect-ratio:16/9;margin-bottom:13px"><b style="font-size:27px;left:16px;bottom:14px">Первый<br>удар <em>FP-7</em></b></div>
+          <div class="z-ttl">Опубликовать длинный</div><div class="z-meta" style="margin-bottom:12px">YouTube, Facebook, Threads и Telegram</div>
+          <div class="z-b z-off">Сначала проверь 3 места</div></div>
+        <div class="z-bx" style="padding:14px 16px"><div class="z-ttl">Короткий выйдет следом</div><div class="z-meta">Сам, сразу после длинного: пост в Telegram ссылается на него.</div></div>
+        <div class="z-bx" style="padding:14px 16px 6px"><div class="z-hd">Потом на YouTube, 2 минуты</div>
+          <div class="z-todo"><div><i></i>Открыть длинный для всех<a></a></div><div><i></i>Открыть короткий и 3 нарезки<a></a></div><div><i></i>Выбрать «Видео по теме»<a></a></div></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+</div>
+<script>
+  // волна звука с отмеченным вырезом
+  document.querySelectorAll('[data-wave]').forEach(el => {
+    const n = 72; let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    let g = '';
+    for (let i = 0; i < n; i++) {
+      const cut = i >= 22 && i <= 41, quiet = (i > 18 && i < 22) || (i > 41 && i < 45) || i > 67;
+      const h = quiet ? 3 : 8 + Math.abs(Math.sin(i / 3.1)) * 22 + rnd() * 18;
+      g += `<rect x="${i * 5 + 1}" y="${(54 - h) / 2}" width="3" height="${h}" rx="1.5" fill="${cut ? 'var(--err)' : 'var(--muted)'}" opacity="${cut ? .95 : .55}"/>`;
+    }
+    el.innerHTML = `<svg viewBox="0 0 360 54" preserveAspectRatio="none"><rect x="108" y="0" width="102" height="54" rx="7" fill="var(--err)" opacity=".13"/>${g}<path d="M108 0v54M210 0v54" stroke="var(--err)" stroke-width="2.5"/></svg>`;
+  });
+</script>
+</body>
+</html>

@@ -77,7 +77,7 @@ check(abs(i1 - app.MASTER_I) <= 1.0, 'громкость −14 ± 1 LUFS (%.1f)'
 check(tp1 <= -1.0, 'истинный пик не выше −1 dBTP (%.1f)' % tp1)
 check(vinfo(src) == vinfo(dst), 'видео не пережато: кодек, размер и число кадров те же (%s)' % vinfo(dst))
 check(abs(app.probe(src)['duration'] - app.probe(dst)['duration']) < 0.1, 'длина та же')
-check(info['i_in'] == round(i0, 1) and info['gain_db'] > 0 and info['tp_out'] is not None and info['tries'] in (1, 2),
+check(info['i_in'] == round(i0, 1) and info['gain_db'] > 0 and info['tp_out'] is not None and info['tries'] in (1, 2, 3),
       'в итоге — громкость до/после, пик после, поправка (%+.1f дБ, заходов %d)' % (info['gain_db'], info['tries']))
 
 # 2. громкий файл — вниз к −14
@@ -88,6 +88,45 @@ info2 = app.audio_master(src2, dst2)
 i3, tp3 = app._loudness(dst2)
 check(i2 > -12 and abs(i3 - app.MASTER_I) <= 1.0 and tp3 <= -1.0 and info2['gain_db'] < 0,
       'громкий (%.1f LUFS) → %.1f LUFS, пик %.1f dBTP' % (i2, i3, tp3))
+
+# 2а. 22.12: сжатие в AAC само подняло пик (−0,7 при потолке −2) — второй заход опускает потолок
+src4 = os.path.join(T, 'aac.mp4')
+burst = "asetnsamples=64,highpass=f=1500,volume='if(lt(mod(t\\,1.7)\\,0.02)\\,0.9\\,0)':eval=frame"
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=30',
+                '-f', 'lavfi', '-i', 'anoisesrc=d=30:c=pink:r=48000:a=0.5:seed=7', '-f', 'lavfi', '-i', 'anoisesrc=d=30:c=white:r=48000:a=0.9:seed=5',
+                '-f', 'lavfi', '-i', 'anoisesrc=d=30:c=white:r=48000:a=0.9:seed=9', '-filter_complex',
+                f'[1:a]highpass=f=300,lowpass=f=3400,volume=5dB,aformat=channel_layouts=stereo[v];[2:a]{burst}[l];[3:a]{burst}[r];'
+                '[l][r]join=inputs=2:channel_layout=stereo[s];[v][s]amix=inputs=2:normalize=0[a]', '-map', '0:v', '-map', '[a]',
+                '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-b:a', '160k', '-shortest', src4], check=True)
+one = os.path.join(T, 'one.m4a')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', src4, '-vn', '-af', app.master_filter(-14 - app._loudness(src4)[0]), '-c:a', 'aac', '-b:a', '160k', one], check=True)
+info4 = app.audio_master(src4, os.path.join(T, 'aac_m.mp4'))
+i4, tp4 = app._loudness(os.path.join(T, 'aac_m.mp4'))
+check(app._loudness(one)[1] > -1.0 and tp4 <= -0.9 and abs(i4 - app.MASTER_I) <= 1.0 and info4['tries'] > 1 and info4['limit_db'] < app.MASTER_LIMIT_DB,
+      'пик после AAC: один заход %.1f dBTP → %.1f dBTP, %.1f LUFS, %s' % (app._loudness(one)[1], tp4, i4, info4))
+
+# 2б. порядок заходов без звука: итог всегда про последний собранный файл, потолок не ниже −4 дБ, лишних заходов нет
+real = app._loudness, app.sh, app.probe
+
+
+def seq(*vals):
+    q, made = list(vals), []
+    app._loudness = lambda p, timeout=0: q.pop(0)
+    app.sh = lambda cmd, timeout=0: made.append([x for x in cmd if 'alimiter' in str(x)])
+    app.probe = lambda p: {'duration': 10.0}
+    try:
+        r = app.audio_master('a', 'b')
+    finally:
+        app._loudness, app.sh, app.probe = real
+    return r, len([m for m in made if m])
+
+
+r, n = seq((-15.0, 0.4), (-14.2, -0.7), (-14.3, -1.2))
+check(n == 2 and r['tries'] == 2 and r['limit_db'] == -2.5 and r['tp_out'] == -1.2 and r['gain_db'] == 1.0, 'как 22.12: −0,7 → потолок −2,5 → −1,2 (%s)' % r)
+r, n = seq((-15.0, 0.4), (-14.2, -1.3))
+check(n == 1 and r['tries'] == 1 and r['limit_db'] == app.MASTER_LIMIT_DB, 'пик в норме — один заход, как раньше')
+r, n = seq((-15.0, 0.4), (-14.2, 1.5), (-14.6, 0.2), (-14.4, -0.8))
+check(n == 3 and r['limit_db'] == app.MASTER_LIMIT_MIN and r['tp_out'] == -0.8, 'не больше трёх заходов, потолок не ниже −4 дБ (%s)' % r)
 
 # 3. тишина — не трогаем
 src3 = make('silent.mp4', 0, silent=True)
