@@ -27,7 +27,8 @@ def ok(cond, msg):
 
 
 def record(said):
-    """Текст → слова со временем. «|» — пауза 0,6 с; {слово} — есть только в расшифровке (в звуке его нет)."""
+    """Текст → слова со временем. «|» — пауза 0,6 с; {слово} — есть только в расшифровке (в звуке его нет); слово/слово — сказано один раз,
+    а расшифровка разделила его пополам и обе половины записала целиком."""
     t, words, truth = 1000, [], []
     for w in (LEAD + said + TAIL).split():
         if w == '|':
@@ -38,14 +39,18 @@ def record(said):
         if ghost:      # ошибка распознавания: втиснуто между соседями
             words.append(dict(text=w, start=t - 30, end=t - 10))
             continue
-        d = 75 * len(re.sub(r'[\W_]', '', w)) + 120
-        words.append(dict(text=w, start=t, end=t + d - 40))
-        truth.append((w, t, t + d - 40))
+        one = w.split('/')[0]
+        d = 75 * len(re.sub(r'[\W_]', '', one)) + 120
+        if '/' in w:
+            words += [dict(text=one, start=t, end=t + d // 2), dict(text=w.split('/')[1], start=t + d // 2, end=t + d - 40)]
+        else:
+            words.append(dict(text=w, start=t, end=t + d - 40))
+        truth.append((one, t, t + d - 40))
         t += d + (260 if re.search(r'[.!?]$', w) else 0)
     return words, truth
 
 
-def case(script, said, inserts=(), hear=None, collapse=False, as_heard=(), **kw):
+def case(script, said, inserts=(), hear=None, collapse=False, as_heard=(), part=0.3, **kw):
     words, truth = record(said)
     data = dict(ep=dict(id='t', direction_id='news', script=dict(segments=[dict(heading='', text=LEAD + script + TAIL)], inserts=list(inserts), chapters=[]), **kw),
                 tr=dict(words=words), ins=[dict(marker=str(i['marker']), kind=i['kind'], path='/m/%s.jpg' % i['marker'], status='ok', note='', spec={}) for i in inserts],
@@ -62,7 +67,7 @@ def case(script, said, inserts=(), hear=None, collapse=False, as_heard=(), **kw)
                         g.append(dict(text=w, start=ear.to_clip(segs, max(a, x)), end=0, confidence=0.95))
                     elif o >= 90:      # от слова остался кусок
                         k = max(1, int(len(w) * o / (b - a)))
-                        g.append(dict(text=w[:k] if a >= x else w[-k:], start=ear.to_clip(segs, max(a, x)), end=0, confidence=0.3))
+                        g.append(dict(text=w[:k] if a >= x else w[-k:], start=ear.to_clip(segs, max(a, x)), end=0, confidence=part))
             g = [dict(z, text=dict(as_heard).get(z['text'], z['text'])) for z in g]
             if collapse:       # GigaAM пишет повторённое слово один раз
                 g = [z for k, z in enumerate(g) if k + 1 == len(g) or re.sub(r'\W', '', z['text']).lower() != re.sub(r'\W', '', g[k + 1]['text']).lower()]
@@ -178,6 +183,12 @@ t, e, p = case(scr, 'Президент Франции предлагал неп
 ok(t.count('непрерывное') == 1 and len(e['cuts']) == 1, 'слово сказано дважды, а GigaAM написала один раз — первое вырезано')
 t, e, p = case(scr, 'Президент Франции предлагал непрерывное {непрерывное} перемирие с конца декабря по начало января. Зеленский эту идею поддержал сразу.', collapse=True)
 ok('предлагал непрерывное перемирие' in t and not e['cuts'], 'слово сказано один раз, дважды — только в расшифровке: не режем')
+# лаборатория 22.12: расшифровка разделила «шестьдесят» пополам, а модель из каждой половины достраивает целое число — резать нельзя
+scr = 'Помощь на два года большая. Примерно 60 миллиардов пойдут на оборону, остальные тридцать на поддержку бюджета страны.'
+half = {'шест': 'шестьдесят', 'шестьд': 'шестьдесят', 'ьдесят': 'шестьдесят', 'шесть': 'шестьдесят', 'десят': 'шестьдесят', 'тьдесят': 'шестьдесят', 'шестьде': 'шестьдесят'}
+t, e, p = case(scr, 'Помощь на два года большая. Примерно шестьдесят/шестьдесят миллиардов пойдут на оборону, остальные тридцать на поддержку бюджета страны.', collapse=True,
+               as_heard=half, part=0.95)
+ok('Примерно шестьдесят миллиардов' in t and not e['cuts'], 'половинка числа («шесть|десят») — не повтор, число цело: ' + str(e['cuts']))
 t, e, p = case('До Нацбанка он возглавлял директорат экономической политики в офисе президента. Руководил Нацбанком с октября.',
                'До Нацбанка он возглавлял директорат экономических | экономической политики в офисе президента. Руководил Нацбанком с октября.', as_heard=[('экономических', 'кономики')])
 ok(t.count('экономич') == 1 and 'директорат экономической политики' in t, 'оговорка «экономических… экономической», услышанная как «кономики», вырезана: ' + t[:80])
@@ -192,5 +203,7 @@ for a, b in (('освобождено ещё 100 кв. км', 'ещё 100 ква
              ('до 1,5 миллиона', 'до полутора миллиона'), ('25-тысячный отряд', 'двадцатипятитысячный отряд')):
     x, y = ear.tokens(a), ear.tokens(b)
     ok(x[-len(y):] == y or y[-len(x):] == x, '%s = %s → %s' % (a, b, y))
+ok(ear.tokens('по 4 ч, за 21 ч и 12 ч') == ear.tokens('по четыре часа, за двадцать один час и двенадцать часов') and ear.tokens('на 95%') == ear.tokens('на 95 процентов'),
+   '«4 ч» = «четыре часа», «95%» = «95 процентов»')
 print('ИТОГ:', 'ошибок нет' if not bad else 'ошибок: %d' % bad)
 sys.exit(1 if bad else 0)

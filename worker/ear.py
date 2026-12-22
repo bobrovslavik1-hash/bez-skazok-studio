@@ -77,7 +77,8 @@ def _compound(w):
 def _split(text):
     """Текст → слова одного вида, числа словами ещё не собраны."""
     raw = []
-    for m in _TOK.finditer(MP._FRAC.sub(r'\1', str(text or ''))):
+    text = MP._FRAC.sub(r'\1', str(text or '')).replace('№', ' номер ')
+    for m in _TOK.finditer(text):
         w = m.group(0)
         if 2 <= len(w) <= 6 and all(c in _ROMAN for c in w):
             v = 0
@@ -91,6 +92,9 @@ def _split(text):
         if w in ('полтора', 'полутора', 'полторы'):
             raw.append('1')
             continue
+        if w == 'ч' and raw and raw[-1].isdigit():       # «4 ч» — так GigaAM пишет «четыре часа»
+            v = int(raw[-1][-2:])
+            w = 'часов' if 10 < v < 20 or not 0 < v % 10 < 5 else 'час' if v % 10 == 1 else 'часа'
         c = _compound(w)
         raw += c if c else [_ABBR.get(w, w)]
     return raw
@@ -723,14 +727,10 @@ def judge_joint(S, pl, got):
 
 def twice(pl, got, ex):
     """GigaAM часто пишет повторённое слово один раз: лишнего в тексте нет, а повтор в звуке есть. Признак: и как есть, и без первого раза,
-    и без второго слышно одно и то же, слово в слово, — значит, оно целиком сказано дважды. Половинки одного слова («Р-280 | 80») так не
-    звучат, а короткие для своих букв куски не считаем. → номер варианта, где вырезан первый раз, или 0."""
+    и без второго слышно одно и то же, слово в слово, — значит, оно целиком сказано дважды. Половинки одного слова так не звучат
+    (и сюда не попадают — whole). → номер варианта, где вырезан первый раз, или 0."""
     probe = [k for k, v in enumerate(pl['variants']) if v.get('probe')]
     if not probe or not pl.get('dbl'):
-        return 0
-    # каждый раз сказан целиком, а не половина слова: из «шесть|десят» модель и в одиночку достраивает «60» (лаборатория 22.12)
-    need = max(120, 42 * sum(len(w) if w.isalpha() else 5 * len(w) for w in tokens(pl.get('words'))))
-    if min(pl.get('dur') or (0,)) < need:
         return 0
     lo, hi = pl['dbl'][0] - pl['exp'][0], pl['dbl'][1] - pl['exp'][0]
 
@@ -868,6 +868,18 @@ def insert_ok(S, marker, at_ms=None):
 
 
 # ---------- места и варианты ----------
+def whole(S, a, b):
+    """Слова речи [a, b) и такие же сразу за ними сказаны целиком, а не половинки одного слова: каждый раз занимает своё время — не меньше 42 мс
+    на букву и не намного быстрее соседей. Числа — никогда: из «шесть|десят» модель и в одиночку достраивает «60» (лаборатория 22.12)."""
+    P, n = S.P, b - a
+    let = sum(len(w) for w in S.wt[a:b])
+    if any(w.isdigit() for w in S.wt[a:b]):
+        return False
+    near = [k for k in list(range(max(0, a - 8), a)) + list(range(b + n, min(len(S.wt), b + n + 8))) if S.wt[k].isalpha()]
+    pace = sum(P.e[S.wi[k]] - P.s[S.wi[k]] for k in near) / sum(len(S.wt[k]) for k in near) if near else 70
+    return min(P.e[S.wi[z + n - 1]] - P.s[S.wi[z]] for z in (a, b)) >= max(120 if let > 2 else 60, 42 * let, 0.65 * min(pace, 100) * let)
+
+
 def places(S):
     """Что слушать: склейки дублей (как есть / вернуть часть) и остаточные повторы (как есть / с вырезом)."""
     P, out = S.P, []
@@ -895,14 +907,13 @@ def places(S):
                 cs.append((int(c0), int(c1)))
         if not cs:
             continue
-        vs, m, dbl, dur = [{'cuts': [c]} for c in cs], L['b'] - L['a'], None, None
-        if m <= 4 and L['b'] + m < len(S.wt) and all(like(S.wt[L['a'] + q], S.wt[L['b'] + q]) >= 0.9 for q in range(m)):
+        vs, m, dbl = [{'cuts': [c]} for c in cs], L['b'] - L['a'], None
+        if m <= 4 and L['b'] + m < len(S.wt) and all(like(S.wt[L['a'] + q], S.wt[L['b'] + q]) >= 0.94 for q in range(m)) and whole(S, L['a'], L['b']):
             i, j = S.wi[L['b']], S.wi[L['b'] + m]        # то же самое дважды подряд: ещё вариант — без второго раза
             if P.s[j] - P.s[i] >= 80 and i != S.wi[L['a']]:
                 vs.append({'cuts': [(int(P.s[i] - 80), int(P.s[j] - 80))], 'probe': True})
                 dbl = (L['s1'], L['s1'] + m)
-                dur = tuple(P.e[S.wi[z + m - 1]] - P.s[S.wi[z]] for z in (L['a'], L['b']))
-        add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl, dur=dur)
+        add('left', cs[0][0], cs[0][1], [{}] + vs, words=' '.join(S.wt[L['a']:L['b']]), dbl=dbl)
     out.sort(key=lambda z: z['a'])
     return out
 
