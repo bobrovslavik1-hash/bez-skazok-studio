@@ -652,6 +652,24 @@ BEGIN
     msg := CASE WHEN node = '' OR node = msg THEN '' ELSE node || ': ' END || 'n8n перезапускался посреди монтажа';
   END IF;
   IF node LIKE 'Статус: %' THEN dead := FALSE; END IF;   -- 404 на вопрос о задаче: сервер её забыл — продолжить как раз поможет
+  -- 22.12 (задача 72) короткие (КН3, mode vrec, номер запуска — meta.kn3_exec): раньше их сбой не разбирал никто — выпуск молча висел «в монтаже»
+  -- и 2 часа не пускал в монтаж длинные. Временный сбой — берём ту же запись ещё раз с начала (3 минуты записи), один раз; иначе «Ошибка».
+  FOR e IN
+    SELECT k.id, coalesce(k.drive_file_id, '') AS file_id, coalesce(k.meta->>'file_name', '') AS name FROM k_episodes k
+    WHERE k.mode = 'vrec' AND k.status IN ('recording', 'rendering')
+      AND ((ex <> '' AND k.meta->>'kn3_exec' = ex) OR (p_id IS NOT NULL AND k.id = p_id)) FOR UPDATE OF k
+  LOOP
+    act := CASE WHEN (trans OR node NOT IN ('Ошибка: загрузка', 'Ошибка: монтаж')) AND NOT dead AND e.file_id <> '' AND left(e.file_id, 9) <> 'rehearse_'
+      AND NOT EXISTS (SELECT 1 FROM k_episodes o WHERE o.mode = 'vrec' AND o.drive_file_id = e.file_id AND o.meta->>'auto_redo' = 'true') THEN 'redo' ELSE 'error' END;
+    UPDATE k_episodes SET status = 'error', updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('fail', msg)
+      || CASE WHEN act = 'redo' THEN '{"auto_redo": true}'::jsonb ELSE '{}'::jsonb END WHERE id = e.id;
+    IF act = 'redo' THEN DELETE FROM k_files WHERE drive_file_id = e.file_id; END IF;
+    INSERT INTO studio_outbox (text, kind) VALUES (CASE WHEN act = 'redo'
+      THEN '🔁 Короткие: монтаж споткнулся о временный сбой (запись тут ни при чём): ' || e.id || E'\n' || msg || E'\nБеру запись ещё раз сам, превью придёт как обычно.'
+      ELSE '⚠️ Короткие: монтаж упал — ' || coalesce(nullif(e.name, ''), e.id) || E'\n' || msg || E'\nДлинные это не держит. Напиши Claude: «Короткие новости, восстановление».' END, 'episode');
+    res := res || jsonb_build_array(jsonb_build_object('id', e.id, 'act', act, 'n', 1));
+  END LOOP;
+  IF jsonb_array_length(res) > 0 THEN RETURN res; END IF;
   FOR e IN
     SELECT k.id, k.direction_id, k.status, coalesce(k.drive_file_id, '') AS file_id, coalesce(k.meta, '{}'::jsonb) AS meta,
            upper(coalesce((SELECT to_jsonb(d)->>'fx_resume' FROM studio_directions d WHERE d.workspace_id = 'main' AND d.id = k.direction_id LIMIT 1), 'TRUE')) = 'TRUE' AS on_
@@ -697,6 +715,7 @@ BEGIN
     res := res || jsonb_build_array(jsonb_build_object('id', e.id, 'act', act, 'n', n + 1));
   END LOOP;
   -- упал до того, как у записи появился номер (раньше такая запись молча терялась): пусть К5 возьмёт её ещё раз, до 3 раз
+  -- короткие (КН3) здесь не трогаем: у них те же имена узлов, их подбирает сторож Студии (steps.watch_short_files)
   IF p_id IS NULL AND node IN ('Отметить файл', 'Найти сценарий', 'Эпизод', 'Статус: запись получена') THEN
     FOR f IN SELECT k.drive_file_id, k.name FROM k_files k JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = k.direction_id
         WHERE k.episode_id IS NULL AND k.seen_at > now() - interval '10 minutes' AND coalesce(to_jsonb(d)->>'format', 'horizontal') <> 'vertical'

@@ -31,9 +31,10 @@ def watch(ws: str = config.WORKSPACE) -> list:
     done = []
     if not n8n.enabled() or not db.table_exists('k_episodes'):
         return done
-    for r in db.q("""SELECT id, direction_id, meta->>'k5_exec' AS ex, coalesce(meta->'resume'->>'state', '') AS state, meta->'resume'->>'why' AS why
-            FROM k_episodes WHERE status IN ('recording', 'rendering') AND mode IN ('rec', 'free') AND coalesce(meta->>'montage_job', '') = ''
-              AND coalesce(meta->>'k5_exec', '') <> '' AND created_at > now() - interval '3 days'
+    # 22.12 (задача 72): и короткие (КН3 — meta.kn3_exec): n8n перезапустился посреди монтажа — выпуск не висит и не держит длинные
+    for r in db.q("""SELECT id, direction_id, coalesce(meta->>'k5_exec', meta->>'kn3_exec') AS ex, coalesce(meta->'resume'->>'state', '') AS state, meta->'resume'->>'why' AS why
+            FROM k_episodes WHERE status IN ('recording', 'rendering') AND mode IN ('rec', 'free', 'vrec') AND coalesce(meta->>'montage_job', '') = ''
+              AND coalesce(meta->>'k5_exec', meta->>'kn3_exec', '') <> '' AND created_at > now() - interval '3 days'
               AND updated_at < now() - make_interval(secs => CASE WHEN meta->'resume'->>'state' = 'wait' THEN %s ELSE %s END)""", (WAIT_S, QUIET_S)):
         if r['state'] == 'wait':
             busy = db.q1("""SELECT 1 FROM k_episodes WHERE id <> %s AND status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours'
@@ -60,6 +61,28 @@ def watch(ws: str = config.WORKSPACE) -> list:
         res = db.q1('SELECT k_montage_failed(%s, %s, %s) AS r', (why, r['ex'], r['id']))['r']
         log.warning('выпуск %s: %s → %s', r['id'], why, res)
         done += res or []
+    return done + watch_short_files(ws)
+
+
+def watch_short_files(ws: str = config.WORKSPACE) -> list:
+    """22.12 (задача 72) короткие: файл отмечен («Отметить файл»), а выпуска нет — КН3 упал между ними, и запись молча пропала бы.
+    Через 3 минуты — снова «новая» (КН3 возьмёт сам), до 3 раз; потом — сообщение."""
+    done = []
+    if not db.table_exists('k_files') or not db.table_exists('k_steps'):
+        return done
+    for f in db.q("""SELECT k.drive_file_id AS id, k.name FROM k_files k JOIN studio_directions d ON d.workspace_id = %s AND d.id = k.direction_id
+            WHERE d.format = 'vertical' AND k.episode_id IS NULL AND k.seen_at BETWEEN now() - interval '6 hours' AND now() - interval '3 minutes'
+              AND NOT EXISTS (SELECT 1 FROM k_episodes e WHERE e.drive_file_id = k.drive_file_id)
+              AND NOT EXISTS (SELECT 1 FROM k_steps s WHERE s.episode_id = 'file:' || k.drive_file_id AND s.step = 'take' AND s.status = 'lost')""", (ws,)):
+        n = db.q1("""INSERT INTO k_steps (episode_id, step, status, started_at, finished_at, attempt, fails, error) VALUES (%s, 'take', 'err', now(), now(), 1, 1, 'КН3 не завёл выпуск')
+            ON CONFLICT (episode_id, step) DO UPDATE SET finished_at = now(), attempt = k_steps.attempt + 1, fails = k_steps.fails + 1, updated_at = now() RETURNING attempt""",
+                  ('file:' + f['id'],))['attempt']
+        if n <= 3:
+            db.x('DELETE FROM k_files WHERE drive_file_id = %s', (f['id'],))
+        else:
+            db.x("UPDATE k_steps SET status = 'lost' WHERE episode_id = %s AND step = 'take'", ('file:' + f['id'],))
+            db.notify(f'⚠️ Короткие: запись «{f["name"] or f["id"]}» не взялась в монтаж, пробовал 4 раза. Напиши Claude: «Короткие новости, восстановление».', 'episode', ws)
+        done.append({'file': f['id'], 'act': 'retake' if n <= 3 else 'lost', 'n': n})
     return done
 
 

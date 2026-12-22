@@ -44,6 +44,83 @@
     "old": "$('Новая запись').first().json.direction_id ] }}",
     "new": "$('Новая запись').first().json.direction_id, String($('Новая запись').first().json.name || '') ] }}",
     "why": "репетиция (22.12): её сценарий — только её файлу (номер в имени), настоящей записи он не достанется"
+   },
+   {
+    "node": "Статус: запись получена",
+    "field": "parameters.query",
+    "old": "'file_name', $5::text, 'format', 'vertical')",
+    "new": "'file_name', $5::text, 'format', 'vertical', 'kn3_exec', $6::text)",
+    "why": "номер запуска КН3 — чтобы сбой коротких разобрал обработчик (k_montage_failed) или сторож Студии"
+   },
+   {
+    "node": "Статус: запись получена",
+    "field": "parameters.options.queryReplacement",
+    "old": "$json.file_name || '' ] }}",
+    "new": "$json.file_name || '', String($execution.id || '') ] }}",
+    "why": "номер запуска КН3 — чтобы сбой коротких разобрал обработчик (k_montage_failed) или сторож Студии"
+   },
+   {
+    "node": "Уже видели?",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Отметить файл",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Сценарий коротких",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Статус: запись получена",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Вставки длинных",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Статус: монтаж",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Сохранить превью",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 3, \"waitBetweenTries\": 3000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Скачать на сервер",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}",
+    "why": "повтор при обрыве связи — как у К5"
+   },
+   {
+    "node": "Монтаж коротких",
+    "field": "__merge__",
+    "old": "",
+    "new": "{\"retryOnFail\": true, \"maxTries\": 5, \"waitBetweenTries\": 5000}",
+    "why": "повтор при обрыве связи — как у К5"
    }
   ]
  }

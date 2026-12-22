@@ -178,7 +178,10 @@
         }
       },
       "alwaysOutputData": true,
-      "executeOnce": true
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "id": "b0d51dc4-4b18-4146-838a-e71a6e665f59",
@@ -214,7 +217,10 @@
           "id": "MCI2CqUz3TyG0shK",
           "name": "Postgres — память бота"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "id": "6bf2346e-a028-434e-a47d-6527344fe62b",
@@ -240,7 +246,10 @@
       },
       "alwaysOutputData": true,
       "executeOnce": true,
-      "notes": "Последний сценарий коротких за 36 ч (КН1). Нет — монтаж без сценария: ведущий, субтитры, паузы и дубли"
+      "notes": "Последний сценарий коротких за 36 ч (КН1). Нет — монтаж без сценария: ведущий, субтитры, паузы и дубли",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "id": "5391e57c-5d30-44fd-9d26-30138ee4081d",
@@ -266,9 +275,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "INSERT INTO k_episodes (id, direction_id, mode, status, drive_file_id, script, meta, updated_at) VALUES ($1, $2, 'vrec', 'recording', $3, (SELECT script FROM k_episodes WHERE id = NULLIF($4::text, '')), jsonb_build_object('script_id', NULLIF($4::text, ''), 'file_name', $5::text, 'format', 'vertical'), now()) ON CONFLICT (id) DO NOTHING; UPDATE k_files SET episode_id = $1 WHERE drive_file_id = $3; INSERT INTO studio_outbox (text, kind) VALUES ('📱 Короткие: запись получена — ' || $5::text || CASE WHEN $4::text = '' THEN E'\\n⚠️ Сценария коротких за 36 ч нет — смонтирую без вставок (ведущий, субтитры, паузы и дубли).' ELSE '' END || E'\\nМонтирую, превью пришлю (обычно 6–15 мин).', 'episode')",
+        "query": "INSERT INTO k_episodes (id, direction_id, mode, status, drive_file_id, script, meta, updated_at) VALUES ($1, $2, 'vrec', 'recording', $3, (SELECT script FROM k_episodes WHERE id = NULLIF($4::text, '')), jsonb_build_object('script_id', NULLIF($4::text, ''), 'file_name', $5::text, 'format', 'vertical', 'kn3_exec', $6::text), now()) ON CONFLICT (id) DO NOTHING; UPDATE k_files SET episode_id = $1 WHERE drive_file_id = $3; INSERT INTO studio_outbox (text, kind) VALUES ('📱 Короткие: запись получена — ' || $5::text || CASE WHEN $4::text = '' THEN E'\\n⚠️ Сценария коротких за 36 ч нет — смонтирую без вставок (ведущий, субтитры, паузы и дубли).' ELSE '' END || E'\\nМонтирую, превью пришлю (обычно 6–15 мин).', 'episode')",
         "options": {
-          "queryReplacement": "={{ [ $json.episode_id, $json.direction_id, $json.file_id, $json.script_id || '', $json.file_name || '' ] }}"
+          "queryReplacement": "={{ [ $json.episode_id, $json.direction_id, $json.file_id, $json.script_id || '', $json.file_name || '', String($execution.id || '') ] }}"
         }
       },
       "credentials": {
@@ -276,7 +285,10 @@
           "id": "MCI2CqUz3TyG0shK",
           "name": "Postgres — память бота"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "id": "aa8614e5-46e4-4cc4-99d0-371f3c210aa6",
@@ -304,7 +316,10 @@
           "id": "iIalyrDIP0hwQiM2",
           "name": "Конвейер — ключ сервера монтажа"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
     },
     {
       "id": "1e135047-0729-42fc-83a5-9d9a0f70c2c5",
@@ -617,7 +632,10 @@
       },
       "alwaysOutputData": true,
       "executeOnce": true,
-      "notes": "Файлы вставок длинного выпуска, из которого КН1 написал сценарий (script.v.from)"
+      "notes": "Файлы вставок длинного выпуска, из которого КН1 написал сценарий (script.v.from)",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "id": "b9272a29-619a-4f34-bf16-691a96dd85df",
@@ -653,7 +671,10 @@
           "id": "MCI2CqUz3TyG0shK",
           "name": "Postgres — память бота"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "id": "e6ae6b81-7bf7-48bc-b11d-009d541675b4",
@@ -681,7 +702,10 @@
           "id": "iIalyrDIP0hwQiM2",
           "name": "Конвейер — ключ сервера монтажа"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
     },
     {
       "id": "8bd8c74c-03f1-4afa-b759-c14704dccb51",
@@ -871,7 +895,10 @@
           "id": "MCI2CqUz3TyG0shK",
           "name": "Postgres — память бота"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     }
   ],
   "connections": {

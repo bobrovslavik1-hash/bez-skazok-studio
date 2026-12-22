@@ -176,6 +176,43 @@ m = out()
 check([a[0]['act'] for a in acts] == ['retake'] * 3 + ['lost'] and all(len(a) == 1 for a in acts) and len(m) == 1 and 'моя запись.mov' in m[0], 'запись без номера: три раза берём снова, потом сообщение; чужую (короткие) не трогаем', (acts, m))
 check(failed('Сервер свободен?: что-то', 'x9') == [], 'сбой до записи — ничего не трогаем')
 
+# ---------- короткие (КН3, 22.12, задача 72): сбой не висит молча и не держит длинные ----------
+db.x('DELETE FROM k_episodes'), db.x('DELETE FROM k_files'), db.x('DELETE FROM k_steps'), out()
+
+
+def short(i, ex, file='vf1', status='rendering', meta=None):
+    rec(i, status=status, ex=None, mode='vrec', direction='v916', file=file, meta=dict({'kn3_exec': ex}, **(meta or {})))
+
+
+short('sh1', 'n1'), rec('long1', ex='k1')
+r, m = failed('Монтаж коротких: The service refused the connection - perhaps it is offline', 'n1'), out()
+check(r == [{'id': 'sh1', 'act': 'redo', 'n': 1}] and row('sh1')[0] == 'error' and row('long1')[0] == 'rendering' and not db.q1("SELECT 1 FROM k_files WHERE drive_file_id = 'vf1'")
+      and len(m) == 1 and 'сам' in m[0], 'короткие: временный сбой — запись берём ещё раз сама, длинный выпуск не тронут', (r, m))
+short('sh2', 'n2')
+r, m = failed('Монтаж коротких: The service refused the connection - perhaps it is offline', 'n2'), out()
+check(r[0]['act'] == 'error' and row('sh2')[0] == 'error' and len(m) == 1 and 'монтаж упал' in m[0], 'короткие: второй раз на той же записи — «Ошибка» и сообщение', (r, m))
+short('sh3', 'n3', file='vf3', status='recording')
+r = failed('Ошибка: загрузка: в файле нет видео или звука', 'n3')
+check(r[0]['act'] == 'error', 'короткие: дело в записи — сразу «Ошибка»', r)
+short('sh4', 'n4', file='rehearse_short-1-reh')
+check(failed('Статус: монтаж (задача): Request failed with status code 404', 'n4')[0]['act'] == 'error', 'репетиция второй раз не берётся (файл уже забран)')
+short('sh5', 'n5', file='vf5')
+check(failed('Статус: монтаж (задача): Request failed with status code 404', 'n5')[0]['act'] == 'redo', 'короткие: сервер забыл задачу — берём запись ещё раз')
+out()
+steps.n8n.enabled, _en = (lambda: True), steps.n8n.enabled
+ago = lambda i, m_: db.x("INSERT INTO k_files (drive_file_id, direction_id, name, seen_at) VALUES (%s, 'v916', 'IMG_7.MOV', now() - %s * interval '1 minute') ON CONFLICT (drive_file_id) DO UPDATE SET seen_at = EXCLUDED.seen_at, episode_id = NULL", (i, m_))  # noqa: E731
+ago('vlost', 1)
+check(steps.watch_short_files() == [], 'короткие: файл отмечен только что — ждём')
+acts = []
+for i in range(5):
+    ago('vlost', 5)
+    acts += [x['act'] for x in steps.watch_short_files()]
+m = out()
+check(acts == ['retake'] * 3 + ['lost'] and len(m) == 1 and 'IMG_7.MOV' in m[0], 'короткие: файл есть, выпуска нет — три раза берём снова, потом одно сообщение', (acts, m))
+ago('vdone', 5), short('sh6', 'n6', file='vdone')
+check(steps.watch_short_files() == [], 'короткие: у файла есть выпуск — не трогаем')
+steps.n8n.enabled = _en
+
 # ---------- сторож: n8n перезапустился, обработчик не сработал ----------
 db.x('DELETE FROM k_episodes'), db.x('DELETE FROM k_files')
 STAT, asked = {}, []
@@ -191,7 +228,11 @@ def fake(eid, with_data=True):
 
 
 steps.n8n.enabled, steps.n8n.execution = (lambda: True), fake
-STAT.update(w1='running', w2='crashed', w3='down', w4='canceled', w5='error')
+STAT.update(w1='running', w2='crashed', w3='down', w4='canceled', w5='error', sw='crashed')
+short('shw', 'sw', file='vfw')
+r = [x for x in steps.watch() if x['id'] == 'shw']
+check(r and r[0]['act'] == 'redo' and row('shw')[0] == 'error', 'короткие: n8n перезапустился посреди монтажа — сторож не даёт висеть', r)
+db.x("DELETE FROM k_episodes WHERE id = 'shw'"), out()
 for i in range(1, 7):
     rec('w%d' % i, ex='w%d' % i, ago=1 if i == 5 else 5)
 r = {x['id']: x['act'] for x in steps.watch()}

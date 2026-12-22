@@ -79,6 +79,13 @@ const P2 = run('Превью', items([{}]), n => ({ 'Эпизод': items([E]), 
 ok(/🎨 Плашки: красные · заставка: фирменная/.test(P2.text) && P2.meta.v_result.look.plates === 'red' && P2.meta.v_result.intro.variant === 'brand' && !P2.meta.v_result.intro.png,
   'превью: вид ролика (плашки, заставка) — в сообщении и в итоге для статистики (19.12)');
 ok(!/🎨/.test(P.text) && P.meta.v_result.look === null, 'старый сервер монтажа без look — как было');
+// 22.12 (задача 72): сбой коротких разбирает обработчик по номеру запуска; обрыв связи — повтор узла, а не «Ошибка»
+ok(/'kn3_exec', \$6::text/.test(N['Статус: запись получена'].parameters.query) && /\$execution\.id/.test(N['Статус: запись получена'].parameters.options.queryReplacement),
+  'номер запуска КН3 — в выпуске (его ищет k_montage_failed)');
+ok(['Уже видели?', 'Отметить файл', 'Сценарий коротких', 'Статус: запись получена', 'Вставки длинных', 'Статус: монтаж', 'Сохранить превью', 'Скачать на сервер', 'Монтаж коротких']
+  .every(n => N[n].retryOnFail && N[n].maxTries >= 3), 'обрыв связи — узел повторяется, как у К5');
+ok(/meta->>'rehearsal'/.test(N['Сценарий коротких'].parameters.query) && /position\(id in \$2::text\)/.test(N['Сценарий коротких'].parameters.query) && /json\.name/.test(N['Сценарий коротких'].parameters.options.queryReplacement),
+  'сценарий репетиции достаётся только её файлу');
 // 22.12 (задача 72, Л1): дубли по сценарию и «слух» у коротких
 ok(/coalesce\(to_jsonb\(d\)->>'fx_script_align', 'TRUE'\) AS fx_script_align/.test(q) && /coalesce\(to_jsonb\(d\)->>'fx_ear', 'FALSE'\) AS fx_ear/.test(q),
   'переключатели «Дубли по сценарию» и «Слух» читаются (нет столбца — как по умолчанию)');
