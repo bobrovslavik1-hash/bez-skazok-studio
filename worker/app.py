@@ -5962,16 +5962,19 @@ async def progress(episode_id: str = ''):
             'steps': step_brief(eps), 'busy': busy, 'queued': queued, 'waiting': waiting}
 
 
-def step_brief(eps):
-    """Шаги выпусков (22.12): что сделано, сколько длилось, с какой попытки. Папок не создаёт."""
+def step_brief(eps=None):
+    """Шаги выпусков (22.12): что сделано, сколько длилось, с какой попытки. Папок не создаёт. None — все выпуски, что лежат на сервере."""
     if not STEPS_ON:
         return {}
+    if eps is None:
+        eps = sorted(e for e in os.listdir(MEDIA) if os.path.isfile(os.path.join(MEDIA, e, steps.FILE)))[-200:]
     return {e: steps.brief(os.path.join(MEDIA, e)) for e in eps if os.path.isdir(os.path.join(MEDIA, e))}
 
 
 @app.get('/steps')
 async def steps_ep(episode_id: str = ''):
-    return {'on': STEPS_ON, 'steps': step_brief({clean(x) for x in str(episode_id or '').split(',')[:40] if x.strip()})}
+    """Отметки шагов: episode_id — через запятую; пусто — все выпуски на сервере (Студия копирует их в базу, k_steps)."""
+    return {'on': STEPS_ON, 'steps': step_brief({clean(x) for x in str(episode_id or '').split(',')[:40] if x.strip()} or None)}
 
 
 @app.get('/health')

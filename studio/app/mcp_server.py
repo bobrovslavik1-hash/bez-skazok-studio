@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory
+from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -207,6 +207,13 @@ async def redo_episode(episode_id: str) -> dict:
     """Пересобрать выпуск — то же, что кнопка «Пересобрать» в Студии: запись заново пройдёт монтаж под новым номером
     (старт в течение 2 минут), старый выпуск станет «Заменён новым». Только по просьбе человека."""
     return await _run(_src_call, services.episode_action, episode_id, 'redo', 'claude-mcp')
+
+
+@mcp.tool()
+async def montage_steps(episode_id: str = '', limit: int = 5) -> list:
+    """Шаги монтажа выпуска (скачивание, звук, расшифровка, план, сборка, кадры): сколько длился каждый, с какой попытки, был ли взят
+    готовым, сбои К5 и продолжение после них. episode_id пусто — последние limit выпусков. Для разбора сбоя и замера скорости."""
+    return await _run(steps.show, episode_id, limit)
 
 
 @mcp.tool()

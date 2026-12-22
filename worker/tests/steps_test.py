@@ -181,7 +181,9 @@ class Server:
         s.bind(('127.0.0.1', 0))
         self.port = s.getsockname()[1]
         s.close()
-        self.env = dict(os.environ, MEDIA_DIR=media, STATE_DIR=state, WORKER_KEY='k', LOCAL_ASR='0', PYTHONUNBUFFERED='1')
+        tmp = os.path.join(TMP, 'srv_tmp')   # своя /tmp: убитый сервер оставляет там мелочь (*.ffprog) — другим тестам она мешает
+        os.makedirs(tmp, exist_ok=True)
+        self.env = dict(os.environ, MEDIA_DIR=media, STATE_DIR=state, WORKER_KEY='k', LOCAL_ASR='0', PYTHONUNBUFFERED='1', TMPDIR=tmp)
         self.log = open(os.path.join(TMP, 'server.log'), 'ab')
         self.p = None
 

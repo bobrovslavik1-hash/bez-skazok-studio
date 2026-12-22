@@ -617,6 +617,96 @@ INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news
 -- Включено — план сервера, нет ответа — план n8n. Узел «Направления» К5 передаёт его с 22.12
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_plan_py TEXT;
 UPDATE studio_directions SET fx_plan_py = 'FALSE' WHERE fx_plan_py IS NULL;
+-- 22.12, задача 70 (Главный план 10.2) «Сбой повторяет один шаг»: монтаж К5 после сбоя продолжается под тем же номером, готовые шаги
+-- (запись, звук, слова, куски сборки) берутся готовыми. Выключено — как до 22.12: временный сбой — один раз пересборка под новым номером.
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_resume TEXT;
+UPDATE studio_directions SET fx_resume = 'TRUE' WHERE fx_resume IS NULL;
+-- шаги выпуска: копия отметок сервера монтажа (steps.json в папке выпуска) и сбои К5 (шаг «k5»); пишет Студия (steps.sync) и k_montage_failed
+CREATE TABLE IF NOT EXISTS k_steps (
+  episode_id TEXT NOT NULL, step TEXT NOT NULL, status TEXT, input_hash TEXT, artifact_path TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ,
+  seconds REAL, attempt INT NOT NULL DEFAULT 1, fails INT NOT NULL DEFAULT 0, reused INT NOT NULL DEFAULT 0, error TEXT, note TEXT,
+  updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (episode_id, step));
+-- Монтаж К5 остановился: p_msg — «узел: ошибка», p_exec — запуск n8n, p_id — выпуск (знает только сторож Студии steps.watch).
+-- Зовут: обработчик «К5 · 🚑 Сбой монтажа» и Студия (n8n перезапустился — обработчик не сработал). Один запуск разбирается один раз.
+-- Решение: продолжить с того же места (state = wait, запись снова «новая» — К5 возьмёт её в течение 2 минут) или «Ошибка» и сообщение.
+-- Не продолжаем: дело в самой записи или ключе; сервер монтажа сам уже повторял шаг и не смог; та же ошибка второй раз; продолжали уже 3 раза.
+CREATE OR REPLACE FUNCTION k_montage_failed(p_msg TEXT, p_exec TEXT DEFAULT NULL, p_id TEXT DEFAULT NULL) RETURNS JSONB LANGUAGE plpgsql AS $f$
+DECLARE
+  msg TEXT := left(btrim(coalesce(p_msg, '')), 300);
+  node TEXT := left(btrim(split_part(coalesce(p_msg, ''), ':', 1)), 80);   -- узел К5, на котором упало
+  ex TEXT := coalesce(p_exec, '');
+  -- временное: сеть, перегрузка, перезапуск — по кодам и по словам узлов n8n («The service refused the connection - perhaps it is offline»)
+  trans BOOLEAN := coalesce(p_msg, '') ~* '(\y(500|502|503|504|520|522|524|529|429)\y|service unavailable|internal server error|bad gateway|gateway time-?out|timed? ?-?out|etimedout|econnreset|econnrefused|econnaborted|enotfound|epipe|eai_again|socket hang up|fetch failed|overloaded|too many requests|failed to process your request|refused the connection|cannot be established|perhaps it is offline|closed unexpectedly|closed the connection|currently not available|try again later|temporarily unavailable|connection (terminated|reset|refused|aborted|broken|error)|terminating connection|перезапус|оборвал|не ответил)';
+  -- повтор не поможет: дело в записи, доступе, ключе или деньгах на счёте; остановил человек
+  dead BOOLEAN := coalesce(p_msg, '') ~* '(нет видео или звука|\y40[134]\y|notfound|not found for url|forbidden|insufficient|credit balance|invalid x-api-key|authorization failed|остановлен вручную|больше 2,5 часа)';
+  e RECORD; f RECORD; prev JSONB; n INT; act TEXT; res JSONB := '[]'::jsonb; took INT := 0;
+BEGIN
+  IF node IN ('Ошибка', 'Статус', 'AssemblyAI', 'Claude', 'Слот', 'Ждём', 'Готово', 'Сбой', 'Сообщить') THEN   -- «Ошибка: монтаж: …» — двоеточие в самом имени узла
+    node := left(btrim(split_part(p_msg, ':', 1) || ':' || split_part(p_msg, ':', 2)), 80);
+  END IF;
+  IF node LIKE 'Статус: %' THEN dead := FALSE; END IF;   -- 404 на вопрос о задаче: сервер её забыл — продолжить как раз поможет
+  FOR e IN
+    SELECT k.id, k.direction_id, k.status, coalesce(k.drive_file_id, '') AS file_id, coalesce(k.meta, '{}'::jsonb) AS meta,
+           upper(coalesce((SELECT to_jsonb(d)->>'fx_resume' FROM studio_directions d WHERE d.workspace_id = 'main' AND d.id = k.direction_id LIMIT 1), 'TRUE')) = 'TRUE' AS on_
+    FROM k_episodes k
+    WHERE k.status IN ('recording', 'rendering') AND k.mode IN ('rec', 'free') AND coalesce(k.meta->>'montage_job', '') = ''
+      AND coalesce(k.meta->'resume'->>'state', '') <> 'wait'
+      AND CASE WHEN p_id IS NOT NULL THEN k.id = p_id AND (ex = '' OR coalesce(k.meta->>'k5_exec', '') = ex)
+               WHEN ex <> '' AND k.meta->>'k5_exec' IS NOT NULL THEN k.meta->>'k5_exec' = ex
+               ELSE k.updated_at > now() - interval '3 hours' END
+    ORDER BY k.created_at FOR UPDATE OF k
+  LOOP
+    prev := CASE WHEN jsonb_typeof(e.meta->'resume') = 'object' THEN e.meta->'resume' ELSE '{}'::jsonb END;
+    IF ex <> '' AND prev->>'exec' = ex THEN CONTINUE; END IF;   -- этот запуск уже разобрали
+    n := coalesce((prev->>'n')::int, 0);
+    act := 'error';
+    IF e.on_ THEN
+      IF n < 3 AND NOT dead AND e.file_id <> ''
+         AND (trans OR (node NOT IN ('Ошибка: загрузка', 'Ошибка: монтаж') AND coalesce(prev->>'why', '') <> msg)) THEN
+        act := 'resume';
+      END IF;
+    ELSIF trans AND NOT dead AND coalesce(e.meta->>'file_name', '') <> '' AND NOT EXISTS (
+        SELECT 1 FROM k_episodes o WHERE o.direction_id = e.direction_id AND o.meta->>'file_name' = e.meta->>'file_name'
+          AND o.meta->>'auto_redo' = 'true' AND o.created_at > now() - interval '12 hours') THEN
+      act := 'redo';
+    END IF;
+    IF act = 'resume' THEN
+      UPDATE k_episodes SET status = 'recording', updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('resume', jsonb_build_object('state', 'wait', 'n', n + 1, 'step', node, 'why', msg, 'at', now(), 'exec', ex, 'was', e.status,
+               'log', coalesce(prev->'log', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('at', now(), 'step', node, 'why', msg)))) WHERE id = e.id;
+      DELETE FROM k_files WHERE drive_file_id = e.file_id OR episode_id = e.id;
+    ELSIF act = 'redo' THEN
+      UPDATE k_episodes SET status = 'redo', updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('fail', msg, 'auto_redo', true) WHERE id = e.id;
+      DELETE FROM k_files WHERE episode_id = e.id;
+      INSERT INTO studio_outbox (text, kind) VALUES ('🔁 Монтаж споткнулся о временный сбой внешнего сервиса (запись тут ни при чём): ' || e.id || E'\n' || msg
+        || E'\nПересобираю сам — один раз. Превью придёт как обычно, нажимать ничего не надо.', 'episode');
+    ELSE
+      UPDATE k_episodes SET status = 'error', updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('fail', msg)
+        || CASE WHEN n > 0 THEN jsonb_build_object('resume', prev || jsonb_build_object('state', 'fail', 'exec', ex)) ELSE '{}'::jsonb END WHERE id = e.id;
+      INSERT INTO studio_outbox (text, kind) VALUES ('⚠️ Монтаж упал: ' || e.id || E'\n' || msg || CASE WHEN n > 0 THEN E'\nПробовал продолжить сам — не помогло (повторов: ' || n || ').' ELSE '' END
+        || E'\nВыпуск помечен «Ошибка» — в Студии можно нажать «Пересобрать».', 'episode');
+    END IF;
+    INSERT INTO k_steps (episode_id, step, status, started_at, finished_at, attempt, fails, error) VALUES (e.id, 'k5', CASE act WHEN 'error' THEN 'err' ELSE act END, now(), now(), n + 1, n + 1, msg)
+      ON CONFLICT (episode_id, step) DO UPDATE SET status = EXCLUDED.status, finished_at = now(), attempt = EXCLUDED.attempt, fails = k_steps.fails + 1, error = EXCLUDED.error, updated_at = now();
+    res := res || jsonb_build_array(jsonb_build_object('id', e.id, 'act', act, 'n', n + 1));
+  END LOOP;
+  -- упал до того, как у записи появился номер (раньше такая запись молча терялась): пусть К5 возьмёт её ещё раз, до 3 раз
+  IF p_id IS NULL AND node IN ('Отметить файл', 'Найти сценарий', 'Эпизод', 'Статус: запись получена') THEN
+    FOR f IN SELECT k.drive_file_id, k.name FROM k_files k JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = k.direction_id
+        WHERE k.episode_id IS NULL AND k.seen_at > now() - interval '10 minutes' AND coalesce(to_jsonb(d)->>'format', 'horizontal') <> 'vertical'
+    LOOP
+      INSERT INTO k_steps (episode_id, step, status, started_at, finished_at, attempt, fails, error) VALUES ('file:' || f.drive_file_id, 'take', 'err', now(), now(), 1, 1, msg)
+        ON CONFLICT (episode_id, step) DO UPDATE SET finished_at = now(), attempt = k_steps.attempt + 1, fails = k_steps.fails + 1, error = EXCLUDED.error, updated_at = now()
+        RETURNING attempt INTO took;
+      IF took <= 3 THEN
+        DELETE FROM k_files WHERE drive_file_id = f.drive_file_id;
+      ELSE
+        INSERT INTO studio_outbox (text, kind) VALUES ('⚠️ Запись «' || coalesce(f.name, f.drive_file_id) || E'» не взялась в монтаж, пробовал 4 раза.\n' || msg || E'\nНапиши Claude: «запись не взялась в монтаж».', 'episode');
+      END IF;
+      res := res || jsonb_build_array(jsonb_build_object('file', f.drive_file_id, 'act', CASE WHEN took <= 3 THEN 'retake' ELSE 'lost' END, 'n', took));
+    END LOOP;
+  END IF;
+  RETURN res;
+END $f$;
 -- 22.12, задача 69: Fable 5.2 ($8/$40) до сегодня считалась по цене Sonnet ($2/$10) — один раз поправить записанное (тест моделей 16.12)
 UPDATE studio_costs SET usd = round((input_tokens * 8.0 + output_tokens * 40.0) / 1e6, 5)
   WHERE model ILIKE '%fable%' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:fable_price_2212');

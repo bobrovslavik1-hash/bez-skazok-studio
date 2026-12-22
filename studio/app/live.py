@@ -189,7 +189,12 @@ def _job_stage(j: dict | None, now: float, wait_note: str = '') -> dict:
 def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict | None:
     tl = _timeline(r.get('tl'))
     st = r['status']
-    t_rec = _first(tl, ('recording',)) or _ts(r['created_at'])
+    t_rec = t_start = _first(tl, ('recording',)) or _ts(r['created_at'])
+    # 22.12 (задача 70): сбой — монтаж продолжается под тем же номером; этапы считаем с момента продолжения, общее время — с начала
+    rz = r.get('resume') if isinstance(r.get('resume'), dict) and (r.get('resume') or {}).get('state') in ('wait', 'run') else {}
+    t_rs = _ts(rz.get('at')) if rz else None
+    if t_rs:
+        t_rec = t_rs
     t_rend = _first(tl, ('rendering',), t_rec)
     t_prev = _first(tl, ('preview_ready', 'partial'), t_rend or t_rec) if t_rend else None
     mjob = r.get('mjob') if isinstance(r.get('mjob'), dict) else {}
@@ -198,7 +203,7 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
     busy = (w or {}).get('busy') or {}
     other_busy = busy.get('ep') and busy.get('ep') != r['id']
     wait_note = 'сервер монтажа занят другим выпуском — следующий в очереди' if other_busy else ''
-    base = {'id': r['id'], 'title': r.get('title') or r['id'], 'dir': r['direction_id'], 'since': _iso(t_rec), 'acts': []}
+    base = {'id': r['id'], 'title': r.get('title') or r['id'], 'dir': r['direction_id'], 'since': _iso(t_start), 'acts': []}
     worker_note = '' if w else 'сервер монтажа не ответил — проценты не видны'
     if w and w.get('old'):
         worker_note = 'сервер монтажа ещё старой версии — проценты появятся после его обновления'
@@ -243,12 +248,22 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
                     pct=None, eta=None, stages=[{'k': 'queue', 't': 'Пересборка заказана', 'st': 'run',
                                                  'label': 'ждёт монтажа: запись возьмётся с сервера, без скачивания'}], note='')
 
-    fetch = next((j for j in reversed(jobs) if j.get('kind') == 'fetch' and float(j.get('created') or 0) >= t_rec - 120), None)
+    rs_note = ''
+    if t_rs:
+        rs_note = 'Был сбой (%s) — продолжено с того же места, готовое не переделывалось' % str(rz.get('why') or rz.get('step') or 'без подробностей')[:160]
+        if st == 'recording' and rz.get('state') == 'wait':
+            return dict(base, kind='rec', state='run', head='Был сбой — продолжу с того же места в течение 2 минут', pct=None, eta=None, err=None, warn=[str(rz.get('why') or '')[:200]],
+                        stages=[{'k': 'found', 't': 'Запись получена', 'st': 'done', 'at': _iso(t_start), 'note': r.get('file_name') or ''},
+                                {'k': 'resume', 't': 'Продолжение после сбоя', 'st': 'run', 'label': 'готовое не переделывается, нажимать ничего не надо (повтор %s из 3)' % (rz.get('n') or 1)}],
+                        note=worker_note)
+    fetch = next((j for j in reversed(jobs) if j.get('kind') == 'fetch' and (t_rs or float(j.get('created') or 0) >= t_rec - 120)), None)
     lo_r = (t_rend or now + 1) - 120
     hi_r = (t_prev or now) + 5
     renders = [j for j in jobs if j.get('kind') == 'render' and lo_r <= float(j.get('created') or 0) <= hi_r]
+    if t_rs:   # та же задача могла идти и до сбоя (упал только n8n, сервер монтажа собирал дальше)
+        renders = [j for j in jobs if j.get('kind') == 'render' and t_rend and (j.get('status') in ('queued', 'running') or float(j.get('finished') or 0) >= t_rs)]
     S = {k: {'k': k, 't': t, 'st': 'wait'} for k, t in REC_STAGES}
-    S['found'].update(st='done', at=_iso(t_rec), note=r.get('file_name') or '')
+    S['found'].update(st='done', at=_iso(t_start), note=r.get('file_name') or '')
 
     # скачивание и лёгкая копия
     if fetch:
@@ -368,7 +383,7 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
             eta = max(20.0, cur['exp'] - cur['el'])
     head = (cur.get('label') or cur['t']) if cur and state == 'run' else ''
     if state == 'done':
-        head = 'Превью готово — можно смотреть' + (' · весь монтаж %s' % _mins(t_prev - t_rec) if t_prev else '')
+        head = 'Превью готово — можно смотреть' + (' · весь монтаж %s' % _mins(t_prev - t_start) if t_prev else '')
     elif state == 'err':
         head = 'Остановился на этапе «%s»' % S[err['stage']]['t']
     acts = []
@@ -381,7 +396,7 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
         acts.append('hide')
     elif state == 'done':
         acts.append('hide')
-    warn = [x for s in stages for x in (s.get('warn') or [])]
+    warn = ([rs_note] if rs_note else []) + [x for s in stages for x in (s.get('warn') or [])]
     return dict(base, kind='rec', state=state, head=head, pct=pct, eta=int(eta) if eta else None, stages=stages, err=err,
                 warn=warn[-6:], acts=acts, note=worker_note, t_done=t_prev, t_err=_ts(r.get('updated_at')) if state == 'err' else None)
 
@@ -497,7 +512,7 @@ def _build() -> dict:
         return {'items': [], 'poll': 30, 'now': _iso(now)}
     dirs = _dirs()
     recs = db.q("""SELECT e.id, e.direction_id, e.status, e.created_at, e.updated_at, e.drive_file_id,
-            e.meta->'timeline' AS tl, e.meta->>'fail' AS fail, e.meta->'montage_job' AS mjob, e.meta->>'file_name' AS file_name,
+            e.meta->'timeline' AS tl, e.meta->>'fail' AS fail, e.meta->'montage_job' AS mjob, e.meta->>'file_name' AS file_name, e.meta->'resume' AS resume,
             e.meta->>'live_hide' AS hide,
             coalesce(e.script->>'yt_title', e.script->>'title', s.script->>'yt_title', s.script->>'title') AS title
         FROM k_episodes e LEFT JOIN k_episodes s ON s.id = e.meta->>'script_id'

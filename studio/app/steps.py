@@ -1,17 +1,115 @@
 """Шаги выпуска (22.12, Главный план 10.2–10.3, задача 70): сбой повторяет один шаг, а не весь монтаж.
 
+Кто что делает: сервер монтажа отмечает шаги в папке выпуска (worker/steps.py) и сам повторяет скачивание и сборку; упал процесс К5 —
+функция базы k_montage_failed решает, продолжать ли (её зовёт обработчик «К5 · 🚑 Сбой монтажа»), и К5 берёт тот же номер снова:
+готовые шаги проходят за секунды. Здесь — то, чего они не видят:
+watch — n8n перезапустился посреди монтажа: обработчик сбоя не срабатывает, выпуск висел бы «в монтаже» два часа. Спрашиваем n8n,
+жив ли запуск (meta.k5_exec), и зовём ту же k_montage_failed. Ждёт продолжения слишком долго — «Ошибка» и сообщение.
+sync — копия отметок сервера монтажа в базу (k_steps): сколько длился каждый шаг, с какой попытки (папки живут 7 дней, таблица — всегда).
 plan_check — «План монтажа в коде» (fx_plan_py): пока выключен, К5 считает план в n8n, а сервер монтажа — тот же план рядом
 (meta.stats.plan_py: same, diff). PLAN_NEED записей подряд без отличий — включаем сами один раз и пишем в Telegram; выключил владелец —
 больше не включаем. Разошлись — одно сообщение на выпуск: монтаж шёл по плану n8n, ролик это не трогает."""
+import datetime as dt
 import logging
 import time
 
-from . import config, db
+import httpx
+
+from . import config, db, n8n
 
 log = logging.getLogger('studio.steps')
 PLAN_NEED = 5   # записей подряд без отличий (решение Алекса — Главный план 10.3: «пять выпусков считают оба, потом Python»)
+QUIET_S = 180   # столько секунд выпуск не менялся — пора спросить n8n, жив ли запуск (раньше — его, возможно, уже разбирает обработчик сбоя)
+WAIT_S = 1800   # ждёт продолжения дольше получаса, а сервер свободен — К5 запись не берёт
+NAMES = {'fetch': 'Скачивание', 'audio': 'Звук', 'asr': 'Расшифровка', 'plan': 'План монтажа', 'render': 'Сборка', 'frames': 'Кадры для проверки',
+         'k5': 'Сбой К5', 'take': 'Запись взята в монтаж'}
 
 
+# ---------- монтаж оборвался, а обработчик сбоя этого не видел ----------
+def watch(ws: str = config.WORKSPACE) -> list:
+    """Выпуски «в монтаже», чей запуск К5 уже закончился, → k_montage_failed. Вернёт её ответы и то, что пометила сама."""
+    done = []
+    if not n8n.enabled() or not db.table_exists('k_episodes'):
+        return done
+    for r in db.q("""SELECT id, direction_id, meta->>'k5_exec' AS ex, coalesce(meta->'resume'->>'state', '') AS state, meta->'resume'->>'why' AS why
+            FROM k_episodes WHERE status IN ('recording', 'rendering') AND mode IN ('rec', 'free') AND coalesce(meta->>'montage_job', '') = ''
+              AND coalesce(meta->>'k5_exec', '') <> '' AND created_at > now() - interval '3 days'
+              AND updated_at < now() - make_interval(secs => CASE WHEN meta->'resume'->>'state' = 'wait' THEN %s ELSE %s END)""", (WAIT_S, QUIET_S)):
+        if r['state'] == 'wait':
+            busy = db.q1("""SELECT 1 FROM k_episodes WHERE id <> %s AND status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours'
+                AND coalesce(meta->'resume'->>'state', '') <> 'wait' LIMIT 1""", (r['id'],))
+            if busy:   # сервер собирает другой выпуск — подождём, это нормально
+                continue
+            if db.x("""UPDATE k_episodes SET status = 'error', updated_at = now(), meta = meta || jsonb_build_object('fail', 'Продолжение: К5 не взял запись снова',
+                    'resume', (meta->'resume') || '{"state": "fail"}'::jsonb) WHERE id = %s AND status = 'recording' AND meta->'resume'->>'state' = 'wait'""", (r['id'],)):
+                db.notify(f'⚠️ Монтаж не продолжился: {r["id"]}\nБыл сбой: {(r["why"] or "")[:200]}\nК5 полчаса не берёт запись снова — проверь, что она лежит в папке '
+                          'направления на Диске и направление включено. Потом нажми «Пересобрать» в Студии.', 'episode', ws)
+                done.append({'id': r['id'], 'act': 'wait_too_long'})
+            continue
+        try:
+            st = str(n8n.execution(r['ex'], with_data=False).get('status') or '')
+        except n8n.N8nError as e:
+            if '404' not in str(e):   # n8n сам сейчас не отвечает — спросим через минуту
+                log.info('запуск %s выпуска %s: %s', r['ex'], r['id'], e)
+                continue
+            st = 'gone'
+        if st in ('running', 'waiting', 'new', ''):
+            continue
+        why = 'Монтаж остановлен вручную в n8n' if st == 'canceled' else 'Запуск монтажа в n8n оборвался (n8n перезапускался)' if st in ('crashed', 'gone') \
+            else f'Запуск монтажа в n8n закончился ({st}), а выпуск не готов'
+        res = db.q1('SELECT k_montage_failed(%s, %s, %s) AS r', (why, r['ex'], r['id']))['r']
+        log.warning('выпуск %s: %s → %s', r['id'], why, res)
+        done += res or []
+    return done
+
+
+# ---------- отметки шагов сервера монтажа → база ----------
+def _ts(v):
+    return dt.datetime.fromtimestamp(float(v), dt.timezone.utc) if v else None
+
+
+def sync() -> int:
+    """Отметки шагов сервера монтажа → k_steps (сколько строк записано или обновлено)."""
+    if not config.WORKER_KEY:
+        return 0
+    try:
+        r = httpx.get(config.WORKER_URL + '/steps', headers={'X-Worker-Key': config.WORKER_KEY}, timeout=10)
+        data = r.json().get('steps') if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return 0
+    n = 0
+    for ep, st in (data or {}).items():
+        for name, x in (st or {}).items():
+            n += db.x("""INSERT INTO k_steps (episode_id, step, status, input_hash, artifact_path, started_at, finished_at, seconds, attempt, fails, reused, error, note)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (episode_id, step) DO UPDATE SET status = EXCLUDED.status,
+                    input_hash = EXCLUDED.input_hash, artifact_path = EXCLUDED.artifact_path, started_at = EXCLUDED.started_at, finished_at = EXCLUDED.finished_at,
+                    seconds = EXCLUDED.seconds, attempt = EXCLUDED.attempt, fails = EXCLUDED.fails, reused = EXCLUDED.reused, error = EXCLUDED.error,
+                    note = EXCLUDED.note, updated_at = now()
+                WHERE (k_steps.status, k_steps.finished_at, k_steps.attempt, k_steps.reused, k_steps.input_hash, k_steps.fails)
+                    IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.finished_at, EXCLUDED.attempt, EXCLUDED.reused, EXCLUDED.input_hash, EXCLUDED.fails)""",
+                      (str(ep)[:120], str(name)[:40], x.get('st'), x.get('fp'), ', '.join(x.get('files') or [])[:300] or None, _ts(x.get('at')), _ts(x.get('end')),
+                       x.get('secs'), int(x.get('try') or 1), int(x.get('fails') or 0), int(x.get('reused') or 0), (x.get('err') or x.get('last_err') or None),
+                       x.get('note') or None))
+    return n
+
+
+def show(eid: str = '', limit: int = 5) -> list:
+    """Шаги выпусков словами: сколько длился каждый, попытки, сбои. eid — один выпуск, пусто — последние limit."""
+    if not db.table_exists('k_steps'):
+        return []
+    ids = [eid] if eid else [r['id'] for r in db.q("""SELECT s.episode_id AS id FROM k_steps s WHERE s.episode_id NOT LIKE 'file:%%'
+        GROUP BY 1 ORDER BY max(s.started_at) DESC NULLS LAST LIMIT %s""", (max(1, min(int(limit), 30)),))]
+    out = []
+    for i in ids:
+        rows = db.q('SELECT * FROM k_steps WHERE episode_id = %s ORDER BY started_at NULLS LAST', (i,))
+        e = db.q1("SELECT status, meta->'resume' AS resume FROM k_episodes WHERE id = %s", (i,)) or {}
+        out.append({'id': i, 'status': e.get('status'), 'resume': e.get('resume'), 'steps': [
+            {'step': x['step'], 'name': NAMES.get(x['step'], x['step']), 'status': x['status'], 'seconds': x['seconds'], 'attempt': x['attempt'], 'fails': x['fails'],
+             'reused': x['reused'], 'started_at': x['started_at'], 'error': x['error'], 'note': x['note'], 'files': x['artifact_path']} for x in rows]})
+    return out
+
+
+# ---------- план монтажа: n8n и код считают одно и то же? ----------
 def plan_state(did: str) -> dict:
     """Сверка планов у направления: сколько записей подряд совпало (новые сверху; «Пересобрать» той же записи — одна запись)."""
     rows = db.q("""SELECT id, created_at, p FROM (
@@ -60,9 +158,14 @@ def plan_check(ws: str = config.WORKSPACE) -> list:
 
 def loop() -> None:
     time.sleep(60)
+    n = 0
     while True:
-        try:
-            plan_check()
-        except Exception:  # фоновая задача не должна падать навсегда
-            log.exception('сверка планов монтажа')
-        time.sleep(300)
+        for what, every in ((watch, 1), (sync, 2), (plan_check, 5)):   # раз в столько минут
+            if n % every:
+                continue
+            try:
+                what()
+            except Exception:  # фоновая задача не должна падать навсегда
+                log.exception('шаги выпуска: %s', what.__name__)
+        n += 1
+        time.sleep(60)
