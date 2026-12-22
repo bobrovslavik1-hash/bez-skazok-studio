@@ -111,7 +111,7 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'daily_1412_test',   # 14.12 задача 47: скрин поста t.me, тишина под «Радаром», расшифровка у прошлого номера, Wikimedia, нарезка
     'local_asr_test', 'local_asr_flow_test',   # 15.12 задача 50: точные слова — сверка AssemblyAI + GigaAM, ход на сервере
     'local_asr_model_test',   # 15.12: настоящая модель GigaAM (Hugging Face) на речи espeak-ng
-    'ear_test', 'ear_model_test', 'ear_lab_test',   # 22.12 задача 71: слух — склейки и оговорки по звуку (без модели и с настоящей GigaAM)
+    'ear_test', 'ear_model_test', 'ear_lab_test', 'plan_ear_test',   # 22.12 задача 71: слух — склейки и оговорки по звуку (без модели, с настоящей GigaAM, весь путь К5 → план)
     'corner_layout_test',   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
     'audio_master_test',   # 18.12 задача 65 (Главный план 6.1): звук −14 LUFS, пик ≤ −1 dBTP, видео не пережимается
     'steps_test',   # 22.12 задача 70: шаги — повтор одного шага, докачка, сервер убит посреди сборки
