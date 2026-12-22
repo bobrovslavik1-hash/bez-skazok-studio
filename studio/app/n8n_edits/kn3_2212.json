@@ -1,0 +1,36 @@
+{
+ "about": "КН3 22.12 (задача 72, Л1): «Дубли по сценарию» и «Слух» у коротких, строки о них в превью. Вносит Студия: n8n_edit_node field «__file__». Старый сервер монтажа лишние поля не читает.",
+ "КН3": {
+  "id": "76NV4wTnBHieZwh9",
+  "edits": [
+   {
+    "node": "Короткие: направления",
+    "field": "parameters.query",
+    "old": "d.cut_pauses, d.cut_retakes, ",
+    "new": "d.cut_pauses, d.cut_retakes, coalesce(to_jsonb(d)->>'fx_script_align', 'TRUE') AS fx_script_align, coalesce(to_jsonb(d)->>'fx_ear', 'FALSE') AS fx_ear, ",
+    "why": "переключатели «Дубли по сценарию» и «Слух» — в монтаж"
+   },
+   {
+    "node": "Задание монтажа",
+    "field": "parameters.jsCode",
+    "old": "direction: { cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, ",
+    "new": "direction: { cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, fx_script_align: d.fx_script_align, fx_ear: d.fx_ear, ",
+    "why": "переключатели «Дубли по сценарию» и «Слух» — в монтаж"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "if (!e.has_script) t += '⚠️ Без сценария коротких",
+    "new": "// 22.12 (задача 72): дубли — по сценарию, как у длинных; «слух» — сервер сам прослушал склейки\nif (r.ear && r.ear.joints != null) t += '👂 Склейки на слух: чистых ' + r.ear.clean + ' из ' + r.ear.joints + (r.ear.cut ? ', вырезал оговорок: ' + r.ear.cut : '') + (r.ear.restored ? ', вернул слова: ' + r.ear.restored : '') + '\\n';\nif (r.cuts_note) t += '✂️ Дубли искал по-старому: ' + r.cuts_note + ' — глянь ролик целиком\\n';\nif (!e.has_script) t += '⚠️ Без сценария коротких",
+    "why": "строка про слух и про запасной ход"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "soft_cuts: r.soft_cuts, ",
+    "new": "soft_cuts: r.soft_cuts, cuts_by: r.cuts_by || null, cuts_note: r.cuts_note || null, ear: r.ear || null, ",
+    "why": "строка про слух и про запасной ход"
+   }
+  ]
+ }
+}

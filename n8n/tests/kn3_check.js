@@ -79,5 +79,21 @@ const P2 = run('Превью', items([{}]), n => ({ 'Эпизод': items([E]), 
 ok(/🎨 Плашки: красные · заставка: фирменная/.test(P2.text) && P2.meta.v_result.look.plates === 'red' && P2.meta.v_result.intro.variant === 'brand' && !P2.meta.v_result.intro.png,
   'превью: вид ролика (плашки, заставка) — в сообщении и в итоге для статистики (19.12)');
 ok(!/🎨/.test(P.text) && P.meta.v_result.look === null, 'старый сервер монтажа без look — как было');
+// 22.12 (задача 72, Л1): дубли по сценарию и «слух» у коротких
+ok(/coalesce\(to_jsonb\(d\)->>'fx_script_align', 'TRUE'\) AS fx_script_align/.test(q) && /coalesce\(to_jsonb\(d\)->>'fx_ear', 'FALSE'\) AS fx_ear/.test(q),
+  'переключатели «Дубли по сценарию» и «Слух» читаются (нет столбца — как по умолчанию)');
+{
+  const d2 = [Object.assign({}, dirs[0], { fx_script_align: 'TRUE', fx_ear: 'FALSE' })];
+  const j2 = run('Задание монтажа', items([{}]), n => ({ 'Эпизод': items([E]), 'Короткие: направления': items(d2), 'Сценарий коротких': items([{ id: E.script_id, script }]),
+    'AssemblyAI: статус': items([aai]), 'Вставки длинных': items([]) })[n])[0].json;
+  ok(j2.body.direction.fx_script_align === 'TRUE' && j2.body.direction.fx_ear === 'FALSE' && j2.body.direction.pause_cut_ms === 600, 'переключатели дошли до сервера монтажа', j2.body.direction);
+  const base = { duration: 170, cut_s: 20, retakes: 1, segments: 40, seconds: 150, inserts_used: ['1'], insert_fails: [], check: { warnings: [], stats: { host_share: .7 } }, final_url: 'u' };
+  const msg = r => run('Превью', items([{}]), n => ({ 'Эпизод': items([E]), 'Статус: монтаж (задача)': items([{ result: r }]) })[n])[0].json;
+  const a = msg(base), b = msg(Object.assign({}, base, { cuts_by: 'script', cuts_note: '', ear: { joints: 6, clean: 5, cut: 1, restored: 0 } })),
+    c = msg(Object.assign({}, base, { cuts_by: 'words', cuts_note: 'запись мало похожа на сценарий (15 %)', ear: { off: 'timeout' } }));
+  ok(!/👂|✂️/.test(a.text) && a.meta.v_result.cuts_by === null, 'старый сервер монтажа — строк про слух и дубли нет');
+  ok(b.text.includes('👂 Склейки на слух: чистых 5 из 6, вырезал оговорок: 1\n') && b.meta.v_result.cuts_by === 'script', 'слух сработал — строка «👂»', b.text);
+  ok(c.text.includes('✂️ Дубли искал по-старому: запись мало похожа на сценарий (15 %)') && !c.text.includes('👂'), 'запасной ход — сказано почему', c.text);
+}
 console.log(fail ? `ИТОГ: ошибок: ${fail}` : 'ИТОГ: всё хорошо');
 process.exit(fail ? 1 : 0);

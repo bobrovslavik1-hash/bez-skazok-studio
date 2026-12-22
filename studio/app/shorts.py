@@ -221,6 +221,11 @@ def ensure(ws: str = config.WORKSPACE) -> None:
              "fx_comments = 'TRUE', fx_retention_plus = 'TRUE', fx_month_stats = 'TRUE', updated_at = now(), updated_by = 'claude' "
              "WHERE workspace_id = %s AND id = 'short_day'", (ws,))
         db.set_setting('mig:short_day_on_1912', True, ws)
+    if db.table_exists('studio_directions') and not db.get_setting('mig:short_day_cuts_2212', None, ws):
+        # (22.12, задача 72, репетиция) дубли коротких — по сценарию, как у длинных: прежнее правило на записях 15–21.12 выбрасывало живой
+        # текст. Один раз: выключишь в Студии — не включится снова
+        db.x("UPDATE studio_directions SET fx_script_align = 'TRUE', updated_at = now(), updated_by = 'claude' WHERE workspace_id = %s AND id = 'short_day'", (ws,))
+        db.set_setting('mig:short_day_cuts_2212', True, ws)
     if db.table_exists('studio_directions') and not db.get_setting('mig:short_day_tags_1912', None, ws):
         # (19.12, Алекс: «мало хэштегов на шортсах») + #ГлавноеЗаДень — рубрика коротких; КН4 ставит его после тем сюжетов.
         # Только если хэштеги не правлены руками (равны первым). Один раз
