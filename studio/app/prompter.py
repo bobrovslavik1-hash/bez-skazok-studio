@@ -325,11 +325,13 @@ def listing(ws: str = 'main', limit: int = 30) -> dict:
                     CASE WHEN jsonb_typeof(script->'segments') = 'array' THEN script->'segments' ELSE '[]'::jsonb END) s) AS body
             FROM k_episodes WHERE mode = ANY(%s) AND script IS NOT NULL ORDER BY created_at DESC LIMIT %s""",
                     (list(SCRIPT_MODES), max(1, min(int(limit), 100))))
+        fmts = services.dir_formats(ws)
         for r in rows:
             words = len([w for w in _words(_MARK.sub(' ', r['body'] or '')) if _norm(w)])
             if not words:  # сценарий без текста (оборванный или пустой) читать нечего
                 continue
             scripts.append({'kind': 'script', 'id': r['id'], 'title': r['title'], 'direction': r['direction_id'], 'mode': r['mode'],
+                            'format': fmts.get(r['direction_id']) or 'horizontal',
                             'minutes': r['minutes'], 'status': r['status'], 'status_label': services.STATUS.get(r['status'], r['status']),
                             'words': words, 'created_at': _iso(r['created_at'])})
     texts = [{'kind': 'text', 'id': r['id'], 'title': r['title'], 'words': len(_words(re.sub(r'(?m)^#.*$|/{2,}', ' ', r['body'] or ''))),
@@ -337,6 +339,21 @@ def listing(ws: str = 'main', limit: int = 30) -> dict:
              for r in db.q('SELECT id, title, body, created_at, updated_at, created_by FROM studio_texts WHERE workspace_id = %s '
                            'ORDER BY updated_at DESC LIMIT 200', (ws,))]
     return {'scripts': scripts, 'texts': texts, 'wpm': WPM}
+
+
+def _shoot(r: dict, ws: str = 'main') -> dict:
+    """Как снимать и куда класть (22.12, задача 73): Алекс начал читать короткий сценарий, думая, что это длинный. format — 'vertical' | 'horizontal',
+    folder — папка записей направления, long_waiting — длинный за последние сутки, который ещё не записан (короткий без вопроса не открываем)."""
+    fmt = services.dir_formats(ws).get(r['direction_id']) or 'horizontal'
+    d = db.q1('SELECT drive_folder_id FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, r['direction_id'])) or {}
+    out = {'format': fmt, 'folder': ('https://drive.google.com/drive/folders/' + d['drive_folder_id']) if d.get('drive_folder_id') else '', 'long_waiting': None}
+    if fmt == 'vertical':
+        w = db.q1("""SELECT e.id, coalesce(e.script->>'yt_title', e.script->>'title', e.id) AS title FROM k_episodes e
+            LEFT JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id
+            WHERE e.mode = ANY(%s) AND e.script IS NOT NULL AND e.status IN ('script_ready', 'inserts_ready') AND e.created_at > now() - interval '24 hours'
+              AND coalesce(to_jsonb(d)->>'format', 'horizontal') <> 'vertical' ORDER BY e.created_at DESC LIMIT 1""", (ws, list(SCRIPT_MODES)))
+        out['long_waiting'] = {'id': w['id'], 'title': w['title']} if w else None
+    return out
 
 
 def script(eid: str) -> dict | None:
@@ -356,7 +373,7 @@ def script(eid: str) -> dict | None:
             'direction': r['direction_id'], 'minutes': r['minutes'], 'status': r['status'],
             'status_label': services.STATUS.get(r['status'], r['status']), 'created_at': _iso(r['created_at']),
             'blocks': blocks, 'words': count_words(blocks), 'theses': count_theses(blocks), 'op_sec': OP_SEC,
-            'shorts': shorts, 'claims': _claims(sc), 'wpm': WPM, 'plain': script_plain(sc)}
+            'shorts': shorts, 'claims': _claims(sc), 'wpm': WPM, 'plain': script_plain(sc), **_shoot(r)}
 
 
 def script_plain(sc: dict) -> str:

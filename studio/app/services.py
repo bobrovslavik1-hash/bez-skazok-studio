@@ -85,6 +85,14 @@ def _dir_names() -> dict:
         if db.table_exists('studio_directions') else {}
 
 
+def dir_formats(ws: str = config.WORKSPACE) -> dict:
+    """Формат направления: 'vertical' — короткие 9:16, остальное — длинные горизонтальные. По нему Студия ставит метку «К» или «Д» (22.12)."""
+    if not db.table_exists('studio_directions'):
+        return {}
+    return {r['id']: 'vertical' if r['format'] == 'vertical' else 'horizontal'
+            for r in db.q("SELECT id, to_jsonb(d)->>'format' AS format FROM studio_directions d WHERE workspace_id = %s", (ws,))}
+
+
 def _dir_colors() -> dict:
     """Акцентный цвет направления — метка выпуска в Студии, как цветная изолента на пульте."""
     return {r['id']: r['accent_color'] for r in db.q('SELECT id, accent_color FROM studio_directions WHERE workspace_id = %s', (config.WORKSPACE,))} \
@@ -113,9 +121,9 @@ def episodes(limit: int = 30, kind: str | None = None, direction: str | None = N
     ins = db.q("SELECT episode_id, count(*)::int AS total, count(*) FILTER (WHERE status = 'ok')::int AS ok FROM k_inserts "
                "WHERE episode_id = ANY(%s) GROUP BY 1", (list(ids),)) if ids and db.table_exists('k_inserts') else []
     ins_map = {r['episode_id']: r for r in ins}
-    names, colors = _dir_names(), _dir_colors()
+    names, colors, fmts = _dir_names(), _dir_colors(), dir_formats()
     return [dict(_episode_row(r, cost_map, ins_map), direction_name=names.get(r['direction_id']) or r['direction_id'] or '',
-                 direction_color=colors.get(r['direction_id']) or '', publish_at=r.get('publish_at')) for r in rows]
+                 direction_color=colors.get(r['direction_id']) or '', format=fmts.get(r['direction_id']) or 'horizontal', publish_at=r.get('publish_at')) for r in rows]
 
 
 def episode_directions() -> list:

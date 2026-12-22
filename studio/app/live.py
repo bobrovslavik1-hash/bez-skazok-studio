@@ -25,6 +25,7 @@ DONE_SHOW = 6 * 60      # с: «Превью готово» висит стол�
 REDO_SHOW = 20 * 60     # с: «Пересборка заказана» — пока монтаж не взял запись под новым номером
 ERR_SHOW = 12 * 3600    # с: сбой виден полдня или пока не скрыли
 SCRIPT_HOURS = 20       # сценарий «ждёт запись» — в «Ходе выпуска» до 20 часов
+SHORT_WAIT = 30 * 60    # с: столько ждём вставки 9:16 от КН2, потом «сделает монтаж» (22.12)
 K4_STUCK = 60 * 60      # с: фабрика вставок дольше часа — значит, остановилась
 # своя графика (К4 рисует сама) — проверка до записи её не смотрит (как в «К4 · ✅ Проверка вставок до записи»)
 OWN_KINDS = {'chapter', 'lower', 'callout', 'number', 'quote', 'card', 'map', 'title', 'list', 'diagram', 'timeline', 'compare',
@@ -96,10 +97,12 @@ def _dirs() -> dict:
         log.warning('направления для хода выпуска: %s', e)
         rows = [dict(r, fx_live='TRUE', fx_precheck='FALSE') for r in
                 db.q('SELECT id, name, accent_color, drive_folder_id FROM studio_directions WHERE workspace_id = %s', (config.WORKSPACE,))]
+    from . import services
+    fmts = services.dir_formats()
     return {r['id']: {'name': r.get('name') or r['id'], 'color': r.get('accent_color') or '',
                       'live': str(r.get('fx_live') or 'TRUE').upper() != 'FALSE',
                       'precheck': str(r.get('fx_precheck') or '').upper() == 'TRUE',
-                      'folder': str(r.get('drive_folder_id') or '').strip()} for r in rows}
+                      'folder': str(r.get('drive_folder_id') or '').strip(), 'format': fmts.get(r['id']) or 'horizontal'} for r in rows}
 
 
 def _worker(ids: list) -> dict | None:
@@ -402,6 +405,28 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
                 warn=warn[-6:], acts=acts, note=worker_note, t_done=t_prev, t_err=_ts(r.get('updated_at')) if state == 'err' else None)
 
 
+# ---------- сценарий коротких: вставки готовит КН2, в k_inserts их нет (22.12, задача 73) ----------
+def _short_item(r: dict, now: float) -> dict:
+    """Раньше короткий сценарий считался как длинный: «Фабрика делает вставки: 0 из 16», а через час — «Сбой», хотя всё готово. Вставки 9:16
+    лежат в самом сценарии (script.v.kn2 — сводка КН2); не готовы — монтаж сделает их сам, записывать можно."""
+    k = r.get('kn2') if isinstance(r.get('kn2'), dict) else None
+    age = now - (_ts(r['created_at']) or now)
+    ins = {'k': 'inserts', 't': 'Вставки 9:16', 'st': 'done'}
+    if k:
+        n, m = int(k.get('ready_n') or 0), int(k.get('total') or 0)
+        ins['note'] = 'готово %d из %d' % (n, m)
+    elif age < SHORT_WAIT:
+        ins.update(st='run', label='КН2 готовит (проверяет каждые 5 минут)')
+    else:
+        ins['note'] = 'заранее не готовились — сделает монтаж'
+    S = [{'k': 'script', 't': 'Сценарий готов', 'st': 'done', 'at': _iso(_ts(r['created_at']))}, ins,
+         {'k': 'ready', 't': 'Можно записывать', 'st': 'done' if ins['st'] == 'done' else 'wait'}]
+    ready = ins['st'] == 'done'
+    return {'id': r['id'], 'kind': 'script', 'title': r.get('title') or r['id'], 'dir': r['direction_id'], 'state': 'ready' if ready else 'run',
+            'head': ('Можно записывать · вставки ' + ins['note']) if ready else 'Вставки 9:16: ' + ins['label'], 'pct': None, 'eta': None, 'since': _iso(_ts(r['created_at'])),
+            'stages': S, 'failed': [], 'redo_running': False, 'acts': [], 'err': None, 'warn': []}
+
+
 # ---------- сценарий: вставки и проверка до записи, пока ты читаешь ----------
 def _script_item(r: dict, rows: list, precheck_on: bool, now: float) -> dict:
     planned = [str(m) for m in (r.get('planned') or []) if m not in (None, '')]
@@ -522,7 +547,7 @@ def _build() -> dict:
             OR (e.status = 'redo' AND e.updated_at > now() - interval '20 minutes')
             OR (e.status IN ('preview_ready', 'partial', 'error') AND e.updated_at > now() - interval '12 hours'))
         ORDER BY (e.status IN ('recording', 'rendering', 'redo')) DESC, e.created_at DESC LIMIT 20""")
-    scripts = db.q("""SELECT e.id, e.direction_id, e.status, e.created_at, e.meta->>'live_hide' AS hide, e.meta->'inserts_redo' AS redo,
+    scripts = db.q("""SELECT e.id, e.direction_id, e.status, e.created_at, e.meta->>'live_hide' AS hide, e.meta->'inserts_redo' AS redo, e.script->'v'->'kn2' AS kn2,
             coalesce(e.script->>'yt_title', e.script->>'title', nullif(e.topic, ''), e.id) AS title,
             (SELECT coalesce(jsonb_agg(x->>'marker'), '[]'::jsonb) FROM jsonb_array_elements(
                 CASE WHEN jsonb_typeof(e.script->'inserts') = 'array' THEN e.script->'inserts' ELSE '[]'::jsonb END) x
@@ -530,7 +555,7 @@ def _build() -> dict:
         FROM k_episodes e
         WHERE e.mode IN ('sources', 'topic') AND e.status IN ('script_ready', 'inserts_ready')
           AND e.created_at > now() - make_interval(hours => %s)
-        ORDER BY e.created_at DESC LIMIT 2""", (SCRIPT_HOURS,))
+        ORDER BY e.created_at DESC LIMIT 4""", (SCRIPT_HOURS,))
     recs = [r for r in recs if (dirs.get(r['direction_id']) or {'live': True})['live']]
     scripts = [r for r in scripts if (dirs.get(r['direction_id']) or {'live': True})['live']]
     # пересборка заказана, а монтаж уже взял запись под новым номером — старую строку не показываем; сбой — тоже, если запись пошла заново
@@ -577,19 +602,22 @@ def _build() -> dict:
         if s.get('hide'):
             continue
         try:
+            if (dirs.get(s['direction_id']) or {}).get('format') == 'vertical':
+                items.append(_short_item(s, now))
+                continue
             items.append(_script_item(s, (ins.get(s['id']) or {}).get('rows') or [], (dirs.get(s['direction_id']) or {}).get('precheck', False), now))
         except Exception as e:
             log.warning('ход сценария %s: %s', s['id'], e)
     for it in items:
         d = dirs.get(it['dir']) or {}
-        it['dir_name'], it['color'] = d.get('name') or it['dir'] or '', d.get('color') or ''
+        it['dir_name'], it['color'], it['format'] = d.get('name') or it['dir'] or '', d.get('color') or '', d.get('format') or 'horizontal'
         for k in ('t_done', 't_err'):
             it.pop(k, None)
         for s in it['stages']:
             s.pop('el', None)
             s.pop('exp', None)
     order = {'err': 0, 'run': 1, 'done': 2, 'ready': 3}
-    items.sort(key=lambda x: (order.get(x['state'], 4), 0 if x['kind'] != 'script' else 1))
+    items.sort(key=lambda x: (order.get(x['state'], 4), 0 if x['kind'] != 'script' else 1, x.get('format') == 'vertical'))   # длинный — раньше короткого
     running = any(x['state'] == 'run' for x in items)
     wk = None
     if w is not None and not w.get('old'):

@@ -259,6 +259,27 @@ def main():
     live.drop_cache()
     i = {x['id']: x for x in live.snapshot()['items']}['news-t-fetch']
     check(i['state'] == 'run' and 'не ответил' in (i.get('note') or ''), 'сервер монтажа не ответил — ход по базе, с пометкой')
+    # 22.12 (задача 73): короткий сценарий — свои шаги (вставки в script.v.kn2), метка формата, длинный — раньше короткого
+    psql("""INSERT INTO studio_directions (workspace_id, id, name, fx_live, format) VALUES ('main', 'v916', 'Короткие', 'TRUE', 'vertical')
+              ON CONFLICT (workspace_id, id) DO UPDATE SET format = 'vertical', fx_live = 'TRUE';
+            DELETE FROM k_episodes WHERE id LIKE '%-t-%';
+            INSERT INTO k_episodes (id, direction_id, mode, status, script, meta, created_at, updated_at) VALUES
+             ('news-t-long', 'news', 'sources', 'inserts_ready', '{"title":"Длинный","inserts":[{"marker":"1"}]}', '{}', now() - interval '70 min', now()),
+             ('short-t-ok', 'v916', 'sources', 'script_ready', '{"title":"Короткий","inserts":[{"marker":"1"}],"v":{"kn2":{"ready_n":16,"total":16}}}', '{}', now() - interval '65 min', now()),
+             ('short-t-new', 'v916', 'sources', 'script_ready', '{"title":"Короткий новый","inserts":[{"marker":"1"}],"v":{}}', '{}', now() - interval '3 min', now()),
+             ('short-t-no', 'v916', 'sources', 'script_ready', '{"title":"Короткий без КН2","inserts":[{"marker":"1"}],"v":{}}', '{}', now() - interval '80 min', now());
+            INSERT INTO k_inserts (episode_id, marker, kind, spec, path, status, note) VALUES ('news-t-long','1','card','{}','/m/1.mp4','ok','')
+              ON CONFLICT (episode_id, marker) DO NOTHING""")
+    live.drop_cache()
+    L = live.snapshot()['items']
+    by = {i['id']: i for i in L}
+    check(by['short-t-ok']['state'] == 'ready' and by['short-t-ok']['head'] == 'Можно записывать · вставки готово 16 из 16' and by['short-t-ok']['format'] == 'vertical',
+          'короткий: через час после сценария — «можно записывать», а не «Сбой»: %s' % by['short-t-ok']['head'])
+    check(by['short-t-new']['state'] == 'run' and 'КН2' in by['short-t-new']['head'], 'короткий: КН2 ещё готовит вставки')
+    check(by['short-t-no']['state'] == 'ready' and 'сделает монтаж' in by['short-t-no']['head'], 'короткий: КН2 не сработал — записывать всё равно можно')
+    ready = [i['id'] for i in L if i['state'] == 'ready']
+    check(by['news-t-long']['format'] == 'horizontal' and ready[0] == 'news-t-long', 'длинный — раньше короткого: %s' % ready)
+    psql("DELETE FROM studio_directions WHERE id = 'v916'")
     psql("DELETE FROM k_episodes WHERE id LIKE '%-t-%'; DELETE FROM k_inserts WHERE episode_id LIKE '%-t-%'")
     live.drop_cache()
     check(live.snapshot()['poll'] == 15 and not live.snapshot()['items'], 'ничего не идёт — пусто, опрос раз в 15 с')

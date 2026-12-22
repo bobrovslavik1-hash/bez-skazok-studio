@@ -206,7 +206,7 @@
   function pickNow(list) {
     const eps = (list || []).filter(e => !['superseded', 'cancelled'].includes(e.status));
     for (const [st, codes] of NOW_RULES) {
-      const e = eps.find(x => codes.includes(x.status));
+      const e = eps.find(x => codes.includes(x.status) && !isV(x)) || eps.find(x => codes.includes(x.status));   // 22.12: длинный — раньше короткого
       if (e) return { state: st, ep: e };
     }
     const pub = eps.find(x => x.status === 'published');
@@ -275,7 +275,7 @@
     if (!it) return '';
     const more = ((state.live || {}).items || []).filter(x => x !== it && x.state !== 'ready').length;
     const run = it.state === 'run';
-    return `<span class="lv-tag">${lvTag(it)}</span><span class="lv-t"><b>${esc(it.head || '')}</b><span> · ${esc(it.title)}</span></span>
+    return `<span class="lv-tag">${lvTag(it)}</span><span class="lv-t">${fmtTile(it)}<b>${esc(it.head || '')}</b><span> · ${esc(it.title)}</span></span>
       ${run && it.pct != null ? `<span class="lv-p">${lvPct(it.pct)}</span>` : ''}${run && it.eta ? `<span class="lv-e">${lvEta(it.eta)}</span>` : ''}
       ${more ? `<span class="lv-more" title="ещё в работе">+${more}</span>` : ''}<span class="lv-line" style="width:${run ? Math.max(2, it.pct || 0) : 100}%"></span>`;
   }
@@ -317,7 +317,7 @@
     if (it.redo_running) sub.push('<span class="warntxt">переделываю вставки — итог придёт в Telegram</span>');
     if (it.note) sub.push(`<span class="warntxt">${esc(it.note)}</span>`);
     return `<article class="lv-card" data-state="${esc(it.state)}" data-kind="${esc(it.kind)}" style="--dc:${esc(it.color || 'var(--accent-fill)')}">
-      <div class="lv-top"><span class="lv-tag">${lvTag(it)}</span><div class="lv-title">${esc(it.title)}</div>${run && it.pct != null ? `<div class="lv-big">${lvPct(it.pct)}</div>` : ''}</div>
+      <div class="lv-top"><span class="lv-tag">${lvTag(it)}</span><div class="lv-title">${fmtTile(it)}${esc(it.title)}</div>${run && it.pct != null ? `<div class="lv-big">${lvPct(it.pct)}</div>` : ''}</div>
       <div class="lv-head">${esc(it.head || '')}</div>
       ${run && it.pct != null ? `<div class="lv-bar run"><i style="width:${Math.max(1, it.pct)}%"></i></div>` : ''}
       ${sub.length ? `<div class="lv-sub">${sub.join('')}</div>` : ''}
@@ -886,9 +886,10 @@
     const more = `<button class="btn" type="button" data-onair="${esc(e.id)}">Подробнее</button>`;
     let screen, next, acts;
     if (now.state === 'cue') {
-      screen = slate(planLed, `${e.kind === 'script' ? 'сценарий' : 'выпуск'} на ${e.minutes || '—'} мин` + (e.inserts_total ? `, вставки ${e.inserts_ok} из ${e.inserts_total}` : ''));
-      next = 'Сценарий готов, вставки собраны. Открой суфлёр, запиши выпуск и положи файл в папку направления на Google Диске — монтаж начнётся сам.';
-      acts = `<a class="btn primary" href="#/prompter/view?s=${encodeURIComponent(e.id)}">Открыть суфлёр</a>${more}`;
+      screen = slate(planLed, `${isV(e) ? 'короткий' : 'длинный'} на ${e.minutes || '—'} мин, ${isV(e) ? 'вертикально' : 'горизонтально'}` + (e.inserts_total ? `, вставки ${e.inserts_ok} из ${e.inserts_total}` : ''));
+      next = isV(e) ? 'Это короткий: 3 минуты, снимай вертикально. Файл положи в папку коротких на Google Диске — ролик соберётся сам.'
+        : 'Это длинный выпуск, снимай горизонтально. Сценарий готов, вставки собраны. Файл положи в папку направления на Google Диске — монтаж начнётся сам.';
+      acts = `<a class="btn primary" href="#/prompter/view?s=${encodeURIComponent(e.id)}">Открыть суфлёр ${isV(e) ? 'короткого' : 'длинного'}</a>${more}`;
     } else if (now.state === 'busy') {
       screen = slate(`<span class="led" data-since="${esc(e.updated_at || e.created_at)}" data-ghost="88:88">00:00</span>`, 'идёт монтаж');
       next = 'Запись собирается: паузы, вставки, субтитры и шортсы. Превью придёт сюда и в Telegram.';
@@ -908,7 +909,7 @@
     }
     return `<div class="card onair"><div class="onair-mon" data-state="${now.state}" data-onair="${esc(e.id)}">${screen}
         <span class="onair-tag"><i></i>${esc(TALLY[now.state].label)}</span></div>
-      <div class="onair-info"><div class="onair-when">Сейчас в студии</div><h2>${esc(e.title || e.id)}</h2>
+      <div class="onair-info"><div class="onair-when">Сейчас в студии</div><h2>${fmtTile(e)} ${esc(e.title || e.id)}</h2>
         <p class="onair-next">${next}</p><div class="actions">${acts}</div></div></div>`;
   }
 
@@ -917,10 +918,10 @@
   function todoHTML(eps, errs, bal) {
     const items = [];
     const seen = new Set();
-    for (const e of eps) {
+    for (const e of eps.slice().sort((a, b) => isV(a) - isV(b))) {   // длинный — раньше короткого
       if (seen.has(e.id)) continue;
       seen.add(e.id);
-      if (['inserts_ready', 'script_ready'].includes(e.status)) items.push([I.prompter, 'Записать выпуск', e.title,
+      if (['inserts_ready', 'script_ready'].includes(e.status)) items.push([fmtTile(e), `Записать ${isV(e) ? 'короткий — вертикально' : 'длинный — горизонтально'}`, e.title,
         `<a class="btn small primary" href="#/prompter/view?s=${encodeURIComponent(e.id)}">Суфлёр</a>`]);
       else if (['preview_ready', 'partial'].includes(e.status)) items.push([I.film, 'Проверить и опубликовать', e.title,
         `<button class="btn small primary" data-todo-ep="${esc(e.id)}">Открыть</button>`]);
@@ -1042,7 +1043,7 @@
   }
   function epRows(list) {
     if (!list.length) return `<div class="empty"><b>Выпусков пока нет</b>Отправь боту /topic или /news — сценарий появится здесь</div>`;
-    return `<ul class="rows">${list.map(e => `<li class="click" data-ep="${esc(e.id)}"><div class="grow"><div class="title">${esc(e.title)}</div>
+    return `<ul class="rows">${list.map(e => `<li class="click" data-ep="${esc(e.id)}">${fmtTile(e)}<div class="grow"><div class="title">${esc(e.title)}</div>
       <div class="meta">${epMeta(e)}</div></div><div>${badge(e.status_label || e.status, EP_TONE[e.status] || '')}</div></li>`).join('')}</ul>`;
   }
   function bindEps(root) {
@@ -1069,7 +1070,7 @@
     const th = thumbOf(e);
     return `<div class="bd-card${EP_BUSY.includes(e.status) ? ' busy' : ''}" data-ep="${esc(e.id)}" style="--dc:${esc(e.direction_color || 'transparent')}">
       ${th && ['preview_ready', 'partial', 'publish_requested', 'publishing'].includes(e.status) ? `<img class="bd-img" src="${esc(th)}" alt="" loading="lazy">` : ''}
-      <div class="bd-t">${esc(e.title || e.id)}</div>
+      <div class="bd-t">${fmtTile(e)}${esc(e.title || e.id)}</div>
       ${e.publish_at ? `<div class="bd-sched">${I.cal}${esc(schedText(e.publish_at))}</div>` : ''}
       <div class="bd-m">${many && e.direction_name ? `<span>${esc(e.direction_name)}</span>` : ''}<span>${when(e.updated_at || e.created_at)}</span>
         ${EP_BUSY.includes(e.status) ? `<span class="bd-live">${esc(e.status_label)}</span>` : ''}</div>
@@ -1087,13 +1088,13 @@
   // главное действие выпуска — одна янтарная кнопка: записать, проверить, посмотреть на YouTube
   function epNext(e, small = true) {
     const sz = small ? ' small' : '';
-    if (['script_ready', 'inserts_ready'].includes(e.status)) return `<a class="btn${sz} primary" href="#/prompter/view?s=${encodeURIComponent(e.id)}">${I.prompter}Записать</a>`;
+    if (['script_ready', 'inserts_ready'].includes(e.status)) return `<a class="btn${sz} primary" href="#/prompter/view?s=${encodeURIComponent(e.id)}">${I.prompter}Записать ${isV(e) ? 'короткий' : 'длинный'}</a>`;
     if (['preview_ready', 'partial'].includes(e.status)) return `<button class="btn${sz} primary" data-ep="${esc(e.id)}">Проверить</button>`;
     if (e.youtube_url) return `<a class="btn${sz}" href="${esc(e.youtube_url)}" target="_blank" rel="noopener">${I.yt}YouTube</a>`;
     return '';
   }
   function epSlate(e) {
-    if (e.kind === 'script' && e.minutes) return `<span class="ep-slate"><span class="led" data-ghost="88:88">${pad2(e.minutes)}:00</span><span>сценарий</span></span>`;
+    if (e.kind === 'script' && e.minutes) return `<span class="ep-slate"><span class="led" data-ghost="88:88">${pad2(e.minutes)}:00</span><span>${isV(e) ? 'короткий сценарий' : 'длинный сценарий'}</span></span>`;
     const t = EP_BUSY.includes(e.status) ? 'идёт монтаж' : e.kind === 'script' ? 'сценарий' : e.status === 'error' ? 'ошибка монтажа' : 'кадра нет';
     if (t === 'кадра нет') return `<span class="ep-slate cat">${CAT.sleep}<span>${t}</span></span>`;
     return `<span class="ep-slate icon">${e.kind === 'script' ? I.prompter : I.film}<span>${t}</span></span>`;
@@ -1115,7 +1116,7 @@
         ${e.publish_at ? `<span class="ep-sched">${I.cal}${esc(schedText(e.publish_at))}</span>` : ''}</button>
       <div class="ep-body">
         ${e.direction_name ? `<div class="ep-dir"><i></i>${esc(e.direction_name)}</div>` : ''}
-        <h3>${esc(e.title)}</h3>
+        <h3>${fmtTile(e)}${esc(e.title)}</h3>
         <div class="meta">${epMeta(e)}</div>
         <div class="foot">${epNext(e)}
           <button class="btn small" data-ep="${esc(e.id)}">Подробнее</button>
@@ -4341,6 +4342,20 @@
     try { return Object.assign(d, JSON.parse(localStorage.getItem(PKEY) || '{}')); } catch (e) { return d; }
   }
   function pSave(p) { try { localStorage.setItem(PKEY, JSON.stringify(p)); } catch (e) { /* хранилище недоступно — настройки живут до закрытия */ } }
+  // ---------- «Д» и «К» (22.12, Алекс: «начал читать короткий, думал — длинный, 5 минут проебал»): формат виден у каждого сценария и выпуска ----------
+  const isV = x => !!x && x.format === 'vertical';
+  const fmtTile = (x, big) => `<span class="fmt ${isV(x) ? 'k' : 'd'}${big ? ' big' : ''}" title="${isV(x) ? 'Короткий — снимай вертикально' : 'Длинный — снимай горизонтально'}" aria-label="${isV(x) ? 'Короткий' : 'Длинный'}">${isV(x) ? 'К' : 'Д'}</span>`;
+  const fmtName = x => isV(x) ? 'Короткий' : 'Длинный';
+  const fmtHow = x => isV(x) ? 'снимай вертикально' : 'снимай горизонтально';
+  // короткий, пока длинный за сегодня не записан, — переспросить; «Отмена» — открыть длинный
+  function readDoc(d, opts) {
+    const w = isV(d) && d.long_waiting;
+    if (w && !confirm(`Это КОРОТКИЙ сценарий: 3 минуты, снимай вертикально.\n\nДлинный на сегодня ещё не записан: «${w.title}».\n\nОК — читать короткий.\nОтмена — открыть длинный.`)) {
+      location.hash = '#/prompter/view?s=' + encodeURIComponent(w.id);
+      return;
+    }
+    openPlayer(d, opts || {});
+  }
   const textWords = body => String(body || '').replace(/^\s*#.*$/gm, ' ').replace(/\/{2,}/g, ' ').split(/\s+/).filter(w => pNorm(w)).length;
 
   async function pagePrompter(view) {
@@ -4349,20 +4364,24 @@
       `<a class="btn" href="#/remote" title="Открой на телефоне — он станет пультом для суфлёра у камеры">${I.phone}Пульт</a><a class="btn primary" href="#/prompter/edit">${I.plus}Свой текст</a>`) + loading();
     let d;
     try { d = await api('/api/prompter'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
-    const row = (href, title, meta, right) => `<li class="click" data-href="${esc(href)}"><div class="grow"><div class="title">${esc(title)}</div>
+    const row = (href, title, meta, right, tile = '') => `<li class="click" data-href="${esc(href)}">${tile}<div class="grow"><div class="title">${esc(title)}</div>
       <div class="meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div></div>${right}</li>`;
-    const scripts = (d.scripts || []).map(s => row('#/prompter/view?s=' + encodeURIComponent(s.id), s.title,
+    const one = s => row('#/prompter/view?s=' + encodeURIComponent(s.id), s.title,
       [when(s.created_at), s.words.toLocaleString('ru-RU') + ' ' + plural(s.words, 'слово', 'слова', 'слов'), mins(s.words, wpm)],
       `<div class="pp-row-act">${badge(s.status_label || s.status, EP_TONE[s.status] || '')}<a class="btn small primary" data-read="s:${esc(s.id)}">Читать</a>
-        ${EP_BUSY.includes(s.status) ? '' : `<button class="btn small icon" data-pdel="s:${esc(s.id)}" title="Удалить" aria-label="Удалить">${I.trash}</button>`}</div>`)).join('');
+        ${EP_BUSY.includes(s.status) ? '' : `<button class="btn small icon" data-pdel="s:${esc(s.id)}" title="Удалить" aria-label="Удалить">${I.trash}</button>`}</div>`, fmtTile(s));
+    // длинные и короткие — отдельными группами, длинные сверху: короткий пишется позже и раньше стоял первым
+    const all = d.scripts || [], long = all.filter(s => !isV(s)), short = all.filter(isV);
+    const grp = (list, x, t) => list.length ? `<li class="fmt-h ${isV(x) ? 'k' : 'd'}"><b>${t}</b><span>${fmtHow(x)}</span></li>${list.map(one).join('')}` : '';
+    const scripts = short.length ? grp(long, {}, 'Длинные') + grp(short, { format: 'vertical' }, 'Короткие, 3 минуты') : all.map(one).join('');
     const texts = (d.texts || []).map(t => row('#/prompter/view?t=' + t.id, t.title,
       [when(t.updated_at), t.words.toLocaleString('ru-RU') + ' ' + plural(t.words, 'слово', 'слова', 'слов'), mins(t.words, wpm)],
       `<div class="pp-row-act"><a class="btn small primary" data-read="t:${t.id}">Читать</a>
         <button class="btn small icon" data-pdel="t:${t.id}" title="Удалить" aria-label="Удалить">${I.trash}</button></div>`)).join('');
     view.lastElementChild.outerHTML = `
       <div class="grid two">
-        <div class="card"><div class="card-h"><h2>Сценарии конвейера</h2><span class="faint">новые сверху</span></div>
-          <div class="card-b flush">${scripts ? `<ul class="rows">${scripts}</ul>` : `<div class="empty"><b>Сценариев пока нет</b>Отправь боту /news или /topic — сценарий появится здесь</div>`}</div></div>
+        <div class="card"><div class="card-h"><h2>Сценарии конвейера</h2><span class="faint">${short.length ? '<b class="fmt-w d">Д</b> длинный · <b class="fmt-w k">К</b> короткий' : 'новые сверху'}</span></div>
+          <div class="card-b flush">${scripts ? `<ul class="rows pp-list">${scripts}</ul>` : `<div class="empty"><b>Сценариев пока нет</b>Отправь боту /news или /topic — сценарий появится здесь</div>`}</div></div>
         <div class="card"><div class="card-h"><h2>Свои тексты</h2><a href="#/prompter/edit">Добавить</a></div>
           <div class="card-b flush">${texts ? `<ul class="rows">${texts}</ul>` : `<div class="empty"><b>Своих текстов нет</b>Вставь любой текст — суфлёр прокрутит его с той скоростью, с какой ты читаешь</div>`}</div></div>
       </div>
@@ -4396,7 +4415,7 @@
     return api(k === 's' ? '/api/prompter/script/' + encodeURIComponent(id) : '/api/prompter/texts/' + encodeURIComponent(id));
   }
   async function readNow(key) {
-    try { openPlayer(await loadDoc(key)); } catch (e) { toast(e.message, true); }
+    try { readDoc(await loadDoc(key)); } catch (e) { toast(e.message, true); }
   }
 
   // текст блоками → HTML (и для просмотра на странице, и для плеера)
@@ -4482,7 +4501,11 @@
     const actions = `<a class="btn" href="#/prompter">Назад</a>
       ${isScript ? `<button class="btn" id="pcopy">${I.pencil}Копия для правки</button>${EP_BUSY.includes(d.status) ? '' : `<button class="btn" id="psdel">${I.trash}Удалить</button>`}`
         : `<a class="btn" href="#/prompter/edit?t=${d.id}">${I.pencil}Править</a><button class="btn" id="pdel">${I.trash}Удалить</button>`}
-      <button class="btn primary" id="pread">${I.play.replace('fill="#fff"', 'fill="currentColor"')}Читать</button>`;
+      <button class="btn primary" id="pread">${I.play.replace('fill="#fff"', 'fill="currentColor"')}Читать${isScript ? (isV(d) ? ' короткий' : ' длинный') : ''}</button>`;
+    // первое, что видно на странице сценария: какой это, как снимать, куда класть
+    const shoot = !isScript ? '' : `<div class="fmt-bar ${isV(d) ? 'k' : 'd'}">${fmtTile(d, true)}<div class="grow"><b>${isV(d) ? 'Короткий — снимай вертикально' : 'Длинный — снимай горизонтально'}</b>
+        <span>${isV(d) ? '3 минуты' : '≈ ' + mins(d.words + (d.theses || 0) * OP_SEC / 60 * wpm, wpm)} · файл — в ${d.folder ? `<a href="${esc(d.folder)}" target="_blank" rel="noopener">${isV(d) ? 'папку коротких' : 'папку длинных'}</a>` : 'папку направления'} на Google Диске</span></div>
+        ${isV(d) && d.long_waiting ? `<a class="btn small" href="#/prompter/view?s=${encodeURIComponent(d.long_waiting.id)}">Открыть длинный</a>` : ''}</div>`;
     const claims = d.claims || [];
     const pS = pPrefs();
     const rd = rundown(d.blocks, wpm, pS.secHold);
@@ -4507,18 +4530,18 @@
           <p><code>//</code> — пауза в этом месте (<code>///</code> — длинная).</p>
           <p><code>&gt; тезис</code> — мнение своими словами: подсказка другим цветом, суфлёр на ней ждёт.</p>
           <p>Пустая строка — новый абзац.</p></div></div>`);
-    view.innerHTML = head(esc(d.title), meta.map(esc).join(' · '), actions) + `
+    view.innerHTML = shoot + head(esc(d.title), meta.map(esc).join(' · '), actions) + `
       <div class="pp-view">
         <div class="card"><div class="card-h"><h2>Текст</h2>${isScript ? `<span class="faint">◆ вставка · <span class="pp-ins src">источник на экране</span> · ⏸ пауза · <span class="pp-shs">▶ шортс</span>${d.theses ? ' · <span class="pp-op-k">💬 своими словами</span>' : ''}</span>` : ''}</div>
           <div class="card-b"><div class="pp-preview">${blocksHtml(d.blocks)}</div></div></div>
         <div class="grid">${side}</div>
       </div>`;
-    $('#pread').addEventListener('click', () => openPlayer(d));
-    view.querySelectorAll('[data-from]').forEach(b => b.addEventListener('click', () => openPlayer(d, { from: +b.dataset.from })));
+    $('#pread').addEventListener('click', () => readDoc(d));
+    view.querySelectorAll('[data-from]').forEach(b => b.addEventListener('click', () => readDoc(d, { from: +b.dataset.from })));
     view.querySelectorAll('.pp-preview .pp-sec').forEach(sec => {  // заголовок сюжета в тексте — тоже «читать отсюда»
       sec.classList.add('click');
       sec.title = 'Читать отсюда';
-      sec.addEventListener('click', () => openPlayer(d, { from: +sec.dataset.secAt }));
+      sec.addEventListener('click', () => readDoc(d, { from: +sec.dataset.secAt }));
     });
     const copy = $('#pcopy');
     if (copy) copy.addEventListener('click', () => {
@@ -4586,7 +4609,7 @@
       <div class="pp-stage"><div class="pp-track"></div></div>
       <div class="pp-read" aria-hidden="true"><i></i><i></i></div>
       <div class="pp-fade pp-fade-top"></div><div class="pp-fade pp-fade-bot"></div>
-      <div class="pp-hud"><div class="pp-prog"><i></i></div><div class="pp-hud-row"><span class="pp-secname"></span><span class="pp-remote" title="Пульт с телефона на связи">📱 пульт</span><span class="pp-left"></span></div></div>
+      <div class="pp-hud"><div class="pp-prog"><i></i></div><div class="pp-hud-row">${doc.kind === 'script' && doc.format ? `<span class="pp-fmt ${isV(doc) ? 'k' : 'd'}"><b>${isV(doc) ? 'К' : 'Д'}</b>${isV(doc) ? 'короткий · вертикально' : 'длинный · горизонтально'}</span>` : ''}<span class="pp-secname"></span><span class="pp-remote" title="Пульт с телефона на связи">📱 пульт</span><span class="pp-left"></span></div></div>
       <div class="pp-count hidden"></div>
       <div class="pp-done hidden"><b>Конец текста</b><span>Нажми «В начало», чтобы прочитать ещё раз</span></div>
       <div class="pp-ophint hidden"></div>
@@ -4773,6 +4796,8 @@
       if (fresh) {  // первый пуск (с начала или с выбранного места) — отсчёт, чтобы успеть сесть и посмотреть в камеру
         fresh = false;
         const c = $('.pp-count', el); let n = 3;
+        if (doc.kind === 'script' && doc.format) c.dataset.fmt = isV(doc) ? 'КОРОТКИЙ · ВЕРТИКАЛЬНО' : 'ДЛИННЫЙ · ГОРИЗОНТАЛЬНО';
+        c.classList.toggle('k', isV(doc));
         c.classList.remove('hidden'); c.textContent = n;
         counting = setInterval(() => {
           n--;
@@ -6297,10 +6322,10 @@
       <span class="p-nr">${run.pct != null ? Math.round(run.pct) + ' %' : ''}${run.eta ? ' · ещё ≈ ' + Math.max(1, Math.round(run.eta / 60)) + ' мин' : ''}</span>
       <span class="p-bar"><i style="width:${Math.max(2, Math.min(100, run.pct || 0))}%"></i></span></button>`;
     else {
-      const ready = live.find(x => x.kind === 'script' && x.state === 'ready');
+      const ready = live.find(x => x.kind === 'script' && x.state === 'ready' && !isV(x)) || live.find(x => x.kind === 'script' && x.state === 'ready');
       const bad = live.find(x => x.state === 'err');
       now = bad ? `<button type="button" class="p-now bad" data-ep="${esc(bad.id)}">${I.alert}<span class="p-nt">Сбой: ${esc(bad.head || '')} <span>· «${esc(bad.title)}»</span></span><span class="p-nr">открыть</span></button>`
-        : ready ? `<a class="p-now" href="#/prompter">${I.mic}<span class="p-nt">Можно записывать <span>· «${esc(ready.title)}»</span></span><span class="p-nr">в суфлёр →</span></a>`
+        : ready ? `<a class="p-now" href="#/prompter/view?s=${encodeURIComponent(ready.id)}">${fmtTile(ready)}<span class="p-nt">Можно записывать ${isV(ready) ? 'короткий, вертикально' : 'длинный, горизонтально'} <span>· «${esc(ready.title)}»</span></span><span class="p-nr">в суфлёр →</span></a>`
         : `<div class="p-now calm">${I.check}<span class="p-nt">Сервер монтажа свободен <span>· всё, что пришло, уже обработано</span></span></div>`;
     }
     const feed = eps.slice().sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0)).slice(0, 3)
@@ -6348,8 +6373,9 @@
     live.filter(x => x.state === 'err').forEach(x => att.push({ tone: 'err', ic: I.alert, t: `Сбой: «${x.title}»`, s: x.head || '', b: 'Открыть', ep: x.id, dc: x.color }));
     eps.filter(e => REVIEW_ST.includes(e.status)).forEach(e => att.push({ tone: 'warn', ic: I.eye, t: `«${e.title}» готов — посмотри и реши`,
       s: (e.direction_name || dname(e.direction)) + ' · смонтирован ' + when(e.updated_at), b: 'Посмотреть', ep: e.id, dc: e.direction_color }));
-    eps.filter(e => SCRIPT_ST.includes(e.status)).forEach(e => att.push({ tone: 'run', ic: I.mic, t: `Сценарий «${e.title}» ждёт записи`,
-      s: (e.direction_name || dname(e.direction)) + (e.inserts_total ? ' · вставки ' + (e.inserts_ok || 0) + ' из ' + e.inserts_total : ''), b: 'В суфлёр', go: '#/prompter', dc: e.direction_color }));
+    eps.filter(e => SCRIPT_ST.includes(e.status)).sort((a, b) => isV(a) - isV(b)).forEach(e => att.push({ tone: 'run', ic: fmtTile(e), t: `${fmtName(e)} сценарий «${e.title}» ждёт записи`,
+      s: fmtHow(e) + ' · ' + (e.direction_name || dname(e.direction)) + (e.inserts_total ? ' · вставки ' + (e.inserts_ok || 0) + ' из ' + e.inserts_total : ''), b: 'В суфлёр',
+      go: '#/prompter/view?s=' + encodeURIComponent(e.id), dc: e.direction_color }));
     if (!dir && ov) {
       const errs = (ov.errors_24h || []).filter(x => !x.ack);
       if (errs.length) att.push({ tone: 'err', ic: I.log, t: `В журнале ${errs.length} ${plural(errs.length, 'ошибка', 'ошибки', 'ошибок')} за сутки`,

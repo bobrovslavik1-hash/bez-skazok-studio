@@ -626,6 +626,23 @@ check(dn['cancelled'] == 2 and db.q1('SELECT status FROM k_episodes WHERE id = %
 from app import mcp_server as _mcp  # noqa: E402
 check(_mcp._rehearsal('rehearse_status')['rehearsal']['id'] == rh['id'], 'коннектор: ход репетиции')
 
+# ---------- «Д» и «К» (22.12, задача 73): длинный и короткий не перепутать ----------
+from app import prompter, services  # noqa: E402
+db.x("UPDATE k_episodes SET status = 'superseded' WHERE status IN ('script_ready', 'inserts_ready')")
+SEG = '{"yt_title": "%s", "segments": [{"heading": "Крючок", "text": "Раз два три"}], "inserts": []}'
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, minutes, script, created_at) VALUES ('news-dk', 'news', 'sources', 'inserts_ready', 30, %s::jsonb, now() - interval '20 minutes'), "
+     "('short-dk', 'short_day', 'sources', 'script_ready', 3, %s::jsonb, now() - interval '10 minutes')", (SEG % 'Длинный дня', SEG % 'Короткий дня'))
+ls = {x['id']: x['format'] for x in prompter.listing()['scripts']}
+check(ls.get('news-dk') == 'horizontal' and ls.get('short-dk') == 'vertical', 'суфлёр: у каждого сценария — формат', {k: ls.get(k) for k in ('news-dk', 'short-dk')})
+pk, pl = prompter.script('short-dk'), prompter.script('news-dk')
+check(pk['format'] == 'vertical' and pk['long_waiting'] == {'id': 'news-dk', 'title': 'Длинный дня'} and 'drive.google.com' in pk['folder'],
+      'короткий: видно, что длинный ещё не записан, и папка коротких', pk['long_waiting'])
+check(pl['format'] == 'horizontal' and pl['long_waiting'] is None, 'длинный — без вопросов')
+db.x("UPDATE k_episodes SET status = 'used' WHERE id = 'news-dk'")
+check(prompter.script('short-dk')['long_waiting'] is None, 'длинный записан — короткий открывается сразу')
+fe = {x['id']: x['format'] for x in services.episodes(limit=50)}
+check(fe.get('short-dk') == 'vertical' and fe.get('news-dk') == 'horizontal', 'список выпусков: формат есть')
+
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)
