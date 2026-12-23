@@ -283,7 +283,7 @@ def _one_http(ctx, p: dict, item: dict) -> list:
                 headers['Authorization'] = 'Bearer ' + logins.google(google, force=True)
                 continue
             if as_file and r.status_code < 400:
-                return [_file_item(ctx, r, resp)]
+                return [_file_item(ctx, r, resp, item)]
             r.read()
             break
         except httpx.HTTPError as e:
@@ -304,7 +304,7 @@ def _heads(r) -> dict:
     return h
 
 
-def _file_item(ctx, r, resp: dict) -> dict:
+def _file_item(ctx, r, resp: dict, item: dict) -> dict:
     cd = r.headers.get('content-disposition') or ''
     m = re.search(r"filename\*=(?:UTF-8'')?\"?([^\";]+)", cd) or re.search(r'filename="?([^";]+)', cd)
     name = urllib.parse.unquote(m.group(1)) if m else (os.path.basename(urllib.parse.urlparse(str(r.request.url)).path) or 'file')
@@ -315,8 +315,8 @@ def _file_item(ctx, r, resp: dict) -> dict:
             f.write(c)
             n += len(c)
     b = {'path': p, 'fileName': name, 'mimeType': (r.headers.get('content-type') or '').split(';')[0].strip() or mimetypes.guess_type(name)[0] or 'application/octet-stream', 'bytes': n}
-    j = {'headers': _heads(r), 'statusCode': r.status_code, 'statusMessage': r.reason_phrase} if resp.get('fullResponse') else {}
-    return {'json': j, 'binary': {resp.get('outputPropertyName') or 'data': b}}
+    j = {'headers': _heads(r), 'statusCode': r.status_code, 'statusMessage': r.reason_phrase} if resp.get('fullResponse') else (item.get('json') or {})   # без «полного ответа» поля входа идут дальше
+    return {'json': j, 'binary': dict(item.get('binary') or {}, **{resp.get('outputPropertyName') or 'data': b})}
 
 
 def _shape(r, text: str, resp: dict) -> list:
