@@ -2,6 +2,7 @@
 import logging
 
 from . import config, db, logs, n8n
+from .flow import runs as flow
 
 log = logging.getLogger('studio.costs')
 
@@ -36,10 +37,10 @@ def _node_model(node: dict | None) -> str:
     return str(m).lstrip('=') or 'claude'
 
 
-def claude_workflows() -> dict:
+def claude_workflows(wfs: dict | None = None) -> dict:
     """Процессы, где есть вызовы Claude: HTTP-запрос к api.anthropic.com или узел Anthropic."""
     out = {}
-    for wid, w in n8n.workflows().items():
+    for wid, w in (n8n.workflows() if wfs is None else wfs).items():
         for node in w['nodes']:
             t = str(node.get('type', ''))
             url = str((node.get('parameters') or {}).get('url', ''))
@@ -98,14 +99,15 @@ def find_episode(ex: dict) -> str | None:
     return found.get('episode_id') or found.get('script_id')
 
 
-def scan_workflow(wid: str, wname: str, max_per_workflow: int = 200) -> int:
-    """Новые завершённые запуски одного процесса → строки в studio_costs. Возвращает число новых запусков."""
-    total = 0
-    row = db.q1('SELECT last_execution_id FROM studio_scan WHERE workflow_id = %s', (wid,))
+def scan_workflow(wid: str, wname: str, max_per_workflow: int = 200, own: bool = False) -> int:
+    """Новые завершённые запуски одного процесса → строки в studio_costs. Возвращает число новых запусков.
+    own — запуски движка Студии (23.12): своя отметка «докуда дошли», номера у них другие."""
+    total, key = 0, ('studio:' if own else '') + wid
+    row = db.q1('SELECT last_execution_id FROM studio_scan WHERE workflow_id = %s', (key,))
     last = int(row['last_execution_id']) if row else 0
     fresh, cursor = [], None
     for _ in range(4):
-        page = n8n.executions(limit=50, workflow_id=wid, cursor=cursor)
+        page = n8n.executions(limit=50, workflow_id=wid, cursor=cursor, own=own)
         data = page.get('data', [])
         fresh += [e for e in data if int(e['id']) > last]
         cursor = page.get('nextCursor')
@@ -116,9 +118,9 @@ def scan_workflow(wid: str, wname: str, max_per_workflow: int = 200) -> int:
     for e in fresh:
         if e.get('status') not in FINISHED:
             break  # ещё идёт — вернёмся к нему в следующий раз
-        if logs.is_quiet(e):  # пустая проверка по расписанию: Claude там не вызывается
+        if not own and logs.is_quiet(e):  # пустая проверка по расписанию: Claude там не вызывается
             db.x('INSERT INTO studio_scan (workflow_id, last_execution_id, updated_at) VALUES (%s, %s, now()) '
-                 'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (wid, int(e['id'])))
+                 'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (key, int(e['id'])))
             continue
         try:
             ex = n8n.execution(e['id'], with_data=True)
@@ -133,16 +135,18 @@ def scan_workflow(wid: str, wname: str, max_per_workflow: int = 200) -> int:
                  (str(e['id']), u['node'], u['run'], wid, wname, ep, u['model'], u['inp'], u['outp'], u['cw'], u['cr'],
                   usd(u['model'], u['inp'], u['outp'], u['cw'], u['cr']), e.get('stoppedAt') or e.get('startedAt')))
         db.x('INSERT INTO studio_scan (workflow_id, last_execution_id, updated_at) VALUES (%s, %s, now()) '
-             'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (wid, int(e['id'])))
+             'ON CONFLICT (workflow_id) DO UPDATE SET last_execution_id = EXCLUDED.last_execution_id, updated_at = now()', (key, int(e['id'])))
         total += 1
     return total
 
 
 def scan_once(max_per_workflow: int = 200) -> int:
     """Новые завершённые запуски процессов с Claude → строки в studio_costs. Возвращает число новых запусков."""
-    if not n8n.enabled():
-        return 0
-    return sum(scan_workflow(wid, wname, max_per_workflow) for wid, wname in claude_workflows().items())
+    seen = {r['flow_id'] for r in db.q('SELECT DISTINCT flow_id FROM studio_flow_runs')} if db.table_exists('studio_flow_runs') else set()
+    n = sum(scan_workflow(wid, wname, max_per_workflow, own=True) for wid, wname in claude_workflows(flow.workflows()).items() if wid in seen)
+    if n8n.enabled():
+        n += sum(scan_workflow(wid, wname, max_per_workflow) for wid, wname in claude_workflows().items())
+    return n
 
 
 def balance(ws: str = config.WORKSPACE) -> dict:

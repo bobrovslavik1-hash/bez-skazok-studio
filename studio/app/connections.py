@@ -13,6 +13,7 @@ import time
 import httpx
 
 from . import config, db, n8n
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.connections')
 
@@ -48,9 +49,8 @@ def youtube_check(force: bool = False) -> dict:
     now = time.time()
     if not force and _yt_cache.get('at', 0) > now - 600:
         return _yt_cache['data']
-    url = config.N8N_API_URL.rsplit('/api/', 1)[0] + '/webhook/studio-yt-check'
     try:
-        r = httpx.post(url, headers={'X-Worker-Key': config.WORKER_KEY}, json={}, timeout=25)
+        r = flow.post('/webhook/studio-yt-check', {}, 25)
         body = r.json() if r.status_code == 200 else {}
     except (httpx.HTTPError, ValueError) as e:
         log.warning('проверка входа YouTube: %s', e)

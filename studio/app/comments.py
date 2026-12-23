@@ -18,9 +18,8 @@ import re
 import time
 from zoneinfo import ZoneInfo
 
-import httpx
-
 from . import config, db
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.comments')
 TZ = ZoneInfo('Europe/Sofia')
@@ -243,16 +242,12 @@ TONE_SYSTEM = """Ты размечаешь комментарии зрителе
 Спор о самих событиях — это neu, а не neg. Отвечай только инструментом tones, по одному пункту на каждый n."""
 
 
-def _n8n_base() -> str:
-    return config.N8N_API_URL.rsplit('/api/', 1)[0]
-
-
 def _haiku(model: str, lines: list) -> list:
     user = 'Комментарии:\n' + '\n'.join(f'{i}. [{p}] {t}' for i, (p, t) in enumerate(lines, 1))
     body = {'episode_id': 'comments-tone', 'purpose': 'comments_tone',
             'body': {'model': model, 'max_tokens': 8000, 'system': TONE_SYSTEM, 'messages': [{'role': 'user', 'content': user}],
                      'tools': [TONES_TOOL], 'tool_choice': {'type': 'auto'}}}
-    r = httpx.post(_n8n_base() + WEBHOOK, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=300)
+    r = flow.post(WEBHOOK, body, 300)
     if r.status_code != 200:
         raise RuntimeError(f'n8n К10 ответил {r.status_code}')
     j = r.json()

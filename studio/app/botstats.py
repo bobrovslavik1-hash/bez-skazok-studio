@@ -15,9 +15,8 @@ import logging
 import re
 import statistics
 
-import httpx
-
 from . import config, db
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('botstats')
 TZ = dt.timezone(dt.timedelta(hours=2))
@@ -185,13 +184,12 @@ INTENT_SYSTEM = """Ты — разборщик команд в Telegram-боте
 
 
 def _haiku_intent(text: str) -> dict:
-    base = config.N8N_API_URL.rsplit('/api/', 1)[0]
     user = f'Сегодня {today().isoformat()} ({("пн", "вт", "ср", "чт", "пт", "сб", "вс")[today().weekday()]}). Сообщение автора: «{text[:600]}»'
     body = {'episode_id': 'bot-intent', 'purpose': 'bot_intent',
             'body': {'model': 'claude-haiku-5-5', 'max_tokens': 1000,
                      'system': [{'type': 'text', 'text': INTENT_SYSTEM, 'cache_control': {'type': 'ephemeral', 'ttl': '1h'}}],
                      'messages': [{'role': 'user', 'content': user}], 'tools': [INTENT_TOOL], 'tool_choice': {'type': 'auto'}}}
-    r = httpx.post(base + WEBHOOK, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=60)
+    r = flow.post(WEBHOOK, body, 60)
     if r.status_code != 200:
         raise RuntimeError(f'К10 ответил {r.status_code}')
     j = r.json()

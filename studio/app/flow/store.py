@@ -104,6 +104,11 @@ def beat(ids: list) -> None:
         db.x('UPDATE studio_flow_runs SET beat_at = now() WHERE id = ANY(%s)', (ids,))
 
 
+def own(rid: int, owner: str) -> None:
+    """Запуск продолжает эта Студия."""
+    db.x('UPDATE studio_flow_runs SET owner = %s, resumes = resumes + 1, beat_at = now() WHERE id = %s', (owner, rid))
+
+
 def run_row(rid):
     return db.q1('SELECT * FROM studio_flow_runs WHERE id = %s', (int(rid),))
 

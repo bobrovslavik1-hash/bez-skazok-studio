@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import config, db
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.competitors')
 TZ = ZoneInfo('Europe/Sofia')
@@ -155,10 +156,6 @@ def quota_today(ws: str = config.WORKSPACE) -> int:
     return int((db.get_setting('competitors:quota', {}, ws) or {}).get(day) or 0)
 
 
-def _n8n_base() -> str:
-    return config.N8N_API_URL.rsplit('/api/', 1)[0]
-
-
 def yt(calls: list, ws: str = config.WORKSPACE) -> dict:
     """Запросы чтения YouTube Data API через n8n К13: [{id, ep, q}] → {id: тело ответа}. Ошибка YouTube по одному запросу —
     {'error': текст} у него; К13 не ответил — CompError (тогда запасной ход — RSS)."""
@@ -169,7 +166,7 @@ def yt(calls: list, ws: str = config.WORKSPACE) -> dict:
     if quota_today(ws) + units > int(c['quota_day']):
         raise CompError(f'дневной потолок квоты Студии ({c["quota_day"]} единиц из 10 000) — продолжим завтра')
     try:
-        r = httpx.post(_n8n_base() + WEBHOOK, headers={'X-Worker-Key': config.WORKER_KEY}, json={'calls': calls}, timeout=180)
+        r = flow.post(WEBHOOK, {'calls': calls}, 180)
     except httpx.HTTPError as e:
         raise CompError(f'n8n К13 не ответил: {e.__class__.__name__}')
     if r.status_code == 404:

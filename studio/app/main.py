@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import alerts, analyst, apify, auth, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
+from .flow import runs as flow
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -71,8 +72,13 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=words.loop, name='words', daemon=True).start()   # слова и упаковка: метки раз в час, эмоция Haiku раз в сутки (11.12, Аналитик шаг 9, fx_words)
     threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
+    try:   # движок процессов (23.12, задача 80): свои процессы вместо n8n, каждый — со своим переключателем
+        flow.start()
+    except Exception:  # noqa — без движка Студия работает как раньше, процессы ведёт n8n
+        log.exception('движок процессов не запустился')
     async with mcp.session_manager.run():
         yield
+    await run_in_threadpool(flow.shutdown)
     db.close()
 
 
@@ -1031,6 +1037,60 @@ async def runs_ack(request: Request, user=Depends(auth.current_user)):
     if ids is not None and not ids:
         raise HTTPException(400, 'Какие ошибки отметить?')
     return await run_in_threadpool(_src_errors, services.ack_errors, ids, user['login'])
+
+
+@app.post('/api/runs/{eid}/stop')
+async def run_stop(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Остановить запуск, который ведёт Студия (запуски n8n останавливаются в n8n)."""
+    auth.require_write(request)
+    if not flow.is_mine(eid):
+        raise HTTPException(400, 'Этот запуск ведёт n8n — останови его там')
+    ok = await run_in_threadpool(flow.cancel, eid)
+    db.audit(user['login'], 'flow_stop', {'id': eid, 'ok': ok})
+    if not ok:
+        raise HTTPException(404, 'Запуск уже закончился')
+    return {'ok': True}
+
+
+# ---------- процессы: кто ведёт — n8n или Студия (23.12, задача 80) ----------
+@app.get('/api/flows')
+def flows_view(user=Depends(auth.current_user)):
+    return flow.listing()
+
+
+@app.post('/api/flows/switch')
+async def flows_switch(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return await run_in_threadpool(_src_errors, flow.switch, str(b.get('id') or ''), b.get('studio') is True, user['login'])
+
+
+@app.post('/api/flows/logins')
+async def flows_logins(request: Request, user=Depends(auth.current_user)):
+    """do: want — попросить сервер перенести входы из n8n; check — проверить вход (id) вживую, только чтение."""
+    auth.require_write(request)
+    b = await _body(request)
+    if b.get('do') == 'want':
+        return await run_in_threadpool(flow.logins.want, user['login'])
+    if b.get('do') == 'check':
+        r = await run_in_threadpool(flow.logins.check, str(b.get('id') or ''))
+        return dict(r, status=await run_in_threadpool(flow.logins.status))
+    raise HTTPException(400, 'Что сделать с входами?')
+
+
+@app.post('/tg/{flow_id}')
+async def telegram_in(flow_id: str, request: Request):
+    """Сообщения боту, которого ведёт Студия. Пускаем только с секретом, который Студия сама дала Telegram; отвечаем сразу, иначе он пришлёт повтор."""
+    raw = await request.body()
+    if len(raw) > 2_000_000:
+        raise HTTPException(413, 'Слишком большое сообщение')
+    try:
+        upd = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, 'Не JSON')
+    if not isinstance(upd, dict) or not await run_in_threadpool(flow.tg_update, flow_id, request.headers.get('x-telegram-bot-api-secret-token', ''), upd):
+        raise HTTPException(404, 'Нет такого адреса')
+    return {'ok': True}
 
 
 @app.get('/api/runs/{eid}')

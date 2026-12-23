@@ -125,7 +125,9 @@ def summarize(ex: dict, samples: bool = False) -> dict:
         'last_node': rd.get('lastNodeExecuted'), 'error': error,
         'nodes_total': len(nodes), 'nodes': nodes,
     }
-    if config.N8N_PUBLIC_URL and out['workflow_id']:
+    if ex.get('by') == 'studio':
+        out.update(by='studio', live=out['status'] == 'running')
+    elif config.N8N_PUBLIC_URL and out['workflow_id']:
         out['n8n_link'] = f"{config.N8N_PUBLIC_URL}/workflow/{out['workflow_id']}/executions/{out['id']}"
     return redact(out)
 
@@ -165,7 +167,7 @@ def is_quiet(e: dict) -> bool:
 def _row(e: dict) -> dict:
     return {'id': str(e['id']), 'workflow_id': str(e.get('workflowId')), 'workflow': n8n.workflow_name(e.get('workflowId')),
             'status': e.get('status'), 'mode': e.get('mode'), 'started_at': e.get('startedAt'), 'stopped_at': e.get('stoppedAt'),
-            'duration_s': _duration(e.get('startedAt'), e.get('stoppedAt'))}
+            'duration_s': _duration(e.get('startedAt'), e.get('stoppedAt')), **({'by': 'studio'} if e.get('by') else {})}
 
 
 def list_runs(limit: int = 50, view: str = 'important', workflow_id: str | None = None, cursor: str | None = None) -> dict:

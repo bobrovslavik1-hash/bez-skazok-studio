@@ -32,6 +32,7 @@ import time
 import httpx
 
 from . import config, db, monthpack, reportcheck
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.analyst')
 TZ = monthpack.TZ
@@ -608,16 +609,12 @@ class AnalystError(Exception):
     """Понятная причина, почему отчёт не получился."""
 
 
-def _n8n_base() -> str:
-    return config.N8N_API_URL.rsplit('/api/', 1)[0]
-
-
 def _claude(model: str, system: str, user: str, tool: dict, purpose: str, tag: str, max_tokens: int) -> dict:
     body = {'episode_id': tag, 'purpose': purpose,
             'body': {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': [{'role': 'user', 'content': user}],
                      'tools': [tool], 'tool_choice': {'type': 'auto'}}}   # Opus 5.5 не принимает tool_choice tool/any — просим инструментом в тексте
     try:
-        r = httpx.post(_n8n_base() + WEBHOOK, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=900)
+        r = flow.post(WEBHOOK, body, 900)
     except httpx.HTTPError as e:
         raise AnalystError(f'n8n не ответил: {e.__class__.__name__}')
     if r.status_code == 404:
@@ -1132,9 +1129,8 @@ def send_report(rid: int, ws: str = config.WORKSPACE) -> dict:
     err = ''
     if r.get('pdf'):
         try:
-            resp = httpx.post(_n8n_base() + WEBHOOK_PDF, headers={'X-Worker-Key': config.WORKER_KEY}, timeout=120,
-                              json={'chat_id': config.OWNER_CHAT_ID or '', 'caption': cap[:1000], 'file_name': f'Отчёт {r["month"]} {r["direction_id"]}.pdf',
-                                    'pdf_b64': base64.b64encode(bytes(r['pdf'])).decode()})
+            resp = flow.post(WEBHOOK_PDF, {'chat_id': config.OWNER_CHAT_ID or '', 'caption': cap[:1000], 'file_name': f'Отчёт {r["month"]} {r["direction_id"]}.pdf',
+                                           'pdf_b64': base64.b64encode(bytes(r['pdf'])).decode()}, 120)
             if resp.status_code == 200:
                 db.x("UPDATE studio_reports SET status = 'sent', sent_at = now(), send_error = '', updated_at = now() WHERE id = %s", (r['id'],))
                 return {'ok': True, 'via': 'pdf'}

@@ -100,6 +100,7 @@ class Run:
         self.stop = threading.Event()
         self.node_now = None
         self.notes: dict = {}
+        self.thread, self.result, self.failed = None, None, None
 
     # ---------- номер, коробка, память ----------
     @property
@@ -239,6 +240,12 @@ class Run:
                 out, fail = None, e
                 if e.name == 'BoxDied':
                     self.box = None
+                continue
+            except (Stopped, KeyboardInterrupt, SystemExit):
+                raise
+            except Exception as e:  # noqa — неожиданное внутри узла: это сбой узла (повторы и «при ошибке — дальше» работают), а не всего движка
+                log.exception('движок: %s, узел %s', self.flow.name, name)
+                out, fail = None, NodeFail(f'{e.__class__.__name__}: {e}'[:500], name=e.__class__.__name__)
                 continue
             first = (((out or [[]])[0] or [{}])[0].get('json') or {}) if out else {}
             if first.get('error') in (None, False):

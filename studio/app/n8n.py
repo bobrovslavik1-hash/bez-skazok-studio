@@ -1,4 +1,7 @@
-"""Чтение n8n через его API: процессы и запуски (журнал). Ключ API создаётся в n8n: Settings → n8n API."""
+"""Чтение n8n через его API: процессы и запуски (журнал). Ключ API создаётся в n8n: Settings → n8n API.
+
+23.12 (задача 80): процессы по одному переезжают в движок Студии (app/flow). Запуски — и n8n, и движка — отдаём отсюда одним списком и в одном
+виде: журнал, расходы, алерты и «Ход выпуска» не разбирают, кто вёл процесс. Свой запуск видно по номеру (от 5 триллионов)."""
 import threading
 import time
 
@@ -123,23 +126,68 @@ def credentials() -> list:
     return out
 
 
+def _own():
+    from .flow import runs   # движок сам читает этот файл — поэтому здесь, а не наверху
+    return runs
+
+
+def is_own(eid) -> bool:
+    """Запуск движка Студии (номера от 5 триллионов), а не n8n."""
+    return _own().is_mine(eid)
+
+
+def own_any() -> bool:
+    """Ведёт ли Студия хоть один процесс сама."""
+    return _own().any_on()
+
+
 def workflow_name(wid) -> str:
     try:
-        return workflows().get(str(wid), {}).get('name') or str(wid)
+        name = workflows().get(str(wid), {}).get('name')
     except N8nError:
-        return str(wid)
+        name = None
+    if not name:
+        f = _own().flows().get(str(wid))
+        name = f.name if f else None
+    return name or str(wid)
 
 
-def executions(limit: int = 50, status: str | None = None, workflow_id: str | None = None, cursor: str | None = None) -> dict:
-    params = {'limit': max(1, min(int(limit), 250)), 'includeData': 'false'}
-    if status:
-        params['status'] = status
-    if workflow_id:
-        params['workflowId'] = workflow_id
-    if cursor:
-        params['cursor'] = cursor
-    return _get('/executions', params)
+def _start(e: dict) -> str:
+    return str(e.get('startedAt') or e.get('createdAt') or '')
+
+
+def executions(limit: int = 50, status: str | None = None, workflow_id: str | None = None, cursor: str | None = None, own: bool | None = None) -> dict:
+    """Запуски, новые сверху: n8n и движок Студии вместе. own: False — только n8n, True — только движок.
+    Курсор — «место в n8n~время»: свои запуски берём за то же время, что и страница n8n."""
+    cur, _, upper = (cursor or '').partition('~')
+    limit = max(1, min(int(limit), 250))
+    page = {'data': [], 'nextCursor': None}
+    if own is not True and not (cursor and not cur):
+        params = {'limit': limit, 'includeData': 'false'}
+        if status:
+            params['status'] = status
+        if workflow_id:
+            params['workflowId'] = workflow_id
+        if cur:
+            params['cursor'] = cur
+        try:
+            page = _get('/executions', params)
+        except N8nError:
+            if own is False or not _own().any_on():   # n8n молчит, но часть процессов ведёт Студия — её запуски показать можно
+                raise
+    if own is False:
+        return page
+    data = list(page.get('data') or [])
+    low = min((_start(e) for e in data if _start(e)), default='') if page.get('nextCursor') else ''
+    mine = _own().executions(250 if low else limit, status, workflow_id, before=upper or None, after=low or None)
+    if page.get('nextCursor'):
+        nxt = f"{page['nextCursor']}~{low}"
+    else:
+        nxt = f"~{mine[-1]['startedAt']}" if len(mine) >= limit else None
+    return {'data': sorted(data + mine, key=_start, reverse=True), 'nextCursor': nxt}
 
 
 def execution(eid, with_data: bool = True) -> dict:
+    if _own().is_mine(eid):
+        return _own().execution(eid, with_data)
     return _get(f'/executions/{eid}', {'includeData': 'true' if with_data else 'false'}, timeout=60)

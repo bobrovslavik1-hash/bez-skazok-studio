@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import config, db, memory
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.cover')
 
@@ -726,9 +727,8 @@ def to_youtube(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto') -> dic
         raise CoverError('Выпуска ещё нет на YouTube')
     if not cov.get('at'):
         raise CoverError('Обложки ещё нет — сначала «Пересобрать обложку»')
-    url = config.N8N_API_URL.rsplit('/api/', 1)[0] + WEBHOOK
     try:
-        resp = httpx.post(url, headers={'X-Worker-Key': config.WORKER_KEY}, json={'episode_id': eid, 'youtube_id': vid}, timeout=90)
+        resp = flow.post(WEBHOOK, {'episode_id': eid, 'youtube_id': vid}, 90)
         res = resp.json() if resp.status_code == 200 else {}
     except (httpx.HTTPError, ValueError) as e:
         res, resp = {'ok': False, 'error': f'n8n не ответил: {e.__class__.__name__}'}, None

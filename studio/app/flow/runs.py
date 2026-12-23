@@ -2,6 +2,7 @@
 
 Кто ведёт процесс — n8n или Студия — хранится в studio_flow_state и меняется кнопкой (switch). Перевод всегда по одному и обратимый:
 сначала выключаем процесс в n8n, потом включаем здесь; возврат — наоборот. Двое сразу один процесс не ведут: раз в 5 минут сверяем."""
+import collections
 import datetime as dt
 import glob
 import hashlib
@@ -32,6 +33,7 @@ _live: dict = {}              # id(объекта) → Run
 _guard = threading.RLock()
 _on: dict = {'at': 0.0, 'ids': set()}
 _closing = threading.Event()
+_seen: collections.deque = collections.deque(maxlen=300)   # номера последних сообщений Telegram
 _started = False
 
 
@@ -57,6 +59,11 @@ def on(flow_id: str) -> bool:
                 log.warning('движок: кто ведёт — не прочиталось: %s', e)
                 _on['at'] = now
         return flow_id in _on['ids']
+
+
+def any_on() -> bool:
+    on('')
+    return bool(_on['ids'])
 
 
 def _forget() -> None:
@@ -159,7 +166,7 @@ def _on_error(r: Run, f: NodeFail) -> None:
 
 
 def run_url(rid) -> str:
-    return f'{config.PUBLIC_URL}/#/runs?id={rid}' if config.PUBLIC_URL else ''
+    return f'{config.PUBLIC_URL}/#/logs?run={rid}' if config.PUBLIC_URL else ''
 
 
 def child(parent: Run, flow_id: str, items: list, key: str, hold: bool) -> list:
@@ -175,6 +182,7 @@ def child(parent: Run, flow_id: str, items: list, key: str, hold: bool) -> list:
         if not hold:
             return [[]]
         if old['status'] == 'running':
+            store.own(old['id'], OWNER)
             r = Run.restore(old, f)
             r.stop = parent.stop
             return _start(r, True)
@@ -295,8 +303,13 @@ def tg_update(flow_id: str, secret: str, update: dict) -> bool:
     """Сообщение от Telegram. Чужое (без секрета) и выключенный процесс — мимо."""
     f = flows().get(flow_id)
     trig = f.find('telegramTrigger') if f else []
-    if not trig or not hmac.compare_digest(str(secret or ''), tg_secret(flow_id)):
+    if not trig or not hmac.compare_digest(str(secret or '').encode(), tg_secret(flow_id).encode()):
         return False
+    uid = update.get('update_id')
+    with _guard:                       # Telegram не дождался ответа и прислал то же ещё раз — второй раз не выполняем
+        if uid is not None and uid in _seen:
+            return True
+        _seen.append(uid)
     if on(flow_id):
         launch(f, 'webhook', trig[0], [{'json': update}])
     return True
@@ -438,11 +451,13 @@ def adopt() -> int:
     """После перезапуска: незаконченные запуски — дальше с того же узла. Дочерние с ожиданием поднимет родитель."""
     n = 0
     rows = db.q("SELECT * FROM studio_flow_runs WHERE status = 'running' AND owner <> %s AND beat_at < now() - make_interval(secs => %s) ORDER BY id", (OWNER, STALE_S))
-    alive = {r['id'] for r in rows}
     for row in rows:
         f = flows().get(row['flow_id'])
-        if row['parent_id'] in alive and row['mode'] == 'integrated' and _held(row):
-            continue
+        if row['parent_id'] and _held(row):
+            p = store.run_row(row['parent_id'])
+            if not p or p['status'] != 'running':      # родителя уже нет — результат ждать некому
+                store.finish(row['id'], 'canceled', {'message': 'процесс, который это запускал, уже закончился'}, row['last_node'])
+            continue                                   # иначе дочерний продолжит сам родитель, когда дойдёт до своего узла
         if f is None or row['resumes'] >= MAX_RESUMES or (dt.datetime.now(dt.timezone.utc) - row['started_at']).total_seconds() > 12 * 3600:
             store.finish(row['id'], 'crashed', {'message': 'Студия перезапускалась, запуск не продолжился'}, row['last_node'])
             if f is not None:
@@ -466,6 +481,19 @@ def _held(row: dict) -> bool:
     return ((node.get('parameters') or {}).get('options') or {}).get('waitForSubWorkflow', True) is not False
 
 
+def holding() -> list:
+    """Что сейчас нельзя обрывать без потерь: ответ Claude (заплатим второй раз) и загрузка на YouTube. Обновление Студии это ждёт (update.sh)."""
+    with _guard:
+        live = [(r.flow, r.node_now) for r in _live.values() if r.node_now]
+    out = []
+    for f, name in live:
+        n = f.nodes.get(name) or {}
+        k = f.kind(name) if n else ''
+        if k in ('youTube', 'openAi') or (k == 'httpRequest' and (n['parameters'].get('nodeCredentialType') == 'anthropicApi' or 'upload' in str(n['parameters'].get('url') or ''))):
+            out.append(f'{f.name}: {name}')
+    return out
+
+
 def _beat() -> None:
     k = 0
     while not _closing.wait(10):
@@ -474,6 +502,9 @@ def _beat() -> None:
             with _guard:
                 ids = [r.id for r in _live.values() if r.saved]
             store.beat(ids)
+            h = holding()
+            if h:
+                db.set_setting('flow:hold', {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'what': h[:3]})
             if k % 3 == 0:
                 adopt()
             if k % 30 == 0:
@@ -496,12 +527,15 @@ def start() -> None:
     log.info('движок процессов: графов %s, Node %s', len(flows()), node_ok() or 'нет')
 
 
-def shutdown() -> None:
-    """Студия выключается: запуски не считаем сбоем — следующая Студия продолжит."""
+def shutdown(wait: float = 6) -> None:
+    """Студия выключается: запуски не считаем сбоем — следующая Студия продолжит. Узлам, которые вот-вот закончат, даём несколько секунд."""
     _closing.set()
     with _guard:
         for r in _live.values():
             r.stop.set()
+    t = time.monotonic()
+    while _live and time.monotonic() - t < wait:
+        time.sleep(0.05)
 
 
 def cancel(rid) -> bool:
@@ -537,7 +571,7 @@ def executions(limit: int = 50, status: str | None = None, workflow_id: str | No
 def execution(eid, with_data: bool = True) -> dict:
     row = store.run_row(eid)
     if not row:
-        raise n8n.N8nError(f'Нет запуска {eid}: удачные храним 3 дня, с ошибкой — 14')
+        raise n8n.N8nError(f'404: запуска {eid} уже нет — удачные храним 3 дня, с ошибкой — 14')
     ex, f = _ex(row), flows().get(row['flow_id'])
     if not with_data:
         return ex

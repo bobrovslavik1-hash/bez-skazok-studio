@@ -19,6 +19,7 @@ import time
 import httpx
 
 from . import config, db, directions
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.pubtexts')
 
@@ -342,11 +343,10 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
 
 
 def _claude(system: str, user: str, eid: str) -> str:
-    url = config.N8N_API_URL.rsplit('/api/', 1)[0] + WEBHOOK
     body = {'episode_id': eid, 'purpose': 'pub_texts',
             'body': {'model': MODEL, 'max_tokens': 12000, 'system': system, 'messages': [{'role': 'user', 'content': user}]}}
     try:
-        r = httpx.post(url, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=600)
+        r = flow.post(WEBHOOK, body, 600)
     except httpx.HTTPError as e:
         raise PubError(f'n8n не ответил: {e.__class__.__name__}')
     if r.status_code == 404:

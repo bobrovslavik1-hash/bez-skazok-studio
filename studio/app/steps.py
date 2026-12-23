@@ -29,7 +29,7 @@ NAMES = {'fetch': 'Скачивание', 'audio': 'Звук', 'asr': 'Расш�
 def watch(ws: str = config.WORKSPACE) -> list:
     """Выпуски «в монтаже», чей запуск К5 уже закончился, → k_montage_failed. Вернёт её ответы и то, что пометила сама."""
     done = []
-    if not n8n.enabled() or not db.table_exists('k_episodes'):
+    if not db.table_exists('k_episodes') or not (n8n.enabled() or n8n.own_any()):
         return done
     # 22.12 (задача 72): и короткие (КН3 — meta.kn3_exec): n8n перезапустился посреди монтажа — выпуск не висит и не держит длинные
     for r in db.q("""SELECT id, direction_id, coalesce(meta->>'k5_exec', meta->>'kn3_exec') AS ex, coalesce(meta->'resume'->>'state', '') AS state, meta->'resume'->>'why' AS why
@@ -56,8 +56,9 @@ def watch(ws: str = config.WORKSPACE) -> list:
             st = 'gone'
         if st in ('running', 'waiting', 'new', ''):
             continue
-        why = 'Монтаж остановлен вручную в n8n' if st == 'canceled' else 'Запуск монтажа в n8n оборвался (n8n перезапускался)' if st in ('crashed', 'gone') \
-            else f'Запуск монтажа в n8n закончился ({st}), а выпуск не готов'
+        who = 'в Студии' if n8n.is_own(r['ex']) else 'в n8n'
+        why = f'Монтаж остановлен вручную {who}' if st == 'canceled' else f'Запуск монтажа {who} оборвался ({"Студия перезапускалась" if n8n.is_own(r["ex"]) else "n8n перезапускался"})' \
+            if st in ('crashed', 'gone') else f'Запуск монтажа {who} закончился ({st}), а выпуск не готов'
         res = db.q1('SELECT k_montage_failed(%s, %s, %s) AS r', (why, r['ex'], r['id']))['r']
         log.warning('выпуск %s: %s → %s', r['id'], why, res)
         done += res or []

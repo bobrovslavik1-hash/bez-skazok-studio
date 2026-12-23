@@ -26,7 +26,7 @@ from .engine import NodeFail
 TG_API = os.environ.get('TELEGRAM_API', 'https://api.telegram.org').rstrip('/')
 GOOGLE_API = os.environ.get('GOOGLE_API', 'https://www.googleapis.com').rstrip('/')
 ANTHROPIC_API = os.environ.get('ANTHROPIC_API', '').rstrip('/')          # только для проверок: подставной Claude
-YT_CHUNK = 32 * 1024 * 1024                  # кусок загрузки на YouTube (кратно 256 КБ); n8n слал по 256 КБ — тысячи запросов на выпуск
+YT_CHUNK = int(os.environ.get('FLOW_CHUNK_MB') or 32) * 1024 * 1024                  # кусок загрузки на YouTube (кратно 256 КБ); n8n слал по 256 КБ — тысячи запросов на выпуск
 PARALLEL = 24                                # сколько запросов одного узла идут сразу (n8n слал все элементы сразу)
 TMP = os.path.join(tempfile.gettempdir(), 'studio-flow')
 _client = None

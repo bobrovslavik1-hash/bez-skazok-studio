@@ -9,6 +9,7 @@ import httpx
 from psycopg.types.json import Jsonb
 
 from . import config, costs, db, hostwatch, logs, montage, n8n
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.services')
 
@@ -636,11 +637,10 @@ def redo_inserts(eid: str, actor: str = 'owner') -> dict:
     db.x("UPDATE k_episodes SET meta = coalesce(meta, '{}'::jsonb) || %s WHERE id = %s", (Jsonb({'inserts_redo': run}), eid))
     after = ('Чтобы они встали в ролик, нажми «Пересобрать» у выпуска.' if s['has_video']
              else 'В ролик они встанут, когда монтаж соберёт запись.')
-    url = config.N8N_API_URL.rsplit('/api/', 1)[0] + INS_REDO_HOOK
     body = {'episode_id': s['script_id'], 'record_id': eid, 'only_markers': markers, 'after': after}
     err = ''
     try:
-        resp = httpx.post(url, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=30)
+        resp = flow.post(INS_REDO_HOOK, body, 30)
         if resp.status_code == 404:
             err = 'В n8n нет включённого процесса «Студия · 🔁 Переделать вставки».'
         elif resp.status_code != 200:

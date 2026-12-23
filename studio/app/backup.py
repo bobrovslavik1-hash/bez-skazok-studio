@@ -90,6 +90,7 @@ EXTRA = [
     ('studio_versions', 'TRUE', 'id'),
     ('studio_layout_presets', 'TRUE', 'workspace_id, name, version'),   # 18.12 задача 68: пресеты кадра коротких новостей с версиями
     ('studio_version_events', 'TRUE', 'id'),
+    ('studio_flow_state', 'TRUE', 'flow_id'),   # 23.12 задача 80: какие процессы ведёт Студия и их память между запусками
     # память ИИ-бота в n8n (узел Postgres Chat Memory) — таблицу создаёт n8n, не Студия
     ('n8n_chat_histories', 'TRUE', 'id'),
 ]
@@ -113,10 +114,12 @@ EXCLUDED = {
     'studio_n8n_backups': 'копии процессов до правок (сами процессы — в субботнем файле и в 10 последних версиях)',
     'studio_review_frames': 'кадры для разбора видео (рабочий материал Gemini)',
     'k_items': 'собранные материалы источников — соберутся заново',
+    'studio_flow_runs': 'запуски движка процессов (хранятся 3–14 дней)',
+    'studio_flow_nodes': 'выходы узлов этих запусков',
     'studio_host_backups': 'копии секретов и процессов n8n (18.12, Главный план 4.2) — сами уходят в Telegram каждую ночь',
 }
 # модули Студии, которые создают свои таблицы при первом обращении: на новом сервере их нужно создать до заливки
-LAZY = ('analyst', 'monthpack', 'words', 'funnel', 'peers', 'tgdeep', 'video_review', 'alerts', 'competitors', 'comments')
+LAZY = ('analyst', 'monthpack', 'words', 'funnel', 'peers', 'tgdeep', 'video_review', 'alerts', 'competitors', 'comments', 'flow.store')
 
 
 def _ensure_all() -> list:

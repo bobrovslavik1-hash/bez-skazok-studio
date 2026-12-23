@@ -37,9 +37,8 @@ import threading
 import time
 from zoneinfo import ZoneInfo
 
-import httpx
-
 from . import config, db
+from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.words')
 TZ = ZoneInfo('Europe/Sofia')
@@ -360,16 +359,12 @@ EMO_SYSTEM = """Ты размечаешь эмоцию коротких текс
 Сам по себе удар или атака — не обязательно страх: смотри, на что давит текст. Отвечай только инструментом emotions, по одному пункту на каждый n."""
 
 
-def _n8n_base() -> str:
-    return config.N8N_API_URL.rsplit('/api/', 1)[0]
-
-
 def _haiku(model: str, texts: list) -> list:
     user = 'Тексты:\n' + '\n'.join(f'{i}. {t}' for i, t in enumerate(texts, 1))
     body = {'episode_id': 'words-emotion', 'purpose': 'words_emotion',
             'body': {'model': model, 'max_tokens': 4000, 'system': EMO_SYSTEM, 'messages': [{'role': 'user', 'content': user}],
                      'tools': [EMO_TOOL], 'tool_choice': {'type': 'auto'}}}
-    r = httpx.post(_n8n_base() + WEBHOOK, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=300)
+    r = flow.post(WEBHOOK, body, 300)
     if r.status_code != 200:
         raise RuntimeError(f'n8n К10 ответил {r.status_code}')
     j = r.json()
