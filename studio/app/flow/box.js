@@ -225,7 +225,8 @@ function params(q) {   // параметры узла на каждый элем
   const out = [];
   for (let i = 0; i < (q.only === undefined ? n : 1); i++) {
     const v = context(q, q.only === undefined ? i : q.only);
-    out.push(resolve(q.params, v));
+    if (!q.each) { out.push(resolve(q.params, v)); continue; }
+    try { out.push({ ok: resolve(q.params, v) }); } catch (e) { out.push({ err: brief(e) }); }   // узел с мягкой ошибкой: не посчиталось у одного элемента — остальные идут
   }
   return out;
 }

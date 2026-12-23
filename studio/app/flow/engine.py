@@ -318,6 +318,14 @@ class Ctx:
             return [p] * max(1, len(self.items))
         return self.run.js().call('params', node=self.name, run=self.index, src=self.src, once=self.once, params=p)
 
+    def params_each(self) -> list:
+        """То же, но у узла с «при ошибке — дальше» выражение, которое не посчиталось, — ошибка одного элемента (NodeFail на его месте)."""
+        p = self.node.get('parameters') or {}
+        if not self.soft or not has_expr(p):
+            return self.params()
+        res = self.run.js().call('params', node=self.name, run=self.index, src=self.src, once=self.once, params=p, each=True)
+        return [r['ok'] if 'ok' in r else NodeFail(r['err']['message'], r['err'].get('description') or '', name=r['err'].get('name') or 'ExpressionError') for r in res]
+
     def code(self, js: str, mode: str) -> list:
         r = self.run.js().call('code', limit=300, node=self.name, run=self.index, src=self.src, once=self.once, js=js, mode=mode, soft=self.soft)
         stat = json.dumps(r.get('stat') or {}, ensure_ascii=False)

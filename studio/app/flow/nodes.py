@@ -363,12 +363,14 @@ def _shape(r, text: str, resp: dict) -> list:
 
 
 def http_request(ctx, node, items):
-    ps = ctx.params()
-    batch = ((ps[0].get('options') or {}).get('batching') or {}).get('batch') or {}
+    ps = ctx.params_each()
+    batch = ((node['parameters'].get('options') or {}).get('batching') or {}).get('batch') or {}
     size, gap = max(1, int(batch.get('batchSize') or 1)), float(batch.get('batchInterval') or 0) / 1000
     t0 = time.monotonic()
 
     def go(i):
+        if isinstance(ps[i], NodeFail):
+            return NodeFail(ps[i].message, ps[i].description, name=ps[i].name, soft=ps[i].message)
         if gap and i >= size:
             wait = (i // size) * gap - (time.monotonic() - t0)
             if wait > 0:
@@ -579,12 +581,19 @@ def filter_(ctx, node, items):
 
 def switch(ctx, node, items):
     rules = (node['parameters'].get('rules') or {}).get('values') or []
-    out = [[] for _ in rules]
+    opt = node['parameters'].get('options') or {}
+    rest = opt.get('fallbackOutput')                     # куда элемент, который не подошёл ни под одно правило: none, extra (отдельный выход) или номер
+    out = [[] for _ in rules] + ([[]] if rest == 'extra' else [])
     for p, it in zip(ctx.params(), items):
+        hit = False
         for k, r in enumerate(p['rules']['values']):
             if passes(r['conditions']):
                 out[k].append(it)
-                break
+                hit = True
+                if not opt.get('allMatchingOutputs'):
+                    break
+        if not hit and rest not in (None, 'none'):
+            out[-1 if rest == 'extra' else int(rest)].append(it)
     return out
 
 
@@ -759,8 +768,10 @@ def telegram(ctx, node, items):
     res, op = q.get('resource') or 'message', q.get('operation')
     token = ctx.cred('telegramApi')['accessToken']
     out = []
-    for i, (p, it) in enumerate(zip(ctx.params(), items)):
+    for i, (p, it) in enumerate(zip(ctx.params_each(), items)):
         try:
+            if isinstance(p, NodeFail):
+                raise NodeFail(p.message, name=p.name)
             extra = {k: v for k, v in (p.get('additionalFields') or {}).items() if k != 'appendAttribution' and v is not None}
             if res == 'callback' and op == 'answerQuery':
                 d = tg_call(token, 'answerCallbackQuery', dict({'callback_query_id': p.get('queryId')}, **extra))
