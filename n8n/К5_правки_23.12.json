@@ -32,11 +32,18 @@
     "why": "строка «Живое видео» в сообщении с превью; фото под видео не считаются потерянными"
    },
    {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "...(live ? { live: true } : {}) });\n  posOf[",
+    "new": "...(live ? { live: true } : {}) });\n  posOf[",
+    "why": "слова карточки — вместе со вставкой"
+   },
+   {
     "node": "Направления",
     "field": "parameters.query",
     "old": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear FROM",
-    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look, coalesce(to_jsonb(studio_directions)->>'fx_short_inserts', 'FALSE') AS fx_short_inserts FROM",
-    "why": "план видит переключатели «Новый вид вставок» и «Вставки в шортсах»"
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look, coalesce(to_jsonb(studio_directions)->>'fx_short_inserts', 'FALSE') AS fx_short_inserts, coalesce(to_jsonb(studio_directions)->>'fx_sub_fix', 'FALSE') AS fx_sub_fix FROM",
+    "why": "план видит новые переключатели: вид вставок, вставки в шортсах, субтитры по сценарию"
    },
    {
     "node": "Монтажный план",
@@ -49,7 +56,7 @@
     "node": "Монтажный план",
     "field": "parameters.jsCode",
     "old": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n",
-    "new": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее\n  short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16\n",
+    "new": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее\n  ...(FXN('fx_sub_fix') ? { say: segs.map(sg => String(sg.text || '').slice(0, 20000)) } : {}),   // 23.12 «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии\n  short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16\n",
     "why": "новое окошко ведущего; шортсы со вставками"
    },
    {

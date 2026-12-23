@@ -44,6 +44,10 @@ try:  # 23.12 задача 76: живое видео для вставок (live
     import live as mlive
 except Exception:  # noqa
     mlive = None
+try:  # 23.12 задача 78: субтитры по сценарию (subfix.py); нет модуля — субтитры из расшифровки, как раньше
+    import subfix
+except Exception:  # noqa
+    subfix = None
 try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py); нет модуля — длинные как раньше, /vertical/* отвечают «нет модуля»
     import vertical
 except Exception:  # noqa
@@ -975,6 +979,44 @@ async def pdf(req: Request):
     return Response(data, media_type='application/pdf')
 
 
+def person_photo(url):
+    """Фото для карточки «кто это» (23.12): скачать, вырезать портрет вокруг лица, вернуть data:image. Лица нет или их несколько — '' (карточка без фото:
+    чужое лицо хуже пустого места)."""
+    tmp = os.path.join(MEDIA, '_thumbs', uuid.uuid4().hex)
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        from PIL import Image, ImageOps
+        import cv2
+        import numpy as np
+        src = os.path.join(tmp, 'p')
+        fetch(str(url), src, max_mb=25)
+        im = ImageOps.exif_transpose(Image.open(src)).convert('RGB')
+        im.thumbnail((1400, 1400))
+        a = np.ascontiguousarray(np.asarray(im)[:, :, ::-1])
+        h, w = a.shape[:2]
+        k = min(1.0, 640.0 / max(w, h))
+        small = cv2.resize(a, (max(1, int(w * k)), max(1, int(h * k)))) if k < 1 else a
+        det = cv2.FaceDetectorYN.create(FACE_MODEL, '', (small.shape[1], small.shape[0]), 0.7, 0.3, 50)
+        _, f = det.detect(small)
+        f = sorted(([float(v) / k for v in x[:4]] for x in (f if f is not None else [])), key=lambda b: -b[2] * b[3])
+        if not f or f[0][3] < 60 or (len(f) > 1 and f[1][2] * f[1][3] > .35 * f[0][2] * f[0][3]):
+            return ''
+        x, y, fw, fh = f[0]
+        ph = min(h, fh * 2.15)                         # портрет: голова и плечи, пропорции места в карточке
+        pw = min(w, ph * .84)
+        ph = pw / .84
+        x0, y0 = min(max(0, x + fw / 2 - pw / 2), w - pw), min(max(0, y - fh * .52), max(0, h - ph))
+        out = im.crop((int(x0), int(y0), int(x0 + pw), int(min(h, y0 + ph)))).resize((400, 476), Image.LANCZOS)
+        b = io.BytesIO()
+        out.save(b, 'JPEG', quality=88)
+        return 'data:image/jpeg;base64,' + base64.b64encode(b.getvalue()).decode()
+    except Exception as e:  # noqa
+        print('фото для карточки не вышло:', str(url)[:120], str(e)[:160], flush=True)
+        return ''
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @app.post('/graphic')
 async def graphic(req: Request):
     """Карточка-вставка: анимированный ролик (mp4) на весь кадр. Тема и раскладка зависят от номера вставки —
@@ -1002,10 +1044,13 @@ async def graphic(req: Request):
             return JSONResponse({'error': 'нет текста надписи'}, status_code=400)
         secs = min(seconds, 6.0)
         out = os.path.join(ins_dir, name + '.mov')
+        d.pop('photo', None)
+        if kind == 'lower' and d.get('photo_url'):   # карточка «кто это»: портрет из Викиданных
+            d['photo'] = await bg(person_photo, d['photo_url'])
         page_html = gfx.lower(d, brand, secs) if kind == 'lower' else gfx.callout(d, brand, secs)
         n = await shoot(page_html, secs, folder, transparent=True, full=True)
         await bg(encode_frames, folder, n, secs, out, True)
-        return {'path': out, 'credit': '', 'kind': kind}
+        return dict({'path': out, 'credit': '', 'kind': kind}, **({'photo': bool(d.get('photo'))} if d.get('photo_url') else {}))
     if kind == 'icon' and not str(d.get('label') or '').strip():
         return JSONResponse({'error': 'нет подписи для карточки'}, status_code=400)
     try:
@@ -4156,8 +4201,31 @@ def zoom_filter(zs, off=0):
             % (zt, xt, yt, W, H, FPS))
 
 
+def captions(edl):
+    """Слова и файл субтитров для экрана. edl.say (тексты сценария, «Субтитры по сценарию», 23.12) — имена, названия и числа пишем как в
+    сценарии; время слов, нарезка и писк — по расшифровке, как были. Не вышло — субтитры прежние."""
+    c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0}
+    if not edl.get('say') or subfix is None:
+        return c
+    try:
+        if c['words'] and all(isinstance(w, (list, tuple)) and len(w) >= 3 for w in c['words']):
+            ws, n = subfix.fix(c['words'], edl['say'])
+            if n:
+                c.update(words=ws, srt=subfix.srt(ws, wide_cues) if c['srt'] else '', fixed=n)
+        for s in edl.get('shorts') or []:
+            ws, n = subfix.fix_short(s.get('words') or [], edl['say'])
+            if n:
+                c['shorts'][str(s.get('name') or '')] = ws
+        print('субтитры по сценарию: исправлено мест %d' % c['fixed'], flush=True)
+    except Exception as e:  # noqa
+        print('субтитры по сценарию не вышли, ставлю прежние:', str(e)[:200], flush=True)
+        c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0}
+    return c
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
+    cap = captions(edl)
     raw = os.path.join(d, 'raw.mp4')
     if not os.path.exists(raw):
         raise RuntimeError('нет исходника raw.mp4 — запись нужно скачать заново (кнопка «Пересобрать»)')
@@ -4353,7 +4421,7 @@ def do_render(ep, edl):
             sfx_ev += [(0.0, 'whoosh', .12)] + [(pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times()]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
     subs_ass = os.path.join(out, 'subs_wide.ass')
-    has_subs = bool(words_to_ass_wide(edl.get('words'), subs_ass, ass_color(brand.get('accent_color'))) or srt_to_ass_wide(edl.get('srt') or '', subs_ass))
+    has_subs = bool(words_to_ass_wide(cap['words'], subs_ass, ass_color(brand.get('accent_color'))) or srt_to_ass_wide(cap['srt'], subs_ass))
     tmp_files = list(ov.values())
     pip2 = None      # 23.12: новый вид окошка ведущего (edl.pip_look = 2); не вышло — прежнее окошко
     if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts'):
@@ -4406,8 +4474,8 @@ def do_render(ep, edl):
         if has_subs:   # свои субтитры куска: только его реплики, время от начала куска
             pth = os.path.join(out, 'subs_k%d.ass' % Zms)
             span = int((L1 + 1.0) * 1000)
-            ok_ = (words_to_ass_wide(edl.get('words'), pth, sub_acc, Zms, span) if wide_cues(edl.get('words'))
-                   else srt_to_ass_wide(edl.get('srt') or '', pth, Zms, span))
+            ok_ = (words_to_ass_wide(cap['words'], pth, sub_acc, Zms, span) if wide_cues(cap['words'])
+                   else srt_to_ass_wide(cap['srt'], pth, Zms, span))
             if ok_:
                 subs_l = pth
                 if pth not in tmp_files:
@@ -4784,7 +4852,7 @@ def do_render(ep, edl):
         os.replace(final + '.tmp.mp4', final)
     srt = os.path.join(out, 'subs.srt')
     with open(srt, 'w', encoding='utf-8') as f:
-        f.write(mask_text(edl.get('srt') or '') if edl.get('bleep', True) else (edl.get('srt') or ''))
+        f.write(mask_text(cap['srt']) if edl.get('bleep', True) else cap['srt'])
     shorts = []
     # шортс из записи экрана: экран целиком сверху (edl.shorts_layout = 'auto' — сами понимаем, экран это или камера; 'fit'; 'crop' — как раньше)
     lay, short_fit = str(edl.get('shorts_layout') or 'auto'), False
@@ -4825,7 +4893,8 @@ def do_render(ep, edl):
         if edl.get('chunk_cache'):  # шортс не менялся (тот же кусок записи, слова, цвета) — не собираем заново
             ssig = hashlib.sha1(json.dumps([CHUNK_CACHE_V, s, brand.get('accent_color'), edl.get('bleep', True), edl.get('denoise', True),
                                             short_fit, bool(po), os.path.getsize(raw)] + ([[SHORT_LOOK_V, s_items, s_pool, [os.path.getsize(x['path']) for x in s_items + s_pool]]]
-                                                                                          if s_look else []), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+                                                                                          if s_look else []) +
+                                            ([cap['shorts'][str(s.get('name') or '')]] if cap['shorts'].get(str(s.get('name') or '')) else []), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
             try:
                 with open(path + '.sig', encoding='utf-8') as f:
                     same_short = f.read().strip() == ssig and os.path.isfile(path)
@@ -4846,7 +4915,8 @@ def do_render(ep, edl):
                 print('шортс %s без изменений — взят готовый' % name, flush=True)
                 shorts.append({'name': name, 'url': pub(path)})
                 continue
-        make_ass(s.get('words') or [], assf, ass_color(brand.get('accent_color')))
+        s_words = cap['shorts'].get(str(s.get('name') or '')) or s.get('words') or []
+        make_ass(s_words, assf, ass_color(brand.get('accent_color')))
         sb = mat_spans(s.get('words')) if edl.get('bleep', True) else []
         extra, bp = [], os.path.join(out, name + '_bleep.wav')
         try:
@@ -4859,7 +4929,7 @@ def do_render(ep, edl):
         if s_look:
             base, assv = os.path.join(out, name + '_base.mkv'), os.path.join(out, name + '_v.ass')
             try:
-                make_ass(s.get('words') or [], assv, ass_color(brand.get('accent_color')), 1920 - vertical.SHORT_SUBS)
+                make_ass(s_words, assv, ass_color(brand.get('accent_color')), 1920 - vertical.SHORT_SUBS)
                 for k, (src, sp) in enumerate(tries):
                     g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:%d:flags=bicubic,%ssetsar=1,format=yuv420p[v];[0:a]%s%s[a]"
                          % (FPS, e2, FPS, min(1620, int((sp or probe(src)).get('height') or 1080)) // 2 * 2, sdr_chain(sp) if sp else '',
@@ -4874,7 +4944,7 @@ def do_render(ep, edl):
                     except Exception:
                         if k == len(tries) - 1:
                             raise
-                vp, vi = short_vertical(name, s_items, s_pool, s.get('words') or [], host_face(raw, out), base, assv, out, brand.get('accent_color'))
+                vp, vi = short_vertical(name, s_items, s_pool, s_words, host_face(raw, out), base, assv, out, brand.get('accent_color'))
                 os.replace(vp, path)
                 if ssig:
                     with open(path + '.sig', 'w', encoding='utf-8') as f:
@@ -4954,7 +5024,7 @@ def do_render(ep, edl):
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
-            'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
+            'sub_fixes': cap['fixed'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None}}
 
@@ -6472,7 +6542,7 @@ async def vertical_preset():
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \

@@ -1925,6 +1925,7 @@ class Plan:
                'denoise': fx('fx_denoise'), 'shorts_layout': 'auto' if fx('fx_shorts_fit') else 'crop',
                'pip_mix': fxn('fx_pip_mix'),              # ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
                'pip_look': 2 if fxn('fx_ins_look') else 1,   # 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
+               **({'say': [_cut(js_str(_or(sg.get('text'), '')), 20000) for sg in self.segs]} if fxn('fx_sub_fix') else {}),   # 23.12 «Субтитры по сценарию»
                'short_look': 2 if fxn('fx_short_inserts') else 1,   # 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
                'stinger_intro': self.STING,               # 05.12: заставка выпуска — «Радар»
                'gaps': [{'at_ms': jround(h), 'dur_ms': GAP_MS} for _T, h in self.GAPS],   # 05.12: вклейки под «Радар» без паузы

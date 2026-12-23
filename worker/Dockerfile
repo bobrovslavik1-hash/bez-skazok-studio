@@ -7,7 +7,7 @@ RUN fc-cache -f
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py gfx.py stinger.py multicam.py keyguard.py asr_local.py vertical.py plan.py steps.py ear.py ear_lab.py rehearse.py live.py icons.json ./
+COPY app.py gfx.py stinger.py multicam.py keyguard.py asr_local.py vertical.py plan.py steps.py ear.py ear_lab.py rehearse.py live.py subfix.py icons.json ./
 # короткие новости 9:16 (18.12): пресет по умолчанию
 COPY vertical_assets/ ./vertical_assets/
 COPY data/ ./data/

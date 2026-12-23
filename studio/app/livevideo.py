@@ -33,7 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 from psycopg.types.json import Jsonb
 
-from . import config, db, media, people
+from . import config, db, media, people, whois
 from .media import ham, tg_key
 
 log = logging.getLogger('studio.livevideo')
@@ -649,6 +649,13 @@ def run_bg(eid: str, dry: bool = True) -> dict:
     return {'ok': True, 'started': eid, 'dry': dry, 'note': 'идёт в фоне 3–8 минут; итог — action=state и сообщением в бот'}
 
 
+def who_try(eid: str, ws: str = config.WORKSPACE) -> dict:
+    """Репетиция карточек «кто это»: кого и какой строкой показали бы; в выпуске ничего не меняет."""
+    if not db.q1('SELECT 1 AS x FROM k_episodes WHERE id = %s', (eid,)):
+        return {'error': 'нет такого сценария'}
+    return whois.run(eid, ask, _worker, None, True, ws)
+
+
 def state(ws: str = config.WORKSPACE) -> dict:
     last = db.q("SELECT id, meta->'live_video' AS v FROM k_episodes WHERE meta ? 'live_video' ORDER BY created_at DESC LIMIT 3") if db.table_exists('k_episodes') else []
     return {'on': [d['id'] for d in db.q('SELECT id FROM studio_directions WHERE workspace_id = %s', (ws,)) if flag_on(d['id'], ws)], 'running': list(_running),
@@ -672,8 +679,13 @@ def tick(ws: str = config.WORKSPACE) -> list:
                    WHERE e.status = 'inserts_ready' AND e.created_at > now() - make_interval(hours => %s) AND jsonb_typeof(e.script->'segments') = 'array'
                    ORDER BY e.created_at DESC LIMIT 5""", (HOURS,))
     todo = lambda v: (v or {}).get('state') != 'done' and int((v or {}).get('tries') or 0) < int(cfg(ws)['tries'])  # noqa: E731
+    who = {r['id']: r['w'] for r in db.q("SELECT id, meta->'whois' AS w FROM k_episodes WHERE id = ANY(%s)", ([r['id'] for r in rows],))} if rows else {}
     for r in rows:   # сначала паспорта и повторы (меньше минуты), потом видео: оно первым заменит то, что зритель уже видел
         did, busy = r['direction_id'] or '', False
+        if todo(who.get(r['id'])) and whois.flag_on(did, ws):     # карточки «кто это» — первыми: они меняют список вставок
+            w = whois.run(r['id'], ask, _worker, who.get(r['id']) or {}, False, ws)
+            done.append((r['id'], 'who', len(w['cards'])))
+            busy = True
         if todo(r['m']) and media.flag_on(did, ws):
             done.append((r['id'], 'media', media.prep(r['id'], ask, r['m'] or {}, ws)))
             busy = True
