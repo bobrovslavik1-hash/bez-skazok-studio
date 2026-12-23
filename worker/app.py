@@ -3208,8 +3208,8 @@ def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34):
     return ev
 
 
-def make_ass(words, path, accent='&H3539E5&'):
-    """Субтитры шортса 9:16: по 1–3 слова крупно, активное слово — цветом канала."""
+def make_ass(words, path, accent='&H3539E5&', low=520):
+    """Субтитры шортса 9:16: по 1–3 слова крупно, активное слово — цветом канала. low — отступ снизу."""
     ws = [(int(w['s']), int(w['e']), str(w['w'])) for w in words if str(w.get('w') or '').strip()]
     lines, buf = [], []
     for w in ws:
@@ -3222,8 +3222,8 @@ def make_ass(words, path, accent='&H3539E5&'):
     head = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\n\n[V4+ Styles]\n'
             'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
             'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
-            'Style: Main,%s,82,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2,2,60,60,520,1\n\n'
-            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % SUB_FONT
+            'Style: Main,%s,82,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2,2,60,60,%d,1\n\n'
+            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % (SUB_FONT, low)
     ev = karaoke_events(lines, 'Main', accent, upper=True, pop=112, split_at=16)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(head + '\n'.join(ev) + '\n')
@@ -3370,6 +3370,7 @@ def cta_time(srt, ins, total, intro_s):
     return None
 
 
+SHORT_LOOK_V = 'sv1'      # меняется вместе с видом шортсов со вставками: старый готовый шортс тогда не берётся
 CARD_R, CARD_M = 30, 64  # карточка фото/вертикального видео: радиус скругления и поле под тень (px при 1080p)
 
 
@@ -3379,6 +3380,87 @@ PIP_ROOM = PIP_W + 40 + 40       # с окошком карточка-докум
 
 PIP2_W, PIP2_H, PIP2_R, PIP2_M, PIP2_PAD = 468, 312, 24, 44, 40   # окошко 23.12 (edl.pip_look = 2): размер, скругление, поле под тень, отступ от края
 SAFE_TOP, SAFE_BOT = 44, 940     # карточка вставки стоит выше строки субтитров (её верх — около 955)
+
+
+def short_items(ins, rng, keep, gaps):
+    """23.12 «Вставки в шортсах»: вставки длинного, которые попали в шортс, — {t, d: секунды шортса, kind, path, source, v}, и запас —
+    фото и видео того же сюжета (от заставки главы до шортса), которых в шортсе нет. rng — куски записи шортса, секунды записи."""
+    lo, hi = rng[0][0], rng[-1][1]
+
+    def loc(r):
+        acc = 0.0
+        for a, b in rng:
+            if r <= a:
+                return acc
+            if r <= b:
+                return acc + r - a
+            acc += b - a
+        return acc
+    out, story, seen = [], [], set()
+    for it in sorted(ins, key=lambda x: float(x.get('at_ms', 0))):
+        kind = str(it.get('kind') or '')
+        at, du = float(it.get('at_ms', 0)) / 1000, float(it.get('dur_ms', 0)) / 1000
+        r0, r1 = (out_to_raw(ungapped(x, gaps), keep) for x in (at, at + du))
+        if kind == 'chapter':
+            if r0 < lo + 2.0:          # начался новый сюжет: прежние картинки уже не про него
+                story = []
+            continue
+        if kind == 'stinger' or kind in gfx.OVERLAY_KINDS or not os.path.isfile(str(it.get('path') or '')):
+            continue
+        x = {'kind': kind, 'path': it['path'], 'source': str(it.get('badge') or ''), 'v': it.get('v') or {}, 'marker': str(it.get('marker') or '')}
+        if r1 > lo + 1.0 and r0 < hi - 1.0:
+            t0, t1 = loc(max(r0, lo)), loc(min(r1, hi))
+            if t1 - t0 >= 1.5 and it['path'] not in seen:
+                seen.add(it['path'])
+                out.append(dict(x, t=round(t0, 3), d=round(t1 - t0, 3)))
+        elif r0 < lo and kind == 'source_media':
+            story.append(x)
+    pool = []
+    for x in reversed(story):          # ближайшие к шортсу — первыми, каждая один раз
+        if x['path'] not in seen:
+            seen.add(x['path'])
+            pool.append(x)
+    return out, sorted(pool, key=lambda x: os.path.splitext(x['path'])[1].lower() not in VIDEO_EXT)
+
+
+def short_card(it, folder, preset, i):
+    """Цитата, цифра и пост длинного — карточкой 9:16 с тем же текстом (it['v'] — слова карточки из сценария). Нет слов — None."""
+    v, k = it.get('v') or {}, it['kind']
+    if k == 'quote' and v.get('quote'):
+        d = {'text': v['quote'], 'author': v.get('label') or '', 'note': gfx.tr_note(v)}
+    elif k == 'number' and v.get('number'):
+        d = {'value': v['number'], 'label': v.get('label') or ''}
+    elif k == 'post' and v.get('post_text'):
+        d = {'channel': v.get('channel') or v.get('source') or 'Telegram', 'text': gfx.whole(v['post_text'], 340), 'when': gfx.nice_date(v.get('date'))}
+    else:
+        return None
+    return vertical.card_png(os.path.join(folder, 'card_%d.png' % i), preset, k, d)
+
+
+def short_vertical(name, items, pool, words, face, base, assf, out, accent=None):
+    """Шортс со вставками: base — готовый кусок ведущего (широкий кадр, звук собран) → 9:16 вертикальным движком (шаблоны коротких новостей).
+    Субтитры — прежние (assf). → путь ролика и что вышло."""
+    work = os.path.join(out, name + '_v')
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work, exist_ok=True)
+    try:
+        pre = vertical._merge(vertical.load_preset(None), vertical.SHORT_LOOK)
+        if re.fullmatch(r'#[0-9a-fA-F]{6}', str(accent or '')):
+            pre['style']['accent'] = accent
+        for i, it in enumerate(items):
+            it['card'] = short_card(it, work, pre, i)
+        for it in items + pool:
+            pr = probe(it['path'])
+            it['info'] = {'w': pr.get('width') or 0, 'h': pr.get('height') or 0, 'duration': pr.get('duration') or 0}
+        ws = [[int(w['s']) / 1000.0, int(w['e']) / 1000.0, str(w['w'])] for w in words if str(w.get('w') or '').strip()]
+        total = float(probe(base)['duration'])
+        plan = vertical.short_plan(ws, items, total, pre, pool)
+        plan.update(host_cut=base, wide=True, face=face, ass=assf, audio='host')
+        dst = os.path.join(out, name + '.v.mp4')
+        r = vertical.render(plan, work, dst)
+        return dst, {'inserts': len(plan['used']), 'segments': r['segments'], 'secs': r['seconds'], 'host_share': r['check']['stats'].get('host_share')}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def host_face(raw, out):
@@ -4731,11 +4813,19 @@ def do_render(ep, edl):
         lo = grid(max(0.0, min(a for a, _ in rng) - 1.0))
         span = max(b for _, b in rng) - lo + 0.5
         e2, name = sel_expr([(a - lo, b - lo) for a, b in rng]), clean(s.get('name') or 'short')
+        s_look, s_items, s_pool = str(edl.get('short_look') or '') == '2' and not short_fit and vertical is not None, [], []
+        if s_look:   # 23.12 «Вставки в шортсах» (fx_short_inserts)
+            try:
+                s_items, s_pool = short_items(ins, rng, keep, gaps)
+            except Exception as e:  # noqa
+                print('вставки шортса не посчитались, шортс как раньше:', str(e)[:200], flush=True)
+                s_look = False
         assf, path = os.path.join(out, name + '.ass'), os.path.join(out, name + '.mp4')
         ssig = None
         if edl.get('chunk_cache'):  # шортс не менялся (тот же кусок записи, слова, цвета) — не собираем заново
             ssig = hashlib.sha1(json.dumps([CHUNK_CACHE_V, s, brand.get('accent_color'), edl.get('bleep', True), edl.get('denoise', True),
-                                            short_fit, bool(po), os.path.getsize(raw)], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+                                            short_fit, bool(po), os.path.getsize(raw)] + ([[SHORT_LOOK_V, s_items, s_pool, [os.path.getsize(x['path']) for x in s_items + s_pool]]]
+                                                                                          if s_look else []), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
             try:
                 with open(path + '.sig', encoding='utf-8') as f:
                     same_short = f.read().strip() == ssig and os.path.isfile(path)
@@ -4766,6 +4856,41 @@ def do_render(ep, edl):
             print('писк в шортсе не собрался:', e, flush=True)
         tries = [(orig, po)] if po else []
         tries.append((raw, None))
+        if s_look:
+            base, assv = os.path.join(out, name + '_base.mkv'), os.path.join(out, name + '_v.ass')
+            try:
+                make_ass(s.get('words') or [], assv, ass_color(brand.get('accent_color')), 1920 - vertical.SHORT_SUBS)
+                for k, (src, sp) in enumerate(tries):
+                    g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:%d:flags=bicubic,%ssetsar=1,format=yuv420p[v];[0:a]%s%s[a]"
+                         % (FPS, e2, FPS, min(1620, int((sp or probe(src)).get('height') or 1080)) // 2 * 2, sdr_chain(sp) if sp else '',
+                            cut_audio(e2, bool(edl.get('denoise', True))), mute_expr(sb)))
+                    if extra:
+                        g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
+                    try:
+                        sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % lo, '-t', '%.3f' % span, '-i', src] + extra +
+                           ['-filter_complex', g, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '30',
+                            '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', base], timeout=3600)
+                        break
+                    except Exception:
+                        if k == len(tries) - 1:
+                            raise
+                vp, vi = short_vertical(name, s_items, s_pool, s.get('words') or [], host_face(raw, out), base, assv, out, brand.get('accent_color'))
+                os.replace(vp, path)
+                if ssig:
+                    with open(path + '.sig', 'w', encoding='utf-8') as f:
+                        f.write(ssig)
+                print('шортс %s со вставками:' % name, vi, flush=True)
+                shorts.append({'name': name, 'url': pub(path), 'inserts': vi['inserts']})
+                if extra and os.path.exists(bp):
+                    os.remove(bp)
+                continue
+            except Exception as e:  # noqa — не вышло: шортс собирается как раньше
+                print('шортс %s со вставками не собрался, собираю как раньше:' % name, str(e)[-400:], flush=True)
+                warn('Вставки в шортс %s не встали — шортс без них, как раньше' % name)
+            finally:
+                for f_ in (base, assv):
+                    if os.path.exists(f_):
+                        os.remove(f_)
         for k, (src, sp) in enumerate(tries):
             if sp:  # 4K: сначала кадр 9:16, потом HDR → SDR уже на маленьком кадре
                 vchain = 'scale=-2:1920:flags=bicubic,crop=1080:1920,' + sdr_chain(sp) + 'setsar=1,subtitles=%s,format=yuv420p' % assf

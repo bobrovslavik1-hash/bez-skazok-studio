@@ -1216,6 +1216,17 @@ class Plan:
         sp = file.get('spec')
         return json.loads(sp or '{}') if isinstance(sp, str) else _or(sp, {})
 
+    def card_words(self, kind, it):
+        """23.12 (задача 78, fx_short_inserts) «Вставки в шортсах»: слова цитаты, цифры и поста едут вместе со вставкой — в шортсе из них своя карточка 9:16."""
+        if not self.fxn('fx_short_inserts') or kind not in ('quote', 'number', 'post'):
+            return {}
+        v = {}
+        for k, f in (('quote', 'quote'), ('label', 'label'), ('number', 'number'), ('post_text', 'post_text'), ('channel', 'channel'), ('lang', 'lang'), ('source', 'source_name'), ('date', 'source_date')):
+            s = _cut(js_str(_or(it.get(f), '')), 600)
+            if s:
+                v[k] = s
+        return {'v': v}
+
     @staticmethod
     def live_ms(spec):
         """Длина куска живого видео, мс (spec.live.ms); 0 — обычная вставка."""
@@ -1238,7 +1249,7 @@ class Plan:
         at_ms = max(0, jround(self.to_out(self.s[pick['p']])) - 200)
         live = self.live_ms(spec) if kind == 'source_media' else 0
         self.placed.append(dict({'marker': _s(it, 'marker'), 'kind': kind, 'path': file.get('path'), 'at_ms': at_ms, 'dur_ms': live or self.hold_ms(kind, it, pick['end'], at_ms),
-                                 'layout': 'full' if (kind == 'source_media' or not self.HOST_CAM) else 'full_pip', 'badge': badge, 'conf': conf}, **({'live': True} if live else {})))
+                                 'layout': 'full' if (kind == 'source_media' or not self.HOST_CAM) else 'full_pip', 'badge': badge, 'conf': conf}, **({'live': True} if live else {}), **self.card_words(kind, it)))
         self.pos_of[_s(it, 'marker')] = pick['p']
 
     def miss(self, it, why):
@@ -1914,6 +1925,7 @@ class Plan:
                'denoise': fx('fx_denoise'), 'shorts_layout': 'auto' if fx('fx_shorts_fit') else 'crop',
                'pip_mix': fxn('fx_pip_mix'),              # ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
                'pip_look': 2 if fxn('fx_ins_look') else 1,   # 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
+               'short_look': 2 if fxn('fx_short_inserts') else 1,   # 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
                'stinger_intro': self.STING,               # 05.12: заставка выпуска — «Радар»
                'gaps': [{'at_ms': jround(h), 'dur_ms': GAP_MS} for _T, h in self.GAPS],   # 05.12: вклейки под «Радар» без паузы
                'soft_cuts': fx('fx_soft_cuts'),           # мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс

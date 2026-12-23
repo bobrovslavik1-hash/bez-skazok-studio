@@ -35,8 +35,8 @@
     "node": "Направления",
     "field": "parameters.query",
     "old": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear FROM",
-    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look FROM",
-    "why": "план видит переключатель «Новый вид вставок»"
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look, coalesce(to_jsonb(studio_directions)->>'fx_short_inserts', 'FALSE') AS fx_short_inserts FROM",
+    "why": "план видит переключатели «Новый вид вставок» и «Вставки в шортсах»"
    },
    {
     "node": "Монтажный план",
@@ -49,8 +49,22 @@
     "node": "Монтажный план",
     "field": "parameters.jsCode",
     "old": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n",
-    "new": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее\n",
-    "why": "новое окошко ведущего"
+    "new": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее\n  short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16\n",
+    "why": "новое окошко ведущего; шортсы со вставками"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };\n",
+    "new": "const liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };\n// 23.12 (задача 78, fx_short_inserts) «Вставки в шортсах»: слова цитаты, цифры и поста едут вместе со вставкой — в шортсе из них своя карточка 9:16\nconst cardWords = (kind, it) => {\n  if (!FXN('fx_short_inserts') || !['quote', 'number', 'post'].includes(kind)) return {};\n  const v = {};\n  for (const [k, f] of [['quote', 'quote'], ['label', 'label'], ['number', 'number'], ['post_text', 'post_text'], ['channel', 'channel'], ['lang', 'lang'], ['source', 'source_name'], ['date', 'source_date']]) {\n    const s = String(it[f] || '').slice(0, 600);\n    if (s) v[k] = s;\n  }\n  return { v };\n};\n",
+    "why": "слова карточки — вместе со вставкой"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "...(live ? { live: true } : {}) });\n  posOf[",
+    "new": "...(live ? { live: true } : {}), ...cardWords(file.kind, it) });\n  posOf[",
+    "why": "слова карточки — вместе со вставкой"
    }
   ]
  },

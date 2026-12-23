@@ -542,6 +542,16 @@ const holdMs = (kind, it, endIdx, atMs) => {
 // ведущего. Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт fx_max_host
 const LIVE_MAX_MS = 15000, UNDER_LIVE = ['source_media', 'wikimedia', 'stock'];
 const liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };
+// 23.12 (задача 78, fx_short_inserts) «Вставки в шортсах»: слова цитаты, цифры и поста едут вместе со вставкой — в шортсе из них своя карточка 9:16
+const cardWords = (kind, it) => {
+  if (!FXN('fx_short_inserts') || !['quote', 'number', 'post'].includes(kind)) return {};
+  const v = {};
+  for (const [k, f] of [['quote', 'quote'], ['label', 'label'], ['number', 'number'], ['post_text', 'post_text'], ['channel', 'channel'], ['lang', 'lang'], ['source', 'source_name'], ['date', 'source_date']]) {
+    const s = String(it[f] || '').slice(0, 600);
+    if (s) v[k] = s;
+  }
+  return { v };
+};
 const byMarker = {}; for (const r of ins) byMarker[String(r.marker)] = r;
 const placed = []; const missed = []; const posOf = {};
 const put = (it, file, r, confSet) => {
@@ -552,7 +562,7 @@ const put = (it, file, r, confSet) => {
   const conf = confSet !== undefined ? confSet : Math.round((r.pick.sc / Math.max(1, r.pick.len)) * 100) / 100; // доля слов якоря, найденных в речи
   const atMs = Math.max(0, Math.round(toOut(W[r.pick.p].s)) - 200);
   const live = file.kind === 'source_media' ? liveMs(spec) : 0;
-  placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: live || holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf, ...(live ? { live: true } : {}) });
+  placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: live || holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf, ...(live ? { live: true } : {}), ...cardWords(file.kind, it) });
   posOf[String(it.marker)] = r.pick.p;
 };
 // вставки по месту в тексте (03.12, fx_anchor_order «Вставки по месту в тексте»): фразу ищем не дальше ~4 минут речи от прошлой
@@ -962,6 +972,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
   pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
+  short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
   stinger_intro: STING,   // 05.12: заставка выпуска — «Радар» (сервер монтажа)
   gaps: GAPS.map(g => ({ at_ms: Math.round(g.h), dur_ms: GAP_MS })),   // 05.12: вклейки под «Радар» без паузы (сервер монтажа)
   soft_cuts: FX('fx_soft_cuts'),   // мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс

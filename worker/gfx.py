@@ -1573,7 +1573,7 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
     S = float(seconds)
     zoom_end = min(2.6, S * .4)
     fs = size_for(name, [(9, 112), (14, 92), (22, 72), (999, 58)])
-    cardpos = (f"right:{W - px + 70:.0f}px" if left_card else f"left:{cl:.0f}px") + f";top:{py - 30:.0f}px"   # чуть выше точки: низ таблички не касается окошка ведущего
+    cardpos = (f"right:{W - px + 70:.0f}px" if left_card else f"left:{cl:.0f}px") + f";top:{py:.0f}px"
     if vert:
         cardpos = f"left:60px;right:60px;top:{py + 130:.0f}px"
     inset_html = ''
