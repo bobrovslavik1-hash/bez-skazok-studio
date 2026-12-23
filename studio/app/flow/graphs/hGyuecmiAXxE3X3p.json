@@ -1,0 +1,593 @@
+{
+ "id": "hGyuecmiAXxE3X3p",
+ "name": "💾 Копии → Google Диск (каждую ночь, проверка раз в час)",
+ "nodes": [
+  {
+   "id": "gd000000-0000-4000-8000-000000000001",
+   "name": "Каждый час в :50",
+   "notes": "Каждый час в :50. Студия скажет «надо» только после 05:00 по Софии и только пока набор дня не загружен и не сверен — остальные запуски пустые.",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "50 * * * *"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000002",
+   "name": "Что загрузить (Студия)",
+   "notes": "GET /internal/gdrive/plan (studio/app/gdrive.py, Главный план 4.2, Б2): набор дня — база, процессы n8n, секреты, ключ, опись — или todo=false.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "http://studio:8000/internal/gdrive/plan",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 120000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000003",
+   "name": "Есть что?",
+   "notes": "Нечего грузить (уже сверено сегодня или раньше 05:00) — дальше не идём.",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    440,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const p = $input.first().json || {};\nreturn p.todo === true && (p.items || []).length ? [{ json: p }] : [];"
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000004",
+   "name": "Найти папку (Диск)",
+   "notes": "Вход «Google Sheets — bobrovslavik1» (доступ drive.file): видны только папки и файлы, которые создал сам n8n.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    660,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "={{ 'https://www.googleapis.com/drive/v3/files?pageSize=50&fields=' + encodeURIComponent('files(id,name,appProperties)') + '&q=' + encodeURIComponent(\"name = '\" + $json.folder_name + \"' and mimeType = 'application/vnd.google-apps.folder' and trashed = false\") }}",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleSheetsOAuth2Api",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000005",
+   "name": "Папка есть?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    880,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "gd-if-1",
+       "leftValue": "={{ ($json.files || []).length > 0 }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000006",
+   "name": "Создать папку (Диск)",
+   "notes": "Первый раз: папка «Без сказок — копии сервера» в корне Диска Алекса.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    1100,
+    160
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://www.googleapis.com/drive/v3/files?fields=id,name",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleSheetsOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ name: $('Что загрузить (Студия)').first().json.folder_name, mimeType: 'application/vnd.google-apps.folder', appProperties: { bsk: 'folder' } }) }}"
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000007",
+   "name": "По одному",
+   "notes": "Файлы набора по одному; папка — найденная (та, что в Студии) или только что созданная.",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1320,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const plan = $('Что загрузить (Студия)').first().json;\nlet folder = '';\ntry { folder = $('Создать папку (Диск)').first().json.id || ''; } catch (e) {}\nif (!folder) {\n  let found = [];\n  try { found = $('Найти папку (Диск)').first().json.files || []; } catch (e) {}\n  folder = ((found.find(f => f.id === plan.folder_id) || found[0]) || {}).id || '';\n}\nif (!folder) throw new Error('Нет папки на Google Диске: не нашлась и не создалась');\nreturn (plan.items || []).map(i => ({ json: Object.assign({}, i, { folder_id: folder, day: plan.day }) }));"
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000008",
+   "name": "Начать загрузку (Диск)",
+   "notes": "Сессия загрузки Диска: имя, папка и метки (bsk=copy, день, вид) задаются сразу — не вышло залить, файла на Диске нет.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    1540,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,md5Checksum,sha256Checksum,appProperties",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleSheetsOAuth2Api",
+    "options": {
+     "timeout": 60000,
+     "response": {
+      "response": {
+       "fullResponse": true
+      }
+     }
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ name: $json.name, parents: [$json.folder_id], appProperties: $json.app }) }}"
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000009",
+   "name": "Файл (Студия)",
+   "notes": "Байты файла набора; Студия проверяет, что SHA-256 тот же, что в плане.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    1760,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "=http://studio:8000/internal/gdrive/file/{{ $('По одному').item.json.id }}",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000,
+     "response": {
+      "response": {
+       "responseFormat": "file",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000010",
+   "name": "Залить (Диск)",
+   "notes": "Байты в сессию загрузки. Диск сам считает размер и SHA-256 сохранённого файла — их сверит Студия.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    1980,
+    0
+   ],
+   "parameters": {
+    "method": "PUT",
+    "url": "={{ $('Начать загрузку (Диск)').item.json.headers.location }}",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleSheetsOAuth2Api",
+    "options": {
+     "timeout": 300000
+    },
+    "sendBody": true,
+    "contentType": "binaryData",
+    "inputDataFieldName": "data"
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000011",
+   "name": "Что на Диске",
+   "notes": "Список папки с контрольными суммами Диска — для сверки и уборки по поколениям 7/4/6.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "executeOnce": true,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    2200,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "={{ 'https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=' + encodeURIComponent('files(id,name,size,createdTime,md5Checksum,sha256Checksum,appProperties,trashed),nextPageToken') + '&q=' + encodeURIComponent(\"'\" + $('По одному').first().json.folder_id + \"' in parents and trashed = false\") }}",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleSheetsOAuth2Api",
+    "options": {
+     "timeout": 60000
+    }
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000012",
+   "name": "Сверка (Студия)",
+   "notes": "POST /internal/gdrive/report: каждый файл набора — тот же размер и SHA-256 на Диске → «сверено»; ответ — что убрать (старые наборы, дубли дня).",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "executeOnce": true,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    2420,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/gdrive/report",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 120000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ day: $('По одному').first().json.day, folder_id: $('По одному').first().json.folder_id, uploaded: $('Залить (Диск)').all().map(x => ({ name: x.json.name, drive_id: x.json.id })), listing: $json.files || [] }) }}"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000013",
+   "name": "Убрать старые",
+   "notes": "Студия отдаёт только свои файлы (bsk=copy) и только после сверки набора дня; больше 60 за раз — не отдаёт.",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2640,
+    0
+   ],
+   "parameters": {
+    "jsCode": "return (($input.first().json || {}).delete || []).map(id => ({ json: { id } }));"
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000014",
+   "name": "В корзину (Диск)",
+   "notes": "В корзину Диска, не насовсем: 30 дней можно вернуть.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    2860,
+    0
+   ],
+   "parameters": {
+    "method": "PATCH",
+    "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.id }}?fields=id,trashed",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "googleSheetsOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "{\"trashed\": true}"
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "gd000000-0000-4000-8000-000000000015",
+   "name": "Отметить уборку (Студия)",
+   "notes": "Сколько файлов ушло в корзину — в журнал копий.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "executeOnce": true,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "position": [
+    3080,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/gdrive/deleted",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 120000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ ids: $('Убрать старые').all().map(x => x.json.id) }) }}"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Каждый час в :50": {
+   "main": [
+    [
+     {
+      "node": "Что загрузить (Студия)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Что загрузить (Студия)": {
+   "main": [
+    [
+     {
+      "node": "Есть что?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Есть что?": {
+   "main": [
+    [
+     {
+      "node": "Найти папку (Диск)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Найти папку (Диск)": {
+   "main": [
+    [
+     {
+      "node": "Папка есть?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Создать папку (Диск)": {
+   "main": [
+    [
+     {
+      "node": "По одному",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "По одному": {
+   "main": [
+    [
+     {
+      "node": "Начать загрузку (Диск)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Начать загрузку (Диск)": {
+   "main": [
+    [
+     {
+      "node": "Файл (Студия)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Файл (Студия)": {
+   "main": [
+    [
+     {
+      "node": "Залить (Диск)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Залить (Диск)": {
+   "main": [
+    [
+     {
+      "node": "Что на Диске",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Что на Диске": {
+   "main": [
+    [
+     {
+      "node": "Сверка (Студия)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Сверка (Студия)": {
+   "main": [
+    [
+     {
+      "node": "Убрать старые",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Убрать старые": {
+   "main": [
+    [
+     {
+      "node": "В корзину (Диск)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В корзину (Диск)": {
+   "main": [
+    [
+     {
+      "node": "Отметить уборку (Студия)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Папка есть?": {
+   "main": [
+    [
+     {
+      "node": "По одному",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Создать папку (Диск)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

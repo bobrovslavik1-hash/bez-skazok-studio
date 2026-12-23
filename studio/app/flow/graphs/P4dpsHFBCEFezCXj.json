@@ -1,0 +1,96 @@
+{
+ "id": "P4dpsHFBCEFezCXj",
+ "name": "К5 · 🚑 Сбой монтажа (обработчик ошибок)",
+ "nodes": [
+  {
+   "id": "e1",
+   "name": "Монтаж упал",
+   "type": "n8n-nodes-base.errorTrigger",
+   "typeVersion": 1,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {}
+  },
+  {
+   "id": "e2",
+   "name": "Пометить выпуск и сообщить",
+   "notes": "К5 упал на середине — выпуск не висит «в монтаже» и не держит очередь 2 часа: статус «Ошибка», в Студии можно нажать «Пересобрать»",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "onError": "continueErrorOutput",
+   "position": [
+    240,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ String((($json.execution || {}).lastNodeExecuted || '') + ': ' + ((($json.execution || {}).error || {}).message || '')), String(($json.execution || {}).id || '') ] }}"
+    },
+    "query": "-- 22.12: решает функция базы k_montage_failed (Студия, db.py): продолжить тот же выпуск, «Ошибка» или пересборка, как раньше\nSELECT k_montage_failed($1, $2) AS r"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "6688577b-d34b-40e4-b881-de7a16e8e01b",
+   "name": "Запасной ход (как до 22.12)",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "retryOnFail": true,
+   "maxTries": 5,
+   "waitBetweenTries": 5000,
+   "position": [
+    500,
+    180
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- 22.12: запасной ход — в базе нет функции k_montage_failed или она сломалась. $2 — почему; база просто не отвечала — ничего не помечаем, выпуск подхватит сторож Студии\nWITH f AS (SELECT left($1::text, 300) AS msg, ($1::text ~* '(503|502|504|429|service unavailable|bad gateway|gateway time-?out|timed? ?out|etimedout|econnreset|econnrefused|eai_again|socket hang up|overloaded|try again later|temporarily unavailable)') AS transient), e AS (SELECT k.id, k.direction_id, coalesce(k.meta->>'file_name', '') AS file_name FROM k_episodes k WHERE k.status IN ('recording', 'rendering') AND k.updated_at > now() - interval '3 hours' AND coalesce(k.meta->>'montage_job', '') = '' AND k.mode IN ('rec', 'free') AND NOT ($2::text ~* '(connect|terminat|timeout|timed out|econn|enotfound|eai_again|shutting down|starting up|too many clients|recovery)')), r AS (SELECT e.id FROM e, f WHERE f.transient AND e.file_name <> '' AND NOT EXISTS (SELECT 1 FROM k_episodes o WHERE o.direction_id = e.direction_id AND o.meta->>'file_name' = e.file_name AND o.meta->>'auto_redo' = 'true' AND o.created_at > now() - interval '12 hours')), u_redo AS (UPDATE k_episodes k SET status = 'redo', updated_at = now(), meta = coalesce(k.meta, '{}'::jsonb) || jsonb_build_object('fail', (SELECT msg FROM f), 'auto_redo', true) WHERE k.id IN (SELECT id FROM r) RETURNING k.id), d AS (DELETE FROM k_files WHERE episode_id IN (SELECT id FROM u_redo) RETURNING 1), u_err AS (UPDATE k_episodes k SET status = 'error', updated_at = now(), meta = coalesce(k.meta, '{}'::jsonb) || jsonb_build_object('fail', (SELECT msg FROM f)) WHERE k.id IN (SELECT id FROM e) AND k.id NOT IN (SELECT id FROM r) RETURNING k.id), n AS (INSERT INTO studio_outbox (text, kind) SELECT '🔁 Монтаж споткнулся о временный сбой внешнего сервиса (запись тут ни при чём): ' || id || E'\\n' || (SELECT msg FROM f) || E'\\nПересобираю сам — один раз. Превью придёт как обычно, нажимать ничего не надо.', 'episode' FROM u_redo UNION ALL SELECT '⚠️ Монтаж упал: ' || id || E'\\n' || (SELECT msg FROM f) || E'\\nВыпуск помечен «Ошибка» — в Студии можно нажать «Пересобрать».', 'episode' FROM u_err RETURNING 1) SELECT (SELECT count(*) FROM u_redo) AS auto_redo, (SELECT count(*) FROM u_err) AS marked, (SELECT count(*) FROM n) AS notified, (SELECT count(*) FROM d) AS files_reset",
+    "options": {
+     "queryReplacement": "={{ [ String((($('Монтаж упал').first().json.execution || {}).lastNodeExecuted || '') + ': ' + ((($('Монтаж упал').first().json.execution || {}).error || {}).message || '')), (String($json.message || '') + ' ' + String(($json.error || {}).message || '')).slice(0, 800) ] }}"
+    }
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Монтаж упал": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Пометить выпуск и сообщить",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Пометить выпуск и сообщить": {
+   "main": [
+    [],
+    [
+     {
+      "node": "Запасной ход (как до 22.12)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}

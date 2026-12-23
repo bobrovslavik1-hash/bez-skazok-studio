@@ -1,0 +1,352 @@
+{
+ "id": "0aWz0CSfFBY6NWZ7",
+ "name": "💾 Бэкап: база — каждую ночь, воркфлоу — по субботам → Telegram",
+ "nodes": [
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000001",
+   "name": "Расписание: суббота 18:00",
+   "notes": "Раз в неделю, суббота 18:00: файл со всеми воркфлоу n8n. Копия базы теперь идёт каждую ночь (своё расписание ниже).",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "expression": "0 18 * * 6",
+       "field": "cronExpression"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000002",
+   "name": "Все воркфлоу",
+   "notes": "Берёт все воркфлоу через API этого же n8n. Ключи из Credentials в файл НЕ попадают — только ссылки на них.",
+   "type": "n8n-nodes-base.n8n",
+   "typeVersion": 1,
+   "position": [
+    224,
+    0
+   ],
+   "parameters": {
+    "filters": {},
+    "operation": "getAll",
+    "requestOptions": {},
+    "resource": "workflow",
+    "returnAll": true
+   },
+   "credentials": {
+    "n8nApi": {
+     "id": "fFrc97Ibs5ZtLugQ",
+     "name": "n8n API — бэкап"
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000003",
+   "name": "В один файл",
+   "type": "n8n-nodes-base.convertToFile",
+   "typeVersion": 1.1,
+   "position": [
+    448,
+    0
+   ],
+   "parameters": {
+    "binaryPropertyName": "data",
+    "mode": "once",
+    "operation": "toJson",
+    "options": {
+     "fileName": "=n8n_backup_{{ $now.setZone('Europe/Sofia').toFormat('yyyy-MM-dd') }}.json",
+     "format": true
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000004",
+   "name": "Файл в Telegram",
+   "notes": "Один JSON-файл со всеми воркфлоу каждую ночь. Восстановление: n8n → Import from File.",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "position": [
+    672,
+    0
+   ],
+   "parameters": {
+    "additionalFields": {
+     "caption": "=💾 Бэкап n8n · {{ $now.setZone('Europe/Sofia').toFormat('dd.MM.yyyy') }} · воркфлоу: {{ $('Все воркфлоу').all().length }}"
+    },
+    "binaryData": true,
+    "binaryPropertyName": "data",
+    "chatId": "6293812767",
+    "operation": "sendDocument"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "L5XmeoU5G8ZdnqWf",
+     "name": "Telegram — Секретарь Mario"
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000011",
+   "name": "Копия базы",
+   "notes": "ЗАПАСНОЙ ХОД (с 12.12): малая копия — только основные таблицы (CORE). Сюда приходит, только если полная копия от Студии не собралась или не ушла в Telegram. Текст запроса = `python -m app.backup sql` в Студии.",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    672,
+    560
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT b.backup, octet_length(b.backup) AS bytes,\n  (SELECT count(*) FROM studio_sources)::int AS sources, (SELECT count(*) FROM k_episodes)::int AS episodes, (SELECT count(*) FROM studio_costs)::int AS costs\nFROM (SELECT json_build_object('format', 'bez-skazok-backup', 'version', 1, 'created_at', now(),\n  'note', 'Копия базы Студии и конвейера. Ключей, паролей и собранных материалов внутри нет.',\n  'tables', json_build_object(\n    'studio_workspaces', (SELECT coalesce(json_agg(x ORDER BY x.id), '[]'::json) FROM studio_workspaces x WHERE TRUE),\n    'studio_settings', (SELECT coalesce(json_agg(x ORDER BY x.workspace_id, x.key), '[]'::json) FROM studio_settings x WHERE left(x.key, 4) <> 'key:'),\n    'studio_sources', (SELECT coalesce(json_agg(x ORDER BY x.id), '[]'::json) FROM studio_sources x WHERE TRUE),\n    'studio_balance', (SELECT coalesce(json_agg(x ORDER BY x.id), '[]'::json) FROM studio_balance x WHERE TRUE),\n    'studio_costs', (SELECT coalesce(json_agg(x ORDER BY x.at, x.execution_id, x.node, x.run_index), '[]'::json) FROM studio_costs x WHERE TRUE),\n    'studio_audit', (SELECT coalesce(json_agg(x ORDER BY x.id), '[]'::json) FROM studio_audit x WHERE TRUE),\n    'studio_texts', (SELECT coalesce(json_agg(x ORDER BY x.id), '[]'::json) FROM studio_texts x WHERE TRUE),\n    'studio_directions', (SELECT coalesce(json_agg(x ORDER BY x.workspace_id, x.sort, x.id), '[]'::json) FROM studio_directions x WHERE TRUE),\n    'studio_accounts', (SELECT coalesce(json_agg(x ORDER BY x.workspace_id, x.credential_id), '[]'::json) FROM studio_accounts x WHERE TRUE),\n    'k_episodes', (SELECT coalesce(json_agg(x ORDER BY x.created_at, x.id), '[]'::json) FROM k_episodes x WHERE TRUE),\n    'k_inserts', (SELECT coalesce(json_agg(x ORDER BY x.episode_id, x.marker), '[]'::json) FROM k_inserts x WHERE TRUE),\n    'k_files', (SELECT coalesce(json_agg(x ORDER BY x.seen_at, x.drive_file_id), '[]'::json) FROM k_files x WHERE TRUE))\n)::text AS backup) b"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000012",
+   "name": "Файл копии базы",
+   "type": "n8n-nodes-base.convertToFile",
+   "typeVersion": 1.1,
+   "position": [
+    896,
+    560
+   ],
+   "parameters": {
+    "binaryPropertyName": "data",
+    "operation": "toText",
+    "options": {
+     "fileName": "=bez-skazok-db_{{ $now.setZone('Europe/Sofia').toFormat('yyyy-MM-dd') }}.json"
+    },
+    "sourceProperty": "backup"
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000013",
+   "name": "Копия базы в Telegram",
+   "notes": "Запасной ход: малая копия. Восстановление: docker compose exec -T studio python -m app.backup restore < файл.json",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "position": [
+    1120,
+    560
+   ],
+   "parameters": {
+    "additionalFields": {
+     "caption": "=🗄 Копия базы (МАЛАЯ — полная от Студии не пришла, смотри журнал n8n) · {{ $now.setZone('Europe/Sofia').toFormat('dd.MM.yyyy') }} · источников {{ $('Копия базы').first().json.sources }} · выпусков {{ $('Копия базы').first().json.episodes }} · {{ Math.max(1, Math.round($('Копия базы').first().json.bytes / 1024)) }} КБ\nБез статистики и памяти выпусков. Ключей и паролей внутри нет. Как восстановить — README Студии, раздел «Копия базы».",
+     "disable_notification": true
+    },
+    "binaryData": true,
+    "binaryPropertyName": "data",
+    "chatId": "6293812767",
+    "operation": "sendDocument"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "20f38d2c-21bb-4594-853c-a6d30c3975a2",
+   "name": "Каждую ночь 03:40",
+   "notes": "Копия базы каждую ночь в 03:40, тихим сообщением (без звука). Воркфлоу n8n — как раньше, по субботам.",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    0,
+    400
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "expression": "40 3 * * *",
+       "field": "cronExpression"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000021",
+   "name": "Полная копия базы (Студия)",
+   "notes": "Полная копия (с 12.12): Студия собирает все таблицы аналитики и памяти одним снимком и сразу сжимает (studio/app/backup.py, export_gz; состав — TABLES, меняется только в Студии). Ошибка или файл больше лимита Telegram → нижний выход → прежняя малая копия (запасной ход).",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "onError": "continueErrorOutput",
+   "position": [
+    224,
+    400
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "=http://studio:8000/internal/backup/bez-skazok-db_{{ $now.setZone('Europe/Sofia').toFormat('yyyy-MM-dd') }}.json.gz",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000,
+     "response": {
+      "response": {
+       "fullResponse": true,
+       "responseFormat": "file",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000022",
+   "name": "Полная копия в Telegram",
+   "notes": "От бота конвейера, без звука. Восстановление: docker compose exec -T studio python -m app.backup restore < файл.json.gz. Не отправилось → нижний выход → малая копия.",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueErrorOutput",
+   "position": [
+    448,
+    400
+   ],
+   "parameters": {
+    "operation": "sendDocument",
+    "chatId": "6293812767",
+    "binaryData": true,
+    "binaryPropertyName": "data",
+    "additionalFields": {
+     "caption": "=🗄 Копия базы (полная) · {{ $now.setZone('Europe/Sofia').toFormat('dd.MM.yyyy') }} · таблиц {{ $json.headers['x-backup-tables'] }} · строк {{ $json.headers['x-backup-rows'] }} · выпусков {{ $json.headers['x-backup-episodes'] }} · источников {{ $json.headers['x-backup-sources'] }}\nСжато {{ Number($json.headers['x-backup-gz-kb']) < 1024 ? Number($json.headers['x-backup-gz-kb']) + ' КБ' : (Number($json.headers['x-backup-gz-kb']) / 1024).toFixed(1) + ' МБ' }} (без сжатия {{ Number($json.headers['x-backup-raw-kb']) < 1024 ? Number($json.headers['x-backup-raw-kb']) + ' КБ' : (Number($json.headers['x-backup-raw-kb']) / 1024).toFixed(1) + ' МБ' }}).{{ $json.headers['x-backup-unknown'] && $json.headers['x-backup-unknown'] !== '-' ? '\\n⚠️ Новые таблицы вне копии: ' + $json.headers['x-backup-unknown'] + ' — скажи Claude' : '' }}\nКлючей и паролей внутри нет. Как восстановить — README Студии, раздел «Копия базы».",
+     "disable_notification": true
+    }
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Расписание: суббота 18:00": {
+   "main": [
+    [
+     {
+      "node": "Все воркфлоу",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Все воркфлоу": {
+   "main": [
+    [
+     {
+      "node": "В один файл",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В один файл": {
+   "main": [
+    [
+     {
+      "node": "Файл в Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Каждую ночь 03:40": {
+   "main": [
+    [
+     {
+      "node": "Полная копия базы (Студия)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Полная копия базы (Студия)": {
+   "main": [
+    [
+     {
+      "node": "Полная копия в Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Копия базы",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Полная копия в Telegram": {
+   "main": [
+    [],
+    [
+     {
+      "node": "Копия базы",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Копия базы": {
+   "main": [
+    [
+     {
+      "node": "Файл копии базы",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Файл копии базы": {
+   "main": [
+    [
+     {
+      "node": "Копия базы в Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

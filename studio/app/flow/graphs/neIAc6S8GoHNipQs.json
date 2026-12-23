@@ -1,0 +1,273 @@
+{
+ "id": "neIAc6S8GoHNipQs",
+ "name": "🚨 Алерт об ошибках",
+ "nodes": [
+  {
+   "id": "c7976c24-665d-4cb6-a1e6-3d4001fd0da0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -80,
+    -300
+   ],
+   "parameters": {
+    "width": 720,
+    "height": 220,
+    "color": 5,
+    "content": "## 🚨 Сбой процесса → одно сообщение в Telegram (18.12, Главный план 3)\nПодключён как Error Workflow к процессам конвейера (К2, К3, К4, К6, К7, К9, К10, «Студия · …», Бэкап). К5 — свой «🚑 Сбой монтажа».\nКонвейер → очередь Студии → бот конвейера; без повторов: тот же процесс и узел — раз в 3 ч, та же ошибка — раз в 10 мин.\nОчередь не ответила или упала сама рассылка — прямо ботом конвейера. Личные процессы Mario — ботом Mario, как раньше.\nКод и SQL — в репозитории: n8n/Сбой_процесса_текст.js, n8n/Сбой_процесса_в_очередь.sql."
+   }
+  },
+  {
+   "id": "0454bed1-8d59-4464-b996-f256fd97d4ff",
+   "name": "Ошибка в процессе",
+   "type": "n8n-nodes-base.errorTrigger",
+   "typeVersion": 1,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {}
+  },
+  {
+   "id": "ba4bc4d3-5930-46a0-b334-bd7dbcd5acae",
+   "name": "Собрать текст",
+   "notes": "Какой процесс, узел, ошибка, когда, ссылка на запуск; куда слать (route). Копия — n8n/Сбой_процесса_текст.js",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// «🚨 Алерт об ошибках» (neIAc6S8GoHNipQs) → узел «Собрать текст». 18.12, Главный план 3 (задача 59): одно сообщение о сбое процесса.\n// Процессы конвейера (К…, «Студия · …», «💾 Бэкап») — через очередь Студии ботом конвейера, без повторов: тот же процесс и узел —\n// не чаще раза в 3 часа, та же ошибка из разных процессов (под-процесс и тот, кто его звал) — раз в 10 минут (это делает SQL в узле\n// «В очередь Студии»). Сбой самой рассылки («Студия · 📮 Уведомления») — прямо ботом конвейера (route direct).\n// Личные процессы Mario — как было до 18.12, ботом Mario (route mario). К5 сюда не подключён: у него свой «🚑 Сбой монтажа».\nconst e = $input.first().json || {};\nconst ex = e.execution || {};\nconst tr = e.trigger || {};\nconst err = ex.error || tr.error || {};\nconst wf = String((e.workflow && e.workflow.name) || '—');\nconst node = String(ex.lastNodeExecuted || (err.node && err.node.name) || '—');\nlet msg = String(err.message || err.description || 'без текста').replace(/\\s+/g, ' ').trim();\nif (msg.length > 300) msg = msg.slice(0, 300) + '…';\nconst when = new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });\nconst pipe = /^\\s*(КН?\\d|Студия|💾|Бэкап)/i.test(wf);   // КН1–КН4 — короткие новости (22.12: раньше их сбои уходили боту Mario)\nconst route = !pipe ? 'mario' : /Уведомления/i.test(wf) ? 'direct' : 'queue';\nconst text = '🚨 Сбой: ' + wf + ' · узел «' + node + '»\\n' +\n  'Ошибка: ' + msg + '\\n' +\n  'Когда: ' + when + (ex.id ? ' · запуск ' + ex.id : '') + (ex.url ? '\\n' + ex.url : '') + '\\n' +\n  'Если повторится — напиши Claude: «разбери сбой».';\nreturn [{ json: { route, text, workflow: wf, node, error: msg } }];\n"
+   }
+  },
+  {
+   "id": "b226e86f-936e-4770-913e-3a316339e770",
+   "name": "В очередь?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    440,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "f4bdd862-b82e-4ec3-9d1d-a64d091e34dd",
+       "leftValue": "={{ $json.route }}",
+       "rightValue": "queue",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "780fef7d-64a1-4992-9a54-a04da2a63c6b",
+   "name": "В очередь Студии (без повторов)",
+   "notes": "Повтор (тот же процесс и узел за 3 ч, та же ошибка за 10 мин) — не кладём. База не ответила — нижний выход, прямо в Telegram.",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "onError": "continueErrorOutput",
+   "position": [
+    680,
+    -100
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "WITH m AS (SELECT $1::text AS t, split_part($1::text, E'\\n', 1) AS head, split_part($1::text, E'\\n', 2) AS err)\nINSERT INTO studio_outbox (text, kind)\nSELECT m.t, 'n8n_error' FROM m\nWHERE NOT EXISTS (\n  SELECT 1 FROM studio_outbox o\n  WHERE o.kind = 'n8n_error'\n    AND ((o.created_at > now() - interval '3 hours' AND split_part(o.text, E'\\n', 1) = m.head)\n      OR (o.created_at > now() - interval '10 minutes' AND split_part(o.text, E'\\n', 2) = m.err)))\nRETURNING id",
+    "options": {
+     "queryReplacement": "={{ [ $json.text ] }}"
+    }
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "c9ede082-1e07-4e23-ad77-a85c1de45a18",
+   "name": "Бот Mario?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    680,
+    140
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "ab2c7389-6632-49b8-a6f7-cabb29d3a5a0",
+       "leftValue": "={{ $json.route }}",
+       "rightValue": "mario",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "58444dd5-fe70-41ba-857c-889616dab289",
+   "name": "Прямо в Telegram (бот конвейера)",
+   "notes": "Сбой самой рассылки или база не ответила",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "position": [
+    940,
+    60
+   ],
+   "parameters": {
+    "chatId": "6293812767",
+    "text": "={{ String($('Собрать текст').first().json.text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+    "additionalFields": {
+     "appendAttribution": false,
+     "parse_mode": "HTML",
+     "disable_web_page_preview": true
+    }
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "e0f68124-fa1b-4449-b5ff-c43c80e2f06d",
+   "name": "Ботом Mario (личные процессы)",
+   "notes": "Личные процессы Mario — как было до 18.12",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "position": [
+    940,
+    240
+   ],
+   "parameters": {
+    "chatId": "6293812767",
+    "text": "={{ String($('Собрать текст').first().json.text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+    "additionalFields": {
+     "appendAttribution": false,
+     "parse_mode": "HTML",
+     "disable_web_page_preview": true
+    }
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "L5XmeoU5G8ZdnqWf",
+     "name": "Telegram — Секретарь Mario"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Ошибка в процессе": {
+   "main": [
+    [
+     {
+      "node": "Собрать текст",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Собрать текст": {
+   "main": [
+    [
+     {
+      "node": "В очередь?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В очередь?": {
+   "main": [
+    [
+     {
+      "node": "В очередь Студии (без повторов)",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Бот Mario?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Бот Mario?": {
+   "main": [
+    [
+     {
+      "node": "Ботом Mario (личные процессы)",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Прямо в Telegram (бот конвейера)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В очередь Студии (без повторов)": {
+   "main": [
+    [],
+    [
+     {
+      "node": "Прямо в Telegram (бот конвейера)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1",
+  "saveDataErrorExecution": "all"
+ }
+}

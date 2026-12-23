@@ -1,0 +1,731 @@
+{
+ "id": "Ap1dkyGC7V8tSNRu",
+ "name": "К8 · 📊 Статистика YouTube (каждый час)",
+ "nodes": [
+  {
+   "id": "note1",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -420
+   ],
+   "parameters": {
+    "color": 4,
+    "height": 360,
+    "width": 640,
+    "content": "## 📊 К8 · Статистика YouTube (каждый час, в :12)\n• Берёт опубликованные выпуски с видео на YouTube (и удалённые из Студии — архив studio_stats_eps).\n• (07.12) Два канала — две цепочки: верхняя — вход «YouTube — канал «Без сказок»» (новости и направления без своего канала), нижняя — «YouTube — Автоматизация» (@gnosis_key). Канал выпуска — вход YouTube его направления (Студия → Подключения). Новый канал направления — ещё одна цепочка-копия с его входом.\n• Data API: просмотры, лайки, комментарии — один запрос на все видео канала (1 ед. квоты). + подписчики канала (channels.list) → «Подписчики» в Студии.\n• YouTube Analytics API: средний просмотр, % досмотра, время просмотра, подписки, репосты. Нужен включённый «YouTube Analytics API» в проекте Google Cloud входа (новости — 740593097854, Автоматизация — mysit-424213). Не включён — просмотры всё равно идут, причина видна в Студии.\n• Отдаёт числа в Студию (POST /internal/stats) — вкладка «Статистика». Пустое число старое не затирает.\n\nFacebook, Threads, Instagram, Telegram Студия считает сама, ключами направления. Ничего не публикует — только читает."
+   }
+  },
+  {
+   "id": "trig",
+   "name": "Каждый час",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "expression": "12 * * * *",
+       "field": "cronExpression"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "pg",
+   "name": "Выпуски с YouTube",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT e.id AS episode_id, e.youtube_id, e.created_at AS created_at, coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred, coalesce(e.direction_id, 'news') AS direction_id FROM k_episodes e LEFT JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = e.direction_id WHERE e.status IN ('published','partial') AND e.youtube_id IS NOT NULL AND e.youtube_id <> ''\nUNION ALL\nSELECT a.episode_id, a.dests->'youtube'->>'id', a.created_at AS created_at, coalesce(to_jsonb(d)->>'yt_credential_id', ''), coalesce(a.direction_id, 'news') FROM studio_stats_eps a LEFT JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = a.direction_id\nWHERE a.dests->'youtube'->>'id' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM k_episodes e2 WHERE e2.id = a.episode_id)\nORDER BY created_at DESC NULLS LAST LIMIT 100"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "ids0",
+   "name": "Собрать id",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Видео одного YouTube-канала: канал «Без сказок» (новости и направления без своего канала). Канал выпуска — вход YouTube его направления (Студия → Подключения).\n// Все id видео в один список + карта id видео -> id выпуска. Нет выпусков — тихо останавливаемся (подписчиков тоже не берём).\n// since/until — окно для YouTube Analytics: от самого раннего выпуска (минус 2 дня) до вчера (данные аналитики приходят с задержкой).\nconst rows = $input.all().map(i => i.json).filter(r => r && r.youtube_id).filter(r => { const c = String(r.yt_cred || ''); return c === '' || c === 'Ayp26tMcBVjCtBBM'; }).slice(0, 50);\nif (!rows.length) return [];\nconst map = {};\nlet first = null;\nfor (const r of rows) {\n  map[String(r.youtube_id)] = r.episode_id;\n  const t = r.created_at ? new Date(r.created_at) : null;\n  if (t && !isNaN(t) && (!first || t < first)) first = t;\n}\nconst day = d => d.toISOString().slice(0, 10);\nconst now = Date.now();\nconst until = new Date(now - 86400000);\nlet since = new Date((first ? first.getTime() : now) - 2 * 86400000);\nif (since > until) since = until;\nreturn [{ json: { ids: Object.keys(map).join(','), map, since: day(since), until: day(until), direction_id: 'news' } }];\n"
+   }
+  },
+  {
+   "id": "yt0",
+   "name": "YouTube: статистика",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    320,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "statistics"
+      },
+      {
+       "name": "id",
+       "value": "={{ $json.ids }}"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/videos"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "yta0",
+   "name": "YouTube Analytics",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    540,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "ids",
+       "value": "channel==MINE"
+      },
+      {
+       "name": "startDate",
+       "value": "={{ $('Собрать id').first().json.since }}"
+      },
+      {
+       "name": "endDate",
+       "value": "={{ $('Собрать id').first().json.until }}"
+      },
+      {
+       "name": "metrics",
+       "value": "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,shares"
+      },
+      {
+       "name": "dimensions",
+       "value": "video"
+      },
+      {
+       "name": "filters",
+       "value": "=video=={{ $('Собрать id').first().json.ids }}"
+      },
+      {
+       "name": "sort",
+       "value": "-views"
+      },
+      {
+       "name": "maxResults",
+       "value": "200"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://youtubeanalytics.googleapis.com/v2/reports"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "ytm0",
+   "name": "YouTube Analytics: показы",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    760,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "ids",
+       "value": "channel==MINE"
+      },
+      {
+       "name": "startDate",
+       "value": "={{ $('Собрать id').first().json.since }}"
+      },
+      {
+       "name": "endDate",
+       "value": "={{ $('Собрать id').first().json.until }}"
+      },
+      {
+       "name": "metrics",
+       "value": "videoThumbnailImpressions,videoThumbnailImpressionsClickRate"
+      },
+      {
+       "name": "dimensions",
+       "value": "video"
+      },
+      {
+       "name": "filters",
+       "value": "=video=={{ $('Собрать id').first().json.ids }}"
+      },
+      {
+       "name": "maxResults",
+       "value": "200"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://youtubeanalytics.googleapis.com/v2/reports"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "ytc0",
+   "name": "YouTube: подписчики канала",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    980,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "statistics"
+      },
+      {
+       "name": "mine",
+       "value": "true"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/channels"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "fmt0",
+   "name": "В формат Студии",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1200,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Числа YouTube (канал «Без сказок» (новости и направления без своего канала)) -> формат Студии. Лайки/комментарии могут быть скрыты — тогда null (Студия оставит старое число).\n// Аналитика (YouTube Analytics API): средний просмотр, % досмотра, время просмотра, подписки, репосты — в extra.\n// Показы обложки и CTR — отдельным запросом (если YouTube их не отдаёт по API, просто нет чисел; причина — imp_err).\n// Не ответила (API не включён, ошибка) — причина в extra.an_err, старые числа аналитики в Студии остаются.\n// (07.12) + подписчики канала: {platform: 'youtube', direction_id, followers} — Студия пишет их в «Подписчики».\nconst base = $('Собрать id').first().json || {};\nconst map = base.map || {};\nconst num = x => (x === undefined || x === null || x === '') ? null : Number(x);\nconst vid = $('YouTube: статистика').first().json || {};\nconst errOf = r => { const e = (r && r.error) || {}; return String(e.description || e.message || 'нет ответа').slice(0, 300); };\nconst rowsOf = r => {\n  const out = {};\n  if (!r || r.error || !Array.isArray(r.columnHeaders)) return null;\n  const cols = r.columnHeaders.map(c => c.name);\n  for (const row of (r.rows || [])) {\n    const o = {};\n    cols.forEach((c, i) => { o[c] = row[i]; });\n    if (o.video) out[String(o.video)] = o;\n  }\n  return out;\n};\nconst anR = $('YouTube Analytics').first().json || {};\nconst imR = $('YouTube Analytics: показы').first().json || {};\nconst chR = $json || {};\nconst A = rowsOf(anR), M = rowsOf(imR);\nconst anErr = A ? null : errOf(anR);\nconst impErr = M ? null : errOf(imR);\nconst now = new Date().toISOString();\nconst items = (vid.items || []).map(v => {\n  const s = v.statistics || {};\n  const extra = { an_err: anErr, imp_err: impErr };\n  const a = A && A[String(v.id)];\n  if (a) Object.assign(extra, {\n    an_views: num(a.views), watch_min: num(a.estimatedMinutesWatched), avg_s: num(a.averageViewDuration),\n    avg_pct: num(a.averageViewPercentage), subs: num(a.subscribersGained), shares: num(a.shares), an_at: now\n  });\n  const m = M && M[String(v.id)];\n  if (m) Object.assign(extra, { impr: num(m.videoThumbnailImpressions), ctr: num(m.videoThumbnailImpressionsClickRate), imp_at: now });\n  return { episode_id: map[String(v.id)], platform: 'youtube', views: num(s.viewCount), likes: num(s.likeCount), comments: num(s.commentCount), extra };\n}).filter(o => o.episode_id);\n// подписчики канала (скрыты на канале — числа нет, старое остаётся)\nconst chs = ((chR.items || [])[0] || {}).statistics || {};\nif (!chs.hiddenSubscriberCount && chs.subscriberCount !== undefined) items.push({ platform: 'youtube', direction_id: base.direction_id, followers: num(chs.subscriberCount) });\nif (!items.length) return [];\nreturn [{ json: { items } }];\n"
+   }
+  },
+  {
+   "id": "post0",
+   "name": "В Студию",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    1420,
+    0
+   ],
+   "parameters": {
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "method": "POST",
+    "options": {
+     "timeout": 30000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "http://studio:8000/internal/stats"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "ids1",
+   "name": "Собрать id (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    320
+   ],
+   "parameters": {
+    "jsCode": "// Видео одного YouTube-канала: канал «Автоматизация и уроки» (@gnosis_key). Канал выпуска — вход YouTube его направления (Студия → Подключения).\n// Все id видео в один список + карта id видео -> id выпуска. Нет выпусков — тихо останавливаемся (подписчиков тоже не берём).\n// since/until — окно для YouTube Analytics: от самого раннего выпуска (минус 2 дня) до вчера (данные аналитики приходят с задержкой).\nconst rows = $input.all().map(i => i.json).filter(r => r && r.youtube_id).filter(r => { const c = String(r.yt_cred || ''); return c === 'RrI6NYu65WD1L8nw'; }).slice(0, 50);\nif (!rows.length) return [];\nconst map = {};\nlet first = null;\nfor (const r of rows) {\n  map[String(r.youtube_id)] = r.episode_id;\n  const t = r.created_at ? new Date(r.created_at) : null;\n  if (t && !isNaN(t) && (!first || t < first)) first = t;\n}\nconst day = d => d.toISOString().slice(0, 10);\nconst now = Date.now();\nconst until = new Date(now - 86400000);\nlet since = new Date((first ? first.getTime() : now) - 2 * 86400000);\nif (since > until) since = until;\nreturn [{ json: { ids: Object.keys(map).join(','), map, since: day(since), until: day(until), direction_id: 'avtomatizaciya-i-uroki' } }];\n"
+   }
+  },
+  {
+   "id": "yt1",
+   "name": "YouTube: статистика (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    320,
+    320
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "statistics"
+      },
+      {
+       "name": "id",
+       "value": "={{ $json.ids }}"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/videos"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "yta1",
+   "name": "YouTube Analytics (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    540,
+    320
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "ids",
+       "value": "channel==MINE"
+      },
+      {
+       "name": "startDate",
+       "value": "={{ $('Собрать id (Автоматизация)').first().json.since }}"
+      },
+      {
+       "name": "endDate",
+       "value": "={{ $('Собрать id (Автоматизация)').first().json.until }}"
+      },
+      {
+       "name": "metrics",
+       "value": "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,shares"
+      },
+      {
+       "name": "dimensions",
+       "value": "video"
+      },
+      {
+       "name": "filters",
+       "value": "=video=={{ $('Собрать id (Автоматизация)').first().json.ids }}"
+      },
+      {
+       "name": "sort",
+       "value": "-views"
+      },
+      {
+       "name": "maxResults",
+       "value": "200"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://youtubeanalytics.googleapis.com/v2/reports"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "ytm1",
+   "name": "YouTube Analytics: показы (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    760,
+    320
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "ids",
+       "value": "channel==MINE"
+      },
+      {
+       "name": "startDate",
+       "value": "={{ $('Собрать id (Автоматизация)').first().json.since }}"
+      },
+      {
+       "name": "endDate",
+       "value": "={{ $('Собрать id (Автоматизация)').first().json.until }}"
+      },
+      {
+       "name": "metrics",
+       "value": "videoThumbnailImpressions,videoThumbnailImpressionsClickRate"
+      },
+      {
+       "name": "dimensions",
+       "value": "video"
+      },
+      {
+       "name": "filters",
+       "value": "=video=={{ $('Собрать id (Автоматизация)').first().json.ids }}"
+      },
+      {
+       "name": "maxResults",
+       "value": "200"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://youtubeanalytics.googleapis.com/v2/reports"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "ytc1",
+   "name": "YouTube: подписчики канала (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    980,
+    320
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 30000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "statistics"
+      },
+      {
+       "name": "mine",
+       "value": "true"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/channels"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "fmt1",
+   "name": "В формат Студии (Автоматизация)",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1200,
+    320
+   ],
+   "parameters": {
+    "jsCode": "// Числа YouTube (канал «Автоматизация и уроки» (@gnosis_key)) -> формат Студии. Лайки/комментарии могут быть скрыты — тогда null (Студия оставит старое число).\n// Аналитика (YouTube Analytics API): средний просмотр, % досмотра, время просмотра, подписки, репосты — в extra.\n// Показы обложки и CTR — отдельным запросом (если YouTube их не отдаёт по API, просто нет чисел; причина — imp_err).\n// Не ответила (API не включён, ошибка) — причина в extra.an_err, старые числа аналитики в Студии остаются.\n// (07.12) + подписчики канала: {platform: 'youtube', direction_id, followers} — Студия пишет их в «Подписчики».\nconst base = $('Собрать id (Автоматизация)').first().json || {};\nconst map = base.map || {};\nconst num = x => (x === undefined || x === null || x === '') ? null : Number(x);\nconst vid = $('YouTube: статистика (Автоматизация)').first().json || {};\nconst errOf = r => { const e = (r && r.error) || {}; return String(e.description || e.message || 'нет ответа').slice(0, 300); };\nconst rowsOf = r => {\n  const out = {};\n  if (!r || r.error || !Array.isArray(r.columnHeaders)) return null;\n  const cols = r.columnHeaders.map(c => c.name);\n  for (const row of (r.rows || [])) {\n    const o = {};\n    cols.forEach((c, i) => { o[c] = row[i]; });\n    if (o.video) out[String(o.video)] = o;\n  }\n  return out;\n};\nconst anR = $('YouTube Analytics (Автоматизация)').first().json || {};\nconst imR = $('YouTube Analytics: показы (Автоматизация)').first().json || {};\nconst chR = $json || {};\nconst A = rowsOf(anR), M = rowsOf(imR);\nconst anErr = A ? null : errOf(anR);\nconst impErr = M ? null : errOf(imR);\nconst now = new Date().toISOString();\nconst items = (vid.items || []).map(v => {\n  const s = v.statistics || {};\n  const extra = { an_err: anErr, imp_err: impErr };\n  const a = A && A[String(v.id)];\n  if (a) Object.assign(extra, {\n    an_views: num(a.views), watch_min: num(a.estimatedMinutesWatched), avg_s: num(a.averageViewDuration),\n    avg_pct: num(a.averageViewPercentage), subs: num(a.subscribersGained), shares: num(a.shares), an_at: now\n  });\n  const m = M && M[String(v.id)];\n  if (m) Object.assign(extra, { impr: num(m.videoThumbnailImpressions), ctr: num(m.videoThumbnailImpressionsClickRate), imp_at: now });\n  return { episode_id: map[String(v.id)], platform: 'youtube', views: num(s.viewCount), likes: num(s.likeCount), comments: num(s.commentCount), extra };\n}).filter(o => o.episode_id);\n// подписчики канала (скрыты на канале — числа нет, старое остаётся)\n// (07.12, Алекс) считаем только пришедших после запуска «Автоматизации»: на 07.12 на канале было 282 (часть — боты) → это ноль.\nconst START_SUBS = 282;\nconst chs = ((chR.items || [])[0] || {}).statistics || {};\nif (!chs.hiddenSubscriberCount && chs.subscriberCount !== undefined) items.push({ platform: 'youtube', direction_id: base.direction_id, followers: Math.max(0, num(chs.subscriberCount) - START_SUBS) });\nif (!items.length) return [];\nreturn [{ json: { items } }];\n"
+   }
+  },
+  {
+   "id": "post1",
+   "name": "В Студию (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    1420,
+    320
+   ],
+   "parameters": {
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "jsonBody": "={{ { items: $json.items } }}",
+    "method": "POST",
+    "options": {
+     "timeout": 30000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "http://studio:8000/internal/stats"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Каждый час": {
+   "main": [
+    [
+     {
+      "node": "Выпуски с YouTube",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Выпуски с YouTube": {
+   "main": [
+    [
+     {
+      "node": "Собрать id",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Собрать id (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Собрать id": {
+   "main": [
+    [
+     {
+      "node": "YouTube: статистика",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: статистика": {
+   "main": [
+    [
+     {
+      "node": "YouTube Analytics",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube Analytics": {
+   "main": [
+    [
+     {
+      "node": "YouTube Analytics: показы",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube Analytics: показы": {
+   "main": [
+    [
+     {
+      "node": "YouTube: подписчики канала",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: подписчики канала": {
+   "main": [
+    [
+     {
+      "node": "В формат Студии",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В формат Студии": {
+   "main": [
+    [
+     {
+      "node": "В Студию",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Собрать id (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "YouTube: статистика (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: статистика (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "YouTube Analytics (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube Analytics (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "YouTube Analytics: показы (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube Analytics: показы (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "YouTube: подписчики канала (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: подписчики канала (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В формат Студии (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "В формат Студии (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "В Студию (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

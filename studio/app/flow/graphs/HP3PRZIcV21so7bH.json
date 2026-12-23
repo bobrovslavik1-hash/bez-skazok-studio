@@ -1,0 +1,302 @@
+{
+ "id": "HP3PRZIcV21so7bH",
+ "name": "К8 · 🔌 Доработка (розетки для сервисов монтажа)",
+ "nodes": [
+  {
+   "id": "992cc1ff-307f-478d-ba05-043d5862f990",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -520
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## 🔌 К8 · Доработка (розетки для сервисов монтажа)\nВызывается из монтажа (К5) два раза:\n• before — до сборки (чистка звука, шумодав, громкость)\n• after — после сборки (резкость, цвет, стиль субтитров)\n\nВключается колонками enhance_before / enhance_after у направления в Студии (с 18.12; старую Google-таблицу не читаем). Пусто — шаг пропускается.\n\nКак подключить новый сервис с API: добавить выход в «Куда отправить» + одну ветку (HTTP-запрос к сервису) → в «Итог». Остальной конвейер не трогаем.\nПравило: сервис меняет файл на месте (тот же путь), поэтому монтаж дальше идёт как обычно. Если сервис упал — видео просто идёт без доработки.",
+    "height": 400,
+    "width": 620
+   }
+  },
+  {
+   "id": "341e13dd-3c0c-420b-aff2-8679b9c2b07b",
+   "name": "Старт",
+   "type": "n8n-nodes-base.executeWorkflowTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "inputSource": "passthrough"
+   }
+  },
+  {
+   "id": "90d820ca-fedc-4a9d-b768-46cf44155f6e",
+   "name": "Направления",
+   "notes": "18.12 (Главный план 3): настройки из Студии, а не из старой Google-таблицы. Колонок enhance_before / enhance_after в Студии пока нет — доработок нет, как и было.",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "executeOnce": true,
+   "onError": "continueRegularOutput",
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT id, coalesce(to_jsonb(d)->>'enhance_before', '') AS enhance_before, coalesce(to_jsonb(d)->>'enhance_after', '') AS enhance_after FROM studio_directions d WHERE workspace_id = 'main' ORDER BY sort, created_at, id",
+    "options": {}
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "bd30fefa-f412-4da1-a97b-638f7348626a",
+   "name": "План доработок",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Какие доработки включены для этого этапа.\n// Настройки направления (с 18.12 — из Студии, studio_directions): enhance_before (до сборки: звук, шум) и enhance_after (после сборки: картинка, субтитры).\n// Пусто = ничего не делаем. Пример: loudnorm, denoise\nconst req = $('Старт').first().json;\n// 14.12: Google один раз ответил 503 — монтаж упал на 41-й минуте. Теперь у «Направления» повторы 5 × 5 с, а если таблица\n// так и не ответила — доработок нет (они необязательные), монтаж идёт дальше, в итог пишется warn.\nconst rows = $input.all().map(i => i.json || {});\nconst sheetFail = !rows.some(x => x && x.id !== undefined && x.id !== null && x.id !== '');\nconst d = rows.find(x => x && String(x.id) === String(req.direction_id)) || {};\nconst stage = req.stage === 'after' ? 'after' : 'before';\nconst LOCAL = ['loudnorm', 'denoise', 'sharpen', 'color', 'deband']; // делает наш сервер монтажа (FFmpeg), бесплатно\nconst steps = String(d['enhance_' + stage] || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);\nif (!steps.length) return [{ json: Object.assign({ skip: true, episode_id: req.episode_id, stage }, sheetFail ? { warn: 'таблица направлений не ответила — доработки пропущены' } : {}) }];\nreturn steps.map(step => ({ json: { skip: false, episode_id: req.episode_id, direction_id: req.direction_id, stage, step, service: LOCAL.includes(step) ? 'worker' : step } }));\n"
+   }
+  },
+  {
+   "id": "46a7968a-a0ea-4ed6-8257-380a920fec2e",
+   "name": "Есть что делать?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    320,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "de6aa72f-7b9f-4572-893d-8f9cea7a82cf",
+       "leftValue": "={{ $json.skip }}",
+       "operator": {
+        "operation": "false",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "4c927ab5-d641-4804-bb72-cab007276d12",
+   "name": "Куда отправить",
+   "type": "n8n-nodes-base.switch",
+   "typeVersion": 3.2,
+   "position": [
+    540,
+    -80
+   ],
+   "parameters": {
+    "options": {
+     "fallbackOutput": "extra",
+     "renameFallbackOutput": "не подключено"
+    },
+    "rules": {
+     "values": [
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "ad81e951-1c28-4bb7-89eb-e825b6ddba8d",
+          "leftValue": "={{ $json.service }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "worker"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "сервер монтажа",
+       "renameOutput": true
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "fd026c0c-da32-43be-8dd7-dfdec4a1f824",
+   "name": "Сервер: доработка",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    780,
+    -160
+   ],
+   "parameters": {
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "jsonBody": "={{ { episode_id: $json.episode_id, stage: $json.stage, step: $json.step } }}",
+    "method": "POST",
+    "options": {
+     "timeout": 1800000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "http://worker:8080/enhance"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "0e662505-2d4d-45e9-a2d1-141cb0461b7b",
+   "name": "Не подключено",
+   "type": "n8n-nodes-base.noOp",
+   "typeVersion": 1,
+   "position": [
+    780,
+    0
+   ],
+   "parameters": {}
+  },
+  {
+   "id": "e1aaf7f1-67b5-4afa-ab04-da735115af0f",
+   "name": "Итог",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "executeOnce": true,
+   "position": [
+    1020,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Итог: ровно одна строка обратно в монтаж (что применилось)\nconst req = $('Старт').first().json;\nlet plan = []; try { plan = $('План доработок').all().map(i => i.json).filter(x => !x.skip); } catch (e) {}\nlet done = []; try { done = $('Сервер: доработка').all().map(i => i.json); } catch (e) {}\nreturn [{ json: { episode_id: req.episode_id, stage: req.stage, planned: plan.map(p => p.step), applied: done.filter(r => r && r.ok).map(r => r.step) } }];\n"
+   }
+  }
+ ],
+ "connections": {
+  "Есть что делать?": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Куда отправить",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Итог",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Куда отправить": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Сервер: доработка",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Не подключено",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Направления": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "План доработок",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Не подключено": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Итог",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "План доработок": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Есть что делать?",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Сервер: доработка": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Итог",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Старт": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Направления",
+      "type": "main"
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

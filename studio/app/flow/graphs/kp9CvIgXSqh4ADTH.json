@@ -1,0 +1,449 @@
+{
+ "id": "kp9CvIgXSqh4ADTH",
+ "name": "К7 · 🧹 Уборка (ночью)",
+ "nodes": [
+  {
+   "id": "9d7eeda6-06ed-4c1c-ad52-6b588d1a53e3",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -380
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## 🧹 К7 · Уборка (каждую ночь 04:30)\n• Удаляет на сервере файлы выпусков старше 7 дней (опубликованное уже на YouTube).\n• Исходник записи (raw) неопубликованного выпуска хранит 7 дней (raw_days) — пока он есть, выпуск можно поправить на монтажном столе Студии. После публикации исходник сразу убирает К6.\n• Чистит старые материалы источников (30 дней).\n• Зависшие выпуски (>6 ч без движения) помечает «ошибка», чтобы монтаж не стоял.\n• Если на диске < 10 ГБ — пишет в Telegram.\n• Если какой-то источник молчит больше 3 суток — тоже пишет (чтобы сломанная лента не осталась незамеченной).",
+    "height": 260,
+    "width": 560
+   }
+  },
+  {
+   "id": "3cf97ae8-1e56-438a-a5a8-ba7fe88111ee",
+   "name": "Каждую ночь 04:30",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.3,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "expression": "30 4 * * *",
+       "field": "cronExpression"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "8c7d30a5-b2b7-4150-bd6a-d788986f9110",
+   "name": "Уборка на сервере",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "jsonBody": "={{ { days: 7, raw_days: 7 } }}",
+    "method": "POST",
+    "options": {
+     "timeout": 600000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "http://worker:8080/cleanup"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "a1e1bb57-77e5-484d-a68a-4ec3405656dd",
+   "name": "Уборка в базе",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "DELETE FROM k_items WHERE collected_at < now() - interval '30 days'; UPDATE k_episodes SET status = 'error', updated_at = now() WHERE status IN ('recording', 'rendering', 'publishing') AND updated_at < now() - interval '6 hours'"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "4bacb6bb-b731-445d-9749-832b7285cb24",
+   "name": "Место на диске",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "executeOnce": true,
+   "position": [
+    320,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Итог уборки: сколько освободили и сколько места осталось\nconst r = $('Уборка на сервере').first().json || {};\nconst free = Number(r.disk_free_gb);\nconst low = !isNaN(free) && free < 10;\nconst text = low ? '⚠️ На сервере мало места: свободно ' + free + ' ГБ. Старые выпуски удаляю через 7 дней; если места не хватает — скажи, уменьшу срок или подключим хранилище.' : '';\nreturn [{ json: { low, text, freed_mb: r.freed_mb || 0, disk_free_gb: isNaN(free) ? null : free } }];\n"
+   }
+  },
+  {
+   "id": "b0aa374c-5022-4f95-810f-b4451cfc09d3",
+   "name": "Мало места?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    540,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "5c7ce2fc-b41e-408e-aafc-39b219d1f618",
+       "leftValue": "={{ $json.low }}",
+       "operator": {
+        "operation": "true",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "9791221e-7aa3-4393-9627-d50490ac383f",
+   "name": "Предупредить",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    760,
+    -80
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ $json.text }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "58a171b6-49e8-489b-84ae-e32455bd0095",
+   "name": "Направления",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.7,
+   "retryOnFail": true,
+   "maxTries": 5,
+   "waitBetweenTries": 5000,
+   "position": [
+    -120,
+    240
+   ],
+   "parameters": {
+    "documentId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "1caGkXoIDHJ9ypKVzXny4zN840qyxTpBGXKjsmg6hilw"
+    },
+    "options": {},
+    "sheetName": {
+     "__rl": true,
+     "mode": "name",
+     "value": "directions"
+    }
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "9e95692f-5c3c-45a9-b0e8-530687fa313c",
+   "name": "Источники",
+   "type": "n8n-nodes-base.googleSheets",
+   "typeVersion": 4.7,
+   "executeOnce": true,
+   "retryOnFail": true,
+   "maxTries": 5,
+   "waitBetweenTries": 5000,
+   "position": [
+    100,
+    240
+   ],
+   "parameters": {
+    "documentId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "1caGkXoIDHJ9ypKVzXny4zN840qyxTpBGXKjsmg6hilw"
+    },
+    "options": {},
+    "sheetName": {
+     "__rl": true,
+     "mode": "name",
+     "value": "sources"
+    }
+   },
+   "credentials": {
+    "googleSheetsOAuth2Api": {
+     "id": "8eHANXcCiEzNSHhQ",
+     "name": "Google Sheets — bobrovslavik1"
+    }
+   }
+  },
+  {
+   "id": "f03794d7-918c-494f-8103-de2fa666c3a6",
+   "name": "Последние материалы",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "executeOnce": true,
+   "alwaysOutputData": true,
+   "position": [
+    320,
+    240
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT direction_id, source_name, max(collected_at) AS last FROM k_items GROUP BY 1, 2"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "98bd1023-7527-4169-bd2f-1d16805c35a0",
+   "name": "Молчащие ленты",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    240
+   ],
+   "parameters": {
+    "jsCode": "// Ленты, которые молчат больше 3 суток или ни разу ничего не дали — чтобы пропавший источник не остался незамеченным\nconst on = v => String(v).toUpperCase() === 'TRUE';\nconst dirs = new Set($('Направления').all().map(i => i.json).filter(d => d && d.id && on(d.enabled) && on(d.sources_on)).map(d => String(d.id)));\nconst src = $('Источники').all().map(i => i.json).filter(s => s && on(s.enabled) && dirs.has(String(s.direction_id)) && String(s.type || 'rss').toLowerCase() !== 'x' && String(s.url || '').trim());\nconst last = {};\nfor (const r of $input.all().map(i => i.json)) if (r && r.source_name) last[String(r.direction_id) + '|' + r.source_name] = r.last;\nconst now = Date.now(); const silent = [];\nconst fmt = t => new Date(t).toLocaleString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });\nfor (const s of src) {\n  const name = s.name || String(s.url).trim();\n  const t = last[String(s.direction_id) + '|' + name];\n  if (!t) silent.push('• ' + name + ' (' + s.direction_id + ') — ни одного материала');\n  else if (now - new Date(t).getTime() > 72 * 3600 * 1000) silent.push('• ' + name + ' (' + s.direction_id + ') — молчит с ' + fmt(t));\n}\nreturn [{ json: { any: silent.length > 0, text: silent.length ? '📡 Источники без новых материалов больше 3 суток:\\n' + silent.slice(0, 30).join('\\n') + '\\n\\nПроверь ссылку в листе sources или выключи источник (enabled = FALSE).' : '' } }];\n"
+   }
+  },
+  {
+   "id": "2a836ab7-0e18-4ba4-a2f2-5773346399f5",
+   "name": "Есть молчащие?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    760,
+    240
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "f9a46f88-d370-4dc6-b52d-63b531c1d961",
+       "leftValue": "={{ $json.any }}",
+       "operator": {
+        "operation": "true",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "db7befa9-7754-4322-8c31-d5fe5e875bd2",
+   "name": "Сообщить: ленты",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    980,
+    160
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ $json.text }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Каждую ночь 04:30": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Уборка на сервере",
+      "type": "main"
+     },
+     {
+      "node": "Направления",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Мало места?": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Предупредить",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Место на диске": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Мало места?",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Уборка в базе": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Место на диске",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Уборка на сервере": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Уборка в базе",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Направления": {
+   "main": [
+    [
+     {
+      "node": "Источники",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Источники": {
+   "main": [
+    [
+     {
+      "node": "Последние материалы",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Последние материалы": {
+   "main": [
+    [
+     {
+      "node": "Молчащие ленты",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Молчащие ленты": {
+   "main": [
+    [
+     {
+      "node": "Есть молчащие?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Есть молчащие?": {
+   "main": [
+    [
+     {
+      "node": "Сообщить: ленты",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

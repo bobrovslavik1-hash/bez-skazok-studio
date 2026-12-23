@@ -1,0 +1,135 @@
+{
+ "id": "QcQa2Xfp10tmlei4",
+ "name": "Студия · ✍️ Claude для Студии",
+ "nodes": [
+  {
+   "id": "w0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -40,
+    -280
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## ✍️ Claude для Студии\nСтудия просит Claude написать тексты публикации: заголовки, описания и хэштеги для YouTube и шортсов, текст для Facebook, цепочку Threads, подписи для TikTok.\nКлюч Anthropic — только здесь, в n8n: Студия его не видит. Модель и потолок токенов ставит узел «Запрос», что бы ни прислали.\nВызывает Студия с ключом сервера монтажа. Запуски сохраняются: по ним Студия считает расход (вкладка «Расходы», у выпуска).",
+    "height": 220,
+    "width": 600
+   }
+  },
+  {
+   "id": "w1",
+   "name": "Студия просит",
+   "webhookId": "studio-claude",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "options": {},
+    "path": "studio-claude",
+    "responseMode": "lastNode"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "w2",
+   "name": "Запрос",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    240,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Что отправим в Claude. Модель и потолок токенов ставим здесь, а не берём из запроса:\n// даже запрос с чужого места не потратит больше, чем одно письмо Sonnet.\nconst b = $input.first().json.body || {};\nconst req = b.body || {};\nconst system = String(req.system || '').slice(0, 20000);\nconst messages = (Array.isArray(req.messages) ? req.messages : []).slice(0, 4)\n  .map(m => ({ role: m && m.role === 'assistant' ? 'assistant' : 'user', content: String((m && m.content) || '').slice(0, 120000) }))\n  .filter(m => m.content);\nif (!system || !messages.length) throw new Error('Пустой запрос: нужны system и messages');\nreturn [{ json: {\n  episode_id: String(b.episode_id || '').slice(0, 120), purpose: String(b.purpose || '').slice(0, 40),\n  body: { model: 'claude-sonnet-5-5', max_tokens: 12000, system, messages }\n} }];\n"
+   }
+  },
+  {
+   "id": "w3",
+   "name": "Claude",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "retryOnFail": true,
+   "maxTries": 2,
+   "waitBetweenTries": 5000,
+   "onError": "continueRegularOutput",
+   "position": [
+    480,
+    0
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "anthropic-version",
+       "value": "2023-06-01"
+      },
+      {
+       "name": "content-type",
+       "value": "application/json"
+      }
+     ]
+    },
+    "jsonBody": "={{ $json.body }}",
+    "method": "POST",
+    "nodeCredentialType": "anthropicApi",
+    "options": {
+     "timeout": 600000
+    },
+    "sendBody": true,
+    "sendHeaders": true,
+    "specifyBody": "json",
+    "url": "https://api.anthropic.com/v1/messages"
+   },
+   "credentials": {
+    "anthropicApi": {
+     "id": "h8HyOj0gPyUxFIVO",
+     "name": "Anthropic — бот"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Запрос": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Claude",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Студия просит": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Запрос",
+      "type": "main"
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "all",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

@@ -1,0 +1,450 @@
+{
+ "id": "gTxkue90lWQXhXQf",
+ "name": "Студия · 🖼 Обложка на YouTube",
+ "nodes": [
+  {
+   "id": "c0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -40,
+    -300
+   ],
+   "parameters": {
+    "color": 4,
+    "height": 240,
+    "width": 640,
+    "content": "## 🖼 Обложка на YouTube\nСтудия зовёт по внутреннему адресу с ключом сервера монтажа: когда К6 загрузил выпуск и по кнопке «Поставить на YouTube».\nБерёт готовую обложку выпуска (/data/media/…/out/cover.jpg, рисует сервер монтажа) и ставит её видео (thumbnails.set).\n(07.12) Входом канала направления: «Автоматизация и уроки» — «YouTube — Автоматизация» (нижняя ветка), остальные — «YouTube — канал «Без сказок»» (как раньше). Чужим входом YouTube обложку не даёт.\nУспешные запуски не сохраняются."
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Студия просит",
+   "webhookId": "studio-cover",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "options": {},
+    "path": "studio-cover",
+    "responseMode": "lastNode"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "c2",
+   "name": "Что ставим",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Проверяем номера: выпуск — буквы, цифры, дефисы; видео YouTube — 11 знаков. Иначе ничего не делаем.\nconst b = $input.first().json.body || {};\nconst ep = String(b.episode_id || ''), vid = String(b.youtube_id || '');\nif (!/^[A-Za-z0-9._-]{3,120}$/.test(ep) || !/^[A-Za-z0-9_-]{11}$/.test(vid)) throw new Error('неверный номер выпуска или видео');\nreturn [{ json: { episode_id: ep, youtube_id: vid, path: '/data/media/' + ep + '/out/cover.jpg' } }];"
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Канал выпуска",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "alwaysOutputData": true,
+   "position": [
+    440,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $json.episode_id ] }}"
+    },
+    "query": "SELECT coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred FROM k_episodes e LEFT JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = e.direction_id WHERE e.id = $1"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "c8",
+   "name": "Канал «Автоматизации»?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    660,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "c8c1",
+       "leftValue": "={{ $json.yt_cred }}",
+       "operator": {
+        "operation": "equals",
+        "type": "string"
+       },
+       "rightValue": "RrI6NYu65WD1L8nw"
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "Вход YouTube",
+   "name": "Вход YouTube",
+   "notes": "Простой запрос до загрузки: n8n обновит ключ входа, если он истёк (загрузку файла переслать сам он не умеет)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    880,
+    -160
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "method": "GET",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 15000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "id"
+      },
+      {
+       "name": "mine",
+       "value": "true"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/channels"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "Файл обложки",
+   "name": "Файл обложки",
+   "type": "n8n-nodes-base.readWriteFile",
+   "typeVersion": 1,
+   "position": [
+    1100,
+    -160
+   ],
+   "parameters": {
+    "fileSelector": "={{ $('Что ставим').first().json.path }}",
+    "operation": "read",
+    "options": {}
+   }
+  },
+  {
+   "id": "YouTube: обложка",
+   "name": "YouTube: обложка",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1320,
+    -160
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "contentType": "binaryData",
+    "inputDataFieldName": "data",
+    "method": "POST",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "videoId",
+       "value": "={{ $('Что ставим').first().json.youtube_id }}"
+      },
+      {
+       "name": "uploadType",
+       "value": "media"
+      }
+     ]
+    },
+    "sendBody": true,
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   }
+  },
+  {
+   "id": "Вход YouTube (Автоматизация)",
+   "name": "Вход YouTube (Автоматизация)",
+   "notes": "Простой запрос до загрузки: n8n обновит ключ входа, если он истёк (загрузку файла переслать сам он не умеет)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    880,
+    160
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "method": "GET",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 15000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "id"
+      },
+      {
+       "name": "mine",
+       "value": "true"
+      }
+     ]
+    },
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/youtube/v3/channels"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "Файл обложки (Автоматизация)",
+   "name": "Файл обложки (Автоматизация)",
+   "type": "n8n-nodes-base.readWriteFile",
+   "typeVersion": 1,
+   "position": [
+    1100,
+    160
+   ],
+   "parameters": {
+    "fileSelector": "={{ $('Что ставим').first().json.path }}",
+    "operation": "read",
+    "options": {}
+   }
+  },
+  {
+   "id": "YouTube: обложка (Автоматизация)",
+   "name": "YouTube: обложка (Автоматизация)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1320,
+    160
+   ],
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "contentType": "binaryData",
+    "inputDataFieldName": "data",
+    "method": "POST",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "videoId",
+       "value": "={{ $('Что ставим').first().json.youtube_id }}"
+      },
+      {
+       "name": "uploadType",
+       "value": "media"
+      }
+     ]
+    },
+    "sendBody": true,
+    "sendQuery": true,
+    "url": "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
+   },
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "RrI6NYu65WD1L8nw",
+     "name": "YouTube — Автоматизация"
+    }
+   }
+  },
+  {
+   "id": "c5",
+   "name": "Итог",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1540,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Итог для Студии: поставилась ли обложка, а если нет — почему (коротко, без секретов).\nconst r = $input.first().json || {};\nif (!r.error && (r.kind || r.items)) return [{ json: { ok: true, error: '' } }];\nconst e = r.error || {};\nconst m = String((typeof e === 'object' && (e.description || e.message)) || e || 'нет ответа YouTube');\nlet msg = m;\nif (/access token|invalid authentication/i.test(m)) msg = 'нет входа в YouTube в n8n (Credentials → вход YouTube канала → войти заново)';\nelse if (/can't be set|not be properly authorized|verif/i.test(m)) msg = 'YouTube не дал поставить обложку: видео не этого канала или канал без права на свои значки (youtube.com/verify). Ответ YouTube: ' + m.slice(0, 120);\nreturn [{ json: { ok: false, error: msg.slice(0, 300) } }];"
+   }
+  }
+ ],
+ "connections": {
+  "Студия просит": {
+   "main": [
+    [
+     {
+      "node": "Что ставим",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Что ставим": {
+   "main": [
+    [
+     {
+      "node": "Канал выпуска",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Канал выпуска": {
+   "main": [
+    [
+     {
+      "node": "Канал «Автоматизации»?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Канал «Автоматизации»?": {
+   "main": [
+    [
+     {
+      "node": "Вход YouTube (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Вход YouTube",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Вход YouTube": {
+   "main": [
+    [
+     {
+      "node": "Файл обложки",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Файл обложки": {
+   "main": [
+    [
+     {
+      "node": "YouTube: обложка",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: обложка": {
+   "main": [
+    [
+     {
+      "node": "Итог",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Вход YouTube (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "Файл обложки (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Файл обложки (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "YouTube: обложка (Автоматизация)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: обложка (Автоматизация)": {
+   "main": [
+    [
+     {
+      "node": "Итог",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "none",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1",
+  "errorWorkflow": "neIAc6S8GoHNipQs"
+ }
+}

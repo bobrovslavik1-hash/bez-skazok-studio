@@ -1,0 +1,1349 @@
+{
+ "id": "Cg95IoXRHtX0gl9w",
+ "name": "К2 · 🎛 Пульт (бот-продюсер)",
+ "nodes": [
+  {
+   "id": "2a19a7b1-0ad6-4bb1-801c-76ffa33abfac",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -360,
+    -480
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## 🎛 К2 · Пульт (бот-продюсер)\nКоманды боту @Automatic_video_kyc_bot:\n• /news 30 — выпуск из источников на 30 мин\n• /topic Тема 15 — сценарий по теме\n• /status — что в работе\n• /dirs — направления\n• 📊 /стат, /вчера, /сравни 12.12 15.12, /уходы 10.12 … и вопросы словами → Студия /internal/bot (11.12, «Статистика в боте»)\nКнопки под превью: ✅ Опубликовать · 🔁 Пересобрать · 🗑 Отменить.\n\nОтвечает только тебе (chat id 6293812767). Двойное нажатие «Опубликовать» не опубликует дважды.\n🎙 Голосовое — мнение к теме сценария новостей (05.12, «Мнение голосом»): Whisper → суфлёр. По порядку тем; ответ голосовым на сообщение бота — замена.",
+    "height": 320,
+    "width": 560
+   }
+  },
+  {
+   "id": "НОВЫЙ",
+   "name": "Бот-продюсер",
+   "webhookId": "НОВЫЙ",
+   "type": "n8n-nodes-base.telegramTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    -340,
+    0
+   ],
+   "parameters": {
+    "additionalFields": {},
+    "updates": [
+     "message",
+     "callback_query"
+    ]
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "03399a6c-639a-467c-932e-40213c5142c4",
+   "name": "Разбор команды",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    100,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Пульт: разбор команды из бота-продюсера\nconst upd = $('Бот-продюсер').first().json;\nconst OWNER = '6293812767';\nconst dirs = $input.all().map(i => i.json).filter(r => r && r.id);\nconst on = (v) => String(v).toUpperCase() === 'TRUE';\nconst enabled = dirs.filter(d => on(d.enabled));\nlet chatId = '', text = '', cb = null, cbId = null;\nif (upd.callback_query) { chatId = String(upd.callback_query.message.chat.id); cb = String(upd.callback_query.data || ''); cbId = upd.callback_query.id; }\nelse if (upd.message) { chatId = String(upd.message.chat.id); text = String(upd.message.text || '').trim(); }\nif (chatId !== OWNER) return [{ json: { action: 'ignore' } }];\n// 05.12: голосовое — мнение к теме сценария (переключатель «Мнение голосом», fx_voice_opinion): расшифровка Whisper → суфлёр.\n// Ответ голосовым на сообщение бота о теме — заменить мнение этой темы.\nconst vo = upd.message && (upd.message.voice || upd.message.audio);\nif (vo && vo.file_id) return [{ json: { action: 'voice', file_id: vo.file_id, msg_id: upd.message.message_id, reply_to: upd.message.reply_to_message ? upd.message.reply_to_message.message_id : null, chat_id: chatId, secs: vo.duration || 0 } }];\nif (cb) {\n  const [act, ep] = cb.split(':');\n  const map = { pub: 'publish', redo: 'rerender', del: 'cancel' };\n  return [{ json: { action: map[act] || 'help', episode_id: ep || '', chat_id: chatId, callback_id: cbId } }];\n}\nconst t = text.replace(/^\\//, '').trim();\nconst low = t.toLowerCase();\nconst dirTag = (t.match(/@([a-z0-9_-]+)/i) || [])[1];\nconst pickDir = (mode) => (dirTag && dirs.find(d => String(d.id).toLowerCase() === dirTag.toLowerCase())) || enabled.find(d => d.mode === mode) || enabled[0] || null;\nconst tNoTag = t.replace(/@[a-z0-9_-]+/ig, ' ').replace(/\\s+/g, ' ').trim();\nconst minutesM = tNoTag.match(/(\\d{1,3})\\s*(?:мин\\S*|min\\S*)?\\s*$/i);\nconst minutesOf = (d) => Math.min(90, Math.max(3, minutesM ? Number(minutesM[1]) : Number(d && d.minutes) || 15));\nconst strip = (s) => s.replace(/@[a-z0-9_-]+/ig, ' ').replace(/\\s+/g, ' ').trim().replace(/(\\d{1,3})\\s*(?:мин\\S*|min\\S*)?\\s*$/i, '').replace(/^\\S+\\s*/, '').trim();\nconst help = 'Команды:\\n• /news 30 — выпуск из собранных источников на 30 минут\\n• /topic Что такое тревожность 15 — сценарий по теме\\n• /status — что сейчас в работе\\n• /dirs — список направлений\\n• /держи Саров — тема остаётся главной 3 дня, даже если память считает её повтором (/держи Саров 7 — на 7 дней; /держи — список)\\n• /отпусти Саров — снова как обычно (/отпусти все)\\n• /проба — отбор сюжетов и лог памяти, без сценария и записи (1–2 мин)\\nНаправление можно указать так: /news 20 @science\\nБез сценария: просто кинь запись в папку направления на Google Диске.\\n🎙 Голосовое — твоё мнение к теме сценария новостей (по порядку тем); ответь голосовым на сообщение бота о теме — заменю.\\n📊 /стат — статистика: /вчера, /сегодня, /неделя, /месяц, /сравни 12.12 15.12, /обложки, /опыты, /уходы 10.12, /конкуренты, /здоровье, /расходы, /noda; можно словами: «как вчерашний выпуск?»';\n// 08.12 «Память выпусков»: /держи Саров [дней] — тема не считается повтором и может открывать выпуск; /держи — список; /отпусти Саров | все\nif (/^(держи|hold|отпусти|release)(?=\\s|$)/i.test(low)) {\n  const d = pickDir('sources');\n  if (!d) return [{ json: { action: 'reply', chat_id: chatId, text: 'Нет направления с новостями из источников.' } }];\n  const esc = (x) => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  let holds = d.memory_holds;\n  if (typeof holds === 'string') { try { holds = JSON.parse(holds); } catch (e) { holds = []; } }\n  holds = Array.isArray(holds) ? holds : [];\n  const till = (u) => { const x = new Date(u); return isNaN(x) ? '' : x.toLocaleDateString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit' }); };\n  const rest = tNoTag.replace(/^\\S+\\s*/, '').trim();\n  const dm = rest.match(/\\s(\\d{1,2})\\s*(?:дн\\S*|д\\.?|day\\S*)?\\s*$/i);\n  const words = (dm ? rest.slice(0, dm.index) : rest).replace(/[«»\"]/g, '').trim().slice(0, 80);\n  const listOf = (hs) => hs.length ? hs.map(h => '• ' + esc(h.words) + ' — до ' + till(h.until)).join('\\n') : 'пока ничего';\n  if (/^(держи|hold)/i.test(low)) {\n    if (words.length < 3) return [{ json: { action: 'reply', chat_id: chatId, text: '📌 Держу темы:\\n' + listOf(holds) + '\\n\\nДобавить: /держи Саров (на 3 дня) или /держи Саров 7. Отпустить: /отпусти Саров' } }];\n    const days = dm ? Math.min(14, Math.max(1, Number(dm[1]))) : 3;\n    return [{ json: { action: 'hold', op: 'add', direction_id: d.id, words, days, chat_id: chatId, text: '📌 Держу тему «' + esc(words) + '» ' + days + ' дн.: в отборе она не считается повтором и может открывать выпуск. Отпустить: /отпусти ' + esc(words) } }];\n  }\n  if (!words) return [{ json: { action: 'reply', chat_id: chatId, text: 'Какую тему отпустить? Например: /отпусти Саров или /отпусти все\\nСейчас держу:\\n' + listOf(holds) } }];\n  const all = /^(все|всё|all)$/i.test(words), lw = words.toLowerCase();\n  const hit = holds.filter(h => all || String(h.words).toLowerCase().includes(lw) || lw.includes(String(h.words).toLowerCase()));\n  if (!hit.length) return [{ json: { action: 'reply', chat_id: chatId, text: 'Такую тему не держу. Сейчас держу:\\n' + listOf(holds) } }];\n  return [{ json: { action: 'hold', op: 'del', direction_id: d.id, words, days: 1, chat_id: chatId, text: '🔓 Отпустил: ' + hit.map(h => '«' + esc(h.words) + '»').join(', ') + '. Дальше память решает сама.' } }];\n}\n// 08.12: /проба — отбор сюжетов и лог «Памяти выпусков» без сценария: Opus не зовём, выпуск не сохраняем (К3: Старт.dry_run)\nif (/^(проба|probe)(?=\\s|$)/i.test(low)) { const d = pickDir('sources'); if (!d) return [{ json: { action: 'reply', chat_id: chatId, text: 'Нет направления с новостями из источников.' } }]; return [{ json: { action: 'script', mode: 'sources', direction_id: d.id, minutes: minutesOf(d), topic: '', chat_id: chatId, dry_run: true } }]; }\nif (/^(news|выпуск|новости)(?=\\s|$)/i.test(low)) { const d = pickDir('sources'); if (!d) return [{ json: { action: 'reply', chat_id: chatId, text: 'Нет включённых направлений. Включи в таблице «🎬 Конвейер — настройки».' } }]; return [{ json: { action: 'script', mode: 'sources', direction_id: d.id, minutes: minutesOf(d), topic: '', chat_id: chatId } }]; }\nif (/^(topic|тема)(?=\\s|$)/i.test(low)) { const d = pickDir('topic'); const topic = strip(t); if (!topic) return [{ json: { action: 'reply', chat_id: chatId, text: 'Напиши тему: /topic Что такое тревожность 15' } }]; if (!d) return [{ json: { action: 'reply', chat_id: chatId, text: 'Нет включённых направлений.' } }]; return [{ json: { action: 'script', mode: 'topic', direction_id: d.id, minutes: minutesOf(d), topic, chat_id: chatId } }]; }\nif (/^(status|статус)(?=\\s|$)/i.test(low)) return [{ json: { action: 'status', chat_id: chatId } }];\nif (/^(dirs|направления)(?=\\s|$)/i.test(low)) return [{ json: { action: 'reply', chat_id: chatId, text: 'Направления:\\n' + dirs.map(d => (on(d.enabled) ? '🟢 ' : '⚪️ ') + d.id + ' — ' + d.name + ' (режим ' + d.mode + ', источники ' + (on(d.sources_on) ? 'вкл' : 'выкл') + ')').join('\\n') } }];\n// 11.12 «Аналитик» шаг 10: статистика в боте — /вчера, /сравни 12.12 15.12 … и свободный текст → Студия (/internal/bot).\n// Студия сама смотрит переключатель «Статистика в боте»: выключено или не про статистику — вернёт help как раньше; Студия молчит — тоже help.\nif (/^(вчера|yesterday|сегодня|today|неделя|week|месяц|month|сравни|compare|обложки|covers|опыты|эксперименты|experiments|уходы|drops|конкуренты|competitors|здоровье|health|расходы|costs|noda|нода|стат|stats|статистика)(?=[\\s@]|$)/i.test(low)\n    || (text && !text.startsWith('/'))) return [{ json: { action: 'stats', chat_id: chatId, text, help } }];\nreturn [{ json: { action: 'reply', chat_id: chatId, text: help } }];\n"
+   }
+  },
+  {
+   "id": "8ca99dbe-7d5d-4b8a-b396-974b3915130e",
+   "name": "Что делать",
+   "type": "n8n-nodes-base.switch",
+   "typeVersion": 3.2,
+   "position": [
+    320,
+    0
+   ],
+   "parameters": {
+    "options": {},
+    "rules": {
+     "values": [
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "15650ca1-e552-4f90-ae5a-decff162bb9f",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "script"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "сценарий",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "28f8812d-d44c-40d6-a488-2bc094116b43",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "publish"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "опубликовать",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "ec3e2055-33c1-4003-a833-e4cb94cf1727",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "rerender"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "пересобрать",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "82c22f90-94b9-46c4-81cb-33e2b268d45f",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "cancel"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "отменить",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "1cebe64e-d67b-4778-b686-08bec08d60f7",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "status"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "статус",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "32ef2287-7f22-48d0-9589-3b1d431c7c25",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "reply"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "ответ",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "e92dedc1-2d2b-43cc-a6dd-aefaa649e7c0",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "voice"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "голосовое",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "5b0d1a2c-0812-4e6f-9a3b-hold0812memo",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "hold"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "держать тему",
+       "renameOutput": true
+      },
+      {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "b0f5a1c2-1112-4a10-9b10-stats1112bot",
+          "leftValue": "={{ $json.action }}",
+          "operator": {
+           "operation": "equals",
+           "type": "string"
+          },
+          "rightValue": "stats"
+         }
+        ],
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        }
+       },
+       "outputKey": "статистика",
+       "renameOutput": true
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "07a1b8ab-b86f-42c0-8045-dbded33b6e42",
+   "name": "Сценарий (К3)",
+   "type": "n8n-nodes-base.executeWorkflow",
+   "typeVersion": 1.3,
+   "position": [
+    560,
+    -300
+   ],
+   "parameters": {
+    "mode": "once",
+    "options": {
+     "waitForSubWorkflow": false
+    },
+    "workflowId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "3EI9DdyKU9o7XyfK"
+    },
+    "workflowInputs": {
+     "attemptToConvertTypes": false,
+     "convertFieldsToString": true,
+     "mappingMode": "defineBelow",
+     "matchingColumns": [],
+     "schema": [],
+     "value": {}
+    }
+   }
+  },
+  {
+   "id": "7e4c4690-18a8-4094-8828-fdf7fc07889d",
+   "name": "Кнопка нажата",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    560,
+    -140
+   ],
+   "parameters": {
+    "additionalFields": {
+     "text": "Принял"
+    },
+    "operation": "answerQuery",
+    "queryId": "={{ $json.callback_id }}",
+    "resource": "callback"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "f19b3da3-157e-4176-a54f-9cc3f0d7ed6d",
+   "name": "Занять публикацию",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "alwaysOutputData": true,
+   "position": [
+    780,
+    -140
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $('Разбор команды').first().json.episode_id ] }}"
+    },
+    "query": "UPDATE k_episodes SET status = 'publishing', updated_at = now() WHERE id = $1 AND status IN ('preview_ready', 'partial') RETURNING id"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "e933445a-b234-4bbd-8a46-647462adf69a",
+   "name": "Можно публиковать?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    1000,
+    -140
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "293961c7-2361-41f9-bd2f-b04612e86004",
+       "leftValue": "={{ $json.id }}",
+       "operator": {
+        "operation": "notEmpty",
+        "singleValue": true,
+        "type": "string"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "66936254-7cbb-4177-b73e-31f4ca9fc7a9",
+   "name": "Передать эпизод",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.4,
+   "position": [
+    1220,
+    -220
+   ],
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "f4d794c4-4afc-4fe7-82b4-f25166d58476",
+       "name": "episode_id",
+       "type": "string",
+       "value": "={{ $json.id }}"
+      }
+     ]
+    },
+    "mode": "manual",
+    "options": {}
+   }
+  },
+  {
+   "id": "72e3921a-aaf4-4f7c-9434-60a0d6601155",
+   "name": "Публикация (К6)",
+   "type": "n8n-nodes-base.executeWorkflow",
+   "typeVersion": 1.3,
+   "position": [
+    1440,
+    -220
+   ],
+   "parameters": {
+    "mode": "once",
+    "options": {
+     "waitForSubWorkflow": false
+    },
+    "workflowId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "C8kXFSVvCkAlO0lt"
+    },
+    "workflowInputs": {
+     "attemptToConvertTypes": false,
+     "convertFieldsToString": true,
+     "mappingMode": "defineBelow",
+     "matchingColumns": [],
+     "schema": [],
+     "value": {}
+    }
+   }
+  },
+  {
+   "id": "ff6e6cbb-94ef-4a8a-bbde-7316d31dceb1",
+   "name": "Уже не превью",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1220,
+    -60
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ 'ℹ️ Выпуск ' + $('Разбор команды').first().json.episode_id + ' уже публикуется, полностью опубликован или отменён.' }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "447da8b6-4709-4a51-89ed-b336b1a3baf8",
+   "name": "Кнопка: пересобрать",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    560,
+    40
+   ],
+   "parameters": {
+    "additionalFields": {
+     "text": "Пересобираю"
+    },
+    "operation": "answerQuery",
+    "queryId": "={{ $json.callback_id }}",
+    "resource": "callback"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "19f98e72-7779-492c-9061-1252a95f4fc6",
+   "name": "Сбросить на пересборку",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    780,
+    40
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $('Разбор команды').first().json.episode_id ] }}"
+    },
+    "query": "UPDATE k_episodes SET status = 'redo', updated_at = now() WHERE id = $1; DELETE FROM k_files WHERE episode_id = $1"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "934d4026-8741-450d-bef4-1bd77ca14781",
+   "name": "Сообщить: пересборка",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1000,
+    40
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ '🔁 Пересоберу ' + $('Разбор команды').first().json.episode_id + ' — запись заново пройдёт монтаж в течение 2 минут (под новым номером). Хочешь другие вставки — перезапиши видео и кинь файл в ту же папку.' }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "a9383d80-54b8-45e5-a4a8-6e14ad499529",
+   "name": "Кнопка: отменить",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    560,
+    200
+   ],
+   "parameters": {
+    "additionalFields": {
+     "text": "Отменяю"
+    },
+    "operation": "answerQuery",
+    "queryId": "={{ $json.callback_id }}",
+    "resource": "callback"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "51ca716f-18a0-4b7d-966a-5e10711df779",
+   "name": "Статус: отменён",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    780,
+    200
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $('Разбор команды').first().json.episode_id ] }}"
+    },
+    "query": "UPDATE k_episodes SET status = 'cancelled', updated_at = now() WHERE id = $1"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "0487edea-50ef-4e32-b1bd-8553988aec07",
+   "name": "Сообщить: отменено",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1000,
+    200
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ '🗑 Выпуск ' + $('Разбор команды').first().json.episode_id + ' отменён. Файлы на сервере удалятся сами через 7 дней.' }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "f6831ba3-b6de-4f68-9d40-9e8bbfc409b7",
+   "name": "Последние выпуски",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "alwaysOutputData": true,
+   "position": [
+    560,
+    360
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT id, status FROM k_episodes ORDER BY updated_at DESC LIMIT 10"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "db402ba3-d6a7-4a75-9245-f19f53979892",
+   "name": "Текст статуса",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    780,
+    360
+   ],
+   "parameters": {
+    "jsCode": "// Что сейчас в работе\nconst names = { script_ready: '📝 сценарий готов, жду запись', inserts_ready: '🖼 вставки готовы, жду запись', recording: '📥 запись получена, монтирую', transcribed: '🔤 расшифровано', rendering: '🎞 монтируется', preview_ready: '👀 превью готово, жду «Опубликовать»', publishing: '🚀 публикуется', partial: '🟠 опубликовано частично (можно нажать «Опубликовать» ещё раз)', redo: '🔁 отправлено на пересборку', superseded: '📄 сценарий заменён новым', used: '📄 сценарий использован', published: '✅ опубликовано', cancelled: '🗑 отменено', error: '❌ ошибка' };\nconst rows = $input.all().map(i => i.json).filter(r => r && r.id);\nconst text = rows.length ? '📊 Последние выпуски:\\n' + rows.map(r => '• ' + r.id + ' — ' + (names[r.status] || r.status)).join('\\n') : 'Пока нет ни одного выпуска.';\nreturn [{ json: { text } }];\n"
+   }
+  },
+  {
+   "id": "b6a879a6-6399-4efc-b721-0a057d666955",
+   "name": "Ответ: статус",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1000,
+    360
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ $json.text }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "6e9aac72-678d-46c0-9370-982263a8b20a",
+   "name": "Ответ",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    560,
+    520
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ $('Разбор команды').first().json.text }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "09fd9695-be11-45b0-8d58-e2624994dd50",
+   "name": "Направления",
+   "notes": "Настройки направлений из Студии (раньше — Google-таблица)",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "executeOnce": true,
+   "position": [
+    -120,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT (row_number() OVER (ORDER BY sort, created_at, id) + 1)::int AS row_number, id, enabled, name, mode, sources_on, inserts, ai_images, language, minutes, words_per_min, shorts, drive_folder_id, brand_color, accent_color, logo_url, style_prompt, publish_youtube, publish_telegram, publish_tiktok, youtube_privacy, stock_sources, cut_pauses, pause_cut_ms, pause_keep_ms, cut_retakes, (SELECT coalesce(jsonb_agg(jsonb_build_object('id', h.id, 'words', h.words, 'until', h.until) ORDER BY h.created_at DESC), '[]'::jsonb) FROM studio_memory_holds h WHERE h.direction_id = studio_directions.id AND h.until > now()) AS memory_holds FROM studio_directions WHERE workspace_id = 'main' ORDER BY sort, created_at, id"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "ee197311-e801-485f-b374-76f72fb7d67d",
+   "name": "Голос: сценарий",
+   "notes": "Последний сценарий «ждёт запись» у направления с «Мнение голосом»",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "alwaysOutputData": true,
+   "position": [
+    560,
+    720
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {},
+    "query": "SELECT e.id, e.script->'segments' AS segs, COALESCE(e.meta->'voice_op', '{}'::jsonb) AS voice_op FROM k_episodes e JOIN studio_directions d ON d.id = e.direction_id AND d.workspace_id = 'main' WHERE e.status IN ('script_ready', 'inserts_ready') AND e.script IS NOT NULL AND COALESCE(to_jsonb(d)->>'fx_voice_opinion', 'FALSE') = 'TRUE' ORDER BY e.created_at DESC LIMIT 1"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "387aeb26-e995-4af5-bae3-0fcd5e91b09a",
+   "name": "Голос: есть сценарий?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "position": [
+    780,
+    720
+   ],
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "52e2b5f4-353a-4e72-8f26-40ed74d16694",
+       "leftValue": "={{ $json.id }}",
+       "operator": {
+        "operation": "notEmpty",
+        "singleValue": true,
+        "type": "string"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     }
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "66116c75-4cc6-4861-9b5a-b9a218fde84b",
+   "name": "Голос: скачать",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1000,
+    640
+   ],
+   "parameters": {
+    "additionalFields": {},
+    "fileId": "={{ $('Разбор команды').first().json.file_id }}",
+    "resource": "file"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "0a86ae47-66e8-4233-9e52-f1778d184ba5",
+   "name": "Голос: Whisper",
+   "notes": "Тот же вход OpenAI, что у бота-ментора (Марио)",
+   "type": "@n8n/n8n-nodes-langchain.openAi",
+   "typeVersion": 1.8,
+   "onError": "continueRegularOutput",
+   "position": [
+    1220,
+    640
+   ],
+   "parameters": {
+    "operation": "transcribe",
+    "options": {
+     "language": "ru"
+    },
+    "resource": "audio"
+   },
+   "credentials": {
+    "openAiApi": {
+     "id": "ppF8cnZhHWwLwKUR",
+     "name": "OpenAI — голосовые (Whisper)"
+    }
+   }
+  },
+  {
+   "id": "260752be-9075-43df-a1b5-5ecda27e80f9",
+   "name": "Голос: куда",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1440,
+    720
+   ],
+   "parameters": {
+    "jsCode": "// 05.12: мнение голосом (переключатель «Мнение голосом», fx_voice_opinion). Голосовое → Whisper → к какой теме:\n// ответ на сообщение бота о теме — эта тема (замена); иначе первая по порядку тема с блоком мнения, где мнения ещё нет.\n// Пишет в k_episodes.meta.voice_op[номер сюжета] = { text, raw, at, secs, voice_msg, msg }; суфлёр показывает text на месте тезисов.\nconst cmd = $('Разбор команды').first().json;\nconst row = $('Голос: сценарий').first().json || {};\nlet raw = '', werr = '';\ntry { const w = $('Голос: Whisper').first().json || {}; raw = String(w.text || ''); werr = w.error ? String(w.error.message || w.error) : ''; } catch (e) { raw = ''; }\nconst esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst out = (ok, text, extra = {}) => [{ json: Object.assign({ ok: ok ? '1' : '0', text, episode_id: row.id || '', si: '', entry: '{}' }, extra) }];\nif (!row.id) return out(false, '🎙 Голосовое не к чему привязать: нет сценария новостей, который ждёт запись (или «Мнение голосом» выключено: Студия → Направления).');\nconst parse = (v, d) => { if (typeof v === 'string') { try { return JSON.parse(v); } catch (e) { return d; } } return v || d; };\nconst segs = parse(row.segs, []);\nconst vop = parse(row.voice_op, {});\nconst has = i => !!(vop[String(i)] && vop[String(i)].text);\nconst opIdx = (Array.isArray(segs) ? segs : []).map((s, i) => ({ s, i }))\n  .filter(x => x.s && Array.isArray(x.s.opinion) && x.s.opinion.some(t => String(t || '').trim())).map(x => x.i);\nif (!opIdx.length) return out(false, '🎙 В сценарии ' + esc(row.id) + ' нет блоков мнения — голосовое некуда поставить.');\n// чистка кодом, без переписывания: «э», «эм», «мм», «ну,» и «короче,» в начале фразы или между запятыми\nconst clean = (s) => {\n  let t = ' ' + String(s || '').replace(/\\s+/g, ' ').trim() + ' ';\n  t = t.replace(/(^|[\\s,.!?…])(?:э+м*|м{2,})(?=[\\s,.!?…])/gi, '$1');\n  for (let k = 0; k < 3; k++) t = t.replace(/(^\\s*|[.!?…]\\s+)(?:ну|короче)\\s*,?\\s+/gi, '$1');   // «Ну, короче, …» — по очереди\n  t = t.replace(/,\\s*(?:ну|короче)\\s*,/gi, ',');\n  t = t.replace(/\\s+([,.!?…])/g, '$1').replace(/,{2,}/g, ',').replace(/([.!?…])\\s*,/g, '$1').replace(/^\\s*[,.]\\s*/, '').replace(/\\s{2,}/g, ' ').trim();\n  t = t.replace(/(^|[.!?…]\\s+)([а-яёa-z])/g, (m, a, b) => a + b.toUpperCase());\n  return t;\n};\nconst text = String(raw || '').replace(/\\s+/g, ' ').trim();   // 05.12: без чистки «ну/э» — как сказал (просьба Алекса); clean() не используется\nif (!text) return out(false, '🎙 Не смог расшифровать голосовое' + (werr ? ' (' + esc(werr.slice(0, 150)) + ')' : '') + '. Отправь ещё раз.');\nlet si = null, replaced = false;\nif (cmd.reply_to) for (const [k, v] of Object.entries(vop)) if (v && v.msg != null && String(v.msg) === String(cmd.reply_to)) { si = Number(k); replaced = true; }\nif (si === null) { const f = opIdx.find(i => !has(i)); si = f === undefined ? null : f; }\nif (si === null) return out(false, '🎙 Мнения ко всем темам уже записаны (' + opIdx.length + '). Заменить — ответь голосовым на моё сообщение о нужной теме.');\nconst n = opIdx.indexOf(si) + 1;\nconst head = i => String((segs[i] || {}).heading || ('тема ' + (opIdx.indexOf(i) + 1)));\nconst entry = { text, raw: raw.slice(0, 6000), at: new Date().toISOString(), secs: cmd.secs || 0, voice_msg: cmd.msg_id, msg: (vop[String(si)] || {}).msg || null };\nconst rest = opIdx.filter(i => i !== si && !has(i));\nconst words = text.split(/\\s+/).filter(Boolean).length;\nlet msg = '🎙 <b>Мнение ' + (replaced ? 'заменено' : 'записано') + '</b> · тема ' + n + ' из ' + opIdx.length + ' «' + esc(head(si)) + '» · ' + words + ' сл.\\n\\n'\n  + esc(text.slice(0, 3200)) + '\\n\\n'\n  + (rest.length ? 'Дальше: тема ' + (opIdx.indexOf(rest[0]) + 1) + ' «' + esc(head(rest[0])) + '». Без мнения осталось: ' + rest.length + '.' : '✅ Мнения ко всем темам записаны.')\n  + '\\nЗаменить это мнение — ответь голосовым на это сообщение. В суфлёре обнови страницу.';\nreturn out(true, msg, { si: String(si), entry: JSON.stringify(entry) });\n"
+   }
+  },
+  {
+   "id": "8a96df03-7129-4335-a154-3da59c814be4",
+   "name": "Голос: сохранить",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "alwaysOutputData": true,
+   "position": [
+    1660,
+    720
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $json.episode_id || '-', $json.si || '-', $json.entry || '{}', $json.ok ] }}"
+    },
+    "query": "UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('voice_op', COALESCE(meta->'voice_op', '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)) WHERE id = $1 AND $4 = '1' RETURNING id"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "3bf94f02-ea5c-4907-8830-7ce73571a521",
+   "name": "Голос: ответ",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    1880,
+    720
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML",
+     "reply_to_message_id": "={{ $('Разбор команды').first().json.msg_id }}"
+    },
+    "chatId": "6293812767",
+    "text": "={{ $('Голос: куда').first().json.text }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  },
+  {
+   "id": "1c88ec5f-f920-4a1d-b75f-cca6610be268",
+   "name": "Голос: метка ответа",
+   "notes": "Номер сообщения бота о теме — ответ голосовым на него заменяет мнение этой темы",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "alwaysOutputData": true,
+   "position": [
+    2100,
+    720
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $('Голос: куда').first().json.episode_id || '-', $('Голос: куда').first().json.si || '-', String((($json.result || {}).message_id) || $json.message_id || ''), $('Голос: куда').first().json.ok ] }}"
+    },
+    "query": "UPDATE k_episodes SET meta = jsonb_set(meta, ARRAY['voice_op', $2::text, 'msg'], to_jsonb(NULLIF($3, '')::bigint)) WHERE id = $1 AND $4 = '1' AND $3 <> '' AND (meta->'voice_op'->$2::text) IS NOT NULL RETURNING id"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "9e2138d6-a3d5-4e8d-8a5a-4ecfb0aea700",
+   "name": "Память: держать тему",
+   "notes": "08.12 /держи и /отпусти: тема не считается повтором (К3 «Промпт отбора», память выпусков)",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "position": [
+    560,
+    880
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $json.direction_id, $json.words, $json.days, $json.op ] }}"
+    },
+    "query": "WITH a AS (INSERT INTO studio_memory_holds (workspace_id, direction_id, words, until, created_by) SELECT 'main', $1, left($2, 80), now() + make_interval(days => greatest(1, least(14, $3::int))), 'bot' WHERE $4 = 'add' RETURNING id), d AS (DELETE FROM studio_memory_holds h WHERE $4 = 'del' AND h.direction_id = $1 AND h.until > now() AND (lower($2) IN ('все', 'всё', 'all') OR position(lower($2) IN lower(h.words)) > 0 OR position(lower(h.words) IN lower($2)) > 0) RETURNING id) SELECT (SELECT count(*) FROM a)::int AS added, (SELECT count(*) FROM d)::int AS deleted"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  },
+  {
+   "id": "975589ef-168f-4e23-95b3-df187c775896",
+   "name": "Статистика: Студия",
+   "notes": "11.12 «Аналитик» шаг 10: /вчера, /сравни … и вопросы словами → Студия считает ответ (числа из базы, Haiku только выбирает команду)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "position": [
+    560,
+    1040
+   ],
+   "parameters": {
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "jsonBody": "={{ JSON.stringify({ text: $json.text, help: $json.help, direction: 'news' }) }}",
+    "method": "POST",
+    "options": {
+     "response": {
+      "response": {
+       "neverError": true
+      }
+     },
+     "timeout": 120000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "url": "http://studio:8000/internal/bot"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "6795e6bf-1943-4173-b71c-49c94cb6f4ec",
+   "name": "Статистика: ответ",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "onError": "continueRegularOutput",
+   "position": [
+    780,
+    1040
+   ],
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ ($json && typeof $json.text === 'string' && $json.text) ? $json.text : $('Разбор команды').first().json.help }}"
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Занять публикацию": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Можно публиковать?",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Кнопка нажата": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Занять публикацию",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Кнопка: отменить": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Статус: отменён",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Кнопка: пересобрать": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Сбросить на пересборку",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Можно публиковать?": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Передать эпизод",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Уже не превью",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Передать эпизод": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Публикация (К6)",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Последние выпуски": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Текст статуса",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Разбор команды": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Что делать",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Сбросить на пересборку": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Сообщить: пересборка",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Статус: отменён": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Сообщить: отменено",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Текст статуса": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Ответ: статус",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Что делать": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Сценарий (К3)",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Кнопка нажата",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Кнопка: пересобрать",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Кнопка: отменить",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Последние выпуски",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Ответ",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Голос: сценарий",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "node": "Память: держать тему",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Статистика: Студия",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Бот-продюсер": {
+   "main": [
+    [
+     {
+      "node": "Направления",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Направления": {
+   "main": [
+    [
+     {
+      "node": "Разбор команды",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Голос: сценарий": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Голос: есть сценарий?",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Голос: есть сценарий?": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Голос: скачать",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Голос: куда",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Голос: скачать": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Голос: Whisper",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Голос: Whisper": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Голос: куда",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Голос: куда": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Голос: сохранить",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Голос: сохранить": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Голос: ответ",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Голос: ответ": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Голос: метка ответа",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Память: держать тему": {
+   "main": [
+    [
+     {
+      "node": "Ответ",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Статистика: Студия": {
+   "main": [
+    [
+     {
+      "node": "Статистика: ответ",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "errorWorkflow": "neIAc6S8GoHNipQs",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1"
+ }
+}

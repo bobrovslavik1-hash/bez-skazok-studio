@@ -1,0 +1,157 @@
+{
+ "id": "XhQQcJs1SrIxr3cD",
+ "name": "Студия · 🔁 Переделать вставки (→ К4)",
+ "nodes": [
+  {
+   "id": "r0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -40,
+    -300
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## 🔁 Переделать вставки\nКнопка в Студии «Переделать неудавшиеся вставки» (и MCP redo_failed_inserts).\nСтудия присылает номера вставок без файла → К4 делает только их (only_markers; остальные не трогает, оформление считается по всему ролику).\nКогда К4 закончил: итог — в meta выпуска (inserts_redo_last) и в Telegram через очередь Студии.\nВ готовый ролик новые вставки попадают после «Пересобрать».\nВызывает Студия с ключом сервера монтажа; отвечает сразу, К4 идёт до 30 минут.",
+    "height": 240,
+    "width": 640
+   }
+  },
+  {
+   "id": "r1",
+   "name": "Студия просит",
+   "webhookId": "studio-inserts-redo",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "options": {},
+    "path": "studio-inserts-redo",
+    "responseMode": "onReceived"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "r2",
+   "name": "Проверка",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    240,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// что прислала Студия: сценарий (где лежат вставки), выпуск (куда писать итог) и номера вставок\nconst b = $input.first().json.body || {};\nconst id = s => /^[A-Za-z0-9_-]{3,80}$/.test(String(s || ''));\nif (!id(b.episode_id) || !id(b.record_id)) throw new Error('Нужны episode_id и record_id');\nconst only = [...new Set((Array.isArray(b.only_markers) ? b.only_markers : []).map(m => String(m).trim()))]\n  .filter(m => /^[A-Za-z0-9_-]{1,20}$/.test(m)).slice(0, 150);\nif (!only.length) throw new Error('Пустой список вставок');\nconst after = String(b.after || '').slice(0, 200);\nreturn [{ json: { episode_id: String(b.episode_id), only_markers: only, record_id: String(b.record_id),\n  markers_bar: only.join('|'), n: only.length, after_b64: Buffer.from(after, 'utf8').toString('base64') } }];\n"
+   }
+  },
+  {
+   "id": "r3",
+   "name": "К4: только эти вставки",
+   "type": "n8n-nodes-base.executeWorkflow",
+   "typeVersion": 1.3,
+   "alwaysOutputData": true,
+   "onError": "continueRegularOutput",
+   "position": [
+    480,
+    0
+   ],
+   "parameters": {
+    "mode": "once",
+    "options": {
+     "waitForSubWorkflow": true
+    },
+    "workflowId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "5x8UJwEEGoi4E19a"
+    },
+    "workflowInputs": {
+     "attemptToConvertTypes": false,
+     "convertFieldsToString": true,
+     "mappingMode": "defineBelow",
+     "matchingColumns": [],
+     "schema": [],
+     "value": {}
+    }
+   }
+  },
+  {
+   "id": "r4",
+   "name": "Итог",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.6,
+   "executeOnce": true,
+   "position": [
+    720,
+    0
+   ],
+   "parameters": {
+    "operation": "executeQuery",
+    "options": {
+     "queryReplacement": "={{ [ $('Проверка').first().json.episode_id, $('Проверка').first().json.markers_bar, $('Проверка').first().json.record_id, $('Проверка').first().json.n, $('Проверка').first().json.after_b64 ] }}"
+    },
+    "query": "WITH r AS (SELECT count(*) FILTER (WHERE status = 'ok')::int AS ok FROM k_inserts WHERE episode_id = $1 AND marker = ANY(string_to_array($2, '|'))), u AS (UPDATE k_episodes SET meta = (coalesce(meta, '{}'::jsonb) - 'inserts_redo') || jsonb_build_object('inserts_redo_last', jsonb_build_object('at', now(), 'n', $4::int, 'ok', (SELECT ok FROM r), 'markers', to_jsonb(string_to_array($2, '|')))) WHERE id = $3 RETURNING id), nt AS (INSERT INTO studio_outbox (text, kind) SELECT '🔁 Вставки переделаны: получилось ' || (SELECT ok FROM r) || ' из ' || $4 || '. ' || CASE WHEN (SELECT ok FROM r) > 0 THEN convert_from(decode($5, 'base64'), 'UTF8') ELSE 'Файлы так и не получились — причина видна у вставок на странице выпуска в Студии.' END, 'episode' RETURNING id) SELECT (SELECT ok FROM r) AS ok, $4::int AS n, (SELECT count(*) FROM u) AS updated, (SELECT count(*) FROM nt) AS notified"
+   },
+   "credentials": {
+    "postgres": {
+     "id": "MCI2CqUz3TyG0shK",
+     "name": "Postgres — память бота"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "К4: только эти вставки": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Итог",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Проверка": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "К4: только эти вставки",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Студия просит": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Проверка",
+      "type": "main"
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "all",
+  "timezone": "Europe/Sofia",
+  "executionOrder": "v1",
+  "errorWorkflow": "neIAc6S8GoHNipQs"
+ }
+}
