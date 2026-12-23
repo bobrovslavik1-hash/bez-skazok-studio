@@ -48,7 +48,8 @@ services:
     env_file: ./studio.env
     volumes:
       - konveyer_media:/data/media:ro
-    mem_limit: 512m
+    mem_limit: 1g  # было 512m; 23.12 — ещё и движок процессов (монтаж выпуска берёт до +150 МБ)
+    stop_grace_period: 25s  # при обновлении процессам — время записать, на каком шаге они остановились
     logging:  # журнал контейнера не растёт без конца (05.12, «да» Алекса): до 3 файлов по 20 МБ
       driver: json-file
       options: {max-size: "20m", max-file: "3"}

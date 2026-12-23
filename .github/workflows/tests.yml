@@ -54,3 +54,23 @@ jobs:
         run: pip install -q -r studio/requirements.txt pyflakes numpy   # numpy — plan_parity_test (worker/plan.py)
       - name: Тесты
         run: python ci/run_tests.py lint studio n8n
+
+  image:   # 23.12: сервер собирает Студию сам, из этого же файла, — пусть сборка ломается здесь, а не там
+    name: Образ Студии собирается, Node внутри работает
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Сборка
+        run: docker build -q -t studio-ci studio
+      - name: Код узла исполняется в образе
+        run: |
+          docker run --rm --memory 1g -e STUDIO_DB_DSN=host=none -e STUDIO_SECRET=ci studio-ci python -c "
+          from app.flow import box, runs
+          print('Node', box.node_ok(), '· графов', len(runs.flows()))
+          b = box.Box()
+          b.call('init', exec={}, wf={'id': 'x', 'name': 'x'}, nodes=['А'], links={}, stat={})
+          r = b.call('code', node='А', js='return [{json: {sum: items.length + 1, v: process.version}}]', items=[{'json': {}}], mode='runOnceForAllItems')
+          assert r['out'][0]['json']['sum'] == 2 and box.node_ok().startswith('v24.'), r
+          import app.main
+          "

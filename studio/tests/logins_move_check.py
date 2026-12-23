@@ -2,6 +2,7 @@
 «в контейнере Студии» работает настоящая Студия на тестовой базе, «в контейнере n8n» — подставной n8n export (с LOGINS_REAL_N8N=1 — настоящий
 n8n 2.49.5 из стенда n8n/tests/twin/lab.py). Главное: значения не попадают ни на диск, ни в вывод, ни в базу открытыми.
 Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=studio python3 studio/tests/logins_move_check.py"""
+import datetime as dt
 import glob
 import json
 import os
@@ -147,6 +148,17 @@ if m:
     calls = open(T + '/calls').read()
     check('n8n' not in calls and 'studio' not in calls and calls.count('postgres') == 1, 'отметки нет — только один вопрос к базе', calls)
     check('TOPSEKRET' not in open(T + '/log').read(), 'в журнале обновлений значений нет')
+# --- «не прерывать»: обновление Студии ждёт, пока движок ждёт Claude или грузит ролик
+q = re.search(r"SOCIAL=\$\(printf \"(SELECT .*?)\\n\"", src)
+check(bool(q), 'в update.sh есть вопрос «идёт публикация или ответ Claude»')
+if q:
+    ask = lambda: int(list(db.q1(q.group(1)).values())[0])  # noqa: E731
+    db.x("DELETE FROM studio_settings WHERE key = 'flow:hold'")
+    a = ask()
+    db.set_setting('flow:hold', {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'what': ['К3: Claude']})
+    b = ask()
+    db.set_setting('flow:hold', {'at': (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=3)).isoformat(), 'what': ['К3: Claude']})
+    check((a, b, ask()) == (0, 1, 0), 'свежая отметка — ждём, старая — обновляем', (a, b))
 shutil.rmtree(T, ignore_errors=True)
 db.close()
 print('итог: ошибок', fails)

@@ -778,7 +778,7 @@ def init() -> None:
     global pool
     if not config.DB_DSN and not os.environ.get('PGHOST'):
         raise RuntimeError('Нет STUDIO_DB_DSN или PGHOST — Студия не знает, где база')
-    pool = ConnectionPool(config.DB_DSN, min_size=1, max_size=6, kwargs={'row_factory': dict_row, 'autocommit': True}, open=True)
+    pool = ConnectionPool(config.DB_DSN, min_size=1, max_size=12, kwargs={'row_factory': dict_row, 'autocommit': True}, open=True)
     with pool.connection() as c:
         c.execute(MIGRATIONS)
     log.info('база готова')

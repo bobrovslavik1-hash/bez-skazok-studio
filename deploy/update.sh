@@ -313,11 +313,13 @@ studio_health() {  # ждёт до 90 с; печатает healthy / unhealthy /
 [ -f "$DIR/.studio-compose-pending" ] && COMPOSE_CHANGED=1  # новые настройки compose ждали конца публикации
 STREE=$(git -C "$SRC" rev-parse HEAD:studio)
 if { [ "$STREE" != "$(cat "$DIR/.studio-deployed" 2>/dev/null)" ] && [ "$STREE" != "$(cat "$DIR/.studio-deployed.failed" 2>/dev/null)" ]; } || [ -n "$COMPOSE_CHANGED" ]; then
-  SOCIAL=$(printf "SELECT count(*) FROM k_episodes WHERE meta->>'social_pending' = 'true' AND (meta->>'social_requested_at')::timestamptz > now() - interval '2 hours';\n" |
+  # 23.12 (задача 80): и пока движок процессов ждёт ответ Claude (иначе заплатим второй раз) или грузит ролик на YouTube — отметка
+  # flow:hold, свежая каждые 10 с. Остальные шаги прерывать можно: процесс продолжится с того же шага.
+  SOCIAL=$(printf "SELECT (SELECT count(*) FROM k_episodes WHERE meta->>'social_pending' = 'true' AND (meta->>'social_requested_at')::timestamptz > now() - interval '2 hours') + (SELECT count(*) FROM studio_settings WHERE key = 'flow:hold' AND (value->>'at')::timestamptz > now() - interval '40 seconds');\n" |
     docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null | tr -d '[:space:]')
   if [ -n "$SOCIAL" ] && [ "$SOCIAL" != 0 ]; then
     [ -n "$COMPOSE_CHANGED" ] && touch "$DIR/.studio-compose-pending"
-    [ -f "$DIR/.studio-wait-social" ] || log "идёт публикация в Facebook/Threads — обновлю Студию, когда закончится"
+    [ -f "$DIR/.studio-wait-social" ] || log "идёт публикация или ответ Claude — обновлю Студию, когда закончится"
     touch "$DIR/.studio-wait-social"
   else
     rm -f "$DIR/.studio-wait-social" "$DIR/.studio-compose-pending"
