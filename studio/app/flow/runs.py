@@ -300,6 +300,23 @@ def tg_connect(f: Flow) -> None:
                                                       'allowed_updates': f.nodes[t]['parameters'].get('updates') or ['message']})
 
 
+def tg_check() -> list:
+    """Бота ведёт Студия, а Telegram шлёт его сообщения не сюда (новый адрес сервера, чужой setWebhook) — подключаем заново."""
+    out = []
+    for f in flows().values():
+        if not f.find('telegramTrigger') or not on(f.id):
+            continue
+        try:
+            got = [((nodes.tg_call(_tg_login(f, t), 'getWebhookInfo', {}, timeout=20).get('result') or {}).get('url') or '') for t in f.find('telegramTrigger')]
+            if any(u != f'{config.PUBLIC_URL}/tg/{f.id}' for u in got):
+                tg_connect(f)
+                out.append(f.name)
+                log.warning('движок: «%s» — Telegram слал сообщения не в Студию, подключил заново', f.name)
+        except (NodeFail, ValueError) as e:
+            log.warning('движок: проверка бота «%s»: %s', f.name, getattr(e, 'description', '') or e)
+    return out
+
+
 def tg_update(flow_id: str, secret: str, update: dict) -> bool:
     """Сообщение от Telegram. Чужое (без секрета) и выключенный процесс — мимо."""
     f = flows().get(flow_id)
@@ -544,8 +561,9 @@ def _beat() -> None:
                 db.set_setting('flow:hold', {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'what': h[:3]})
             if k % 3 == 0:
                 adopt()
-            if k % 30 == 0:
+            if k % 30 == 1:                 # сразу после запуска и дальше раз в 5 минут
                 guard_twice()
+                tg_check()
             if k % 360 == 0:
                 store.purge()
         except Exception as e:  # noqa

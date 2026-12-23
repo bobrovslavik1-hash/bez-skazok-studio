@@ -82,7 +82,7 @@ echo "$s $1 $2 $3 $4 $5" | head -c 80 | tr '\\n' ' ' >> {T}/calls; echo >> {T}/c
 case "$s" in
   n8n) PATH={T}/n8nbin:$PATH exec "$@";;
   studio) [ -f {T}/studio_down ] && exit 1; shift; cd {ROOT}/studio && STUDIO_DB_DSN={json.dumps(config.DB_DSN)} STUDIO_SECRET=test-secret exec {sys.executable} "$@";;
-  postgres) shift; exec psql {json.dumps(config.DB_DSN)} -tA;;
+  postgres) exec psql {json.dumps(config.DB_DSN)} "$2";;   # $2 — -tA или -qtA, как в скрипте
 esac
 ''')
 env = dict(os.environ, PATH=T + '/bin:' + os.environ['PATH'])
@@ -159,6 +159,27 @@ if q:
     b = ask()
     db.set_setting('flow:hold', {'at': (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=3)).isoformat(), 'what': ['К3: Claude']})
     check((a, b, ask()) == (0, 1, 0), 'свежая отметка — ждём, старая — обновляем', (a, b))
+# --- восстановление на новом сервере: процессы Студии ждут входов, потом она ведёт их снова; на пробном стенде — нет
+rs = open(os.path.join(ROOT, 'deploy', 'restore.sh'), encoding='utf-8').read()
+a = re.search(r'\nFLOWS_ON=.*?\|\| true\)\n', rs, re.S)
+b = re.search(r'\n# --- процессы Студии \(23\.12\).*?# --- конец процессов Студии\n', rs, re.S)
+check(bool(a and b), 'в restore.sh есть пауза и возврат процессов Студии')
+if a and b:
+    on_ = lambda: {r['flow_id'] for r in db.q('SELECT flow_id FROM studio_flow_state WHERE on_studio')}  # noqa: E731
+    os.makedirs(T + '/studio-src/deploy', exist_ok=True)
+    shutil.copy(os.path.join(ROOT, 'deploy', 'logins_move.py'), T + '/studio-src/deploy/')
+    for stand in ('', '1'):
+        db.x('DELETE FROM studio_flow_state')
+        db.x("DELETE FROM studio_settings WHERE key LIKE 'key:login:%%'")
+        store.set_state('ebYyKz1YbyYeV4ir', True, 'тест')
+        store.set_state('Cg95IoXRHtX0gl9w', True, 'тест')
+        store.set_state('kp9CvIgXSqh4ADTH', False, 'тест')
+        head = f'DIR={T}\nSTAND={stand}\nPG_SERVICE=postgres PG_USER=x PG_DB=x\ncd {T}\n'
+        r1 = subprocess.run(['bash', '-c', head + a.group(0) + 'echo "N=$FLOWS_ON"'], capture_output=True, text=True, env=env)
+        mid = on_()
+        r2 = subprocess.run(['bash', '-c', head + 'FLOWS_ON=2\n' + b.group(0)], capture_output=True, text=True, env=env, timeout=300)
+        ok = 'N=2' in r1.stdout and not mid and (not on_() if stand else on_() == {'ebYyKz1YbyYeV4ir', 'Cg95IoXRHtX0gl9w'} and logins.status()['missing'] == 0)
+        check(ok, 'стенд: процессы Студии остались выключены' if stand else 'копия залита: пауза → входы → Студия снова ведёт свои два процесса', (r1.stdout, r1.stderr, mid, r2.stdout, r2.stderr, on_()))
 shutil.rmtree(T, ignore_errors=True)
 db.close()
 print('итог: ошибок', fails)

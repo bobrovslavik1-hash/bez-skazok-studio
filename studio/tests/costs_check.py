@@ -61,7 +61,7 @@ check(not logs.is_quiet(run('a', 0.1, status='error')) and not logs.is_quiet(run
 runs = [{'id': str(i), 'status': st, 'mode': 'trigger', 'workflowId': 'a', 'startedAt': '2026-12-21T12:00:00.000Z', 'stoppedAt': f'2026-12-21T12:00:{sec:06.3f}Z'}
         for i, st, sec in ((9000003, 'success', 0.1), (9000002, 'success', 3.7), (9000001, 'success', 50))]
 usage = {'id': 'msg_1', 'model': 'claude-sonnet-5-6', 'usage': {'input_tokens': 15_889, 'output_tokens': 4_544}, 'episode_id': 'short_day-x'}
-n8n.executions = lambda limit=50, status=None, workflow_id=None, cursor=None: {'data': runs, 'nextCursor': None}
+n8n.executions = lambda limit=50, status=None, workflow_id=None, cursor=None, own=None: {'data': runs, 'nextCursor': None}
 n8n.execution = lambda eid, with_data=True: {'data': {'resultData': {'runData': {'Claude': [{'data': {'main': [[{'json': dict(usage, id='msg_' + str(eid))}]]}}]}}}}
 db.x("DELETE FROM studio_scan WHERE workflow_id = 'cc-a'")
 n1, n2 = costs.scan_workflow('cc-a', 'КН1 · Сценарий коротких'), costs.scan_workflow('cc-a', 'КН1 · Сценарий коротких')
