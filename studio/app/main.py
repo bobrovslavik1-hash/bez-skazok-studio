@@ -81,6 +81,10 @@ async def lifespan(app: FastAPI):
     async with mcp.session_manager.run():
         yield
     await run_in_threadpool(flow.shutdown)
+    try:
+        await run_in_threadpool(hostwatch.went_down)
+    except Exception:  # noqa
+        log.warning('отметка «выключилась сама» не записалась')
     db.close()
 
 

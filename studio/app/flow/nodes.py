@@ -455,11 +455,25 @@ def cell(v, oid: int):
     return str(v)
 
 
-SELECT = re.compile(r'^\s*(?:--[^\n]*\n\s*)*SELECT\b', re.I)
+# Запрос ничего не вернул: n8n отдаёт «пусто» (дальше процесс не идёт), только если каждая его команда — SELECT; иначе { success: true }.
+# Правило — как в узле Postgres n8n (isSelectQuery): без строк и комментариев, WITH … SELECT — тоже SELECT, слова в скобках не в счёт
+SQL_QUIET = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*|\$\$.*?(?:\$\$|\Z)|(\$[A-Za-z_][A-Za-z0-9_]*\$).*?(?:\1|\Z)|(?<![A-Za-z0-9_])[eE]'(?:\\.|''|[^'\\])*(?:'|\Z)|'(?:''|[^'])*(?:'|\Z)|\"(?:\\.|[^\"\\])*(?:\"|\Z)", re.S)
+SQL_WORDS = re.compile(r'[()]|[A-Za-z_][A-Za-z0-9_]*')
 
 
-def _select_only(sql: str) -> bool:
-    return bool(SELECT.match(sql)) and ';' not in sql.rstrip().rstrip(';')
+def _command(sql: str) -> str:
+    depth = 0
+    for w in SQL_WORDS.findall(sql):
+        if w in '()':
+            depth = depth + 1 if w == '(' else max(0, depth - 1)
+        elif not depth and w.upper() in ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'):
+            return w.upper()
+    return ''
+
+
+def select_only(sql: str) -> bool:
+    bare = SQL_QUIET.sub(lambda m: ' ' if m[0][0] in '/-$' else "''", sql)
+    return all(_command(x) == 'SELECT' for x in bare.split(';') if x.strip())
 
 
 def postgres(ctx, node, items):
@@ -494,7 +508,7 @@ def postgres(ctx, node, items):
             msg = str(getattr(diag, 'message_primary', None) or e)[:900]
             return [[{'json': {'message': msg, 'error': {'message': msg, 'code': getattr(diag, 'sqlstate', None)}}}]]
         raise NodeFail(str(getattr(diag, 'message_primary', None) or e)[:900], str(getattr(diag, 'message_detail', None) or getattr(diag, 'message_hint', None) or '')[:600])
-    if not out and not all(_select_only(s) for s in sqls):
+    if not out and not all(select_only(s) for s in sqls):
         out = [{'json': {'success': True}, 'pairedItem': [{'item': i} for i in range(len(items))]}]
     return [out]
 

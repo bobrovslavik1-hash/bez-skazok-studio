@@ -5789,7 +5789,7 @@
             ${x.have ? `<button class="btn small" data-login="${esc(x.id)}">Проверить</button>` : ''}</div></li>`).join('')}</ul></details></div></div>`;
     const top = `<div class="card" style="margin-bottom:16px"><div class="card-b"><div class="big-num" style="font-size:26px">Студия ведёт ${d.on} из ${d.total}</div>
       <div class="bar" style="height:6px;margin:10px 0"><i style="width:${Math.round(d.on / Math.max(1, d.total) * 100)}%"></i></div>
-      <div class="muted">${d.on === d.total ? 'Все процессы ведёт Студия. n8n стоит выключенным про запас: вернуть можно любой процесс или всё сразу.' : 'Каждый процесс ведёт кто-то один. Перевод: n8n выключает его у себя, Студия включает у себя; не вышло — сама вернёт как было.'}</div>
+      <div class="muted">${d.on === d.total ? 'Все процессы студии ведёт Студия. В n8n они выключены и лежат про запас: вернуть можно любой или всё сразу.' : 'Каждый процесс ведёт кто-то один. Перевод: n8n выключает его у себя, Студия включает у себя; не вышло — сама вернёт как было.'}</div>
       ${d.on ? `<div class="actions" style="margin-top:12px"><button class="btn small" id="fback">Вернуть всё в n8n</button></div>` : ''}
       ${d.busy ? `<div class="note" style="margin-top:12px">Сейчас идёт выпуск ${esc(d.busy)}: бота, публикацию и монтаж переведу после него, остальное можно.</div>` : ''}
       ${d.node ? '' : '<div class="note" style="margin-top:12px">На сервере ещё нет Node — появится с обновлением Студии.</div>'}</div></div>`;

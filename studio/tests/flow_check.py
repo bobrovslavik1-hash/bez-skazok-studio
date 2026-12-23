@@ -268,6 +268,15 @@ KNOWN = {   # настройки узлов, которые движок учи�
     'scheduleTrigger': r'rule\.interval\[\]\.(field|expression|minutesInterval)', 'webhook': r'path|httpMethod|authentication|responseMode', 'telegramTrigger': r'updates\[\]', 'executeWorkflowTrigger': r'inputSource'}
 
 
+# пустой ответ базы: n8n останавливает процесс, только если запрос — SELECT (правило узла Postgres 2.49.5; ответы n8n — в fixtures/flow_select.json)
+sel = json.load(open(os.path.join(HERE, 'fixtures', 'flow_select.json'), encoding='utf-8'))
+q = {f.id + '|' + n['name']: n['parameters']['query'].lstrip('=') for f in mine.values() for n in f.nodes.values() if n['type'].endswith('.postgres')}
+bad = [k for k, v in q.items() if k in sel and nodes.select_only(v) != sel[k]]
+check(not bad and len(set(q) & set(sel)) >= 60, 'пустой ответ базы — «дальше не идём» там же, где в n8n (запросов %d)' % len(set(q) & set(sel)), bad)
+check([nodes.select_only(x) for x in ("-- а; б\nSELECT 1", "WITH a AS (INSERT INTO b VALUES (1) RETURNING *) SELECT * FROM a", "SELECT ';update'", "WITH a AS (SELECT 1) UPDATE b SET c = 1", "SELECT 1; DELETE FROM a", "SELECT $$ ; delete $$")]
+      == [True, True, True, False, False, True], 'SELECT узнаём сквозь комментарии, строки и WITH')
+
+
 def leaves(v, at=''):
     if isinstance(v, dict):
         return [x for k, y in v.items() for x in leaves(y, f'{at}.{k}' if at else k)]

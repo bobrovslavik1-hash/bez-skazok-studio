@@ -69,6 +69,34 @@ def main():
     seed([(30, 70.0)])
     check(hostwatch._disk_rate(70.0) is None, 'меньше 2 суток — прогноза нет')
     psql('DELETE FROM studio_metrics')
+
+    # 23.12 (задача 80): память самой Студии и её обрывы
+    import tempfile
+    d = tempfile.mkdtemp()
+    def cg(anon_mb, top='536870912'):
+        open(d + '/memory.stat', 'w').write(f'anon {anon_mb * 1048576}\nfile 900000000\nkernel 10485760\n')
+        open(d + '/memory.max', 'w').write(top + '\n')
+    hostwatch.CGROUP = d
+    cg(200)
+    check(hostwatch.own() == {'mb': 210, 'limit_mb': 512}, 'память Студии: файловый кэш не считаем: %s' % hostwatch.own())
+    SENT.clear(); SETTINGS.clear()
+    hostwatch.came_up()
+    hostwatch._own_sample()
+    check(SETTINGS['studio:up']['mb'] == 210 and not SETTINGS['studio:up'].get('crashes') and not SENT, 'первый запуск — не обрыв, памяти хватает — молчим')
+    cg(450)
+    hostwatch._own_sample(); hostwatch._own_sample()
+    check(len(SENT) == 1 and '460 из 512' in SENT[0], 'занято больше 85%% — одно сообщение: %s' % SENT)
+    hostwatch.came_up()          # не попрощалась
+    c = SETTINGS['studio:up']['crashes']
+    check(len(c) == 1 and c[0]['mb'] == 460 and c[0]['limit_mb'] == 512, 'Студия оборвалась — видно когда и сколько памяти было: %s' % c)
+    hostwatch._own_sample()
+    hostwatch.went_down()        # обновление: выключилась сама
+    hostwatch.came_up()
+    check(len(SETTINGS['studio:up']['crashes']) == 1, 'обычное обновление — не обрыв')
+    cg(100, 'max')
+    check(hostwatch.own()['limit_mb'] is None, 'потолка нет — не выдумываем')
+    hostwatch.CGROUP = '/нет'
+    check(hostwatch.own() == {}, 'не контейнер — молчим')
     print('всё в порядке')
 
 

@@ -149,4 +149,6 @@ case('бот: голосовое без сценария', K2, U(**V), D, reset=
 case('бот: Whisper не ответил', K2, U(**V), D + [WAITS], reset=rs(whisper=True))
 case('бот: голосовое — замена', K2, U(reply_to_message={'message_id': 40}, **V), D + [ep(id='news-s', mode='sources', status='inserts_ready', meta={'voice_op': {'2': {'text': 'старое', 'msg': 40}}})], reset=rs())
 case('бот: Студия не ответила', K2, U('/вчера'), D, reset=rs(bot=True))
+BOOM = ["CREATE OR REPLACE FUNCTION twin_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'диск полон'; END $$", 'DROP TRIGGER IF EXISTS twin_boom ON k_episodes', 'CREATE TRIGGER twin_boom BEFORE INSERT ON k_episodes FOR EACH ROW EXECUTE FUNCTION twin_boom()']
+case('К3: база не приняла сценарий', K3, START(), D + SQL + BOOM, reset=rs())      # последним: ломает таблицу
 print('итог', T.good, T.bad); T.n.stop(); os._exit(0)
