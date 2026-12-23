@@ -1626,8 +1626,10 @@ class Plan:
         # 18.12 «Ведущий крупно, вставка в углу» (fx_corner, Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи (1-е, 3-е, 5-е…) —
         # маленькой карточкой справа сверху, ведущий на весь кадр (сервер монтажа: layout 'corner'; старый сервер рисует как 'full_pip').
         # Видео с места, карты и своя графика — как было: им нужен весь кадр
+        # 23.12 «Новый вид вставок» (fx_ins_look): скрин статьи в углу не прочитать — в угол только фото, скрин остаётся крупно
         if self.fxn('fx_corner') and self.HOST_CAM:
-            for n, p in enumerate([p for p in self.inserts if p['kind'] in ('screenshot', 'source_media') and not _VIDEO.search(_t(p, 'path'))]):
+            small = ('source_media',) if self.fxn('fx_ins_look') else ('screenshot', 'source_media')
+            for n, p in enumerate([p for p in self.inserts if p['kind'] in small and not _VIDEO.search(_t(p, 'path'))]):
                 if n % 2 == 0:
                     p['layout'] = 'corner'
         for p in placed:
@@ -1911,6 +1913,7 @@ class Plan:
                'sfx': fx('fx_sfx'), 'bleep': fx('fx_bleep'), 'pip_docs': fxn('fx_pip_docs'), 'exit_fx': fxn('fx_exit'), 'zoom': 'auto' if fx('fx_zoom') else 'off',
                'denoise': fx('fx_denoise'), 'shorts_layout': 'auto' if fx('fx_shorts_fit') else 'crop',
                'pip_mix': fxn('fx_pip_mix'),              # ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
+               'pip_look': 2 if fxn('fx_ins_look') else 1,   # 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
                'stinger_intro': self.STING,               # 05.12: заставка выпуска — «Радар»
                'gaps': [{'at_ms': jround(h), 'dur_ms': GAP_MS} for _T, h in self.GAPS],   # 05.12: вклейки под «Радар» без паузы
                'soft_cuts': fx('fx_soft_cuts'),           # мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс

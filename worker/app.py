@@ -3377,20 +3377,95 @@ PIP_W = 520                      # окошко ведущего в углу (ш
 PIP_ROOM = PIP_W + 40 + 40       # с окошком карточка-документ уходит левее: справа место под окошко
 
 
-def card_geom(w, h, pip=False):
+PIP2_W, PIP2_H, PIP2_R, PIP2_M, PIP2_PAD = 468, 312, 24, 44, 40   # окошко 23.12 (edl.pip_look = 2): размер, скругление, поле под тень, отступ от края
+SAFE_TOP, SAFE_BOT = 44, 940     # карточка вставки стоит выше строки субтитров (её верх — около 955)
+
+
+def host_face(raw, out):
+    """Где лицо ведущего на записи — один раз на запись (out/host_face.json). Нет лица — None."""
+    st = os.stat(raw)
+    key, p = '%d-%d' % (st.st_size, int(st.st_mtime)), os.path.join(out, 'host_face.json')
+    try:
+        with open(p, encoding='utf-8') as f:
+            j = json.load(f)
+        if j.get('key') == key:
+            return j.get('face')
+    except (OSError, ValueError):
+        pass
+    face = vertical.detect_face(raw, 9, (960, 540))
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({'key': key, 'face': face}, f)
+    return face
+
+
+def pip_crop(face):
+    """Кусок записи для окошка (23.12): лицо крупнее и по центру, глаза — на 42 % высоты. face — vertical.detect_face(запись).
+    Лица не нашли (или в кадре экран) — None: в окошке весь кадр, как раньше. → (ширина, высота, x, y) в точках кадра W×H."""
+    try:
+        fh = float(face['fh'])
+        if not .05 <= fh <= .6:
+            return None
+        h = min(.86, max(.38, fh / .46))
+        w = h * H * PIP2_W / float(PIP2_H) / W
+        x, y = min(1 - w, max(0.0, face['cx'] - w / 2)), min(1 - h, max(0.0, face['ey'] - h * .42))
+        return tuple(int(v) // 2 * 2 for v in (w * W, h * H, x * W, y * H))
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+def pip_assets(folder):
+    """Окошко ведущего 23.12: маска скругления и мягкая тень с тонкой светлой обводкой — PNG."""
+    from PIL import Image, ImageDraw, ImageFilter
+    w, h, m, r, ss = PIP2_W, PIP2_H, PIP2_M, PIP2_R, 4
+    mask = Image.new('L', (w * ss, h * ss), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w * ss - 1, h * ss - 1], radius=r * ss, fill=255)
+    mp = os.path.join(folder, 'pip_mask.png')
+    mask.resize((w, h), Image.LANCZOS).save(mp)
+    a = Image.new('L', (w + 2 * m, h + 2 * m), 0)
+    ImageDraw.Draw(a).rounded_rectangle([m, m + 10, m + w, m + h + 10], radius=r, fill=150)
+    a = a.filter(ImageFilter.GaussianBlur(18))
+    fr = Image.new('RGBA', a.size, (0, 0, 0, 0))
+    fr.putalpha(a)
+    ring = Image.new('L', (a.width * ss, a.height * ss), 0)
+    ImageDraw.Draw(ring).rounded_rectangle([(m - 3) * ss, (m - 3) * ss, (m + w + 3) * ss - 1, (m + h + 3) * ss - 1], radius=(r + 3) * ss, fill=235)
+    fr.paste(Image.new('RGBA', a.size, (245, 245, 245, 255)), (0, 0), ring.resize(a.size, Image.LANCZOS))
+    fp = os.path.join(folder, 'pip_frame.png')
+    fr.save(fp)
+    return mp, fp
+
+
+def pip_slide(spans, base):
+    """Высота окошка по времени: въезжает снизу за 0,38 с и так же уходит. Вставки вплотную — между ними окошко не дёргается."""
+    t = []
+    for i, (a, b) in enumerate(spans):
+        far = lambda x, y: x is None or y is None or y - x >= .6  # noqa: E731
+        inn = far(spans[i - 1][1] if i else None, a)
+        out_ = far(b, spans[i + 1][0] if i + 1 < len(spans) else None)
+        p = []
+        if inn:
+            p.append('pow(max(0,1-(t-%.3f)/0.38),3)' % a)
+        if out_:
+            p.append('pow(max(0,(t-%.3f)/0.30),2)' % (b - .30))
+        if p:
+            t.append('between(t,%.3f,%.3f)*(%s)' % (a, b, '+'.join(p)))
+    return '%d+%d*(%s)' % (base, PIP2_H + PIP2_PAD + PIP2_M, '+'.join(t)) if t else str(base)
+
+
+def card_geom(w, h, pip=False, room=0):
     """Размер и место карточки: вписываем в 80% кадра с сохранением пропорций (вертикальное видео — узкая карточка по центру).
     pip — справа внизу будет окошко ведущего: карточка вписывается в поле левее него (как «документ + ведущий» в новостях)."""
     a = (w / float(h)) if (w and h) else 16 / 9.0
     if pip:
         left = 60
-        maxw, maxh = W - left - PIP_ROOM, int(H * 0.86)
+        maxw, maxh = W - left - (room or PIP_ROOM), min(int(H * 0.86), SAFE_BOT - SAFE_TOP)
     else:
         maxw, maxh = int(W * 0.80), int(H * 0.80)
     cw, ch = (maxw, maxw / a) if a >= maxw / float(maxh) else (maxh * a, maxh)
     cw, ch = max(64, int(cw) // 2 * 2), max(64, int(ch) // 2 * 2)
+    cy = int(min((H - ch) / 2.0, SAFE_BOT - ch)) // 2 * 2      # 23.12: высокая карточка не ложится на субтитры
     if pip:
-        return cw, ch, int(left + (maxw - cw) / 2) // 2 * 2, (H - ch) // 2
-    return cw, ch, (W - cw) // 2, (H - ch) // 2
+        return cw, ch, int(left + (maxw - cw) / 2) // 2 * 2, cy
+    return cw, ch, (W - cw) // 2, cy
 
 
 CORNER_W, CORNER_HMAX, CORNER_PAD = 0.34, 0.50, 48   # 18.12 вставка в углу: ширина — 34 % кадра, высота — до 50 %, поле — 48 px (1080p)
@@ -3425,6 +3500,33 @@ def card_assets(folder, k, cw, ch):
     sp = os.path.join(folder, 'card_shadow_%d.png' % k)
     sh_img.save(sp)
     return mp, sp
+
+
+def badge_png(folder, k, text, maxw):
+    """Подпись вставки («Источник: …») плашкой канала (23.12): Montserrat, скруглённая, тёмная — вместо серого прямоугольника drawtext.
+    Не помещается — сначала без слова «Источник:», потом с многоточием. Не вышло — None (будет прежняя подпись)."""
+    try:
+        from PIL import Image, ImageDraw
+        ss, h, padx = 2, 46, 18
+        f = vertical.pil_font(25 * ss, 'semi')
+        dr = ImageDraw.Draw(Image.new('L', (8, 8)))
+        wide = lambda t: dr.textlength(t, font=f) / ss + 2 * padx  # noqa: E731
+        t = re.sub(r'\s+', ' ', str(text or '')).strip()[:90]
+        if wide(t) > maxw:
+            t = re.sub(r'^Источник:\s*', '', t)
+        while wide(t) > maxw and len(t) > 6:
+            t = t.rstrip('…')[:-1].rstrip() + '…'
+        w = int(wide(t)) + 1
+        im = Image.new('RGBA', (w * ss, h * ss), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(im)
+        dr.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=11 * ss, fill=(15, 17, 20, 205))
+        dr.text((padx * ss, h * ss // 2 - 1), t, font=f, fill=(255, 255, 255, 240), anchor='lm')
+        p = os.path.join(folder, 'badge_%d.png' % k)
+        im.resize((w, h), Image.LANCZOS).save(p)
+        return p, w, h
+    except Exception as e:  # noqa
+        print('плашка источника не нарисовалась, ставлю прежнюю подпись:', str(e)[:200], flush=True)
+        return None
 
 
 def card_bg(raw, rt, path, color):
@@ -4171,6 +4273,17 @@ def do_render(ep, edl):
     subs_ass = os.path.join(out, 'subs_wide.ass')
     has_subs = bool(words_to_ass_wide(edl.get('words'), subs_ass, ass_color(brand.get('accent_color'))) or srt_to_ass_wide(edl.get('srt') or '', subs_ass))
     tmp_files = list(ov.values())
+    pip2 = None      # 23.12: новый вид окошка ведущего (edl.pip_look = 2); не вышло — прежнее окошко
+    if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts'):
+        try:
+            screen = zinfo is not None and zinfo > .25     # запись экрана: лицо в уголке не вырезаем
+            face = None if (screen or vertical is None) else host_face(raw, out)
+            mp_, fp_ = pip_assets(out)
+            pip2 = {'crop': pip_crop(face), 'mask': mp_, 'frame': fp_}
+            tmp_files += [mp_, fp_]
+        except Exception as e:  # noqa
+            print('новое окошко ведущего не собралось, ставлю прежнее:', str(e)[:200], flush=True)
+            pip2 = None
     cache = {}
 
     def once(key, fn):
@@ -4256,6 +4369,8 @@ def do_render(ep, edl):
             kl = keyguard.graph(fl, kg_v, 'bg', T0, T1 if T1 is not None else vtotal_v, W, H)
             fl.append('[%s]null[bgk]' % kl)
         fl += ['[%s]split=2[b0][pipsrc]' % ('bgk' if kg_v else 'bg'),
+              ('[pipsrc]%sscale=%d:%d:force_original_aspect_ratio=increase:flags=bicubic,crop=%d:%d,setsar=1,format=yuva420p[pip]'
+               % (('crop=%d:%d:%d:%d,' % pip2['crop']) if pip2['crop'] else '', PIP2_W, PIP2_H, PIP2_W, PIP2_H)) if pip2 else
               '[pipsrc]scale=520:-2,setsar=1%s[pip]' % ((',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else '')]
         bl = 'b0'
         if zs_v:
@@ -4342,7 +4457,7 @@ def do_render(ep, edl):
             # документ (скрин статьи, пост) — ведущий в окошке в углу, карточка левее (переключатель «Ведущий в окошке на документах»)
             pip_doc = (not corner) and bool(edl.get('pip_docs')) and (kind == 'screenshot' or bool(edl.get('pip_mix'))) and it.get('layout', 'full_pip') != 'full'
             if as_card:
-                cw, ch, cx, cy = corner_geom(mw, mh) if corner else card_geom(mw, mh, pip_doc)
+                cw, ch, cx, cy = corner_geom(mw, mh) if corner else card_geom(mw, mh, pip_doc, (PIP2_W + 2 * PIP2_PAD) if pip2 else 0)
                 nf = max(1, int(round(du * FPS)))
                 try:
                     if corner:   # ведущий на весь кадр — размытый фон под карточкой не нужен
@@ -4385,7 +4500,16 @@ def do_render(ep, edl):
                 fl.append('[km%d][kk%d]alphamerge[kc%d]' % (k, k, k))
                 fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[ks%d]' % (sI, nf, FPS, k))
                 lay = "[ks%d][kc%d]overlay=%d:%d:shortest=1,format=rgba" % (k, k, CARD_M, CARD_M)
-                if it.get('badge'):  # подпись — в углу карточки
+                bd = once(('badge', k), lambda: badge_png(out, k, it['badge'], cw - 44)) if it.get('badge') else None
+                if bd:       # подпись плашкой — в нижнем левом углу карточки
+                    if bd[0] not in tmp_files:
+                        tmp_files.append(bd[0])
+                    args += IN1 + ['-i', bd[0]]
+                    fl.append(lay + '[kq%d]' % k)
+                    fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[kd%d]' % (nin, nf, FPS, k))
+                    lay = '[kq%d][kd%d]overlay=%d:%d:shortest=1,format=rgba' % (k, k, CARD_M + 22, CARD_M + ch - 22 - bd[2])
+                    nin += 1
+                elif it.get('badge'):  # запасной путь: подпись drawtext
                     tf = os.path.join(out, 'badge_%d.txt' % k)
                     with open(tf, 'w', encoding='utf-8') as f:  # узкая карточка (вертикальное видео) — подпись короче
                         f.write(str(it['badge'])[:max(14, min(90, int((cw - 70) / 17)))])
@@ -4410,7 +4534,7 @@ def do_render(ep, edl):
                 fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + du, k))
                 cur = 'v%d' % k
                 if pip_doc:
-                    pip_on.append('between(t,%.3f,%.3f)' % (at, at + du))
+                    pip_on.append((at, at + du))
                 continue
             ii = nin
             nin += 1
@@ -4421,7 +4545,7 @@ def do_render(ep, edl):
                 except Exception:
                     md = du
                 hold = ('tpad=stop_mode=clone:stop_duration=%.3f,' % (du - md + 0.1)) if du > md + 0.05 else ''
-                ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
+                ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.05)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                       % (ii, FPS, hold, W * 2, H * 2, W, H, FPS))
             elif is_video:  # горизонтальное видео — на весь кадр без полос
                 args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
@@ -4432,7 +4556,17 @@ def do_render(ep, edl):
                       "zoompan=z='min(1.0+0.00060*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                       % (ii, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
             ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1' % (fd, max(0.0, du - fd), fd)
-            if it.get('badge'):  # подпись на кадре: «Иллюстрация», «Архивное фото», «Скриншот · …»
+            bd = once(('badge', k), lambda: badge_png(out, k, it['badge'], W - 120)) if it.get('badge') else None
+            if bd:   # на весь кадр подпись — слева сверху: внизу субтитры и окошко ведущего
+                if bd[0] not in tmp_files:
+                    tmp_files.append(bd[0])
+                args += IN1 + ['-i', bd[0]]
+                fl.append(ch + ',setpts=PTS-STARTPTS[kq%d]' % k)
+                fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1[kd%d]'
+                          % (nin, int(round(du * FPS)) + 2, FPS, fd, max(0.0, du - fd), fd, k))
+                ch = '[kq%d][kd%d]overlay=44:40:eof_action=pass,format=yuva420p' % (k, k)
+                nin += 1
+            elif it.get('badge'):  # запасной путь: подпись drawtext
                 tf = os.path.join(out, 'badge_%d.txt' % k)
                 with open(tf, 'w', encoding='utf-8') as f:
                     f.write(str(it['badge'])[:90])
@@ -4443,9 +4577,20 @@ def do_render(ep, edl):
             fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + du, k))
             cur = 'v%d' % k
             if it.get('layout', 'full_pip') != 'full':
-                pip_on.append('between(t,%.3f,%.3f)' % (at, at + du))
-        if pip_on:  # ведущий в углу поверх вставки
-            fl.append("[%s][pip]overlay=W-w-40:H-h-40:enable='%s'[vbody]" % (cur, '+'.join(pip_on)))
+                pip_on.append((at, at + du))
+        pip_en = '+'.join('between(t,%.3f,%.3f)' % x for x in pip_on)
+        if pip_on and pip2:  # 23.12: окошко со скруглением, обводкой и тенью; лицо крупнее; въезжает снизу
+            args += IN1 + ['-i', pip2['frame']] + IN1 + ['-i', pip2['mask']]
+            nfr = int(round(((T1 if T1 is not None else vtotal_v) - T0 + 2.0) * FPS))
+            fl.append('[%d:v]format=gray,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[pm]' % (nin + 1, nfr, FPS))
+            fl.append('[pip][pm]alphamerge[pv]')
+            fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[pf]' % (nin, nfr, FPS))
+            fl.append('[pf][pv]overlay=%d:%d:shortest=1,format=rgba,setpts=(N+%d)/%d/TB[pw]' % (PIP2_M, PIP2_M, off, FPS))
+            nin += 2
+            fl.append("[%s][pw]overlay=x=%d:y='%s':eof_action=pass:enable='%s'[vbody]"
+                      % (cur, W - PIP2_PAD - PIP2_W - PIP2_M, pip_slide(sorted(pip_on), H - PIP2_PAD - PIP2_H - PIP2_M), pip_en))
+        elif pip_on:  # ведущий в углу поверх вставки
+            fl.append("[%s][pip]overlay=W-w-40:H-h-40:enable='%s'[vbody]" % (cur, pip_en))
         else:
             fl += ['[%s]null[vbody]' % cur, '[pip]nullsink']
         vlast = 'vbody'

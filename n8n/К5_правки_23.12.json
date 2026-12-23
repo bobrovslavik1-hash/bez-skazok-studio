@@ -30,6 +30,27 @@
     "old": "const missed = st.inserts_missed || [];\n",
     "new": "// 23.12 (задача 76): живое видео по сюжетам — сколько встало и на сколько секунд; фото, которые закрыло видео, — не потеря, в «Не встали» не идут\nconst missed = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео');\nconst lv = ((plan.edl || {}).inserts || []).filter(x => x.live);\nif (lv.length) msg += '🎬 Живое видео: ' + lv.length + ' ' + (lv.length % 10 === 1 && lv.length % 100 !== 11 ? 'кусок' : (lv.length % 10 >= 2 && lv.length % 10 <= 4 && (lv.length % 100 < 12 || lv.length % 100 > 14) ? 'куска' : 'кусков')) + ', всего ' + mm(lv.reduce((s, x) => s + x.dur_ms, 0)) + '\\n';\n",
     "why": "строка «Живое видео» в сообщении с превью; фото под видео не считаются потерянными"
+   },
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear FROM",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look FROM",
+    "why": "план видит переключатель «Новый вид вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "if (FXN('fx_corner') && HOST_CAM) {\n  let n = 0;\n  for (const p of inserts) {\n    if (p.kind !== 'screenshot' && p.kind !== 'source_media') continue;\n",
+    "new": "// 23.12 «Новый вид вставок» (fx_ins_look): скрин статьи в углу не прочитать — в угол только фото, скрин остаётся крупно\nif (FXN('fx_corner') && HOST_CAM) {\n  let n = 0;\n  for (const p of inserts) {\n    if (p.kind !== 'source_media' && (p.kind !== 'screenshot' || FXN('fx_ins_look'))) continue;\n",
+    "why": "скрин статьи — всегда крупно"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n",
+    "new": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее\n",
+    "why": "новое окошко ведущего"
    }
   ]
  },

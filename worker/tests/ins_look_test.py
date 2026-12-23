@@ -1,0 +1,128 @@
+"""23.12 «Новый вид вставок» (fx_ins_look, задача 78): карточки, подпись источника, окошко ведущего — без сети и базы.
+- карточки: дата словами, оборванный заголовок — целыми предложениями, число не вылезает, «250 км» с пробелом, без надписи «Человек»
+- карточка «кто это»: фото, должность, строка о человеке, метка; чужая ссылка вместо фото не проходит
+- карточка вставки не ложится на субтитры, подпись — плашкой, окошко — скруглённое, лицо по центру, въезд снизу
+Запуск: python3 worker/tests/ins_look_test.py (нужны ffmpeg и Pillow)."""
+import os, subprocess, sys, tempfile, types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+os.environ.setdefault('MEDIA_DIR', tempfile.mkdtemp())
+os.environ.setdefault('STATE_DIR', tempfile.mkdtemp())
+try:
+    import fastapi  # noqa: F401
+except ImportError:
+    class _App:
+        def __init__(self, *a, **k):
+            pass
+
+        def _dec(self, *a, **k):
+            return lambda f: f
+        get = post = put = delete = middleware = _dec
+    fa = types.ModuleType('fastapi')
+    fa.FastAPI, fa.Request = _App, object
+    fr = types.ModuleType('fastapi.responses')
+    fr.JSONResponse = dict
+    sys.modules['fastapi'], sys.modules['fastapi.responses'] = fa, fr
+import app, gfx  # noqa: E401,E402
+from PIL import Image  # noqa: E402
+
+ok = True
+
+
+def check(name, cond, extra=''):
+    global ok
+    print(('ok   ' if cond else 'FAIL ') + name + (('  ' + str(extra)) if extra and not cond else ''))
+    ok = ok and bool(cond)
+
+
+# --- слова и числа
+check('дата словами', gfx.nice_date('2026-12-22T11:45') == '22 декабря' and gfx.nice_date('вчера') == 'вчера')
+t = 'У Кременчуці тимчасово перекрили рух мостом через Дніпро в обох напрямках. Обмеже...'
+check('оборванный заголовок — целым предложением', gfx.whole(t).endswith('напрямках.'), gfx.whole(t))
+check('одно оборванное предложение — целыми словами', gfx.whole('Украина ударила по мосту в Херсонской области и перерезала еще один маршрут в Кры...').endswith('маршрут…'),
+      gfx.whole('Украина ударила по мосту в Херсонской области и перерезала еще один маршрут в Кры...'))
+check('целый заголовок не трогаем', gfx.whole('Рада звільнила Пишного з посади голови Нацбанку') == 'Рада звільнила Пишного з посади голови Нацбанку')
+check('«250 км» — с пробелом', gfx.split_num('250 км') == ('', 250, '\u00a0км') and gfx.split_num('+40%') == ('+', 40, '%') and gfx.split_num('2000+') == ('', 2000, '+'), gfx.split_num('250 км'))
+check('не число — не счётчик', gfx.split_num('3 × 48 ч') is None and gfx.split_num('100 F-16') is None)
+br = {'accent_color': '#E53935', 'brand_color': '#111111', 'channel': 'Канал'}
+ring = lambda n: 'rotate(-90deg)' in gfx.card('number', {'number': n, 'label': 'дом'}, br, 'dark', 1)  # noqa: E731
+check('кольцо — только у короткого числа', ring('12') and ring('60') and not ring('2000+') and not ring('3 × 48 ч'))
+for kind, d in (('quote', {'quote': 'Слова', 'label': 'Кто-то', 'date': '2026-12-22T11:45'}), ('post', {'post_text': 'Пост', 'channel': 'Канал', 'date': '2026-12-22T09:01'}),
+                ('card', {'title': 'Заголовок', 'source': 'Сайт', 'date': '2026-12-22T09:01', 'url': 'https://t.me/x/1'})):
+    h = gfx.card(kind, d, br, 'dark', 0)
+    check('%s: дата словами, без «T11:45»' % kind, '22 декабря' in h and '2026-12' not in h)
+check('пост канала: не «t.me», а Telegram', 'Telegram' in gfx.card('card', {'title': 'З', 'source': 'К', 'url': 'https://t.me/x/1'}, br))
+
+# --- карточка «кто это»
+check('плашка с именем — без слова «Человек»', 'Человек' not in gfx.lower({'label': 'Имя', 'sub': 'роль', 'kicker': 'Человек'}, br) and 'Сервис' in gfx.lower({'label': 'X', 'kicker': 'Сервис'}, br))
+h = gfx.lower({'label': 'Иван Иванов', 'sub': 'депутат', 'bio': 'Избран в 2019 году. До этого работал врачом в Одессе.', 'tag': 'метка', 'photo': 'data:image/jpeg;base64,AAAA'}, br, 6)
+check('кто это: фото, должность, строка в две строчки, метка', all(x in h for x in ('data:image/jpeg', 'депутат', 'Избран в 2019 году.<br>', 'метка')))
+check('кто это: чужая ссылка вместо фото не проходит', 'http' not in gfx.lower({'label': 'И', 'bio': 'б', 'photo': 'https://x.y/z.jpg'}, br, 6))
+check('кто это: текст экранируется', '<b>x' not in gfx.lower({'label': '<b>x', 'bio': '<i>y'}, br, 6))
+check('кто это: 9:16', 'width:1080px;height:1920px' in gfx.person({'label': 'И', 'bio': 'б'}, br, 6, True))
+
+# --- геометрия
+for mw, mh in ((1600, 900), (1600, 1000), (720, 1280), (1000, 1000)):
+    for pip in (False, True):
+        cw, ch, cx, cy = app.card_geom(mw, mh, pip, app.PIP2_W + 80 if pip else 0)
+        check('карточка %d×%d%s — выше субтитров и в кадре' % (mw, mh, ' с окошком' if pip else ''), cy >= 30 and cy + ch <= app.SAFE_BOT + 1 and cx >= 40, (cw, ch, cx, cy))
+        if pip:
+            check('   и не заходит под окошко', cx + cw <= app.W - app.PIP2_W - app.PIP2_PAD - 20, cx + cw)
+w, h_, x, y = app.pip_crop({'cx': .53, 'ey': .27, 'fh': .23, 'fw': .1})
+check('окошко: лицо по центру, пропорции окошка', abs((x + w / 2) / app.W - .53) < .01 and abs(w / h_ - app.PIP2_W / app.PIP2_H) < .02 and x >= 0 and y >= 0, (w, h_, x, y))
+w, h_, x, y = app.pip_crop({'cx': .98, 'ey': .05, 'fh': .3, 'fw': .1})
+check('окошко: лицо у края — кусок не выходит за кадр', x + w <= app.W and y >= 0 and y + h_ <= app.H, (w, h_, x, y))
+check('окошко: лица нет — весь кадр', app.pip_crop(None) is None and app.pip_crop({'fh': 0}) is None)
+s = app.pip_slide([(2.0, 5.0), (5.3, 8.0), (12.0, 15.0)], 700)
+check('окошко: вставки вплотную — между ними не дёргается', s.count('pow(max(0,1-') == 2 and s.count(',2)') == 2, s)
+p = app.badge_png(tempfile.mkdtemp(), 1, 'Источник: Очень длинное название издания, которое не поместится', 380)
+check('подпись: не шире карточки', p and p[1] <= 380, p)
+
+# --- монтаж целиком
+ep = 'ins-look'
+d, ins, tmp = app.epdir(ep), app.epdir(ep, 'inserts'), tempfile.mkdtemp()
+raw = os.path.join(d, 'raw.mp4')
+Image.new('RGB', (1920, 1080), (200, 60, 60)).save(tmp + '/host.png')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', tmp + '/host.png', '-f', 'lavfi', '-i', 'sine=f=220:d=10', '-t', '10', '-r', '30',
+                '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', raw], check=True)
+a_, b_ = os.path.join(ins, 'a.jpg'), os.path.join(ins, 'b.mp4')
+Image.new('RGB', (1600, 900), (30, 60, 220)).save(a_, quality=95)
+Image.new('RGB', (1920, 1080), (20, 160, 60)).save(tmp + '/b.png')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', tmp + '/b.png', '-t', '4', '-r', '30', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', b_], check=True)
+words = [[300 + 600 * i, 700 + 600 * i, 'слово'] for i in range(14)]
+edl = {'keep': [{'in_ms': 0, 'out_ms': 10000}], 'words': words, 'bumpers': False, 'cta': False, 'sfx': False, 'zoom': 'off', 'chunk_s': 40, 'srt': '', 'denoise': False,
+       'pip_docs': True, 'pip_mix': True, 'pip_look': 2, 'exit_fx': True,
+       'inserts': [{'marker': '1', 'kind': 'source_media', 'path': a_, 'at_ms': 1500, 'dur_ms': 3000, 'layout': 'full_pip', 'badge': 'Источник: Канал'},
+                   {'marker': '2', 'kind': 'source_media', 'path': b_, 'at_ms': 6000, 'dur_ms': 3000, 'layout': 'full', 'badge': 'Источник: Канал'}]}
+
+
+def frame(t, name):
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % t, '-i', os.path.join(d, 'out', 'final.mp4'), '-frames:v', '1', os.path.join(tmp, name)], check=True)
+    return Image.open(os.path.join(tmp, name)).convert('RGB')
+
+
+r = app.do_render_safe(ep, dict(edl))
+check('монтаж прошёл без запасного режима', not r.get('safe_mode') and not r.get('error'), {k: r.get(k) for k in ('safe_mode', 'error')})
+f = frame(3.0, 'a.png')
+px0, py0 = app.W - app.PIP2_PAD - app.PIP2_W, app.H - app.PIP2_PAD - app.PIP2_H
+k = f.width / float(app.W)
+at = lambda im, x, y: im.getpixel((int(x * k), int(y * k)))  # noqa: E731
+mid = at(f, px0 + app.PIP2_W / 2, py0 + app.PIP2_H / 2)
+cor = at(f, px0 + 2, py0 + 2)
+check('окошко на месте: в середине — ведущий', mid[0] > 150 and mid[2] < 110, mid)
+check('окошко скруглено: в самом углу — не ведущий и не обводка', not (cor[0] > 150 and cor[2] < 110) and sum(cor) < 600, cor)
+e_ = at(f, px0 + app.PIP2_W / 2, py0 - 2)
+check('у окошка светлая обводка', min(e_) > 150, e_)
+cw, ch, cx, cy = app.card_geom(1600, 900, True, app.PIP2_W + 80)
+b1 = at(f, cx + 32, cy + ch - 45)
+check('подпись — тёмная плашка внизу карточки', sum(b1) < 330, b1)
+f0 = frame(1.56, 'c.png')
+m0 = at(f0, px0 + app.PIP2_W / 2, py0 + 30)
+check('окошко въезжает снизу: в начале вставки его верха ещё нет', not (m0[0] > 185 and m0[1] < 75 and m0[2] < 75) or at(f0, px0 + app.PIP2_W / 2, py0 - 2)[2] < 150, m0)
+f2 = frame(7.5, 'b.png')
+b2 = at(f2, 52, 62)
+check('видео на весь кадр: подпись слева сверху, внизу чисто', sum(b2) < 330 and at(f2, 52, 1010)[1] > 120, (b2, at(f2, 52, 1010)))
+print('кадры:', tmp)
+print('ВСЁ OK' if ok else 'ЕСТЬ ОШИБКИ')
+sys.exit(0 if ok else 1)

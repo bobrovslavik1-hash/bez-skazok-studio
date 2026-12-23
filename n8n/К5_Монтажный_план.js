@@ -809,10 +809,11 @@ if (FXN('fx_pip_mix') && HOST_CAM) {
 // 18.12 «Ведущий крупно, вставка в углу» (fx_corner, Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи (1-е, 3-е, 5-е…) —
 // маленькой карточкой справа сверху, ведущий на весь кадр (сервер монтажа: layout 'corner'; старый сервер рисует как 'full_pip').
 // Видео с места, карты и своя графика — как было: им нужен весь кадр
+// 23.12 «Новый вид вставок» (fx_ins_look): скрин статьи в углу не прочитать — в угол только фото, скрин остаётся крупно
 if (FXN('fx_corner') && HOST_CAM) {
   let n = 0;
   for (const p of inserts) {
-    if (p.kind !== 'screenshot' && p.kind !== 'source_media') continue;
+    if (p.kind !== 'source_media' && (p.kind !== 'screenshot' || FXN('fx_ins_look'))) continue;
     if (/\.(mp4|mov|webm|mkv|m4v)$/i.test(String(p.path || ''))) continue;
     if (n++ % 2 === 0) p.layout = 'corner';
   }
@@ -960,6 +961,7 @@ if (EAR && Array.isArray(EAR.review)) REVIEW.splice(0, REVIEW.length, ...EAR.rev
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
+  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
   stinger_intro: STING,   // 05.12: заставка выпуска — «Радар» (сервер монтажа)
   gaps: GAPS.map(g => ({ at_ms: Math.round(g.h), dur_ms: GAP_MS })),   // 05.12: вклейки под «Радар» без паузы (сервер монтажа)
   soft_cuts: FX('fx_soft_cuts'),   // мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс

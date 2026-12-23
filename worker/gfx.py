@@ -118,10 +118,48 @@ def size_for(text, steps):
     return steps[-1][1]
 
 
+MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+
+
+def nice_date(s):
+    """Дата словами: «2026-12-22T11:45» → «22 декабря». Не дата — как было (коротко)."""
+    s = str(s or '').strip()
+    m = re.match(r'^(\d{4})-(\d{2})-(\d{2})', s)
+    return '%d %s' % (int(m.group(3)), MONTHS_GEN[int(m.group(2)) - 1]) if m and 1 <= int(m.group(2)) <= 12 else s[:24]
+
+
+def whole(t, lim=220):
+    """Обрезанный заголовок — без оборванного слова: целыми предложениями, а если предложение одно — целыми словами с многоточием.
+    «…рух мостом в обох напрямках. Обмеже...» → «…рух мостом в обох напрямках.»"""
+    t = re.sub(r'\s+', ' ', str(t or '')).strip()
+    torn = bool(re.search(r'(\.\.\.|…)$', t)) or len(t) > lim
+    t = re.sub(r'\s*(\.\.\.|…)$', '', t)[:lim]
+    if not torn:
+        return t
+    ends = [m.end() for m in re.finditer(r'[.!?](?=\s)', t) if m.end() >= 30]
+    if ends:
+        return t[:ends[-1]]
+    w = t.split(' ')[:-1] or [t]
+    while len(w) > 2 and (len(w[-1]) <= 3 or w[-1].lower() in ('проти', 'против', 'після', 'после', 'через', 'over', 'with', 'from', 'after')):   # на предлоге фразу не рвём
+        w.pop()
+    return ' '.join(w).rstrip(',;:–—-') + '…'
+
+
+# надпись, которая не влезла в отведённую ширину, — мельче, пока не влезет (страница рисуется в Chrome, время анимации идёт отдельно)
+FIT_JS = ("<script>document.querySelectorAll('[data-fit]').forEach(function(x){var m=+x.dataset.fit,z=parseFloat(getComputedStyle(x).fontSize);"
+          "while(x.scrollWidth>m&&z>18){z-=2;x.style.fontSize=z+'px'}})</script>")
+
+
+def ems(t):
+    """Примерная ширина строки жирным Montserrat в «кеглях»: цифра и буква ≈ 0,68, узкие знаки ≈ 0,34."""
+    return sum(.34 if c in " .,:;'’1iIl|!-–" else .95 if c in 'ЖШЩМЮЫФWM%@' else .68 for c in str(t or ''))
+
+
 def split_num(s):
     """'60' → ('', 60, ''), '+40%' → ('+', 40, '%'); счётчик — только для целых до 99 999."""
-    m = re.match(r'^\s*([^\d]*?)\s*(\d{1,5})\s*([^\d.,]*)\s*$', str(s or ''))
-    return (m.group(1), int(m.group(2)), m.group(3)) if m else None
+    m = re.match(r'^\s*([^\d]*?)(\s*)(\d{1,5})(\s*)([^\d.,]*?)\s*$', str(s or ''))
+    return (m.group(1) + ('\u00a0' if m.group(1) and m.group(2) else ''), int(m.group(3)),
+            ('\u00a0' if m.group(4) and m.group(5) else '') + m.group(5)) if m else None
 
 
 def page(T, body, channel, extra_css='', watermark=''):
@@ -129,10 +167,10 @@ def page(T, body, channel, extra_css='', watermark=''):
            f"body{{font-family:{FONT};color:{T['fg']};background:{T['page']};-webkit-font-smoothing:antialiased}}"
            f".dots{{position:absolute;inset:0;background-image:radial-gradient({T['dot']} 1.6px,transparent 1.8px);background-size:38px 38px;"
            f"-webkit-mask-image:linear-gradient(115deg,transparent 30%,#000 100%);{an('fade', 0, .6)}}}"
-           f".pad{{position:absolute;inset:0;padding:120px 150px;display:flex;flex-direction:column;justify-content:center}}"
+           f".pad{{position:absolute;inset:0;padding:80px 150px 290px;display:flex;flex-direction:column;justify-content:center}}"
            f".kick{{font-size:36px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:{T['acc']};margin-bottom:34px}}"
-           f".ch{{position:absolute;right:70px;bottom:58px;font-size:28px;font-weight:700;color:{T['mut']}}}"
-           f".mark{{position:absolute;left:68px;bottom:66px;width:16px;height:16px;border-radius:50%;background:{T['acc']}}}"
+           f".ch{{position:absolute;left:138px;bottom:64px;font-size:28px;line-height:1;font-weight:700;color:{T['mut']}}}"   # справа внизу — окошко ведущего
+           f".mark{{position:absolute;left:108px;bottom:70px;width:16px;height:16px;border-radius:50%;background:{T['acc']}}}"
            f".wm{{position:absolute;right:-120px;bottom:-160px;opacity:.06;transform:rotate(-12deg)}}" + KEYS + extra_css)
     return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body><div class=dots></div>"
             f"{watermark}<div class=pad>{body}</div><div class=mark></div><div class=ch>{e(channel)}</div></body></html>")
@@ -151,22 +189,24 @@ def number_html(d, T, v):
     else:
         num = e(raw)
     shown = raw if not sn else (sn[0] + str(sn[1]) + sn[2])
-    if v == 1:  # по центру, в кольце
-        ns = size_for(shown, [(3, 250), (5, 190), (8, 140), (99, 110)])
+    lab = size_for(label, [(24, 76), (44, 62), (999, 52)])
+    if v == 1 and ems(shown) <= 2.2:  # короткое число — по центру, в кольце. Длинное в кольцо не лезет («2000+» 22.12) — крупно без кольца
         body = (f"<div style='display:flex;flex-direction:column;align-items:center;text-align:center'>"
-                f"<div style='position:relative;width:600px;height:600px;display:flex;align-items:center;justify-content:center'>"
-                f"<svg viewBox='0 0 100 100' width=600 height=600 style='position:absolute;inset:0;transform:rotate(-90deg)'>"
-                f"<circle cx=50 cy=50 r=46 fill='none' stroke='{T['soft']}' stroke-width='3'/>"
-                f"<circle cx=50 cy=50 r=46 fill='none' stroke='{T['acc']}' stroke-width='3' stroke-linecap='round' pathLength=1 "
+                f"<div style='position:relative;width:480px;height:480px;display:flex;align-items:center;justify-content:center'>"
+                f"<svg viewBox='0 0 100 100' width=480 height=480 style='position:absolute;inset:0;transform:rotate(-90deg)'>"
+                f"<circle cx=50 cy=50 r=47 fill='none' stroke='{T['soft']}' stroke-width='2.6'/>"
+                f"<circle cx=50 cy=50 r=47 fill='none' stroke='{T['acc']}' stroke-width='2.6' stroke-linecap='round' pathLength=1 "
                 f"style='stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.1s cubic-bezier(.45,0,.2,1) .05s both'/></svg>"
-                f"<div style='font-size:{ns}px;font-weight:900;line-height:1;color:{T['acc']};letter-spacing:-.02em;{an('pop', .15, .6)}'>{num}</div></div>"
-                f"<div style='font-size:{size_for(label, [(24, 64), (44, 54), (999, 46)])}px;font-weight:700;line-height:1.15;margin-top:34px;"
-                f"max-width:1300px;{an('up', .45)}'>{e(label)}</div></div>")
+                f"<div style='font-size:{int(min(220, 370 / max(.6, ems(shown))))}px;font-weight:900;line-height:1;color:{T['acc']};letter-spacing:-.02em;white-space:nowrap;"
+                f"{an('pop', .15, .6)}'>{num}</div></div>"
+                f"<div style='font-size:{min(lab, 62)}px;font-weight:700;line-height:1.12;margin-top:30px;max-width:1160px;{an('up', .45)}'>{e(label)}</div></div>")
         return body, css
-    ns = size_for(shown, [(3, 340), (5, 260), (8, 190), (99, 140)])
-    body = (f"<div style='font-size:{ns}px;font-weight:900;line-height:.92;color:{T['acc']};letter-spacing:-.03em;{an('up', .0, .6)}'>{num}</div>"
-            f"<div style='width:190px;height:12px;border-radius:6px;background:{T['acc']};margin:44px 0 38px;transform-origin:left;{an('wipe', .35, .5)}'></div>"
-            f"<div style='font-size:{size_for(label, [(24, 76), (44, 62), (999, 52)])}px;font-weight:700;line-height:1.12;max-width:1450px;{an('up', .45)}'>{e(label)}</div>")
+    ns = int(min(size_for(shown, [(3, 340), (5, 270), (8, 200), (99, 150)]), 1500 / max(.6, ems(shown))))
+    mid = v == 1
+    body = (f"<div style='display:flex;flex-direction:column;align-items:{'center' if mid else 'flex-start'};text-align:{'center' if mid else 'left'}'>"
+            f"<div style='font-size:{ns}px;font-weight:900;line-height:.92;color:{T['acc']};letter-spacing:-.03em;white-space:nowrap;{an('up', .0, .6)}'>{num}</div>"
+            f"<div style='width:190px;height:12px;border-radius:6px;background:{T['acc']};margin:44px 0 38px;transform-origin:{'center' if mid else 'left'};{an('wipe', .35, .5)}'></div>"
+            f"<div style='font-size:{lab}px;font-weight:700;line-height:1.12;max-width:{1160 if mid else 1200}px;{an('up', .45)}'>{e(label)}</div></div>")
     return body, css
 
 
@@ -177,8 +217,9 @@ def quote_html(d, T, v, channel):
     fs = size_for(q, [(60, 84), (110, 70), (170, 60), (999, 52)])
     step = min(.06, 0.9 / max(1, len(words)))
     text = ' '.join(f"<span style='display:inline-block;{an('up', .25 + i * step, .45)}'>{e(w)}</span>" for i, w in enumerate(words))
+    v = 0 if len(q) > 150 else v      # длинная цитата — слева: подпись под ней не уйдёт под окошко ведущего
     align = 'center' if v == 1 else 'flex-start'
-    date = f"<div style='font-size:34px;color:{T['mut']}'>{e(d.get('date'))}</div>" if d.get('date') else ''
+    date = f"<div style='font-size:32px;color:{T['mut']}'>{e(nice_date(d.get('date')))}</div>" if d.get('date') else ''
     body = (f"<div style='display:flex;flex-direction:column;align-items:{align};text-align:{'center' if v == 1 else 'left'}'>"
             f"<div style='font-size:340px;font-weight:900;line-height:.72;height:170px;color:{T['acc']};{an('pop', 0, .5)}'>&ldquo;</div>"
             f"<div style='font-size:{fs}px;font-weight:400;line-height:1.24;max-width:1560px;margin-top:20px'>{text}</div>"
@@ -194,18 +235,19 @@ def post_html(d, T, v):
     """Пост канала нашей карточкой (как ТВ показывает посты из соцсетей): аватар с буквой, название канала, текст, дата.
     Текст — по-русски, как его читает ведущий; если это перевод — внизу пометка «перевод с …»."""
     ch = str(d.get('channel') or d.get('source') or '').strip()[:60] or 'Telegram'
-    txt = re.sub(r'\s+', ' ', str(d.get('post_text') or d.get('quote') or d.get('text') or '')).strip()[:420]
+    txt = whole(d.get('post_text') or d.get('quote') or d.get('text') or '', 340)
     words = txt.split()
-    fs = size_for(txt, [(90, 62), (160, 54), (260, 46), (999, 40)])
+    fs = size_for(txt, [(90, 60), (160, 52), (240, 44), (999, 39)])
     step = min(.035, 0.8 / max(1, len(words)))
     body_txt = ' '.join(f"<span style='display:inline-block;{an('up', .45 + i * step, .4)}'>{e(w)}</span>" for i, w in enumerate(words))
     dark = T['fg'] == '#ffffff'
     panel, fg, mut = ('#17212b', '#ffffff', '#8b9aa8') if dark else ('#ffffff', '#141714', '#707579')
-    date = str(d.get('date') or '').strip()[:40]
+    date = nice_date(d.get('date'))
     note = tr_note(d)
     tg = ("<svg width=40 height=40 viewBox='0 0 24 24'><circle cx=12 cy=12 r=12 fill='#2aabee'/>"
           "<path d='M5.5 11.6l11-4.3c.5-.2 1 .1.8.9l-1.9 8.8c-.1.6-.5.8-1 .5l-2.8-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.8z' fill='#fff'/></svg>")
-    body = (f"<div style='width:1380px;align-self:{'center' if v == 1 else 'flex-start'};background:{panel};color:{fg};border-radius:36px;padding:54px 64px 46px;"
+    long_ = len(txt) > 200      # окошко ведущего — справа внизу: высокая карточка стоит левее него
+    body = (f"<div style='width:{1190 if long_ else 1380}px;align-self:{'center' if v == 1 and not long_ else 'flex-start'};background:{panel};color:{fg};border-radius:36px;padding:54px 64px 46px;"
             f"box-shadow:0 30px 80px rgba(0,0,0,.35);{an('up', 0, .5)}'>"
             f"<div style='display:flex;align-items:center;gap:26px'>"
             f"<div style='width:96px;height:96px;border-radius:50%;background:{T['acc'] if dark else T['acc']};color:{T['on']};display:flex;align-items:center;"
@@ -279,26 +321,21 @@ def icon_html(d, T, v):
     return body, '', wm
 
 
-MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
-
-
 def card_html(d, T):
     """Карточка источника — как вырезка статьи: белый лист, название издания с буквой-значком и датой, заголовок,
     ключевая фраза выделена маркером, внизу — адрес сайта. Так зритель сразу видит, откуда факт (как у новостных каналов)."""
     import urllib.parse
     t = str(d.get('title') or d.get('label') or d.get('text') or '').strip()
     t = re.sub(r'^[^\w«"„(]+', '', t)          # значки в начале заголовка поста (⚡️, флаги)
-    t = re.sub(r'\s*(\.\.\.|…)$', '…', t)       # обрезанный заголовок — одно многоточие
+    t = whole(t, 200)                           # оборванный заголовок — целыми предложениями или словами
     q = str(d.get('quote') or '').strip()
     src = str(d.get('source') or '').strip()
     host = urllib.parse.urlparse(str(d.get('url') or '')).netloc.lower().replace('www.', '') if d.get('url') else ''
     if not src:
         src = host or 'Источник'
-    date = str(d.get('date') or '').strip()
-    m = re.match(r'^(\d{4})-(\d{2})-(\d{2})', date)   # 2026-11-30T08:48 → 30 ноября 2026
-    if m and 1 <= int(m.group(2)) <= 12:
-        date = '%d %s %s' % (int(m.group(3)), MONTHS_GEN[int(m.group(2)) - 1], m.group(1))
-    date = date[:24]
+    if host in ('t.me', 'telegram.me'):
+        host = 'Telegram'
+    date = nice_date(d.get('date'))
     ac = T['acc']
     hs = size_for(t, [(40, 68), (80, 58), (130, 50), (999, 44)])
     serif = "'Noto Serif','DejaVu Serif',Georgia,serif"
@@ -318,8 +355,8 @@ def card_html(d, T):
            f".ft{{margin-top:30px;padding-top:18px;border-top:2px solid #e6e3dc;font-family:{FONT};font-size:24px;color:#7a7a7a;font-weight:600}}")
     body = (f"<div class=clip><div class=hd><div class=fav>{e(src[:1].upper())}</div><div class=src>{e(src[:40])}</div>"
             + (f"<div class=dt>· {e(date)}</div>" if date else '') + "<div class=tag>ИСТОЧНИК</div></div>"
-            + (f"<div class=hl>{e(t[:220])}</div>" if t and q else f"<div class=hl><span class=mk>{e(t[:220])}</span></div>")
-            + (f"<div class=ex><span class=mk>«{e(q[:260])}»</span></div>" if q else '')
+            + (f"<div class=hl>{e(t)}</div>" if t and q else f"<div class=hl><span class=mk>{e(t)}</span></div>")
+            + (f"<div class=ex><span class=mk>«{e(whole(q, 250))}»</span></div>" if q else '')
             + (f"<div class=ft>{e(host)} ↗</div>" if host else '') + "</div>")
     return body, css
 
@@ -430,6 +467,10 @@ def lower(d, brand, seconds=4.0):
     title = re.sub(r'\s+', ' ', str(d.get('label') or d.get('title') or '')).strip()[:48]
     sub = re.sub(r'\s+', ' ', str(d.get('sub') or '')).strip()[:70]
     kick = re.sub(r'\s+', ' ', str(d.get('kicker') or '')).strip()[:24]
+    if d.get('photo') or d.get('bio') or d.get('tag'):
+        return person(d, brand, seconds)
+    if kick.lower() in ('человек', 'персона', 'имя', 'кто это'):   # и так видно, что это человек
+        kick = ''
     S = float(seconds)
     out = max(1.0, S - .45)
     tfs = 50 if len(title) <= 22 else (42 if len(title) <= 34 else 36)
@@ -448,6 +489,55 @@ def lower(d, brand, seconds=4.0):
            f".s{{font-size:28px;font-weight:500;line-height:1.25;color:rgba(255,255,255,.78);margin-top:6px;{an('left', .38, .45)}}}")
     body = ("<div class=box><div class=bar></div><div class=pn>" + (f"<div class=k>{e(kick)}</div>" if kick else '')
             + f"<div class=t>{e(title)}</div>" + (f"<div class=s>{e(sub)}</div>" if sub else '') + "</div></div>")
+    return f"<html><head><meta charset=utf-8><style>{css}</style></head><body>{body}</body></html>"
+
+
+def two_lines(t, lim=48):
+    """Строка о человеке — не больше двух ровных строк: две фразы — каждая на своей строке, одна длинная — делится у середины."""
+    t = str(t or '')
+    if len(t) <= lim:
+        return [t] if t else []
+    m = re.match(r'^(.{8,}?[.!?])\s+(.{8,})$', t)
+    if m and max(len(m.group(1)), len(m.group(2))) <= lim + 6:
+        return [m.group(1), m.group(2)]
+    cut_ = min((i for i, c in enumerate(t) if c == ' '), key=lambda i: abs(i - len(t) / 2 - 2), default=0)
+    return [t[:cut_], t[cut_ + 1:]] if cut_ else [t]
+
+
+def person(d, brand, seconds=6.0, vert=False):
+    """Карточка «кто это» поверх ведущего (23.12): фото, имя, должность, одна строка о человеке; у пропагандиста — метка.
+    d: label — имя, sub — должность, bio — строка о человеке, photo — data:image или пусто, tag — метка. vert — кадр 9:16.
+    Стоит ниже подбородка ведущего и выше субтитров. Панель раскрывается слева, строки поднимаются по очереди, в конце уходит туда же."""
+    ac = hexc(brand.get('accent_color'), '#E53935')
+    clean_ = lambda k, n: re.sub(r'\s+', ' ', str(d.get(k) or '')).strip()[:n]  # noqa: E731
+    name, role, bio, tag, photo = clean_('label', 48), clean_('sub', 90), whole(d.get('bio') or '', 96), clean_('tag', 44), str(d.get('photo') or '')
+    photo = photo if photo.startswith('data:image/') else ''
+    S = float(seconds)
+    out = max(1.4, S - .42)
+    w, h = (1080, 1920) if vert else (W, H)
+    left, bottom, tw, ph = (56, 600, 640 if photo else 860, 236) if vert else (84, 152, 690 if photo else 800, 212)
+    tfs = 48 if len(name) <= 20 else (42 if len(name) <= 28 else 36)
+    rise = lambda t: f"animation:rise .45s cubic-bezier(.2,.8,.2,1) {t}s both"  # noqa: E731
+    css = (f"*{{box-sizing:border-box;margin:0;padding:0}}html,body{{width:{w}px;height:{h}px;overflow:hidden;background:transparent}}"
+           f"body{{font-family:{FONT};-webkit-font-smoothing:antialiased}}"
+           "@keyframes open{from{clip-path:inset(0 100% 0 0 round 14px)}to{clip-path:inset(0 0 0 0 round 14px)}}"
+           "@keyframes shut{from{clip-path:inset(0 0 0 0 round 14px);opacity:1}to{clip-path:inset(0 100% 0 0 round 14px);opacity:.5}}"
+           "@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}"
+           "@keyframes soft{from{opacity:0;transform:scale(1.07)}to{opacity:1;transform:none}}"
+           f".box{{position:absolute;left:{left}px;bottom:{bottom}px;animation:shut .4s cubic-bezier(.7,0,.84,0) {out:.2f}s forwards}}"
+           f".in{{display:flex;align-items:stretch;min-height:{ph}px;border-radius:14px;overflow:hidden;background:rgba(15,17,20,.94);"
+           f"animation:open .5s cubic-bezier(.65,0,.2,1) both}}"
+           f".bar{{width:10px;flex:none;background:{ac}}}"
+           f".ph{{width:{int(ph * .84)}px;flex:none;position:relative;overflow:hidden;background:#24282e}}"
+           f".ph img{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 20%;animation:soft .9s cubic-bezier(.2,.8,.2,1) .18s both}}"
+           f".tx{{padding:22px 40px 24px 32px;display:flex;flex-direction:column;justify-content:center;max-width:{tw + 72}px}}"
+           f".t{{font-size:{tfs}px;font-weight:800;line-height:1.08;letter-spacing:-.01em;color:#fff;{rise(.28)}}}"
+           f".s{{font-size:29px;font-weight:600;line-height:1.24;color:rgba(255,255,255,.92);margin-top:7px;{rise(.36)}}}"
+           f".b{{font-size:26px;font-weight:500;line-height:1.32;color:rgba(255,255,255,.68);margin-top:10px;white-space:nowrap;{rise(.44)}}}"
+           f".g{{align-self:flex-start;margin-top:13px;font-size:23px;font-weight:700;color:{'#fff' if 1.05 / (lum(ac) + .05) >= 3 else ink(ac)};background:{ac};border-radius:7px;padding:5px 14px 6px;{rise(.52)}}}")
+    body = ("<div class=box><div class=in><div class=bar></div>" + (f"<div class=ph><img src='{e(photo)}'></div>" if photo else '') + f"<div class=tx><div class=t>{e(name)}</div>"
+            + (f"<div class=s>{e(role)}</div>" if role else '') + (f"<div class=b>{'<br>'.join(e(x) for x in two_lines(bio))}</div>" if bio else '') + (f"<div class=g>{e(tag)}</div>" if tag else '')
+            + "</div></div></div>")
     return f"<html><head><meta charset=utf-8><style>{css}</style></head><body>{body}</body></html>"
 
 
@@ -1387,7 +1477,7 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
         rr = to_px(_bbox(reg)[2], lat)[0] + 40
         if rr > cl and rr + 640 < W:
             cl = rr
-    cardw = 720
+    cardw = 720 if left_card else max(460, min(720, int(W - cl - 40)))   # табличка не уходит за край кадра (Кременчуг, 22.12)
     if vert:
         cardw = W - 120
         boxes.append((40, py + 110, W - 40, py + 470))
@@ -1483,7 +1573,7 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
     S = float(seconds)
     zoom_end = min(2.6, S * .4)
     fs = size_for(name, [(9, 112), (14, 92), (22, 72), (999, 58)])
-    cardpos = (f"right:{W - px + 70:.0f}px" if left_card else f"left:{cl:.0f}px") + f";top:{py:.0f}px"
+    cardpos = (f"right:{W - px + 70:.0f}px" if left_card else f"left:{cl:.0f}px") + f";top:{py - 30:.0f}px"   # чуть выше точки: низ таблички не касается окошка ведущего
     if vert:
         cardpos = f"left:60px;right:60px;top:{py + 130:.0f}px"
     inset_html = ''
@@ -1539,11 +1629,11 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
            f".co{{font-size:24px;font-weight:600;color:{P['cs']};opacity:.8;margin-top:8px;font-family:{FNT};letter-spacing:.04em}}"
            f".dt{{font-size:30px;font-weight:800;color:#fff;margin-top:16px;display:inline-block;background:{ac};padding:6px 14px;border-radius:{2 if tac else 6}px}}"
            f".ds{{fill:none;stroke:{P['ct'] if style == 'light' else '#fff'};stroke-width:3;stroke-dasharray:10 9;opacity:0;animation:fade .5s ease-out {zoom_end + .2:.2f}s both}}"
-           f".ins{{position:absolute;right:36px;top:36px;background:{P['ib']};border:2px solid {P['ibd']};border-radius:{2 if tac else 8}px;padding:6px;"
+           f".ins{{position:absolute;right:{36 if vert else 72}px;top:{36 if vert else 56}px;background:{P['ib']};border:2px solid {P['ibd']};border-radius:{2 if tac else 8}px;padding:6px;"
            f"box-shadow:0 10px 30px rgba(0,0,0,{.2 if style == 'light' else .5});opacity:0;animation:fade .5s ease-out {zoom_end:.2f}s both}}.ins svg{{display:block}}"
            f".ih{{fill:{P['ih']};stroke:{P['ihs']};stroke-width:1.5}}.ir{{fill:{ac};stroke:none;opacity:.9}}.id{{fill:#fff;stroke:{ac};stroke-width:4}}"
            f".inn{{position:absolute;left:16px;bottom:10px;font-size:20px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:{P['ihs']};font-family:{FNT}}}"
-           f".sc{{position:absolute;left:60px;bottom:52px;display:flex;align-items:center;gap:14px;color:{P['scale']};font-size:24px;font-weight:700;font-family:{FNT};text-shadow:{P['sh']}}}"
+           f".sc{{position:absolute;left:{60 if vert else 96}px;bottom:{52 if vert else 64}px;display:flex;align-items:center;gap:14px;color:{P['scale']};font-size:24px;font-weight:700;font-family:{FNT};text-shadow:{P['sh']}}}"
            f".sc b{{display:block;height:12px;border:3px solid {P['scale']};border-top:none}}"
            f"@keyframes fade{{from{{opacity:0}}to{{opacity:1}}}}"
            f"@keyframes zoom{{from{{transform:{mat(start_span, scx, scy)}}}to{{transform:{mat(end_span, cxl, cyl)}}}}}"
@@ -1571,13 +1661,13 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
                 f"<div class=cr style='left:24px;bottom:24px;border-right:none;border-top:none'></div>"
                 f"<div class=cr style='right:24px;bottom:24px;border-left:none;border-top:none'></div>"
                 f"<div class='hud fd'>{e(_coords(lat, lon))}</div><div class=scan></div>")
-    card = (f"<div class=card>{f'<div class=kick>{e(kick)}</div>' if kick else ''}<div class=nm>{e(name)}</div>"
+    card = (f"<div class=card>{f'<div class=kick>{e(kick)}</div>' if kick else ''}<div class=nm data-fit={int(cardw) - 86} style='white-space:nowrap'>{e(name)}</div>"
             + (f"<div class=sub>{e(sub)}</div>" if sub else '') + (f"<div class=co>{e(_coords(lat, lon))}</div>" if not tac else '')
             + dist_html + "</div>")
     return (f"<html><head><meta charset=utf-8><style>{css}</style></head><body>"
             f"<svg class=m width={W} height={H} viewBox='0 0 {W} {H}'><g id=w>{grid}{''.join(land)}{''.join(roads)}{''.join(adml)}{regp}"
             f"{''.join(water)}{''.join(borders)}</g>{dist_svg}</svg><div class=vg></div>"
-            f"<div class=fd>{''.join(labs)}{''.join(refs)}{scale}</div>{deco}<div class=ring></div><div class=dot></div>{card}{inset_html}</body></html>")
+            f"<div class=fd>{''.join(labs)}{''.join(refs)}{scale}</div>{deco}<div class=ring></div><div class=dot></div>{card}{inset_html}{FIT_JS}</body></html>")
 
 
 def km_between(a, b):

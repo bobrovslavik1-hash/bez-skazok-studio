@@ -791,6 +791,8 @@ CREATE TABLE IF NOT EXISTS studio_people (
   added_by TEXT NOT NULL DEFAULT 'auto', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (workspace_id, key));
 -- fx_media — «Медиатека: паспорта и люди». Выключено — ничего не собирается. Включение — по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_media TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12 (задача 78) «Новый вид вставок»: окошко ведущего крупнее и со скруглением, скрин статьи не в углу, карточка «кто это». Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ins_look TEXT NOT NULL DEFAULT 'FALSE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """
