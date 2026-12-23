@@ -198,6 +198,7 @@ r = lv.run('lv-1', dry=True)
 check(r['state'] == 'done' and ins('lv-1') == before and not db.q1("SELECT meta ? 'live_video' AS x FROM k_episodes WHERE id = 'lv-1'")['x'], 'репетиция: вставки и выпуск не изменились', r.get('why'))
 check(r['reel_url'] and 'Репетиция' in NOTES[-1] and 'https://media.example/reel.mp4' in NOTES[-1] and all(b.get('dry') for p, b in WORK if p == '/live/cut') and all(b['episode_id'] == 'lv-1-lv' for _, b in WORK),
       'репетиция: своя папка на сервере и ссылка на нарезку')
+check(WORK[-1] == ('/live/clean', {'episode_id': 'lv-1-lv', 'keep_reel': True}), 'после репетиции на сервере остаётся только нарезка', WORK[-1])
 check(lv.state()['rehearsal']['placed'] == r['placed'] and lv.state()['media']['used'] == 0, 'итог репетиции сохранён, ролики в медиатеке как «не стоявшие»')
 a_match, a_look = [a for a in ASKS if a[0] == 'live_match'][0], [a for a in ASKS if a[0] == 'live_look'][0]
 check(a_match[1] == 'claude-haiku-5-5' and a_look[1] == 'claude-sonnet-5-6' and a_look[2] == 'medium' and any(x['type'] == 'image' for x in a_look[3]), 'тексты — Haiku, кадры — Sonnet')

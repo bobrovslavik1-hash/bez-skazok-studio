@@ -626,11 +626,10 @@ def build(eid: str, dry: bool = False, ws: str = config.WORKSPACE) -> dict:
                 res['reel_url'], res['reel_s'] = r.get('url') or '', r.get('s')
             except Exception as ex:  # noqa
                 res['errors'].append('нарезка: ' + str(ex)[:120])
-    if not dry:
-        try:
-            _worker('/live/clean', {'episode_id': folder}, 60)
-        except Exception as ex:  # noqa — уберёт ночная уборка
-            log.warning('уборка роликов %s: %s', folder, ex)
+    try:
+        _worker('/live/clean', {'episode_id': folder, 'keep_reel': dry}, 60)
+    except Exception as ex:  # noqa — уберёт ночная уборка
+        log.warning('уборка роликов %s: %s', folder, ex)
     names = {v['id']: v['name'] + ': ' + v['text'][:70] for v in vids}
     res['skip'] = [dict(x, what=names.get(x['video'], '')) for x in res['skip'][:40]]
     res['took_s'] = round(time.time() - t0)

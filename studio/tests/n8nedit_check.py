@@ -80,6 +80,7 @@ assert len(state['puts']) == puts + 1 and state['w']['nodes'][0]['parameters']['
 import json, pathlib, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 assert (n8nedit.EDITS_DIR / 'k5_2212.json').read_bytes() == (ROOT / 'n8n' / 'К5_правки_22.12.json').read_bytes(), 'файл в Студии = файл, который проверяла репетиция К5'
+assert (n8nedit.EDITS_DIR / 'k5_2312.json').read_bytes() == (ROOT / 'n8n' / 'К5_правки_23.12.json').read_bytes(), 'файл в Студии = файл, который проверен (23.12)'
 real, n8nedit.EDITS_DIR = n8nedit.EDITS_DIR, pathlib.Path(tempfile.mkdtemp())
 (n8nedit.EDITS_DIR / 'x.json').write_text(json.dumps({'К9': {'id': 'w1', 'edits': [{'node': 'Код', 'field': 'parameters.jsCode', 'old': 'a = 2', 'new': 'a = 7'}]}}), 'utf-8')
 n_put = len(state['puts'])

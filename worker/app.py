@@ -5444,14 +5444,19 @@ def do_live_reel(b):
     return {'path': out, 'url': pub(out), 'n': len(items), 's': round(probe(out)['duration'], 1)}
 
 
-def do_live_clean(ep):
-    d = os.path.join(MEDIA, clean(ep), 'live')
-    n = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d)) if os.path.isdir(d) else 0
-    shutil.rmtree(d, ignore_errors=True)
+def do_live_clean(b):
+    """Убрать ролики-кандидаты; keep_reel — после репетиции: остаётся только нарезка, её уберёт обычная уборка."""
+    d, n = os.path.join(MEDIA, clean(b.get('episode_id')), 'live'), 0
+    for f in os.listdir(d) if os.path.isdir(d) else []:
+        if not (b.get('keep_reel') and f == 'reel.mp4'):
+            n += os.path.getsize(os.path.join(d, f))
+            os.remove(os.path.join(d, f))
+    if os.path.isdir(d) and not os.listdir(d):
+        os.rmdir(d)
     return {'ok': True, 'freed_mb': round(n / 1e6, 1)}
 
 
-LIVE_FN = {'probe': do_live_probe, 'cut': do_live_cut, 'reel': do_live_reel, 'clean': lambda b: do_live_clean(b.get('episode_id'))}
+LIVE_FN = {'probe': do_live_probe, 'cut': do_live_cut, 'reel': do_live_reel, 'clean': do_live_clean}
 
 
 @app.post('/live/{what}')

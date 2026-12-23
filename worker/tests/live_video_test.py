@@ -136,6 +136,8 @@ x = api.post('/live/reel', json={'episode_id': 'ep1', 'each': 3, 'items': [{'pat
 check(x['n'] == 2 and 5.5 < x['s'] < 6.6 and x['url'].startswith('https://media.example/m/x/ep1/live/reel.mp4'), 'нарезка: 2 вставки, %s с; чужие файлы не берёт' % x['s'])
 check(api.post('/live/чтото', json={}).status_code == 404 and 'live_video' in app.features(), 'неизвестное действие — 404; метка live_video в /health')
 check(app._store_cat('live/v1.mp4') == 'inserts', '«Хранилище» считает live среди вставок')
+x = api.post('/live/clean', json={'episode_id': 'ep1', 'keep_reel': True}).json()
+check(x['freed_mb'] > 0 and os.listdir(os.path.join(MEDIA, 'ep1', 'live')) == ['reel.mp4'], 'после репетиции остаётся только нарезка')
 x = api.post('/live/clean', json={'episode_id': 'ep1'}).json()
 check(x['ok'] and not os.path.exists(os.path.join(MEDIA, 'ep1', 'live')) and os.path.isfile(os.path.join(MEDIA, 'ep1', 'inserts', 'ins_8_live.mp4')), 'уборка: исходники ушли, вставка осталась')
 print('\nЖивое видео на сервере монтажа: %d проверок, все прошли' % N[0])
