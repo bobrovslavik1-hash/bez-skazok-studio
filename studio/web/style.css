@@ -194,8 +194,11 @@ select.input { padding-right: 8px; }
 .rows .side-val { color: var(--muted); font-size: 12.5px; text-align: right; white-space: nowrap; }
 .rows .flow-sub { color: var(--faint); font-size: 12.5px; line-height: 1.4; margin-top: 3px; }
 .flow-h { display: inline-flex; align-items: center; gap: 12px; }
+.rows > li.flow { flex-wrap: wrap; }   /* шаги входа в Google (23.12) — отдельной строкой под входом */
+.rows > li.flow > .grow { min-width: 0; flex-basis: 0; }
+.rows > li.flow code { overflow-wrap: anywhere; }
 @media (max-width: 700px) {   /* на телефоне кнопка процесса — отдельной строкой под описанием */
-  .rows > li.flow { flex-wrap: wrap; }
+  .rows > li.flow .side-val { flex-wrap: wrap; }
   .rows > li.flow .title { white-space: normal; }
   .rows > li.flow .side-val { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-left: 20px; }
 }

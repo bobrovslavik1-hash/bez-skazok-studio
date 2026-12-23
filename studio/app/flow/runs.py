@@ -666,7 +666,13 @@ def card(flow_id: str, st: dict | None = None, last: dict | None = None) -> dict
     subs = [plan.SUBS.get(i) or flows()[i].name for i in family(flow_id)[1:] if i in flows() and i != 'neIAc6S8GoHNipQs']
     return {'id': flow_id, 'name': f.name, 'title': m.get('title') or f.name, 'what': m.get('what') or '', 'part': m.get('part') or '', 'n': m.get('n') or 99, 'when': ', '.join(dict.fromkeys(when)),
             'studio': bool(s['on_studio']), 'since': s['since'].isoformat() if s.get('since') else None, 'by': s.get('changed_by'), 'note': s.get('note'),
-            'last_tick': s['last_tick'].isoformat() if s.get('last_tick') else None, 'with': subs, 'last_run': last, 'ahead': bool(ahead(flow_id))}
+            'last_tick': s['last_tick'].isoformat() if s.get('last_tick') else None, 'with': subs, 'last_run': last, 'ahead': bool(ahead(flow_id)), 'here': _here(flow_id) if s['on_studio'] else []}
+
+
+def _here(flow_id: str) -> list:
+    """Входы процесса, в которые входили прямо в Студии: в n8n они прежние — вернёшь процесс туда, там может понадобиться войти ещё раз."""
+    got = logins.have()
+    return sorted(x['name'] for cid, x in logins.needed({i: flows()[i] for i in family(flow_id)}).items() if (got.get(cid) or {}).get('here'))
 
 
 def listing() -> dict:

@@ -93,7 +93,18 @@ def _cached(name: str, fn, ttl: int = 60):
 
 
 def _creds() -> list:
-    return _cached('creds', n8n.credentials)
+    return _cached('creds', _creds_now)
+
+
+def _creds_now() -> list:
+    """Входы из n8n. n8n молчит или выключен — те, что уже перенесены в Студию (23.12, задача 80)."""
+    try:
+        return n8n.credentials()
+    except n8n.N8nError:
+        own = [{'id': cid, 'name': v.get('name') or cid, 'type': v.get('type') or '', 'created_at': v.get('at')} for cid, v in flow.logins.have().items()]
+        if not own:
+            raise
+        return own
 
 
 def _usage() -> dict:
@@ -101,9 +112,15 @@ def _usage() -> dict:
 
 
 def _usage_now() -> dict:
-    """id входа → процессы n8n, которые им пользуются."""
+    """id входа → процессы, которые им пользуются."""
+    try:
+        wfs = n8n.workflows()
+    except n8n.N8nError:
+        if not flow.any_on():
+            raise
+        wfs = flow.workflows()      # те же процессы, что ведёт сама Студия
     out = {}
-    for wid, w in n8n.workflows().items():
+    for wid, w in wfs.items():
         for node in w.get('nodes') or []:
             for c in (node.get('credentials') or {}).values():
                 if isinstance(c, dict) and c.get('id'):
@@ -157,7 +174,7 @@ def set_youtube(did: str, credential_id: str, actor: str = 'owner', ws: str = co
         raise LookupError('Нет такого направления')
     cid = str(credential_id or '').strip()
     if cid:
-        creds = n8n.credentials()
+        creds = _creds_now()
         usage = _usage()
         c = next((x for x in creds if x['id'] == cid), None)
         if not c or _platform(c) != 'youtube':
@@ -198,6 +215,7 @@ def overview(ws: str = config.WORKSPACE, did: str = '') -> dict:
     social['telegram'] = db.q(f"SELECT id, {title}, meta->'tg_post'->>'url' AS url, updated_at FROM k_episodes WHERE meta ? 'tg_post' AND direction_id = %s "
                               "ORDER BY updated_at DESC LIMIT 5", (did,)) if has_eps else []
     out = {}
+    here = {x['id'] for x in flow.logins.status()['logins'] if x['used'] and x['have']} if flow.any_on() else set()   # входом пользуется сама Студия
     yt = youtube_check() if any(_platform(c) == 'youtube' for c in creds) else None
     for pid, p in PLATFORMS.items():
         accounts = []
@@ -213,7 +231,7 @@ def overview(ws: str = config.WORKSPACE, did: str = '') -> dict:
                     (yt if yt and yt.get('credential_id') == c['id'] else {'state': 'unknown', 'error': '', 'channels': []})
             accounts.append({'credential_id': c['id'], 'credential_name': c['name'], 'title': s.get('title') or c['name'],
                              'url': s.get('url') or '', 'notes': s.get('notes') or '', 'used_by': usage.get(c['id'], []),
-                             'connected_at': c.get('created_at'), 'check': check})
+                             'connected_at': c.get('created_at'), 'check': check, 'here': c['id'] in here})
         targets = [{'id': d['id'], 'name': d['name'], 'enabled': d['enabled'] == 'TRUE', 'privacy': d['youtube_privacy'] if pid == 'youtube' else ''}
                    for d in dirs if d.get('publish_' + pid) == 'TRUE']
         if pid == 'youtube':
@@ -235,7 +253,7 @@ def save(credential_id: str, data: dict, actor: str = 'owner', ws: str = config.
     """Подпись, ссылка на канал и заметка к входу из n8n (сам вход и секреты — только в n8n)."""
     if not re.fullmatch(r'[A-Za-z0-9]{6,40}', credential_id or ''):
         raise LookupError('Нет такого подключения')
-    if credential_id not in {c['id'] for c in n8n.credentials()}:
+    if credential_id not in {c['id'] for c in _creds_now()}:
         raise LookupError('Нет такого входа в n8n — обнови страницу')
     title = str(data.get('title') or '').strip()[:120]
     url = str(data.get('url') or '').strip()[:300]

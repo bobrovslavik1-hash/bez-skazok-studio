@@ -16,7 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import alerts, analyst, apify, auth, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
-from .flow import runs as flow
+from .flow import gsignin, runs as flow
+from .flow.engine import NodeFail
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -1073,7 +1074,7 @@ async def flows_switch(request: Request, user=Depends(auth.current_user)):
 
 @app.post('/api/flows/logins')
 async def flows_logins(request: Request, user=Depends(auth.current_user)):
-    """do: want — попросить сервер перенести входы из n8n; check — проверить вход (id) вживую, только чтение."""
+    """do: want — попросить сервер перенести входы из n8n; check — проверить вход (id) вживую, только чтение; google — войти в Google заново."""
     auth.require_write(request)
     b = await _body(request)
     if b.get('do') == 'want':
@@ -1081,6 +1082,12 @@ async def flows_logins(request: Request, user=Depends(auth.current_user)):
     if b.get('do') == 'check':
         r = await run_in_threadpool(flow.logins.check, str(b.get('id') or ''))
         return dict(r, status=await run_in_threadpool(flow.logins.status))
+    if b.get('do') == 'google':   # ссылка на окно Google и что один раз вписать в Google Cloud
+        _owner(user)
+        try:
+            return await run_in_threadpool(gsignin.start, str(b.get('id') or ''), _base(request), user['login'])
+        except (gsignin.SignError, NodeFail) as e:
+            raise HTTPException(400, str(e))
     raise HTTPException(400, 'Что сделать с входами?')
 
 
@@ -1513,6 +1520,22 @@ def episode_social(eid: str, request: Request, user=Depends(auth.current_user)):
     r = _meta_errors(meta.request_publish, eid, user['workspace_id'])
     db.audit(user['login'], 'episode_social', {'id': eid, 'targets': r.get('targets')}, user['workspace_id'])
     return r
+
+
+@app.get('/oauth/google/callback')
+async def google_callback(request: Request, user=Depends(auth.current_user)):
+    """Вернулись из окна Google (23.12, задача 80): меняем вход процесса, только если это тот же канал. Стоит раньше /oauth/{kind}/callback."""
+    _owner(user)
+    q = request.query_params
+    back = lambda key, text: Response(status_code=302, headers={'Location': f'/#/flows?{key}=' + urllib.parse.quote(text)})  # noqa: E731
+    if q.get('error'):
+        return back('err', 'Вход отменён, прежний не тронут' if q['error'] == 'access_denied' else 'Google не пустил: ' + str(q['error'])[:100])
+    try:
+        msg = await run_in_threadpool(gsignin.finish, q.get('code', ''), q.get('state', ''), _base(request), user['login'])
+    except (gsignin.SignError, NodeFail) as e:
+        return back('err', str(getattr(e, 'description', '') or e))
+    connections._yt_cache.clear()      # «Подключения» помнят прошлую проверку 10 минут
+    return back('ok', msg)
 
 
 @app.get('/oauth/{kind}/start')

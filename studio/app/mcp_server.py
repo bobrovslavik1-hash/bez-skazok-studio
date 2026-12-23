@@ -409,7 +409,7 @@ def flow_mcp(action: str, ref: str) -> dict:
     d = runs.listing()
     keep = ('id', 'title', 'part', 'studio', 'since', 'when', 'last_tick', 'last_run', 'note', 'stop', 'ahead')
     return {'on': d['on'], 'total': d['total'], 'live': d['live'], 'busy': d['busy'], 'node': d['node'], 'flows': [{k: f[k] for k in keep if f.get(k)} for f in d['flows'] if f['id'] in ids],
-            'logins': [{k: x[k] for k in ('name', 'kind', 'have', 'state', 'error') if x.get(k) not in (None, '')} for x in d['logins']['logins']], 'logins_report': d['logins']['report'], 'logins_wanted': d['logins']['wanted']}
+            'logins': [{k: x[k] for k in ('name', 'kind', 'have', 'state', 'owner', 'here', 'error') if x.get(k) not in (None, '')} for x in d['logins']['logins']], 'logins_report': d['logins']['report'], 'logins_wanted': d['logins']['wanted']}
 
 
 @mcp.tool()

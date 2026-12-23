@@ -3341,10 +3341,10 @@
           ${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">открыть</a>` : ''}</div>
           <div class="${ck.state === 'ok' ? 'faint' : 'conn-warn'}">${esc(label)}${ck.state === 'error' && ck.error ? ': ' + esc(ck.error) : ''}</div>
           ${(ck.channels || []).map(ch => `<div class="faint">канал: <a href="${esc(ch.url)}" target="_blank" rel="noopener">${esc(ch.title)}</a></div>`).join('')}
-          <div class="faint">вход в n8n: ${esc(a.credential_name)}</div>
+          <div class="faint">${a.here ? 'вход в Студии' : 'вход в n8n'}: ${esc(a.credential_name)}</div>
           <div class="faint">${a.used_by.length ? 'пользуется: ' + esc(a.used_by.join(', ')) : 'пока ни один процесс не публикует'}</div>
           ${a.notes ? `<div class="faint">${esc(a.notes)}</div>` : ''}
-          ${ck.state !== 'ok' && ck.state !== 'unknown' ? `<div class="note"><b>Как войти</b>${n8nLink}<ol class="conn-steps">${HOWTO_YT_LOGIN.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}
+          ${ck.state !== 'ok' && ck.state !== 'unknown' && a.here ? `<div class="note"><b>Как войти:</b> <a href="#/flows">«Процессы»</a> → «Входы сервисов» → «Список входов» → «${esc(a.credential_name)}» → «Войти заново».</div>` : ck.state !== 'ok' && ck.state !== 'unknown' ? `<div class="note"><b>Как войти</b>${n8nLink}<ol class="conn-steps">${HOWTO_YT_LOGIN.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}
           <div class="actions"><button class="btn small" data-edit="${esc(a.credential_id)}">${I.pencil}Изменить</button>
             <button class="btn small" data-recheck>Проверить вход</button></div></div>`;
       }).join('');
@@ -5764,9 +5764,25 @@
         <button class="btn small" data-flow="${esc(f.id)}" data-to="${f.studio ? '' : '1'}" ${why ? `disabled title="${esc(why)}"` : ''}>${f.studio ? 'Вернуть в n8n' : 'Перевести на Студию'}</button></div></li>`;
   }
 
-  async function pageFlows(view) {
+  // вход в Google прямо из Студии (23.12): окно и пароль — у Google; адрес возврата вписывают в Google Cloud один раз на клиента
+  function googleSteps(g) {
+    const go = `<a class="btn primary" href="${esc(g.url)}">Войти в Google</a>`;
+    const once = `<ol class="steps">
+        <li>Открой <a href="${esc(g.console)}" target="_blank" rel="noopener">Google Cloud → Clients</a> тем аккаунтом, где сделан этот вход.</li>
+        <li>Нажми на клиента, у которого Client ID начинается на <code>${esc(g.client)}</code></li>
+        <li>«Authorized redirect URIs» → «Add URI» → вставь адрес: <code>${esc(g.redirect_uri)}</code> <button class="btn small" data-gcopy="${esc(g.redirect_uri)}">Скопировать</button></li>
+        <li>«Save». Google применяет это за несколько минут.</li></ol>`;
+    return `<div class="note" style="flex:1 1 100%;margin-top:10px">${g.known ? '' : `<b>Первый раз — разреши Google возвращать сюда</b>${once}<div style="margin-top:10px"><b>Потом</b></div>`}
+      <div class="actions" style="margin:10px 0 0">${go}</div>
+      <div style="margin-top:8px">Выбери аккаунт с тем же каналом, что и раньше, и оставь все галочки. Канал другой — Студия это увидит и прежний вход не тронет.</div>
+      ${g.known ? `<details style="margin-top:8px"><summary>Google пишет «redirect_uri_mismatch»</summary>${once}</details>` : ''}</div>`;
+  }
+
+  async function pageFlows(view, params) {
     view.innerHTML = head('Процессы', 'Кто ведёт работу: n8n или сама Студия. Переводи по одному — вернуть обратно можно в любой момент.',
       `<button class="btn" id="rf">${I.refresh}Обновить</button>`) + loading();
+    const said = params && (params.get('ok') || params.get('err')), good = !!(params && params.get('ok'));   // вернулись из окна Google
+    if (said) history.replaceState(null, '', '#/flows');
     let d;
     try { d = await api('/api/flows'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const lg = d.logins || {}, rows = lg.logins || [], have = rows.filter(x => x.have).length, rep = lg.report || {};
@@ -5774,12 +5790,14 @@
     const logins = `<div class="card" style="margin-bottom:16px"><div class="card-h"><h2>Входы сервисов</h2>${badge(bad.length ? 'войти заново: ' + bad.length : `${have} из ${rows.length}`, bad.length ? 'err' : have === rows.length ? 'ok' : 'warn')}</div>
       <div class="card-b"><div class="muted">Claude, YouTube, боты Telegram, расшифровка и сток. Раньше эти входы лежали только в n8n. Кнопка просит сервер перенести их в Студию — до 2 минут, вводить ничего не надо. В n8n они остаются как были.</div>
         <div class="actions" style="margin:12px 0">${lg.wanted ? `<span class="muted">Переношу… обычно до 2 минут</span>` : `<button class="btn ${lg.missing ? 'primary' : ''}" id="lwant">${lg.missing ? 'Перенести входы из n8n' : 'Перенести заново'}</button>`}
-          ${rep.at ? `<span class="faint">${rep.error ? 'не вышло: ' + esc(rep.error) : `перенесено ${when(rep.at)}${(rep.missing || []).length ? ', не нашлись: ' + esc(rep.missing.join(', ')) : ''}`}</span>` : ''}</div>
-        <details ${bad.length ? 'open' : ''}><summary class="faint">Список входов</summary><ul class="rows">${rows.map(x => `<li class="flow"><span class="dot ${!x.have ? '' : ['expired', 'error'].includes(x.state) ? 'err' : 'ok'}"></span>
-          <div class="grow"><div class="title">${esc(x.name)}</div><div class="meta"><span>${esc(x.kind)}</span><span class="faint">${esc(x.flows.length)} ${x.flows.length === 1 ? 'процесс' : x.flows.length < 5 ? 'процесса' : 'процессов'}</span></div>
+          ${rep.at ? `<span class="faint">${rep.error ? 'не вышло: ' + esc(rep.error) : `перенесено ${when(rep.at)}${(rep.missing || []).length ? ', не нашлись: ' + esc(rep.missing.join(', ')) : ''}${(rep.kept || []).length ? ', свои новее — оставил: ' + esc(rep.kept.join(', ')) : ''}`}</span>` : ''}</div>
+        ${said ? `<div class="note ${good ? 'okn' : 'warnnote'}" style="margin:0 0 12px">${esc(said)}</div>` : ''}
+        <details ${bad.length || said ? 'open' : ''}><summary class="faint">Список входов</summary><ul class="rows">${rows.map(x => `<li class="flow"><span class="dot ${!x.have ? '' : ['expired', 'error'].includes(x.state) ? 'err' : 'ok'}"></span>
+          <div class="grow"><div class="title">${esc(x.name)}</div><div class="meta"><span>${esc(x.kind)}</span><span class="faint">${esc(x.flows.length)} ${x.flows.length === 1 ? 'процесс' : x.flows.length < 5 ? 'процесса' : 'процессов'}</span>${x.owner ? `<span>${esc(x.owner)}</span>` : ''}</div>
+            ${x.have && x.google && !x.used ? '<div class="flow-sub">его процессы пока ведёт n8n — там вход свой, отдельный</div>' : ''}
             ${x.error ? `<div class="errtxt">${esc(x.error)}</div>` : ''}</div>
           <div class="side-val">${badge(!x.have ? 'в n8n' : x.state === 'ok' ? 'работает' : ['expired', 'error'].includes(x.state) ? 'войти заново' : 'перенесён', !x.have ? '' : ['expired', 'error'].includes(x.state) ? 'err' : 'ok')}
-            ${x.have ? `<button class="btn small" data-login="${esc(x.id)}">Проверить</button>` : ''}</div></li>`).join('')}</ul></details></div></div>`;
+            ${x.have ? `<span class="flow-h">${x.google ? `<button class="btn small ${x.state === 'expired' ? 'primary' : ''}" data-google="${esc(x.id)}">Войти заново</button>` : ''}<button class="btn small" data-login="${esc(x.id)}">Проверить</button></span>` : ''}</div></li>`).join('')}</ul></details></div></div>`;
     const top = `<div class="card" style="margin-bottom:16px"><div class="card-b"><div class="big-num" style="font-size:26px">Студия ведёт ${d.on} из ${d.total}</div>
       <div class="bar" style="height:6px;margin:10px 0"><i style="width:${Math.round(d.on / Math.max(1, d.total) * 100)}%"></i></div>
       <div class="muted">${d.on === d.total ? 'Все процессы студии ведёт Студия. В n8n они выключены и лежат про запас: вернуть можно любой или всё сразу.' : 'Каждый процесс ведёт кто-то один. Перевод: n8n выключает его у себя, Студия включает у себя; не вышло — сама вернёт как было.'}</div>
@@ -5801,10 +5819,20 @@
       b.disabled = true;
       try { const r = await api('/api/flows/logins', { body: { do: 'check', id: b.dataset.login } }); toast(r.ok ? 'Вход работает' : 'Не работает: ' + r.error, !r.ok); route(); } catch (e) { toast(e.message, true); b.disabled = false; }
     }));
+    view.querySelectorAll('[data-google]').forEach(b => b.addEventListener('click', async () => {
+      const li = b.closest('li'), was = li.querySelector('.note');
+      if (was) { was.remove(); return; }
+      b.disabled = true;
+      try {
+        li.insertAdjacentHTML('beforeend', googleSteps(await api('/api/flows/logins', { body: { do: 'google', id: b.dataset.google } })));
+        li.querySelectorAll('[data-gcopy]').forEach(c => c.addEventListener('click', () => copyText(c.dataset.gcopy)));
+      } catch (e) { toast(e.message, true); }
+      b.disabled = false;
+    }));
     view.querySelectorAll('[data-flow]').forEach(b => b.addEventListener('click', async () => {
       const f = d.flows.find(x => x.id === b.dataset.flow), to = !!b.dataset.to;
       if (!confirm(to ? `Перевести «${f.title}» на Студию?\n\nВ n8n процесс выключится, дальше его ведёт Студия. Если что-то не так — «Вернуть в n8n» одной кнопкой.`
-        : `Вернуть «${f.title}» в n8n?\n\nСтудия перестанет его вести, в n8n он включится — как было раньше.${f.ahead ? ' Там прежняя версия, без последних правок.' : ''}`)) return;
+        : `Вернуть «${f.title}» в n8n?\n\nСтудия перестанет его вести, в n8n он включится — как было раньше.${f.ahead ? ' Там прежняя версия, без последних правок.' : ''}${(f.here || []).length ? `\n\nВ n8n вход прежний: ${f.here.join(', ')}. Если он умер, войди и там.` : ''}`)) return;
       b.disabled = true; b.textContent = 'Секунду…';
       try { await api('/api/flows/switch', { body: { id: f.id, studio: to } }); toast(to ? `«${f.title}» ведёт Студия` : `«${f.title}» снова ведёт n8n`); } catch (e) { toast(e.message, true); }
       route();
@@ -5825,7 +5853,7 @@
     const back = view.querySelector('#fback');
     if (back) back.addEventListener('click', () => {
       const fs = d.flows.filter(f => f.studio);
-      many(back, fs.map(f => f.id), false, `Вернуть в n8n всё, что ведёт Студия (${fs.length})?\n\nСтанет как было до перевода.${fs.some(f => f.ahead) ? ' В n8n прежние версии, без последних правок.' : ''}`);
+      many(back, fs.map(f => f.id), false, `Вернуть в n8n всё, что ведёт Студия (${fs.length})?\n\nСтанет как было до перевода.${fs.some(f => f.ahead) ? ' В n8n прежние версии, без последних правок.' : ''}${fs.some(f => (f.here || []).length) ? '\n\nВ n8n прежние входы Google: если какой-то умер, войди и там.' : ''}`);
     });
     if (lg.wanted) setTimeout(() => { if (location.hash.startsWith('#/flows')) route(); }, 10000);
   }
@@ -6591,7 +6619,7 @@
   }
   document.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); toggleDemo(); } });
 
-  const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/shorts': pageShorts, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/flows': pageFlows, '/versions': pageVersions, '/settings': pageSettings };
+  const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/shorts': pageShorts, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/flows': (view, params) => pageFlows(view, params), '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
     if (!state.user) return;

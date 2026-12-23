@@ -77,7 +77,8 @@ def main() -> int:
             pass
         return 1
     print(f"{at} входы сервисов: перенесено {len(rep['taken'])}" + (f", не нашлись: {', '.join(rep['missing'])}" if rep.get('missing') else '')
-          + (f", n8n не расшифровал: {', '.join(rep['bad'])}" if rep.get('bad') else ''))
+          + (f", n8n не расшифровал: {', '.join(rep['bad'])}" if rep.get('bad') else '')
+          + (f", оставлены свои, они новее: {', '.join(rep['kept'])}" if rep.get('kept') else ''))
     return 0
 
 
