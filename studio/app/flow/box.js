@@ -123,12 +123,12 @@ function context(q, index) {   // всё, что видит код узла: $, 
 }
 
 // ---------- узлы Code ----------
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const compiled = new Map();
 function fn(kind, src, names) {
   const key = kind + '\u0000' + src;
   let f = compiled.get(key);
-  if (!f) { f = kind === 'code' ? new AsyncFunction(...names, src) : new Function(...names, 'return (' + src + '\n)'); compiled.set(key, f); }
+  // код узла — в отдельной функции внутри: свои «const items = …» он вправе объявлять (в n8n эти имена — снаружи, а не параметры)
+  if (!f) { f = new Function(...names, kind === 'code' ? 'return (async function () {\n' + src + '\n}).call(this)' : 'return (' + src + '\n)'); compiled.set(key, f); }
   return f;
 }
 const ITEM_KEYS = new Set(['json', 'binary', 'pairedItem', 'error', 'index', 'evaluationData', 'metadata', 'redaction']);
@@ -151,7 +151,7 @@ function normalize(res) {   // что вернул код → элементы {
 function brief(e) {
   const m = e && e.message !== undefined ? String(e.message) : String(e);
   const line = /<anonymous>:(\d+):\d+/.exec((e && e.stack) || '');
-  return { message: m, name: (e && e.name) || 'Error', description: (e && e.description) || '', line: line ? Math.max(1, Number(line[1]) - 2) : null };
+  return { message: m, name: (e && e.name) || 'Error', description: (e && e.description) || '', line: line ? Math.max(1, Number(line[1]) - 3) : null };
 }
 
 const lined = (e) => { const b = brief(e); return b.message + (b.line ? ` [line ${b.line}]` : ''); };
@@ -161,7 +161,7 @@ async function code(q) {
   const f = fn('code', q.js, names);
   const items = clone(q.items);
   if (q.mode !== 'runOnceForEachItem') {
-    const v = context(Object.assign({}, q, { items }), undefined);
+    const v = context(Object.assign({}, q, { items }), 0);   // «один раз на все»: $json, $('…').item — от первого элемента, как в n8n
     v.$input = Object.assign({}, v.$input, { all: () => items, first: () => items[0], last: () => items[items.length - 1] });
     try { const r = await f.apply({}, names.map((n) => v[n])); return r === null ? [] : normalize(r); } catch (e) { if (q.soft) return [{ json: { error: lined(e) } }]; throw e; }
   }

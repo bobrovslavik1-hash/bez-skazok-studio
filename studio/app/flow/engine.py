@@ -76,6 +76,12 @@ def has_expr(v) -> bool:
     return False
 
 
+def whole(runs: list) -> list:
+    """Проходы узла → один выход: ветка к ветке."""
+    n = max([len(r) for r in runs] or [0])
+    return [[it for r in runs if b < len(r) for it in (r[b] or [])] for b in range(n)] or [[]]
+
+
 class Run:
     """Один запуск процесса. Живёт в своём потоке; дочерний с ожиданием — в потоке родителя."""
 
@@ -158,7 +164,12 @@ class Run:
                 self.save(None) if self.saved else None
                 continue
             self._done(name, src, out, t, 'error' if soft else 'success', soft)
-        return (self.out.get(self.last) or [{'out': [[]]}])[-1]['out'] if self.last else [[]]
+        return self.tail()
+
+    def tail(self) -> list:
+        """Чем закончился процесс: выход последнего узла. Под-процесс отдаёт родителю все проходы этого узла подряд, вебхук отвечает последним (как n8n)."""
+        runs = [r['out'] for r in self.out.get(self.last) or []]
+        return whole(runs) if self.parent is not None else (runs or [[[]]])[-1]
 
     def _works(self, name: str) -> bool:
         """Узел, после которого запуск уже что-то сделал снаружи (или ждёт): до него — пустая проверка."""
@@ -180,8 +191,7 @@ class Run:
         self.out.setdefault(name, []).append({'out': out, 'src': src})
         if self.box is not None:
             self.box.call('put', node=name, run=row['run'], out=out, src=src)
-        if src is not None:
-            self.last = name
+        self.last = name
         if self.episode is None:
             for it in out[0][:1] if out else []:
                 j = it.get('json') or {}

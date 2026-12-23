@@ -19,7 +19,7 @@ import httpx
 from .. import config, db, n8n
 from . import clock, logins, nodes, plan, store
 from .box import BoxError, node_ok
-from .engine import MAX_RESUMES, OWNER, Flow, NodeFail, Run, Stopped
+from .engine import MAX_RESUMES, OWNER, Flow, NodeFail, Run, Stopped, whole
 
 log = logging.getLogger('studio.flow')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -184,10 +184,7 @@ def child(parent: Run, flow_id: str, items: list, key: str, hold: bool) -> list:
 
 
 def _last_out(row: dict) -> list:
-    for n in reversed(store.nodes_of(row['id'])):
-        if n['node'] == row['last_node'] and n['status'] != 'error':
-            return n['out'] or [[]]
-    return [[]]
+    return whole([n['out'] or [[]] for n in store.nodes_of(row['id']) if n['node'] == row['last_node'] and not (n['status'] == 'error' and not n['out'])])
 
 
 # ---------- расписание ----------
