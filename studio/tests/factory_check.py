@@ -153,6 +153,35 @@ db.x("UPDATE k_episodes SET script = %s WHERE id = 'e1'", (Jsonb({'inserts': [{'
 db.x("UPDATE studio_directions SET inserts = 'stock,card' WHERE workspace_id = %s AND id = 'news'", (ws,))
 check('n8n' in factory.run('e1', None, ws, worker)['why'], 'сток — делает n8n')
 
+# ---------- вставки коротких 9:16
+config.WORKER_KEY = 'x'
+db.x('ALTER TABLE k_episodes ADD COLUMN mode text, ADD COLUMN meta jsonb DEFAULT \'{}\'::jsonb, ADD COLUMN created_at timestamptz DEFAULT now(), ADD COLUMN updated_at timestamptz DEFAULT now()')
+db.x('DELETE FROM k_episodes')
+db.x('DELETE FROM k_inserts')
+db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES (%s, 'short_day', 'Короткие') ON CONFLICT DO NOTHING", (ws,))
+db.x("UPDATE studio_directions SET format = 'vertical', enabled = 'TRUE', fx_v_inserts = 'TRUE', fx_factory_py = 'FALSE' WHERE workspace_id = %s AND id = 'short_day'", (ws,))
+db.x("UPDATE studio_directions SET fx_live_video = 'TRUE' WHERE workspace_id = %s AND id = 'news'", (ws,))
+db.x("INSERT INTO k_episodes (id, direction_id, status, mode, script) VALUES ('long', 'news', 'script_ready', 'sources', '{}')")
+db.x("INSERT INTO k_episodes (id, direction_id, status, mode, script) VALUES ('sh', 'short_day', 'script_ready', 'sources', %s)", (Jsonb({'v': {'from': 'long'}, 'inserts': [{'marker': '1', 'kind': 'map'}]}),))
+db.x("INSERT INTO k_inserts (episode_id, marker, kind, path, status, note, spec) VALUES ('long', '1', 'map', '/m/1.mp4', 'ok', NULL, '{\"a\": 1}')")
+GOT, ANS = [], {'ready': {'1': {'path': '/m/v.mp4', 'kind': 'video', 'map916': True}}, 'fails': [], 'map_fails': [], 'maps': 1, 'total': 1}
+job = lambda p, b: (GOT.append((p, b)), ANS)[1]  # noqa: E731
+sh = lambda: db.q1("SELECT script->'v' AS v, meta->'kn2_studio' AS st FROM k_episodes WHERE id = 'sh'")  # noqa: E731
+check(factory.short_tick(ws, job) is None, 'короткие: выключено — делает КН2')
+db.x("UPDATE studio_directions SET fx_factory_py = 'TRUE' WHERE workspace_id = %s AND id = 'short_day'", (ws,))
+check(factory.short_tick(ws, job) is None, 'короткие: вставки длинного ещё не готовы — ждём')
+db.x("UPDATE k_episodes SET status = 'inserts_ready' WHERE id = 'long'")
+check(factory.short_tick(ws, job) is None, 'короткие: длинному подбирают живое видео — ждём')
+db.x("UPDATE k_episodes SET meta = '{\"live_video\": {}}' WHERE id = 'long'")
+r = factory.short_tick(ws, lambda p, b: 1 / 0)
+check(r and not r['ok'] and sh()['st']['tries'] == 1 and sh()['st']['state'] == 'fail', 'короткие: сбой — попытка посчитана', (r, sh()))
+r = factory.short_tick(ws, job)
+check(r and r['ok'] and GOT[-1][0] == '/vertical/inserts' and GOT[-1][1]['long_inserts'] == [{'marker': '1', 'kind': 'map', 'path': '/m/1.mp4', 'status': 'ok', 'note': '', 'spec': {'a': 1}}] and GOT[-1][1]['maps'] is True, 'короткие: задание серверу монтажа как у КН2', GOT)
+v = sh()['v']
+check(v['ready'] == ANS['ready'] and v['kn2']['ready_n'] == 1 and v['kn2']['total'] == 1 and v['from'] == 'long' and factory.short_tick(ws, job) is None, 'короткие: готовое — в сценарии, второй раз не делаем', v)
+t = factory.short_text('sh', dict(ANS, fails=[{'marker': '2', 'why': 'нет файла'}], total=2))
+check(factory.short_text('sh', ANS) == '' and 'готовы не все' in t and '[2] нет файла' in t and 'карта 9:16 1' in t, 'короткие: сообщение — только если что-то не встало', t)
+
 # ---------- 4. правки живого К4
 E = json.loads((ROOT / 'n8n' / 'К4_правки_23.12.json').read_text('utf-8'))
 check((n8nedit.EDITS_DIR / 'k4_2312.json').read_bytes() == (ROOT / 'n8n' / 'К4_правки_23.12.json').read_bytes(), 'файл правок в Студии = файл в репозитории')
@@ -163,6 +192,19 @@ C = lambda n: [[c['node'] for c in b] for b in w['connections'].get(n, {}).get('
 check(C('Загрузить эпизод') == [['Студия: фабрика вставок']] and C('Студия: фабрика вставок') == [['Делает n8n?']] and C('Делает n8n?') == [['Направления'], ['Сделала Студия']] and C('Направления') == [['Список вставок']] and C('Сделала Студия') == [],
       'граф: Студия → развилка → прежний ход или конец с одной строкой', (C('Загрузить эпизод'), C('Студия: фабрика вставок'), C('Делает n8n?')))
 nd = {n['name']: n for n in w['nodes']}
+K2 = json.loads(pathlib.Path(glob.glob(str(ROOT / 'n8n' / 'живые' / '*74cAgRYoBgtdcdnj.json'))[0]).read_text('utf-8'))
+for f in ('К5_правки_23.12.json', 'К4_правки_23.12.json'):      # обе правки КН2 ложатся друг за другом
+    for x in json.loads((ROOT / 'n8n' / f).read_text('utf-8'))['КН2']['edits']:
+        n8nedit._apply(K2, x['node'], x['field'], x['new'], x['old'])
+Q = next(n for n in K2['nodes'] if n['name'] == 'Сценарий коротких без вставок')['parameters']['query']
+db.x("UPDATE k_episodes SET script = script #- '{v,kn2}', meta = '{}'::jsonb WHERE id = 'sh'")
+pick = lambda: [x['id'] for x in db.q(Q.replace("'main'", "'" + ws + "'"))]  # noqa: E731
+a1 = pick()
+db.x("UPDATE k_episodes SET meta = '{\"kn2_studio\": {\"state\": \"fail\", \"tries\": 2}}' WHERE id = 'sh'")
+a2 = pick()
+db.x("UPDATE studio_directions SET fx_factory_py = 'FALSE' WHERE workspace_id = %s AND id = 'short_day'", (ws,))
+db.x("UPDATE k_episodes SET meta = '{}'::jsonb WHERE id = 'sh'")
+check((a1, a2, pick()) == ([], ['sh'], ['sh']), 'КН2 берёт короткий, только если Студия выключена или дважды не смогла', (a1, a2))
 check(nd['Студия: фабрика вставок']['onError'] == 'continueRegularOutput' and nd['Студия: фабрика вставок']['credentials'] == nd['Графика']['credentials'], 'Студия не ответила — прежний ход, ключ тот же')
 db.close()
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок {fails}')

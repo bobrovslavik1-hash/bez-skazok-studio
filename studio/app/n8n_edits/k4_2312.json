@@ -1,5 +1,5 @@
 {
- "about": "К4 «Фабрика вставок» 23.12 (задача 79): сначала спрашивает Студию (/internal/factory); сделала — процесс закончен (одной строкой, чтобы К3 пошёл дальше), нет — прежний ход. Вносит n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "about": "К4 «Фабрика вставок» и КН2 «Вставки 9:16» 23.12 (задача 79): К4 сначала спрашивает Студию (/internal/factory); сделала — процесс закончен (одной строкой, чтобы К3 пошёл дальше), нет — прежний ход. КН2 берёт сценарий, только если фабрика в Студии выключена или дважды не смогла. Вносит n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
  "К4": {
   "id": "5x8UJwEEGoi4E19a",
   "edits": [
@@ -87,6 +87,18 @@
      "output": 1
     },
     "why": "сделала — одна строка на выходе, К3 идёт дальше"
+   }
+  ]
+ },
+ "КН2": {
+  "id": "74cAgRYoBgtdcdnj",
+  "edits": [
+   {
+    "node": "Сценарий коротких без вставок",
+    "field": "parameters.query",
+    "old": "WHERE d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_inserts = 'TRUE'\n",
+    "new": "WHERE d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_inserts = 'TRUE'\n  -- 23.12 (задача 79): вставки 9:16 делает код Студии (factory.py); КН2 — запасной ход: выключено или Студия дважды не смогла\n  AND (upper(coalesce(to_jsonb(d)->>'fx_factory_py', 'FALSE')) <> 'TRUE' OR (e.meta->'kn2_studio'->>'state' = 'fail' AND (e.meta->'kn2_studio'->>'tries')::int >= 2))\n",
+    "why": "вставки 9:16 делает Студия, КН2 — запасной"
    }
   ]
  }

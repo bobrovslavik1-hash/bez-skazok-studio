@@ -58,6 +58,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
     threading.Thread(target=insfix.loop, name='insert-fix', daemon=True).start()   # ремонт вставок до записи (14.12, задача 47, fx_insert_fix)
+    threading.Thread(target=factory.loop, name='factory-short', daemon=True).start()   # вставки коротких 9:16 в коде (23.12, задача 79, fx_factory_py)
     threading.Thread(target=livevideo.loop, name='live-video', daemon=True).start()   # живое видео по сюжетам (23.12, задача 76, fx_live_video)
     threading.Thread(target=steps.loop, name='steps', daemon=True).start()   # шаги выпуска: сверка планов монтажа (22.12, задача 70)
     threading.Thread(target=tidy.loop, name='tidy-published', daemon=True).start()   # уборка после публикации (05.12, fx_tidy)

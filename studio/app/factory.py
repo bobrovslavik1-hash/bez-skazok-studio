@@ -263,3 +263,98 @@ def run(eid: str, only: list | None = None, ws: str = config.WORKSPACE, worker=N
     db.audit('auto', 'factory', dict(out, id=eid, only=only), ws)
     log.info('фабрика %s: %d вставок за %d с, не вышло %d', eid, out['n'], out['secs'], out['fail'])
     return out
+
+
+# ---------- вставки коротких 9:16 (вместо процесса n8n КН2) ----------
+# Сценарий коротких за 36 ч, у которого вставки 9:16 ещё не готовились. Ждём вставки длинного и его живое видео (короткий возьмёт те же
+# файлы), через 3 ч — всё равно: карточки и карта 9:16 от длинного не зависят. Две попытки; не вышло — делает КН2, как раньше.
+SHORT_SQL = """SELECT e.id, e.script, e.meta->'kn2_studio' AS st, (SELECT p.data FROM studio_layout_presets p WHERE p.workspace_id = d.workspace_id AND p.name = d.v_preset AND p.active) AS preset
+FROM k_episodes e JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id
+WHERE d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_inserts = 'TRUE' AND upper(d.fx_factory_py) = 'TRUE'
+  AND e.mode = 'sources' AND e.status IN ('script_ready', 'inserts_ready') AND jsonb_typeof(e.script->'inserts') = 'array'
+  AND e.created_at > now() - interval '36 hours' AND e.script->'v'->'kn2' IS NULL AND coalesce((e.meta->'kn2_studio'->>'tries')::int, 0) < 2
+  AND (e.created_at < now() - interval '3 hours' OR EXISTS (SELECT 1 FROM k_episodes l WHERE l.id = e.script->'v'->>'from'
+       AND l.status IN ('inserts_ready', 'used', 'recording', 'rendering', 'preview_ready', 'publish_requested', 'publishing', 'published', 'partial')
+       AND (l.status <> 'inserts_ready' OR l.meta ? 'live_video' OR l.updated_at < now() - interval '20 minutes'
+            OR NOT EXISTS (SELECT 1 FROM studio_directions ld WHERE ld.workspace_id = d.workspace_id AND ld.id = l.direction_id AND upper(ld.fx_live_video) = 'TRUE'))))
+ORDER BY e.created_at DESC LIMIT 1"""
+KIND_RU = {'card': 'карточка', 'video': 'видео'}
+
+
+def _job(path: str, body: dict, limit: float = 1200) -> dict:
+    """Задача сервера монтажа: поставить и дождаться итога."""
+    h = {'X-Worker-Key': config.WORKER_KEY}
+    r = httpx.post(config.WORKER_URL + path, headers=h, json=body, timeout=120)
+    r.raise_for_status()
+    jid, t0 = str(r.json().get('job_id') or ''), time.time()
+    if not jid:
+        raise FactoryError('сервер монтажа не принял задачу')
+    while time.time() - t0 < limit:
+        time.sleep(10)
+        try:
+            j = httpx.get(config.WORKER_URL + '/jobs/' + jid, headers=h, timeout=30).json()
+        except (httpx.HTTPError, ValueError):   # сервер перезапускается — подождём
+            continue
+        if j.get('status') == 'done':
+            return j.get('result') or {}
+        if j.get('status') in ('error', 'lost', 'cancelled'):
+            raise FactoryError(str(j.get('error') or j['status'])[:300])
+    raise FactoryError('дольше 20 минут')
+
+
+def short_text(eid: str, r: dict) -> str:
+    """Сообщение в бот — только если что-то не встало: сколько готово и почему нет остального."""
+    ready, fails, maps = r.get('ready') or {}, r.get('fails') or [], r.get('map_fails') or []
+    if not fails and not maps:
+        return ''
+    kinds: dict = {}
+    for x in ready.values():
+        k = 'карта 9:16' if x.get('map916') else KIND_RU.get(x.get('kind'), 'фото/скрин')
+        kinds[k] = kinds.get(k, 0) + 1
+    say = lambda xs, n: '; '.join(f"[{f.get('marker')}] {f.get('why')}" for f in xs[:n])  # noqa: E731
+    t = f"📱 КОРОТКИЙ · вставки готовы не все · {eid}\n🖼 {len(ready)} из {r.get('total') or len(ready)}" + (' (' + ', '.join(f'{k} {v}' for k, v in kinds.items()) + ')' if kinds else '') + '\n'
+    if fails:
+        t += '⚠️ Не встали (на их месте будет ведущий): ' + say(fails, 5) + '\n'
+    if maps:
+        t += '🗺 Карта 9:16 не нарисовалась — будет карта длинных: ' + say(maps, 3) + '\n'
+    return t + 'Записывать можно: монтаж возьмёт готовое.'
+
+
+def short_tick(ws: str = config.WORKSPACE, job=None) -> dict | None:
+    """Один сценарий коротких: вставки 9:16 → script.v.ready, итог — script.v.kn2 (их берёт монтаж КН3)."""
+    if not config.WORKER_KEY or not db.table_exists('k_inserts'):
+        return None
+    e = db.q1(SHORT_SQL, (ws,))
+    if not e:
+        return None
+    n = int((e['st'] or {}).get('tries') or 0) + 1
+    mark = lambda **k: db.x("UPDATE k_episodes SET meta = coalesce(meta, '{}'::jsonb) || %s WHERE id = %s", (Jsonb({'kn2_studio': dict(k, tries=n, at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))}), e['id']))  # noqa: E731
+    mark(state='run')                              # попытка — до сервера монтажа: Студия перезапустится — счёт не потеряется
+    rows_ = [{'marker': r['marker'], 'kind': r['kind'] or '', 'path': r['path'] or '', 'status': r['status'] or '', 'note': r['note'] or '', 'spec': r['spec'] or {}}
+             for r in db.q('SELECT marker, kind, path, status, note, spec FROM k_inserts WHERE episode_id = %s', (((e['script'].get('v') or {}).get('from') or ''),))]
+    try:
+        r = (job or _job)('/vertical/inserts', {'episode_id': e['id'], 'script': e['script'], 'long_inserts': rows_, 'preset': e['preset'] or None, 'maps': True})
+    except Exception as ex:  # noqa — после второй неудачи сценарий берёт КН2
+        mark(state='fail', why=str(ex)[:300])
+        log.warning('вставки 9:16 %s: %s', e['id'], ex)
+        return {'id': e['id'], 'ok': False, 'why': str(ex)[:300]}
+    fails = (r.get('fails') or []) + (r.get('map_fails') or [])
+    ready = r.get('ready') or {}
+    kn2 = {'at': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), 'ready_n': len(ready), 'total': r.get('total') or len(ready), 'maps': r.get('maps') or 0, 'fails': fails[:20], 'by': 'studio'}
+    db.x("UPDATE k_episodes SET script = jsonb_set(jsonb_set(script, '{v,ready}', %s, true), '{v,kn2}', %s, true), updated_at = now() WHERE id = %s", (Jsonb(ready), Jsonb(kn2), e['id']))
+    mark(state='done')
+    t = short_text(e['id'], r)
+    if t:
+        db.notify(t, 'episode', ws)
+    db.audit('auto', 'factory_short', {'id': e['id'], 'ready': len(ready), 'fails': len(fails)}, ws)
+    return {'id': e['id'], 'ok': True, 'ready': len(ready), 'fails': len(fails)}
+
+
+def loop() -> None:
+    time.sleep(75)
+    while True:
+        try:
+            short_tick()
+        except Exception as e:  # noqa — фабрика не должна ронять Студию
+            log.warning('фабрика коротких: %s', e)
+        time.sleep(60)
