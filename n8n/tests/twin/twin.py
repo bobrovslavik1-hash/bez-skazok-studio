@@ -99,7 +99,7 @@ def seed(sql: list):
     """Обе базы — в одно и то же начальное состояние."""
     ts = psql(DBN, "SELECT string_agg(format('%I', tablename), ',') FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('studio_workspaces')").strip()
     for d in (DBN, DBS):
-        psql(d, f'TRUNCATE {ts} RESTART IDENTITY CASCADE', *sql)
+        psql(d, f'TRUNCATE {ts} RESTART IDENTITY CASCADE', *sql, 'ANALYZE')   # ANALYZE — чтобы Postgres отдавал строки без ORDER BY в одном порядке обеим сторонам
 
 
 VOL = re.compile(r'(_at|^at|last|since|seen_at|updated|created|until|day)$')
