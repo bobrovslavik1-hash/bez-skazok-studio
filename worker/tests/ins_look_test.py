@@ -82,6 +82,42 @@ check('подпись: не шире карточки', p and p[1] <= 380, p)
 # --- монтаж целиком
 ep = 'ins-look'
 d, ins, tmp = app.epdir(ep), app.epdir(ep, 'inserts'), tempfile.mkdtemp()
+
+# ---------- субтитры под вставкой (23.12): не заходят под окошко, на светлом — тёмные буквы ----------
+Z = [{'marker': '1', 'kind': 'source_media', 'path': 'a.jpg', 'at_ms': 1000, 'dur_ms': 4000, 'layout': 'full_pip'},
+     {'marker': '2', 'kind': 'source_media', 'path': 'a.jpg', 'at_ms': 6000, 'dur_ms': 4000, 'layout': 'corner'},
+     {'marker': '3', 'kind': 'quote', 'path': 'q.mp4', 'at_ms': 11000, 'dur_ms': 4000, 'layout': 'full_pip'},
+     {'marker': '4', 'kind': 'number', 'path': 'n.mp4', 'at_ms': 16000, 'dur_ms': 4000, 'layout': 'full'},
+     {'marker': '5', 'kind': 'map', 'path': 'm.mp4', 'at_ms': 21000, 'dur_ms': 4000, 'layout': 'full_pip'},
+     {'marker': '6', 'kind': 'source_media', 'path': 'v.mp4', 'at_ms': 26000, 'dur_ms': 4000, 'layout': 'full_pip'},
+     {'marker': '7', 'kind': 'lower', 'path': 'l.mov', 'at_ms': 31000, 'dur_ms': 4000, 'layout': 'full_pip'},
+     {'marker': '101', 'kind': 'chapter', 'path': 'c.mov', 'at_ms': 36000, 'dur_ms': 3000, 'layout': 'full'}]
+tones = {'q.mp4': 'light', 'n.mp4': 'red', 'm.mp4': 'map'}
+zn = app.cap_zones(Z, {'pip_docs': True, 'pip_mix': True}, lambda p: (1600, 900), lambda p, m=False: tones.get(p, ''))
+check('зоны субтитров: окошко, цитата, цифра, карта, видео; угол, плашка и заставка — как обычно', [(z['a'] // 1000, z.get('cx'), z.get('split'), z.get('tone')) for z in zn] ==
+      [(1, 716, None, None), (11, None, 36, 'light'), (16, None, None, 'red'), (21, None, 36, 'map'), (26, 716, None, None)], zn)
+cue = [[1200 + 300 * i, 1450 + 300 * i, w] for i, w in enumerate('полностью прекращаются артиллерия, ракетные.'.split())]
+cue2 = [[11300 + 300 * i, 11550 + 300 * i, w] for i, w in enumerate('Она добавила, что переговоры 21 идут.'.split())]
+assf = os.path.join(tmp, 's.ass')
+app.words_to_ass_wide(cue + cue2, assf, '&H3539E5&', zones=zn)
+ev = [x for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue')]
+cx = [(int(x.split(',')[5]) + app.W - int(x.split(',')[6])) / 2 for x in ev if ',Sub,' in x]
+lt = [x for x in ev if ',SubL,' in x]
+check('фото с окошком: строка по центру карточки, правый край не доходит до окошка', cx and all(abs(c - 716) <= 1 for c in cx) and 716 + 23 * 22 < app.W - app.PIP2_PAD - app.PIP2_W, cx)
+check('светлая карточка: тёмный стиль, цифры без жёлтого', len(lt) == 6 and '4FD5FF' not in ''.join(lt), lt[:1])
+app.words_to_ass_wide(cue + cue2, assf, '&H3539E5&', 1000, 5000, zn)
+sh = [x for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue')]
+check('кусок ролика: зоны сдвинуты вместе со словами', len(sh) == 4 and all(',Sub,,1,488,' in x for x in sh), sh[:2])
+long_ = [[4000, 4300, 'слово'], [6500, 6800, 'дальше.']]      # слово держится до следующего, а кадр сменился
+app.words_to_ass_wide(long_, assf, '&H3539E5&', zones=zn)
+lg = [x for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue')]
+check('кадр сменился посреди слова — строка вернулась на место, слово второй раз не прыгает', len(lg) == 3 and ',1,488,' in lg[0] and '0:00:04.80,' in lg[0] and ',Sub,,0,0,0,,' in lg[1] and 'fscx108' not in lg[1], lg)
+app.words_to_ass_wide(cue + cue2, assf, '&H3539E5&')
+old = open(assf, encoding='utf-8').read()
+check('без новых вставок субтитры прежние до буквы', old.startswith(app.WIDE_HEAD) and 'SubL' not in old and all(',Sub,,0,0,0,,' in x for x in old.split('\n') if x.startswith('Dialogue')))
+for nm, col, want in (('li', (252, 235, 236), 'light'), ('re', (229, 57, 53), 'red'), ('da', (18, 18, 22), '')):
+    Image.new('RGB', (1920, 1080), col).save(tmp + '/%s.png' % nm)
+    check('фон под субтитрами: ' + (want or 'тёмный — как обычно'), app.cap_tone(tmp + '/%s.png' % nm) == want, app.cap_tone(tmp + '/%s.png' % nm))
 raw = os.path.join(d, 'raw.mp4')
 Image.new('RGB', (1920, 1080), (200, 60, 60)).save(tmp + '/host.png')
 subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', tmp + '/host.png', '-f', 'lavfi', '-i', 'sine=f=220:d=10', '-t', '10', '-r', '30',

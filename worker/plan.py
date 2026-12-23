@@ -1452,6 +1452,9 @@ class Plan:
                     hit = self.find_all(x, fr, lim)
                     if hit:
                         e = hit[-1]['end']
+                        if self.fxn('fx_short_inserts'):   # 23.12: окно поиска на два слова шире фразы — случайно совпавшее слово следующей («…именно мосты? Ну, так же») — уже мнение
+                            z = self.norm(x)[-1]
+                            e = next((k for k in range(max(hit[-1]['p'], e - 2), e) if self.WT[k] == z and _END.search(js_str(self.t[k]))), e)
                         pe = self.phrase_end(e)
                         a = (pe if pe - e <= 4 else e) + 1   # хвост фразы, сказанный чуть иначе, — ещё факты
                         break
@@ -1679,6 +1682,12 @@ class Plan:
                 add(_s(ms, 'marker'), 0)
             for p in self.inserts:
                 add(p['marker'], 1)
+            # 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного
+            for i, x in enumerate(self.script.get('spares') if self.fxn('fx_media') and isinstance(self.script.get('spares'), list) else [], 1):
+                si = x.get('seg') if isinstance(x, dict) else None
+                if isinstance(si, int) and not isinstance(si, bool) and si >= 0 and x.get('path'):
+                    pool.setdefault(si, []).append({'mk': 'ф%d' % i, 'file': {'kind': 'source_media', 'path': js_str(x['path']), 'spec': {'badge': js_str(_or(x.get('badge'), ''))}},
+                                                    'pri': .5, 'used': 0})
             free, last = [], 0
             for a, b in sorted(((p['at_ms'], p['at_ms'] + p['dur_ms']) for p in self.inserts), key=lambda x: x[0]):
                 if a - last > limit:
@@ -1696,11 +1705,11 @@ class Plan:
                     for t, k in starts:
                         if t <= at:
                             si = k
-                    c = min((x for x in pool.get(si, ()) if x['used'] < (1 if x['pri'] == 0 else 2)), key=lambda x: (x['pri'], x['used']), default=None)
+                    c = min((x for x in pool.get(si, ()) if x['used'] < (1 if x['pri'] < 1 else 2)), key=lambda x: (x['pri'], x['used']), default=None)
                     if not c:
                         break
                     c['used'] += 1
-                    fills.append({'marker': c['mk'] if c['pri'] == 0 else '%sп%d' % (c['mk'], c['used']), 'kind': c['file'].get('kind'), 'path': c['file'].get('path'),
+                    fills.append({'marker': c['mk'] if c['pri'] < 1 else '%sп%d' % (c['mk'], c['used']), 'kind': c['file'].get('kind'), 'path': c['file'].get('path'),
                                   'at_ms': jround(at), 'dur_ms': fill, 'layout': 'full_pip', 'badge': _or(self.spec_of(c['file']).get('badge'), ''), 'conf': 1, 'fill': True})
                     t0 = at + fill
         except Exception:  # noqa

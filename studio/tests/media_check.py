@@ -98,6 +98,73 @@ ASKED.clear()
 before = json.dumps(db.q("SELECT * FROM k_inserts WHERE episode_id = 'new' ORDER BY marker"), default=str)
 media.photo_pass('new', ask, ws)
 check(not ASKED and json.dumps(db.q("SELECT * FROM k_inserts WHERE episode_id = 'new' ORDER BY marker"), default=str) == before, 'второй проход ничего не меняет', ASKED)
+
+# ---------- свежие фото сюжета вместо второго показа того же (script.spares)
+db.x('CREATE TABLE IF NOT EXISTS k_items (id bigserial PRIMARY KEY, direction_id text, source_id bigint, source_name text, source_type text, url text, title text, summary text, media_url text, published_at timestamptz)')
+db.x("DELETE FROM k_items WHERE direction_id = 'news'")
+prop = db.q1("INSERT INTO studio_sources (workspace_id, direction_id, type, url, name, role) VALUES (%s, 'news', 'telegram', 'https://t.me/zzz', 'Рупор', 'propaganda') RETURNING id", (ws,))['id']
+U = 'https://cdn.example/'
+for k, (name, media_url, src_id, hours) in enumerate([('Канал А', U + 'mist.jpg?t=1', None, 2), ('Рупор', U + 'z.jpg', prop, 2), ('Канал Б', U + 'v.mp4', None, 2), ('Канал В', U + 'text.jpg', None, 3),
+                                                       ('Канал Г', U + 'same.jpg', None, 3), ('Канал Д', U + 'small.jpg', None, 4), ('Канал Е', U + 'dead.jpg', None, 4), ('Канал Ж', U + 'old.jpg', None, 60),
+                                                       ('Сайт', U + 'used.jpg', None, 1), ('Канал И', U + 'later.jpg', None, -1)], 1):
+    db.x("INSERT INTO k_items (direction_id, source_id, source_name, source_type, url, title, summary, media_url, published_at) VALUES ('news', %s, %s, 'telegram', %s, %s, 'подробности', %s, now() - make_interval(hours => %s))",
+         (src_id, name, 'https://t.me/c/%d' % k, 'Запись %d' % k, media_url, hours))
+SRC = {'S1-1': {'media_url': U + 'used.jpg?token=2', 'title': 'первый', 'source_name': 'Сайт', 'url': 'https://site.example/1', 'date': '2026-12-22T09:01'},
+       'S1-2': {'media_url': U + 'own.jpg', 'title': 'второй снимок того же', 'source_name': 'Агентство', 'url': 'https://ag.example/2', 'date': '2026-12-22T09:05'},
+       'S2-1': {'media_url': '', 'title': 'без фото', 'source_name': 'Сайт'}, 'S3-1': {'media_url': U + 'own3.jpg', 'title': 'сюжет не вошёл', 'source_name': 'Сайт'}}
+SCR = {'segments': [{'heading': 'Открытие', 'text': 'Второй сюжет отбора идёт первым [2]. Мнение.'}, {'heading': 'Мосты', 'text': 'Мост разбит [1]. Долгий разбор.'}], 'sources': SRC,
+       'inserts': [{'marker': '1', 'kind': 'source_media', 'source': 'S1-1', 'media_url': U + 'used.jpg?token=1'}, {'marker': '2', 'kind': 'screenshot', 'source': 'S2-1'}]}
+db.x("INSERT INTO k_episodes (id, direction_id, status, script) VALUES ('sp', 'news', 'inserts_ready', %s)", (Jsonb(SCR),))
+FILES['/m/sp_1.jpg'] = SIG['a']
+db.x("INSERT INTO k_inserts VALUES ('sp', '1', 'source_media', '{}', '/m/sp_1.jpg', 'ok', '')")
+SIGS = {'own.jpg': '1234123412341234', 'mist.jpg?t=1': '5678567856785678', 'text.jpg': '9abc9abc9abc9abc', 'same.jpg': SIG['a'], 'small.jpg': 'def0def0def0def0'}
+got_list, looked, small = [], [], set()
+
+
+def worker2(path, body, timeout=0):
+    if path == '/media':
+        f = body['url'].split('/')[-1]
+        if f not in SIGS:
+            raise RuntimeError('не скачалось')
+        FILES['/m/' + body['name'] + '.jpg'] = SIGS[f]
+        if f == 'small.jpg':
+            small.add('/m/' + body['name'] + '.jpg')
+        return {'path': '/m/' + body['name'] + '.jpg'}
+    r = worker(path, body)
+    for x, i in zip(r.get('photos') or [], body.get('items') or []):
+        if i['path'] in small:
+            x.update(w=400, h=300)
+    return r
+
+
+def ask2(purpose, eid, model, system, content, effort=''):
+    if purpose == 'media_spare':
+        got_list.append(content[0]['text'])
+        ids = [ln.split(' | ')[0] for ln in content[0]['text'].split('ЗАПИСИ С ФОТО')[1].strip().split('\n')]
+        return {'stories': [{'n': 2, 'ids': ids + ['p99']}, {'n': 7, 'ids': ids[:1]}, 'мусор']}
+    looked.append([c['text'] for c in content if c['type'] == 'text'])
+    return {'cards': [{'id': t.split('.')[0].split(' ')[1], 'what': 'мост', 'people': ['Юхим Гучний'] if 'Канал А' in t else [], 'kind': 'photo', 'graphic': False, 'fit': 'Канал В' not in t} for t in looked[-1]]}
+
+
+media._worker = worker2
+db.set_setting('media:cfg', {'spare_try': 9}, ws)
+r = media.spares('sp', ask2, ws)
+sp = db.q1("SELECT script->'spares' AS s FROM k_episodes WHERE id = 'sp'")['s']
+check(sorted(x.split(' | ')[1] for x in got_list[0].split('ЗАПИСИ С ФОТО')[1].strip().split('\n')) == ['Канал А', 'Канал В', 'Канал Г', 'Канал Д', 'Канал Е'],
+      'в подбор идут свежие записи с фото: без пропаганды, видео, старых, вышедших позже и уже стоящих', got_list[0][-300:])
+check([(x['seg'], x['badge']) for x in sp] == [(1, 'Источник: Агентство'), (1, 'Ефим Громкий — пропагандист, санкции ЕС · Источник: Канал А')] and r['kept'] == 2,
+      'к сюжету: снимок из его же источника и из ленты; текст картинкой, повтор, мелкое и нескачанное — нет; у пропагандиста метка', (sp, r))
+check(len(looked) == 1 and len(looked[0]) == 3 and all(x['media_id'] and x['path'].startswith('/m/spare_z2_') for x in sp), 'Claude смотрит только новые снимки, паспорта записаны', looked)
+n = media.spares('new', lambda *a, **k: {'stories': []}, ws)
+check(n == {'tried': 0, 'kept': 0}, 'ничего нового — всё как раньше', n)
+
+
+def boom(*a, **k):
+    raise RuntimeError('Claude не ответил')
+
+
+db.x("UPDATE k_episodes SET meta = '{}', script = script - 'spares' WHERE id = 'sp'")
+check(media.prep('sp', boom, {}, ws) in ('done', 'error') and not (db.q1("SELECT script->'spares' AS s FROM k_episodes WHERE id = 'sp'")['s']), 'сбой подбора — выпуск идёт без свежих фото')
 db.close()
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок {fails}')
 sys.exit(1 if fails else 0)

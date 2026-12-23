@@ -27,7 +27,7 @@ import plan  # noqa: E402
 JS, RUN = os.path.join(ROOT, 'n8n', 'К5_Монтажный_план.js'), os.path.join(ROOT, 'n8n', 'tests', 'plan_run.js')
 # переключатели новостей на 22.12 (Студия → Направления)
 NEWS = dict(id='news', name='Без сказок — новости', brand_color='#111111', accent_color='#E53935', logo_url='', shorts=3, pause_cut_ms=700, pause_keep_ms=150,
-            cut_pauses='TRUE', cut_retakes='TRUE', host_on_camera='TRUE', fx_zoom='FALSE', fx_multicam='FALSE', fx_keyguard='FALSE', fx_ins_look='FALSE', fx_short_inserts='FALSE', fx_sub_fix='FALSE',
+            cut_pauses='TRUE', cut_retakes='TRUE', host_on_camera='TRUE', fx_zoom='FALSE', fx_multicam='FALSE', fx_keyguard='FALSE', fx_ins_look='FALSE', fx_short_inserts='FALSE', fx_sub_fix='FALSE', fx_media='FALSE',
             **{k: 'TRUE' for k in ('fx_sfx fx_bleep fx_denoise fx_speedup fx_shorts_fit fx_long_inserts fx_smart_anchors fx_clean_shots fx_pip_docs fx_exit fx_read_time '
                                    'fx_file_check fx_anchor_order fx_fast_redo fx_pip_mix fx_soft_cuts fx_align fx_max_host fx_stinger fx_stinger_gap fx_retake_window '
                                    'fx_chunk_by_cuts fx_hidden_pauses fx_stinger_quiet fx_review_reel fx_short_chunks fx_corner fx_script_align fx_audio_master').split()})
@@ -190,8 +190,17 @@ def spoil(rnd, words, script):
     return W, sc, SIL
 
 
+def with_spares(rnd, sc):
+    """23.12: свежие фото сюжетов (script.spares) — вместе с тем, что может прийти битым."""
+    n = max(1, len(sc.get('segments') or []))
+    sp = [{'seg': rnd.randrange(n), 'path': '/m/spare_%d.jpg' % i, 'badge': rnd.choice(['Источник: Канал', '', None])} for i in range(rnd.randint(1, 20))]
+    return dict(sc, spares=sp + rnd.sample([None, {'seg': '2', 'path': '/m/x.jpg'}, {'seg': -1, 'path': '/m/x.jpg'}, {'seg': 0}, {'seg': 1.5, 'path': '/m/x.jpg'}, 'текст'], rnd.randint(0, 3)))
+
+
 def random_case(rnd, words, script):
     W, sc, SIL = spoil(rnd, words, script)
+    if rnd.random() < .6:
+        sc = with_spares(rnd, sc)
     if rnd.random() < .5:
         d = dict(NEWS)
         for k in rnd.sample(FLAGS, rnd.randint(0, 5)):
@@ -267,6 +276,8 @@ def main():
                 cases.append(case(w, s, d))
             names.append('%s · живое видео' % os.path.basename(f))
             cases.append(case(w, s, NEWS, inserts(s, live=2)))
+            names.append('%s · новый вид, свежие фото' % os.path.basename(f))
+            cases.append(case(w, with_spares(random.Random(7), s), dict(NEWS, fx_ins_look='TRUE', fx_short_inserts='TRUE', fx_sub_fix='TRUE', fx_media='TRUE')))
         for k in range(a.n):
             rnd = random.Random(a.seed * 100003 + k)
             w, s = rnd.choice(recs)

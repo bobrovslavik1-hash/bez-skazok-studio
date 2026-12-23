@@ -39,10 +39,17 @@
     "why": "слова карточки — вместе со вставкой"
    },
    {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "...(live ? { live: true } : {}) });\n  posOf[",
+    "new": "...(live ? { live: true } : {}) });\n  posOf[",
+    "why": "слова карточки — вместе со вставкой"
+   },
+   {
     "node": "Направления",
     "field": "parameters.query",
     "old": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear FROM",
-    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look, coalesce(to_jsonb(studio_directions)->>'fx_short_inserts', 'FALSE') AS fx_short_inserts, coalesce(to_jsonb(studio_directions)->>'fx_sub_fix', 'FALSE') AS fx_sub_fix FROM",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_media', 'FALSE') AS fx_media, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look, coalesce(to_jsonb(studio_directions)->>'fx_short_inserts', 'FALSE') AS fx_short_inserts, coalesce(to_jsonb(studio_directions)->>'fx_sub_fix', 'FALSE') AS fx_sub_fix FROM",
     "why": "план видит новые переключатели: вид вставок, вставки в шортсах, субтитры по сценарию"
    },
    {
@@ -72,6 +79,34 @@
     "old": "...(live ? { live: true } : {}) });\n  posOf[",
     "new": "...(live ? { live: true } : {}), ...cardWords(file.kind, it) });\n  posOf[",
     "why": "слова карточки — вместе со вставкой"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);\n",
+    "new": "  for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);\n  // 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного\n  if (FXN('fx_media') && Array.isArray(script.spares)) script.spares.forEach((x, i) => { const si = x && typeof x.seg === 'number' ? x.seg : -1; if (Number.isInteger(si) && si >= 0 && x.path) (pool[si] = pool[si] || []).push({ mk: 'ф' + (i + 1), file: { kind: 'source_media', path: String(x.path), spec: { badge: String(x.badge || '') } }, pri: 0.5, used: 0 }); });\n",
+    "why": "свежие фото сюжета — раньше повторов"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      const c = (pool[si] || []).filter(x => (x.pri === 0 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];\n",
+    "new": "      const c = (pool[si] || []).filter(x => (x.pri < 1 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];\n",
+    "why": "свежее фото — один раз"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      if (hit.length) { const e = hit[hit.length - 1].end, pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break; }   // хвост фразы, сказанный чуть иначе, — ещё факты\n",
+    "new": "      if (hit.length) {\n        let e = hit[hit.length - 1].end;\n        // 23.12 (fx_short_inserts): окно поиска на два слова шире фразы — случайно совпавшее слово следующей («…именно мосты? Ну, так же») — уже мнение\n        if (FXN('fx_short_inserts')) { const z = norm(s).slice(-1)[0]; for (let k = Math.max(hit[hit.length - 1].p, e - 2); k < e; k++) if (WT[k] === z && /[.!?…]$/.test(W[k].t)) { e = k; break; } }\n        const pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break;   // хвост фразы, сказанный чуть иначе, — ещё факты\n      }\n",
+    "why": "мнение начинается с начала фразы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      fills.push({ marker: c.pri === 0 ? c.mk : c.mk + 'п' + c.used,",
+    "new": "      fills.push({ marker: c.pri < 1 ? c.mk : c.mk + 'п' + c.used,",
+    "why": "номер свежего фото"
    }
   ]
  },

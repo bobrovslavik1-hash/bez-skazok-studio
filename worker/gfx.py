@@ -1394,7 +1394,7 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
     масштаб и подписи — только в безопасной зоне площадок (y 300–1240). Без canvas — как было, 1920×1080."""
     W, H = canvas if canvas else (_GW, _GH)
     vert = H > W
-    ylo, yhi = (300, 1240) if vert else (20, H - 20)
+    ylo, yhi = (300, 1240) if vert else (20, H - (190 if canvas is None else 20))   # 16:9: внизу субтитры — подписей городов под ними нет
     adm, hyd = _load_geo()
     if not adm:
         raise RuntimeError('нет data/admin1.json')
@@ -1480,7 +1480,7 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
         rr = to_px(_bbox(reg)[2], lat)[0] + 40
         if rr > cl and rr + 640 < W:
             cl = rr
-    cardw = 720 if left_card else max(460, min(720, int(W - cl - 40)))   # табличка не уходит за край кадра (Кременчуг, 22.12)
+    cardw = 720 if left_card else max(460, min(720, int(W - cl - 72)))   # табличка не уходит за край кадра (Кременчуг, 22.12)
     if vert:
         cardw = W - 120
         boxes.append((40, py + 110, W - 40, py + 470))
@@ -1643,6 +1643,9 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
            f"@keyframes pop{{from{{opacity:0;transform:scale(.2)}}to{{opacity:1;transform:scale(1)}}}}"
            f"@keyframes ring{{0%{{opacity:.9;transform:scale(.3)}}100%{{opacity:0;transform:scale(1.7)}}}}"
            f"@keyframes cin{{from{{opacity:0;transform:translate({'30px' if left_card else '-30px'},-50%)}}to{{opacity:1;transform:translate(0,-50%)}}}}")
+    if not vert and not left_card:   # справа над табличкой — врезка, под ней — окошко ведущего: табличка ниже ростом, между ними воздух
+        css += (f".card{{padding:20px 34px 22px}}.kick{{font-size:24px;margin-bottom:6px}}.nm{{font-size:{int(fs * .9)}px}}.sub{{font-size:29px;margin-top:8px}}"
+                f".co{{font-size:21px;margin-top:6px}}.dt{{font-size:26px;margin-top:12px;padding:5px 12px}}")
     if vert:   # 9:16: карточка под точкой по центру, врезка и масштаб — внутри безопасной зоны площадок
         css += (f".card{{transform:none;text-align:center;max-width:none;animation-name:cinv}}.ins{{top:{ylo}px}}"
                 f".sc{{bottom:auto;top:{ylo + 24}px}}@keyframes cinv{{from{{opacity:0;transform:translateY(30px)}}to{{opacity:1;transform:none}}}}")

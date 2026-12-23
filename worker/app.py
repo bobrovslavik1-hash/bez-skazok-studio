@@ -3222,7 +3222,7 @@ def ass_txt(x):
     return str(x).replace('{', '(').replace('}', ')').replace('\\', '/')
 
 
-def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34):
+def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34, digits='&H4FD5FF&'):
     """Реплика [(начало, конец, слово)] → по строке ASS на каждое слово: оно подсвечено цветом канала и чуть «подпрыгивает»,
     цифры в остальное время — жёлтые. Длинная реплика — в две строки, перенос одинаковый для всех слов (строка не прыгает)."""
     words = [ass_txt(mask_mat(w[2])).upper() if upper else ass_txt(mask_mat(w[2])) for w in cue]
@@ -3235,22 +3235,99 @@ def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34):
         for i, w in enumerate(words):
             if i == j:
                 w = '{\\1c%s\\fscx%d\\fscy%d\\t(0,140,\\fscx100\\fscy100)}%s{\\r}' % (accent, pop, pop, w)
-            elif re.search(r'\d', w):
-                w = '{\\1c&H4FD5FF&}%s{\\r}' % w
+            elif digits and re.search(r'\d', w):
+                w = '{\\1c%s}%s{\\r}' % (digits, w)
             line += ('\\N' if i == br else (' ' if i else '')) + w
         out.append(line)
     return out
 
 
-def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34):
+def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34, zones=()):
+    """zones (23.12, cap_zones) — что под субтитрами: перенос — один на всю реплику, а место и цвет — по кадру, на котором слово звучит
+    (сменился кадр посреди слова — строка меняется вместе с ним, посередине перехода)."""
     ev = []
-    for cue in cues:
-        lines = karaoke_lines(cue, accent, upper, pop, split_at)
+    for ci, cue in enumerate(cues):
+        nxt = cues[ci + 1][0][0] if ci + 1 < len(cues) else 1e12      # 23.12: строка уходит, когда началась следующая (была видна ещё до 0,2 с поверх неё)
+        end = max(cue[-1][1], cue[-1][0] + 250)
+        zs = [dict(z, a=z['a'] + CAP_FADE, b=z['b'] - CAP_FADE) for z in zones if z['a'] < end and z['b'] > cue[0][0]]
+        sp = min([z['split'] for z in zs if z.get('split')] + [split_at])
+        looks = {('', pop): karaoke_lines(cue, accent, upper, pop, sp)}
         for j, w in enumerate(cue):
             a = w[0]
-            b = cue[j + 1][0] if j + 1 < len(cue) else max(w[1], w[0] + 250)
-            ev.append('Dialogue: 0,%s,%s,%s,,0,0,0,,%s' % (ass_time(a), ass_time(max(b, a + 40)), style, lines[j]))
+            b = max(cue[j + 1][0] if j + 1 < len(cue) else min(max(w[1], w[0] + 250), max(nxt, a)), a + 40)
+            cuts = [a] + sorted({x for z in zs for x in (z['a'], z['b']) if a + 60 < x < b - 60}) + [b]
+            for n, (x, y) in enumerate(zip(cuts, cuts[1:])):
+                z = next((z for z in zs if z['a'] <= (x + y) / 2 < z['b']), {})
+                tone, cx = z.get('tone') or '', z.get('cx')
+                key = (tone, 100 if n else pop)      # после смены кадра слово второй раз не подпрыгивает
+                if key not in looks:
+                    looks[key] = karaoke_lines(cue, CAP_TONES[tone][1] if tone else accent, upper, key[1], sp, **({'digits': CAP_TONES[tone][2]} if tone else {}))
+                ml, mr = (max(1, 2 * cx - W), max(1, W - 2 * cx)) if cx else (0, 0)     # поля строки: середина текста — cx
+                ev.append('Dialogue: 0,%s,%s,%s,,%d,%d,0,,%s' % (ass_time(x), ass_time(y), CAP_TONES[tone][0] if tone else style, ml, mr, looks[key][j]))
     return ev
+
+
+# Субтитры и вставка под ними (23.12, edl.pip_look = 2). Тон: стиль ASS, цвет звучащего слова (пусто — цвет канала), цвет цифр (пусто — как текст)
+CAP_TONES = {'light': ('SubL', '&H2222C6&', ''), 'red': ('SubR', '&H4FD5FF&', ''), 'map': ('SubM', '&H2222C6&', '')}
+CAP_PIP_CX = 716      # середина карточки фото, когда ведущий в окошке справа (card_geom)
+CAP_FADE = 200        # вставка проявляется и уходит за 0,4 с — субтитры меняются посередине
+
+
+def cap_tone(path, on_map=False):
+    """Фон графики под субтитрами: 'light' — светлый и ровный (буквы тёмные, без обводки), 'red' — яркий фон темы (слово жёлтым), 'map' — светлая
+    карта, '' — как обычно."""
+    import numpy as np
+    t = 0.0
+    try:
+        t = float(probe(path)['duration']) * .6
+    except Exception:  # noqa — картинка
+        pass
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % t, '-i', path, '-frames:v', '1', '-vf', 'scale=160:90,format=rgb24', '-f', 'rawvideo', '-'],
+                       capture_output=True, timeout=30).stdout
+    if len(r) < 160 * 90 * 3:
+        return ''
+    a = np.frombuffer(r[:160 * 90 * 3], np.uint8).reshape(90, 160, 3)[76:88, 28:132].astype(float)
+    y = a @ np.array([.299, .587, .114])
+    if on_map:      # светлая карта: реки и границы под буквами — тёмные буквы с белым ореолом, как подписи городов
+        return 'map' if y.mean() >= 170 else ''
+    if y.std() > 16:
+        return ''
+    m = a.reshape(-1, 3).mean(0)
+    return 'light' if y.mean() >= 185 else 'red' if m[0] - max(m[1], m[2]) >= 80 and m[0] >= 150 else ''
+
+
+def cap_zones(ins, edl, size=None, tone=None):
+    """Где субтитрам нужно другое место или цвет: ведущий в окошке справа — строка по центру карточки (у графики — короче, в две строки),
+    светлая или красная карточка — свои цвета. ins — вставки плана; size(path) → (ширина, высота), tone(path) — для проверок."""
+    size = size or (lambda p: (lambda pr: (pr['width'], pr['height']))(probe(p)))
+    out = []
+    for it in ins:
+        kind, lay = str(it.get('kind') or ''), it.get('layout', 'full_pip')
+        if kind in ('chapter', 'stinger') or kind in gfx.OVERLAY_KINDS:
+            continue
+        at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
+        z = {'a': int(at * 1000), 'b': int((at + du) * 1000)}
+        try:
+            if kind in gfx.CARD_KINDS:
+                if lay != 'full':
+                    z['split'] = 36
+                tn = (tone or cap_tone)(it['path'], kind == 'map')
+                if tn:
+                    z['tone'] = tn
+            else:
+                mw, mh = size(it['path'])
+                video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
+                if video and mw / float(mh) >= 1.5:      # видео на весь кадр
+                    if lay != 'full':
+                        z['cx'] = CAP_PIP_CX
+                elif lay not in ('corner', 'full') and edl.get('pip_docs') and (kind == 'screenshot' or edl.get('pip_mix')):
+                    z['cx'] = CAP_PIP_CX
+        except Exception as e:  # noqa — эта вставка: субтитры как обычно
+            print('субтитры под вставкой %s — как обычно: %s' % (it.get('marker'), str(e)[:120]), flush=True)
+            continue
+        if len(z) > 2:
+            out.append(z)
+    return sorted(out, key=lambda z: z['a'])
 
 
 def make_ass(words, path, accent='&H3539E5&', low=520):
@@ -3288,7 +3365,7 @@ def wide_cues(words):
     return cues
 
 
-def words_to_ass_wide(words, path, accent, shift_ms=None, span_ms=None):
+def words_to_ass_wide(words, path, accent, shift_ms=None, span_ms=None, zones=()):
     """Субтитры длинного видео по словам ([[начало, конец, слово]] в мс): реплики как в SRT, активное слово подсвечено.
     shift_ms/span_ms (10.12, куски по склейкам записи): только реплики куска — время от его начала (shift_ms), длина span_ms."""
     cues = wide_cues(words)
@@ -3298,7 +3375,9 @@ def words_to_ass_wide(words, path, accent, shift_ms=None, span_ms=None):
     if not cues:
         return False
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(WIDE_HEAD + '\n'.join(karaoke_events(cues, 'Sub', accent, split_at=44)) + '\n')
+        if zones and shift_ms:
+            zones = [dict(z, a=z['a'] - shift_ms, b=z['b'] - shift_ms) for z in zones]
+        f.write((WIDE_HEAD_Z if zones else WIDE_HEAD) + '\n'.join(karaoke_events(cues, 'Sub', accent, split_at=44, zones=zones)) + '\n')
     return True
 
 
@@ -3307,6 +3386,13 @@ WIDE_HEAD = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\
              'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
              'Style: Sub,%s,52,&H00FFFFFF,&H000000FF,&H00101010,&H96000000,0,0,0,0,100,100,0,0,1,4.5,1.5,2,140,140,66,1\n\n'
              '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % SUB_FONT
+
+
+# те же субтитры плюс стили по фону: тёмные буквы без обводки на светлой карточке, белые с мягкой обводкой на красной, тёмные с ореолом на карте
+WIDE_HEAD_Z = WIDE_HEAD.replace('\n\n[Events]', ('\nStyle: SubL,%s,52,&H00191512,&H000000FF,&H00FFFFFF,&H96000000,0,0,0,0,100,100,0,0,1,0,0,2,140,140,66,1'
+                                               '\nStyle: SubR,%s,52,&H00FFFFFF,&H000000FF,&H00101018,&H96000000,0,0,0,0,100,100,0,0,1,3,1,2,140,140,66,1'
+                                               '\nStyle: SubM,%s,52,&H00191512,&H000000FF,&H00FFFFFF,&H96000000,0,0,0,0,100,100,0,0,1,5,0,2,140,140,66,1') % ((SUB_FONT,) * 3)
+                                + '\n\n[Events]', 1)
 
 
 def srt_to_ass_wide(srt, path, shift_ms=None, span_ms=None):
@@ -4421,7 +4507,13 @@ def do_render(ep, edl):
             sfx_ev += [(0.0, 'whoosh', .12)] + [(pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times()]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
     subs_ass = os.path.join(out, 'subs_wide.ass')
-    has_subs = bool(words_to_ass_wide(cap['words'], subs_ass, ass_color(brand.get('accent_color'))) or srt_to_ass_wide(cap['srt'], subs_ass))
+    czones = []
+    if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts') and not edl.get('_safe'):   # 23.12: строка не заходит под окошко, на светлом — тёмные буквы
+        try:
+            czones = cap_zones(ins, edl)
+        except Exception as e:  # noqa
+            print('субтитры по вставкам не вышли, ставлю прежние:', str(e)[:200], flush=True)
+    has_subs = bool(words_to_ass_wide(cap['words'], subs_ass, ass_color(brand.get('accent_color')), zones=czones) or srt_to_ass_wide(cap['srt'], subs_ass))
     tmp_files = list(ov.values())
     pip2 = None      # 23.12: новый вид окошка ведущего (edl.pip_look = 2); не вышло — прежнее окошко
     if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts'):
@@ -4474,7 +4566,7 @@ def do_render(ep, edl):
         if has_subs:   # свои субтитры куска: только его реплики, время от начала куска
             pth = os.path.join(out, 'subs_k%d.ass' % Zms)
             span = int((L1 + 1.0) * 1000)
-            ok_ = (words_to_ass_wide(cap['words'], pth, sub_acc, Zms, span) if wide_cues(cap['words'])
+            ok_ = (words_to_ass_wide(cap['words'], pth, sub_acc, Zms, span, czones) if wide_cues(cap['words'])
                    else srt_to_ass_wide(cap['srt'], pth, Zms, span))
             if ok_:
                 subs_l = pth
@@ -4695,8 +4787,8 @@ def do_render(ep, edl):
                 except Exception:
                     md = du
                 hold = ('tpad=stop_mode=clone:stop_duration=%.3f,' % (du - md + 0.1)) if du > md + 0.05 else ''
-                ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.05)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
-                      % (ii, FPS, hold, W * 2, H * 2, W, H, FPS))
+                ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+%s)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
+                      % (ii, FPS, hold, W * 2, H * 2, '0.00012*on,1.02' if kind == 'map' else '0.00045*on,1.05', W, H, FPS))   # у карты свой наезд, табличка — у края кадра
             elif is_video:  # горизонтальное видео — на весь кадр без полос
                 args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
                 ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, W, H, W, H)

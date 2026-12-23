@@ -699,7 +699,12 @@ if (OPS.length) try {
     let a = -1;
     for (const s of sentsOf(segs[si]).slice(-2).reverse()) {   // конец фактов: последняя (или предпоследняя) фраза сюжета, последний дубль
       const hit = findAll(s, from, lim);
-      if (hit.length) { const e = hit[hit.length - 1].end, pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break; }   // хвост фразы, сказанный чуть иначе, — ещё факты
+      if (hit.length) {
+        let e = hit[hit.length - 1].end;
+        // 23.12 (fx_short_inserts): окно поиска на два слова шире фразы — случайно совпавшее слово следующей («…именно мосты? Ну, так же») — уже мнение
+        if (FXN('fx_short_inserts')) { const z = norm(s).slice(-1)[0]; for (let k = Math.max(hit[hit.length - 1].p, e - 2); k < e; k++) if (WT[k] === z && /[.!?…]$/.test(W[k].t)) { e = k; break; } }
+        const pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break;   // хвост фразы, сказанный чуть иначе, — ещё факты
+      }
       const f = findFuzzyAll(s, from, true, lim);
       if (f.length) { a = phraseEnd(f[f.length - 1].end) + 1; break; }
     }
@@ -848,6 +853,8 @@ if (MAXH && HOST_CAM) try {
   const addC = (mk, file, pri) => { const si = segOfMk[String(mk)]; if (si === undefined || !file || !PICT.includes(String(file.kind)) || (pool[si] || []).some(x => x.mk === String(mk))) return; (pool[si] = pool[si] || []).push({ mk: String(mk), file, pri, used: 0 }); };
   for (const ms of missed) addC(ms.marker, byMarker[String(ms.marker)], 0);
   for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);
+  // 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного
+  if (FXN('fx_media') && Array.isArray(script.spares)) script.spares.forEach((x, i) => { const si = x && typeof x.seg === 'number' ? x.seg : -1; if (Number.isInteger(si) && si >= 0 && x.path) (pool[si] = pool[si] || []).push({ mk: 'ф' + (i + 1), file: { kind: 'source_media', path: String(x.path), spec: { badge: String(x.badge || '') } }, pri: 0.5, used: 0 }); });
   const cover = inserts.map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((a, b) => a[0] - b[0]);
   const free = []; let last = 0;
   for (const [a, b] of cover) { if (a - last > LIMIT) free.push([last, a]); last = Math.max(last, b); }
@@ -858,11 +865,11 @@ if (MAXH && HOST_CAM) try {
       const at = t0 + Math.min(15000, (b - t0 - FILL) / 2);
       if (at + FILL > b - 1500 || at > total - 4000) break;
       const si = segAtT(at);
-      const c = (pool[si] || []).filter(x => (x.pri === 0 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];
+      const c = (pool[si] || []).filter(x => (x.pri < 1 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];
       if (!c) break;
       c.used++;
       const spec = typeof c.file.spec === 'string' ? JSON.parse(c.file.spec || '{}') : (c.file.spec || {});
-      fills.push({ marker: c.pri === 0 ? c.mk : c.mk + 'п' + c.used, kind: c.file.kind, path: c.file.path, at_ms: Math.round(at), dur_ms: FILL, layout: 'full_pip', badge: spec.badge || '', conf: 1, fill: true });
+      fills.push({ marker: c.pri < 1 ? c.mk : c.mk + 'п' + c.used, kind: c.file.kind, path: c.file.path, at_ms: Math.round(at), dur_ms: FILL, layout: 'full_pip', badge: spec.badge || '', conf: 1, fill: true });
       t0 = at + FILL;
     }
   }
