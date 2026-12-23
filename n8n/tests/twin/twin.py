@@ -278,6 +278,23 @@ class Twin:
             out.setdefault(x['workflowId'], []).append(self.runs.execution(x['id']))
         return out, list(self.mock.hits)
 
+    def cover(self, es):
+        """Что из процессов уже сверено: узлы, их выходы, «ничего не вернул», «ошибка» — копится в TWIN_COVER, итог — cover.py."""
+        p = os.environ.get('TWIN_COVER')
+        if not p:
+            return
+        c = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+        for wid, exs in es.items():
+            for e in exs:
+                for nn, rr in e['data']['resultData']['runData'].items():
+                    for r in rr:
+                        outs = [i for i, o in enumerate((r.get('data') or {}).get('main') or []) if o]
+                        tags = c.setdefault(wid, {}).setdefault(nn, [])
+                        for t in [f'выход {i}' for i in outs] or (['ошибка'] if r.get('error') else ['пусто']):
+                            if t not in tags:
+                                tags.append(t)
+        json.dump(c, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+
     def case(self, name, fid, items, sql, tables=(), norm=(), order=True, skip_nodes=(), after=None, reset=None, hits=None, ignore=None):
         """Один сценарий: одинаковая база, одинаковый вход → сравнить запросы наружу, базу и выход каждого узла."""
         nf = normal(self.times + list(norm) + [(re.escape(MOCK), 'MOCK')])
@@ -328,6 +345,7 @@ class Twin:
                     d += diff(nf(trim(pj)), nf(trim(qj)), f'узел «{nn}»', lim=5)
         if ignore:
             d = [x for x in d if not re.search(ignore, x)]
+        self.cover(es)
         ok = not d
         self.good += ok; self.bad += not ok
         print(('  ок  ' if ok else '  РАЗНИЦА ') + f'{name}: запросов {len(a)}, узлов {nodes_n}, n8n {tn:.1f} с, Студия {ts:.1f} с', flush=True)
