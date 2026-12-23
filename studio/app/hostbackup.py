@@ -1,7 +1,8 @@
 """Копии того, чего нет в копии базы (Главный план 4.2, 18.12): секреты сервера и процессы n8n — каждую ночь.
 
 Зачем. Ночная копия базы (backup.py) нарочно без ключей. Умрёт сервер — без копии секретов все 18 входов n8n, ключ
-шифрования n8n, studio.env, worker.env, ключ Google, compose и Caddyfile пришлось бы собирать заново руками.
+шифрования n8n, studio.env, worker.env, ключ Google, compose и Caddyfile пришлось бы собирать заново руками. С 23.12 (задача 80) в архиве
+секретов — и ключи самой Студии (Facebook, Threads, Instagram, Telegram-канал, Apify, Gemini, входы процессов): vault.dump().
 
 Как устроено (пароля на сервере нет):
   • Ключ копий — пара age (X25519). Открытая часть («получатель», age1…) лежит в Студии: ею сервер каждую ночь шифрует архив.
@@ -164,6 +165,11 @@ def check_secrets(raw: bytes) -> dict:
                 counts[k] = len(json.loads(tf.extractfile(members[path]).read()))
             except ValueError as e:
                 raise CopyError(f'{path} не разбирается: {str(e)[:80]}') from e
+    if 'host/studio-keys.json' in members:   # 23.12: ключи и входы самой Студии
+        try:
+            counts['studio_keys'] = len(json.loads(tf.extractfile(members['host/studio-keys.json']).read())['rows'])
+        except (ValueError, KeyError, TypeError) as e:
+            raise CopyError('host/studio-keys.json не разбирается') from e
     return {'files': len(files), 'paths': [f['path'] for f in files], 'missing': man.get('missing') or [],
             'n8n_version': man.get('n8n_version'), 'host': man.get('host'), 'created_at': man.get('created_at'), **counts}
 
@@ -198,7 +204,7 @@ def caption(kind: str, row: dict) -> str:
                 f"{_size(row['bytes'])}\nВходов и ключей внутри нет. Как восстановить — docs/АВАРИЯ.md.")
     if kind == 'secrets':
         return (f"🔐 Копия секретов · {d} · {_size(row['bytes'])}\nЗашифрована ключом копий: открывается только твоим паролем. "
-                f"Внутри: входы n8n ({m.get('credentials', '?')}), процессы ({m.get('workflows', '?')}), файлов {m.get('files', '?')} — "
+                f"Внутри: входы n8n ({m.get('credentials', '?')}), ключи и входы Студии ({m.get('studio_keys', 'нет')}), процессы ({m.get('workflows', '?')}), файлов {m.get('files', '?')} — "
                 f".env, studio.env, worker.env, ключ Google, compose, Caddyfile.\nКонтрольная сумма …{row['sha256'][-8:]}. "
                 "Как открыть — docs/АВАРИЯ.md.")
     return ''
@@ -250,7 +256,7 @@ def check_password(password: str, ws: str = config.WORKSPACE) -> dict:
             out['copy'] = {'name': row['name'], 'ok': False, 'error': str(e)[:200]}
         else:
             out['copy'] = {'name': row['name'], 'ok': True, 'at': row['created_at'].isoformat(),
-                           **{x: info.get(x) for x in ('files', 'workflows', 'credentials', 'missing')}}
+                           **{x: info.get(x) for x in ('files', 'workflows', 'credentials', 'studio_keys', 'missing')}}
     return out
 
 
@@ -283,7 +289,7 @@ def put(kind: str, raw: bytes, meta: dict | None = None, ws: str = config.WORKSP
     if kind == 'code':
         db.x('DELETE FROM studio_host_backups WHERE workspace_id = %s AND kind = %s AND id NOT IN '
              '(SELECT id FROM studio_host_backups WHERE workspace_id = %s AND kind = %s ORDER BY created_at DESC LIMIT %s)', (ws, kind, ws, kind, KEEP_CODE))
-    return {**row, 'created_at': row['created_at'].isoformat(), **{x: info.get(x) for x in ('workflows', 'credentials', 'files', 'missing', 'commit') if x != 'commit' or kind == 'code'}}
+    return {**row, 'created_at': row['created_at'].isoformat(), **{x: info.get(x) for x in ('workflows', 'credentials', 'studio_keys', 'files', 'missing', 'commit') if x != 'commit' or kind == 'code'}}
 
 
 def plan(ws: str = config.WORKSPACE) -> dict:
@@ -341,7 +347,7 @@ def status(ws: str = config.WORKSPACE) -> dict:
         m = r['meta'] or {}
         last[r['kind']] = {'name': r['name'], 'at': r['created_at'].isoformat(), 'bytes': r['bytes'], 'sha256_tail': r['sha256'][-8:],
                            'encrypted': r['encrypted'], 'sent_at': r['sent_at'].isoformat() if r['sent_at'] else None,
-                           **{x: m.get(x) for x in ('workflows', 'active', 'credentials', 'files', 'missing', 'n8n_version', 'commit') if x in m}}
+                           **{x: m.get(x) for x in ('workflows', 'active', 'credentials', 'studio_keys', 'files', 'missing', 'n8n_version', 'commit') if x in m}}
     from . import gdrive   # второе место (Б2, 18.12): Google Диск
     return {'key': key_status(ws), 'last': last, 'host_run': db.get_setting(RUN, None, ws),
             'kept_days': KEEP_DAYS, 'second_place': gdrive.status(ws)}

@@ -120,7 +120,7 @@ if [ -f "$SRC/deploy/hostbackup.py" ] && command -v python3 >/dev/null 2>&1; the
     HBBUSY=$(printf "SELECT count(*) FROM k_episodes WHERE status IN ('recording', 'rendering', 'publishing') AND updated_at > now() - interval '2 hours';\n" |
       ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
     # Студия ещё старая (без app.hostbackup) — ждём, отметку не ставим
-    if [ "${HBBUSY:-1}" = 0 ] && ( cd "$DIR" && docker compose exec -T studio python -c "import app.hostbackup, pyrage" >/dev/null 2>&1 ); then
+    if [ "${HBBUSY:-1}" = 0 ] && ( cd "$DIR" && docker compose exec -T studio python -c "import app.hostbackup, pyrage; from app.vault import dump" >/dev/null 2>&1 ); then
       echo "$HBS" > "$HB"
       cp "$SRC/deploy/hostbackup.py" /tmp/studio-hostbackup.py &&
         ( cd "$DIR" && timeout 600 python3 -I /tmp/studio-hostbackup.py --dir "$DIR" >>"$LOG" 2>&1 9>&- ) || log "копии хоста: не получились (код $?)"
