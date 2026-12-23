@@ -95,6 +95,38 @@ def _spread(new, a, b):
     return out
 
 
+PAIRS = re.compile(r'(нов\w* год|бел\w* дом|красн\w* площад|северн\w* поток|(ч[её]рн|азовск|балтийск|каспийск|средиземн)\w* мор)', re.I)   # с заглавной только первое слово
+
+
+def polish(ws, say):
+    """Мелочи расшифровки: «Инициаторы— это» → «Инициаторы — это»; «это Перелом» → «это перелом» — когда это слово в тексте выпуска или чаще в самой
+    речи пишется со строчной, а посреди фразы с заглавной в тексте не стоит. Имена, «Новым годом», «Белого дома», «Минобороны», РФ и ПВО не трогаем."""
+    core = lambda t: re.sub(r'^\W+|\W+$', '', t)  # noqa: E731
+    ends = lambda t: bool(re.search(r'[.!?…:]\W*$', t))  # noqa: E731
+    low, names, more, prev = set(), set(), {}, '.'
+    for t in [t for x in say or [] for t in tokens([x]) + ['.']]:
+        c = core(t)
+        if c[:1].islower():
+            low.add(c)
+        elif c[:1].isupper() and not ends(prev) and t[:1] not in '«"(':
+            names.add(c.lower()[:4])
+        prev = t
+    prev = '.'
+    for _a, _b, t in ws:                            # в речи: слово чаще со строчной, чем с заглавной посреди фразы
+        c = core(t)
+        more[c.lower()] = more.get(c.lower(), 0) + (1 if c[:1].islower() else -1 if c[:1].isupper() and not ends(prev) else 0)
+        prev = t
+    out = []
+    for i, (a, b, t) in enumerate(ws):
+        t, c = re.sub(r'(?<=[^\W_])[—–]$', ' —', t), core(t)
+        w, after = c.lower(), ws[i + 1][2] if i + 1 < len(ws) else ''
+        if (i and c[:1].isupper() and c[1:] == c[1:].lower() and t[:1] == c[:1] and not ends(ws[i - 1][2]) and (w in low or more.get(w, 0) >= 0 and len(w) > 1 and any(
+                core(x[2]) == w for x in ws)) and w[:4] not in names and not PAIRS.match(c + ' ' + core(after)) and not (core(after)[:1].isupper() and t[-1:].isalpha())):
+            t = t[:1].lower() + t[1:]
+        out.append([a, b, t])
+    return out
+
+
 def fix(words, say, max_run=4):
     """[[начало, конец, слово]] расшифровки + тексты сценария → (исправленные слова, сколько мест). Не вышло сверить — слова как были."""
     ws, n = [], 0
@@ -137,13 +169,14 @@ def fix(words, say, max_run=4):
             n += 1
         else:
             out += run
-    return out, n
+    return polish(out, say), n
 
 
 def fix_short(words, say):
     """То же для слов шортса ({'w', 's', 'e'}, миллисекунды шортса)."""
     ws, n = fix([[w['s'], w['e'], w['w']] for w in words or []], say)
-    return ([{'w': w, 's': a, 'e': b} for a, b, w in ws], n) if n else (words, 0)
+    same = [w for _a, _b, w in ws] == [str(w['w']) for w in words or []]
+    return (words, 0) if same else ([{'w': w, 's': a, 'e': b} for a, b, w in ws], n)
 
 
 def srt(words, cues):

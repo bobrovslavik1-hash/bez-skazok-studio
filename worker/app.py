@@ -3243,23 +3243,22 @@ def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34, digits='&H4FD5
 
 
 def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34, zones=()):
-    """zones (23.12, cap_zones) — что под субтитрами: перенос — один на всю реплику, а место и цвет — по кадру, на котором слово звучит
-    (сменился кадр посреди слова — строка меняется вместе с ним, посередине перехода)."""
+    """zones (23.12, cap_zones) — что под субтитрами: место, цвет и перенос — по кадру, на котором слово звучит (сменился кадр посреди
+    слова — строка меняется вместе с ним, посередине перехода; пока кадр тот же, строка не прыгает)."""
     ev = []
     for ci, cue in enumerate(cues):
         nxt = cues[ci + 1][0][0] if ci + 1 < len(cues) else 1e12      # 23.12: строка уходит, когда началась следующая (была видна ещё до 0,2 с поверх неё)
         end = max(cue[-1][1], cue[-1][0] + 250)
         zs = [dict(z, a=z['a'] + CAP_FADE, b=z['b'] - CAP_FADE) for z in zones if z['a'] < end and z['b'] > cue[0][0]]
-        sp = min([z['split'] for z in zs if z.get('split')] or [split_at])
-        looks = {('', pop): karaoke_lines(cue, accent, upper, pop, sp)}
+        looks = {}
         for j, w in enumerate(cue):
             a = w[0]
             b = max(cue[j + 1][0] if j + 1 < len(cue) else min(max(w[1], w[0] + 250), max(nxt, a)), a + 40)
             cuts = [a] + sorted({x for z in zs for x in (z['a'], z['b']) if a + 60 < x < b - 60}) + [b]
             for n, (x, y) in enumerate(zip(cuts, cuts[1:])):
                 z = next((z for z in zs if z['a'] <= (x + y) / 2 < z['b']), {})
-                tone, cx = z.get('tone') or '', z.get('cx')
-                key = (tone, 100 if n else pop)      # после смены кадра слово второй раз не подпрыгивает
+                tone, cx, sp = z.get('tone') or '', z.get('cx'), z.get('split') or split_at
+                key = (tone, 100 if n else pop, sp)      # после смены кадра слово второй раз не подпрыгивает
                 if key not in looks:
                     looks[key] = karaoke_lines(cue, CAP_TONES[tone][1] if tone else accent, upper, key[1], sp, **({'digits': CAP_TONES[tone][2]} if tone else {}))
                 ml, mr = (max(1, 2 * cx - W), max(1, W - 2 * cx)) if cx else (0, 0)     # поля строки: середина текста — cx
@@ -4310,11 +4309,11 @@ def captions(edl):
     try:
         if c['words'] and all(isinstance(w, (list, tuple)) and len(w) >= 3 for w in c['words']):
             ws, n = subfix.fix(c['words'], edl['say'])
-            if n:
+            if [w[2] for w in ws] != [str(w[2]) for w in c['words']]:
                 c.update(words=ws, srt=subfix.srt(ws, wide_cues) if c['srt'] else '', fixed=n)
         for s in edl.get('shorts') or []:
             ws, n = subfix.fix_short(s.get('words') or [], edl['say'])
-            if n:
+            if ws is not s.get('words') and ws:
                 c['shorts'][str(s.get('name') or '')] = ws
         print('субтитры по сценарию: исправлено мест %d' % c['fixed'], flush=True)
     except Exception as e:  # noqa

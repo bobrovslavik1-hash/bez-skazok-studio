@@ -110,6 +110,11 @@ app.words_to_ass_wide(long1, assf, '&H3539E5&', zones=zn)
 l1 = open(assf, encoding='utf-8').read()
 app.words_to_ass_wide(long1, assf, '&H3539E5&')
 check('под фото длинная реплика — в одну строку, без вставки — в две', '\\N' not in l1.split('[Events]')[1] and '\\N' in open(assf, encoding='utf-8').read(), l1[-300:])
+# реплика на стыке: под фото — одна строка, на следующей карточке с окошком — в две
+z2 = app.cap_zones([dict(Z[0], at_ms=1000, dur_ms=2000), dict(Z[2], at_ms=3000, dur_ms=4000)], {'pip_docs': True, 'pip_mix': True}, lambda p: (1600, 900), lambda p, m=False: 'light')
+app.words_to_ass_wide([[2000 + 300 * i, 2250 + 300 * i, w] for i, w in enumerate('Три периода по сорок восемь часов, время киевское.'.split())], assf, '&H3539E5&', zones=z2)
+br = [('\\N' in x, ',SubL,' in x) for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue') and 'Три' in x]
+check('стык фото и карточки: перенос меняется вместе с кадром', set(br) == {(False, False), (True, True)}, br)
 app.words_to_ass_wide(cue + cue2, assf, '&H3539E5&', 1000, 5000, zn)
 sh = [x for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue')]
 check('кусок ролика: зоны сдвинуты вместе со словами', len(sh) == 4 and all(',Sub,,1,488,' in x for x in sh), sh[:2])
