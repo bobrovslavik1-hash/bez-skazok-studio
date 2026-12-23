@@ -3249,11 +3249,15 @@ def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34, zones
     for ci, cue in enumerate(cues):
         nxt = cues[ci + 1][0][0] if ci + 1 < len(cues) else 1e12      # 23.12: строка уходит, когда началась следующая (была видна ещё до 0,2 с поверх неё)
         end = max(cue[-1][1], cue[-1][0] + 250)
+        if min(end, max(nxt, cue[0][0])) - cue[0][0] < 100:      # слово без длины перед новой фразой: строка мелькнула бы на 1–3 кадра
+            continue
         zs = [dict(z, a=z['a'] + CAP_FADE, b=z['b'] - CAP_FADE) for z in zones if z['a'] < end and z['b'] > cue[0][0]]
         looks = {}
         for j, w in enumerate(cue):
             a = w[0]
-            b = max(cue[j + 1][0] if j + 1 < len(cue) else min(max(w[1], w[0] + 250), max(nxt, a)), a + 40)
+            b = cue[j + 1][0] if j + 1 < len(cue) else min(max(w[1], w[0] + 250), max(nxt, a))
+            if b - a < 10:      # два слова в один миг: подсветится следующее. Раньше держали 40 мс поверх него — строка на кадр двоилась
+                continue
             cuts = [a] + sorted({x for z in zs for x in (z['a'], z['b']) if a + 60 < x < b - 60}) + [b]
             for n, (x, y) in enumerate(zip(cuts, cuts[1:])):
                 z = next((z for z in zs if z['a'] <= (x + y) / 2 < z['b']), {})

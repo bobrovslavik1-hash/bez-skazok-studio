@@ -128,6 +128,10 @@ check('без новых вставок субтитры прежние до б�
 for nm, col, want in (('li', (252, 235, 236), 'light'), ('re', (229, 57, 53), 'red'), ('da', (18, 18, 22), '')):
     Image.new('RGB', (1920, 1080), col).save(tmp + '/%s.png' % nm)
     check('фон под субтитрами: ' + (want or 'тёмный — как обычно'), app.cap_tone(tmp + '/%s.png' % nm) == want, app.cap_tone(tmp + '/%s.png' % nm))
+# слова без длины и вплотную: одна и та же строка не двоится даже на кадр
+app.words_to_ass_wide([[1000, 1020, 'раз'], [1000, 1015, 'два'], [1015, 1400, 'три'], [1400, 1900, 'четыре.'], [2000, 2000, 'дальше.'], [2030, 2400, 'Новая'], [2400, 2900, 'фраза.']], assf, '&H3539E5&')
+tt = sorted((x.split(',')[1], x.split(',')[2], x) for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue'))
+check('строка не двоится и не мелькает', all(p_[1] <= q_[0] for p_, q_ in zip(tt, tt[1:])) and not any('дальше' in x[2] for x in tt) and any('Новая' in x[2] for x in tt) and sum('два' in x[2] for x in tt) >= 3, [x[:2] for x in tt])
 raw = os.path.join(d, 'raw.mp4')
 Image.new('RGB', (1920, 1080), (200, 60, 60)).save(tmp + '/host.png')
 subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', tmp + '/host.png', '-f', 'lavfi', '-i', 'sine=f=220:d=10', '-t', '10', '-r', '30',
