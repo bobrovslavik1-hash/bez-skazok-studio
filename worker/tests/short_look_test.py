@@ -158,6 +158,28 @@ check('шортс 1080×1920, 12 с, со звуком', (pr['width'], pr['heigh
 a, b, c = px(5.0, 900, 800), px(5.0, 100, 1700), px(1.0, 540, 800)
 check('вставка сверху, ведущий снизу; в начале — ведущий на весь экран', a[0] > 150 and a[2] < 90 and b[2] > 140 and c[2] > 140 and c[0] < 90, (a, b, c))
 check('рабочие файлы убраны', not [x for x in os.listdir(os.path.join(d, 'out')) if x.startswith('short_1_')], os.listdir(os.path.join(d, 'out')))
+# 23.12: субтитры под карточку на весь экран — тёмные на светлой, на красной звучащее слово жёлтым
+cap, real = {}, vertical.render
+ph2 = os.path.join(insd, 'p2.jpg')
+Image.new('RGB', (1600, 900), (40, 160, 40)).save(ph2, quality=95)
+
+
+def spy(plan, *a, **k):
+    cap.update(segs=plan['segments'], ass={t: open(f, encoding='utf-8').read() for t, f in plan['ass_by'].items()})
+    return real(plan, *a, **k)
+
+
+vertical.render = spy
+try:
+    q = dict(edl, inserts=[dict(edl['inserts'][0], kind='quote', at_ms=1800, dur_ms=3200, v={'quote': 'Слова человека', 'label': 'Кто-то'}),
+                           dict(edl['inserts'][0], path=ph2, marker='2', kind='number', at_ms=6800, dur_ms=3200, v={'number': '700', 'label': 'пленных'})])
+    r = app.do_render_safe(ep, q)
+finally:
+    vertical.render = real
+tn = [x.get('tone') for x in cap['segs'] if x['layout'] == 'card']
+check('карточки шортса: у цитаты светлый тон, у цифры красный', tn == ['light', 'red'] and set(cap['ass']) == {'light', 'red'}, (tn, r.get('shorts')))
+check('на светлой — тёмные буквы без обводки, на красной — слово жёлтым; строк столько же', ',SubL,' in cap['ass']['light'] and 'Style: SubL,' in cap['ass']['light'] and ',Main,' not in cap['ass']['light']
+      and '&H4FD5FF&' in cap['ass']['red'] and 'Style: SubR,' in cap['ass']['red'] and cap['ass']['light'].count('Dialogue') == len(ws), cap['ass']['light'][:900])
 old = vertical.short_plan
 vertical.short_plan = lambda *a, **k: 1 / 0
 try:

@@ -3250,7 +3250,7 @@ def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34, zones
         nxt = cues[ci + 1][0][0] if ci + 1 < len(cues) else 1e12      # 23.12: строка уходит, когда началась следующая (была видна ещё до 0,2 с поверх неё)
         end = max(cue[-1][1], cue[-1][0] + 250)
         zs = [dict(z, a=z['a'] + CAP_FADE, b=z['b'] - CAP_FADE) for z in zones if z['a'] < end and z['b'] > cue[0][0]]
-        sp = min([z['split'] for z in zs if z.get('split')] + [split_at])
+        sp = min([z['split'] for z in zs if z.get('split')] or [split_at])
         looks = {('', pop): karaoke_lines(cue, accent, upper, pop, sp)}
         for j, w in enumerate(cue):
             a = w[0]
@@ -3270,12 +3270,13 @@ def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34, zones
 # Субтитры и вставка под ними (23.12, edl.pip_look = 2). Тон: стиль ASS, цвет звучащего слова (пусто — цвет канала), цвет цифр (пусто — как текст)
 CAP_TONES = {'light': ('SubL', '&H2222C6&', ''), 'red': ('SubR', '&H4FD5FF&', ''), 'map': ('SubM', '&H2222C6&', '')}
 CAP_PIP_CX = 716      # середина карточки фото, когда ведущий в окошке справа (card_geom)
+CAP_ONE = 58          # знаков в одной строке под фото (реплика не длиннее 38 и ещё слово)
 CAP_FADE = 200        # вставка проявляется и уходит за 0,4 с — субтитры меняются посередине
 
 
-def cap_tone(path, on_map=False):
+def cap_tone(path, on_map=False, box=(.175, .845, .825, .978)):
     """Фон графики под субтитрами: 'light' — светлый и ровный (буквы тёмные, без обводки), 'red' — яркий фон темы (слово жёлтым), 'map' — светлая
-    карта, '' — как обычно."""
+    карта, '' — как обычно. box — где в кадре субтитры: слева, сверху, справа, снизу, доли."""
     import numpy as np
     t = 0.0
     try:
@@ -3286,7 +3287,7 @@ def cap_tone(path, on_map=False):
                        capture_output=True, timeout=30).stdout
     if len(r) < 160 * 90 * 3:
         return ''
-    a = np.frombuffer(r[:160 * 90 * 3], np.uint8).reshape(90, 160, 3)[76:88, 28:132].astype(float)
+    a = np.frombuffer(r[:160 * 90 * 3], np.uint8).reshape(90, 160, 3)[int(box[1] * 90):int(box[3] * 90), int(box[0] * 160):int(box[2] * 160)].astype(float)
     y = a @ np.array([.299, .587, .114])
     if on_map:      # светлая карта: реки и границы под буквами — тёмные буквы с белым ореолом, как подписи городов
         return 'map' if y.mean() >= 170 else ''
@@ -3317,10 +3318,10 @@ def cap_zones(ins, edl, size=None, tone=None):
             else:
                 mw, mh = size(it['path'])
                 video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
-                if video and mw / float(mh) >= 1.5:      # видео на весь кадр
-                    if lay != 'full':
-                        z['cx'] = CAP_PIP_CX
-                elif lay not in ('corner', 'full') and edl.get('pip_docs') and (kind == 'screenshot' or edl.get('pip_mix')):
+                full = video and mw / float(mh) >= 1.5      # видео на весь кадр
+                if not full and lay != 'corner':
+                    z['split'] = CAP_ONE            # карточка фото стоит над одной строкой: вторая легла бы на снимок
+                if lay != 'full' if full else lay not in ('corner', 'full') and edl.get('pip_docs') and (kind == 'screenshot' or edl.get('pip_mix')):
                     z['cx'] = CAP_PIP_CX
         except Exception as e:  # noqa — эта вставка: субтитры как обычно
             print('субтитры под вставкой %s — как обычно: %s' % (it.get('marker'), str(e)[:120]), flush=True)
@@ -3330,8 +3331,9 @@ def cap_zones(ins, edl, size=None, tone=None):
     return sorted(out, key=lambda z: z['a'])
 
 
-def make_ass(words, path, accent='&H3539E5&', low=520):
-    """Субтитры шортса 9:16: по 1–3 слова крупно, активное слово — цветом канала. low — отступ снизу."""
+def make_ass(words, path, accent='&H3539E5&', low=520, tone=''):
+    """Субтитры шортса 9:16: по 1–3 слова крупно, активное слово — цветом канала. low — отступ снизу. tone (cap_tone) — для карточки на весь экран:
+    'light' — тёмные буквы без обводки, 'red' — белые, звучащее слово жёлтым."""
     ws = [(int(w['s']), int(w['e']), str(w['w'])) for w in words if str(w.get('w') or '').strip()]
     lines, buf = [], []
     for w in ws:
@@ -3346,7 +3348,10 @@ def make_ass(words, path, accent='&H3539E5&', low=520):
             'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
             'Style: Main,%s,82,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2,2,60,60,%d,1\n\n'
             '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % (SUB_FONT, low)
-    ev = karaoke_events(lines, 'Main', accent, upper=True, pop=112, split_at=16)
+    if tone in ('light', 'red'):
+        look = {'light': '&H00191512,&H000000FF,&H00FFFFFF,&H64000000,0,0,0,0,100,100,0,0,1,0,0', 'red': '&H00FFFFFF,&H000000FF,&H00101018,&H64000000,0,0,0,0,100,100,0,0,1,4,1'}[tone]
+        head = head.replace('&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2', look).replace('Style: Main,', 'Style: %s,' % CAP_TONES[tone][0])
+    ev = karaoke_events(lines, 'Main', accent, upper=True, pop=112, split_at=16, zones=[{'a': -10 ** 9, 'b': 10 ** 9, 'tone': tone}] if tone in ('light', 'red') else ())
     with open(path, 'w', encoding='utf-8') as f:
         f.write(head + '\n'.join(ev) + '\n')
 
@@ -3501,7 +3506,7 @@ def cta_time(srt, ins, total, intro_s):
     return None
 
 
-SHORT_LOOK_V = 'sv1'      # меняется вместе с видом шортсов со вставками: старый готовый шортс тогда не берётся
+SHORT_LOOK_V = 'v2'      # вид шортса со вставками: поменялся — готовые шортсы при пересборке не берутся
 CARD_R, CARD_M = 30, 64  # карточка фото/вертикального видео: радиус скругления и поле под тень (px при 1080p)
 
 
@@ -3586,7 +3591,16 @@ def short_vertical(name, items, pool, words, face, base, assf, out, accent=None)
         ws = [[int(w['s']) / 1000.0, int(w['e']) / 1000.0, str(w['w'])] for w in words if str(w.get('w') or '').strip()]
         total = float(probe(base)['duration'])
         plan = vertical.short_plan(ws, items, total, pre, pool)
-        plan.update(host_cut=base, wide=True, face=face, ass=assf, audio='host')
+        by = {}      # 23.12: на светлой карточке — тёмные буквы, на красной — звучащее слово жёлтым
+        for sg in plan['segments']:
+            pc = (sg.get('insert') or {}).get('path')
+            tn = cap_tone(pc, box=(.12, (vertical.SHORT_SUBS - 190) / 1920., .88, vertical.SHORT_SUBS / 1920.)) if sg.get('layout') == 'card' and pc else ''
+            if tn:
+                sg['tone'] = tn
+                if tn not in by:
+                    by[tn] = os.path.join(work, 'subs_%s.ass' % tn)
+                    make_ass(words, by[tn], ass_color(accent), 1920 - vertical.SHORT_SUBS, tn)
+        plan.update(host_cut=base, wide=True, face=face, ass=assf, ass_by=by, audio='host')
         dst = os.path.join(out, name + '.v.mp4')
         r = vertical.render(plan, work, dst)
         return dst, {'inserts': len(plan['used']), 'segments': r['segments'], 'secs': r['seconds'], 'host_share': r['check']['stats'].get('host_share')}

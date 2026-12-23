@@ -1220,7 +1220,8 @@ def seg_cmd(seg, ctx, L, out):
         cur, k = f'c{k}', k + 1
     fonts = next((d for d in FONT_DIRS if os.path.isdir(d)), '')
     if ctx.get('ass_full'):   # субтитры всего ролика одним файлом: кадрам сегмента даём их время в ролике
-        sub = f",setpts=PTS-STARTPTS+{t0:.4f}/TB,ass='{ctx['ass_full']}'" + (f":fontsdir='{fonts}'" if fonts else '') + ',setpts=PTS-STARTPTS'
+        af = (ctx.get('ass_by') or {}).get(seg.get('tone')) or ctx['ass_full']      # карточка на весь экран — субтитры под её фон
+        sub = f",setpts=PTS-STARTPTS+{t0:.4f}/TB,ass='{af}'" + (f":fontsdir='{fonts}'" if fonts else '') + ',setpts=PTS-STARTPTS'
     else:
         ass = out[:-4] + '.ass'
         n_ev = seg_ass(ass, p, lay_key, ctx['cues'], t0, t0 + L, ctx['word_hl'])
@@ -1451,7 +1452,7 @@ def render(plan, work, out, vf_pre='', progress=None):
         raise VerticalError(f'ролик ведущего {hd:.1f} с короче плана {total:.1f} с')
     assets = build_assets(plan, preset, os.path.join(work, 'gfx'))
     ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
-           'size': (infos[host]['w'], infos[host]['h']) if plan.get('wide') and infos[host].get('w') else None, 'ass_full': plan.get('ass'),
+           'size': (infos[host]['w'], infos[host]['h']) if plan.get('wide') and infos[host].get('w') else None, 'ass_full': plan.get('ass'), 'ass_by': plan.get('ass_by') or {},
            'cues': cues([w for w in plan.get('words') or [] if len(w) >= 3], **_cue_args(preset)),
            'word_hl': on('fx_v_word_hl') and bool((preset.get('subs') or {}).get('word_hl', True)),
            'motion': True, 'overlays_for': overlays_fn(plan, preset, assets, on('fx_v_plates'))}

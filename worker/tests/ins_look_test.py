@@ -95,7 +95,7 @@ Z = [{'marker': '1', 'kind': 'source_media', 'path': 'a.jpg', 'at_ms': 1000, 'du
 tones = {'q.mp4': 'light', 'n.mp4': 'red', 'm.mp4': 'map'}
 zn = app.cap_zones(Z, {'pip_docs': True, 'pip_mix': True}, lambda p: (1600, 900), lambda p, m=False: tones.get(p, ''))
 check('зоны субтитров: окошко, цитата, цифра, карта, видео; угол, плашка и заставка — как обычно', [(z['a'] // 1000, z.get('cx'), z.get('split'), z.get('tone')) for z in zn] ==
-      [(1, 716, None, None), (11, None, 36, 'light'), (16, None, None, 'red'), (21, None, 36, 'map'), (26, 716, None, None)], zn)
+      [(1, 716, 58, None), (11, None, 36, 'light'), (16, None, None, 'red'), (21, None, 36, 'map'), (26, 716, None, None)], zn)
 cue = [[1200 + 300 * i, 1450 + 300 * i, w] for i, w in enumerate('полностью прекращаются артиллерия, ракетные.'.split())]
 cue2 = [[11300 + 300 * i, 11550 + 300 * i, w] for i, w in enumerate('Она добавила, что переговоры 21 идут.'.split())]
 assf = os.path.join(tmp, 's.ass')
@@ -105,6 +105,11 @@ cx = [(int(x.split(',')[5]) + app.W - int(x.split(',')[6])) / 2 for x in ev if '
 lt = [x for x in ev if ',SubL,' in x]
 check('фото с окошком: строка по центру карточки, правый край не доходит до окошка', cx and all(abs(c - 716) <= 1 for c in cx) and 716 + 23 * 22 < app.W - app.PIP2_PAD - app.PIP2_W, cx)
 check('светлая карточка: тёмный стиль, цифры без жёлтого', len(lt) == 6 and '4FD5FF' not in ''.join(lt), lt[:1])
+long1 = [[1300 + 200 * i, 1480 + 200 * i, w] for i, w in enumerate('Международный валютный фонд согласовал предупреждение.'.split())]
+app.words_to_ass_wide(long1, assf, '&H3539E5&', zones=zn)
+l1 = open(assf, encoding='utf-8').read()
+app.words_to_ass_wide(long1, assf, '&H3539E5&')
+check('под фото длинная реплика — в одну строку, без вставки — в две', '\\N' not in l1.split('[Events]')[1] and '\\N' in open(assf, encoding='utf-8').read(), l1[-300:])
 app.words_to_ass_wide(cue + cue2, assf, '&H3539E5&', 1000, 5000, zn)
 sh = [x for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue')]
 check('кусок ролика: зоны сдвинуты вместе со словами', len(sh) == 4 and all(',Sub,,1,488,' in x for x in sh), sh[:2])
