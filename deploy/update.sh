@@ -127,6 +127,17 @@ if [ -f "$SRC/deploy/hostbackup.py" ] && command -v python3 >/dev/null 2>&1; the
     fi
   fi
 fi
+# ---------- входы сервисов: n8n → Студия (23.12, задача 80, уход от n8n) ----------
+# Только когда Алекс нажал в Студии «Процессы» → «Перенести входы из n8n» (отметка flow:logins_want). deploy/logins_move.py: n8n
+# расшифровывает входы у себя в памяти → труба → Студия шифрует своим ключом. На диск и в этот журнал значения не попадают.
+if [ -f "$SRC/deploy/logins_move.py" ] && command -v python3 >/dev/null 2>&1; then
+  LW=$(printf "SELECT count(*) FROM studio_settings WHERE key = 'flow:logins_want';\n" |
+    ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
+  if [ -n "$LW" ] && [ "$LW" != 0 ]; then
+    cp "$SRC/deploy/logins_move.py" /tmp/studio-logins-move.py &&
+      ( cd "$DIR" && timeout 600 python3 -I /tmp/studio-logins-move.py --dir "$DIR" >>"$LOG" 2>&1 9>&- ) || log "входы сервисов: не перенеслись (код $?)"
+  fi
+fi
 # ---------- защита от подбора пароля SSH (18.12, Главный план 4.5, «да» Алекса) ----------
 # fail2ban: 6 неверных паролей за 10 минут с одного адреса — бан этого адреса на 30 минут (только SSH; сайт и n8n не трогает).
 # Один раз; не вышло — до 5 попыток (каждые 2 мин), потом одно сообщение. Готово — отметка .host-security-v1, опись обновляется.
