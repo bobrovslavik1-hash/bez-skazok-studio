@@ -329,6 +329,7 @@ def card_html(d, T):
     t = re.sub(r'^[^\w«"„(]+', '', t)          # значки в начале заголовка поста (⚡️, флаги)
     t = whole(t, 200)                           # оборванный заголовок — целыми предложениями или словами
     q = str(d.get('quote') or '').strip()
+    orig = whole(d.get('orig') or '', 170)      # заголовок издания на его языке — под русским (карточка с переводом, 23.12)
     src = str(d.get('source') or '').strip()
     host = urllib.parse.urlparse(str(d.get('url') or '')).netloc.lower().replace('www.', '') if d.get('url') else ''
     if not src:
@@ -352,11 +353,13 @@ def card_html(d, T):
            ".mk{background:linear-gradient(transparent 56%,#FFE066 56%,#FFE066 92%,transparent 92%) no-repeat;background-size:0% 100%;"
            "-webkit-box-decoration-break:clone;box-decoration-break:clone;animation:mk .9s cubic-bezier(.3,.7,.3,1) .85s forwards}"
            "@keyframes mk{to{background-size:100% 100%}}"
+           f".or{{font-family:{serif};font-style:italic;font-size:30px;line-height:1.35;margin-top:24px;color:#6b6b6b}}"
            f".ft{{margin-top:30px;padding-top:18px;border-top:2px solid #e6e3dc;font-family:{FONT};font-size:24px;color:#7a7a7a;font-weight:600}}")
     body = (f"<div class=clip><div class=hd><div class=fav>{e(src[:1].upper())}</div><div class=src>{e(src[:40])}</div>"
             + (f"<div class=dt>· {e(date)}</div>" if date else '') + "<div class=tag>ИСТОЧНИК</div></div>"
             + (f"<div class=hl>{e(t)}</div>" if t and q else f"<div class=hl><span class=mk>{e(t)}</span></div>")
             + (f"<div class=ex><span class=mk>«{e(whole(q, 250))}»</span></div>" if q else '')
+            + (f"<div class=or>{e(orig)}</div>" if orig else '')
             + (f"<div class=ft>{e(host)} ↗</div>" if host else '') + "</div>")
     return body, css
 

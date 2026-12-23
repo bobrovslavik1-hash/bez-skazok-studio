@@ -124,6 +124,20 @@ fresh('e2')
 r = whois.run('e2', ask, worker, None)
 check([c['name'] for c in r['cards']] == ['Дмитрий Носов'], 'за последние 10 дней уже показывали — второй раз не ставим', r)
 
+# ---------- карточка источника с английским заголовком
+FS = {'segments': [{'text': 'Начало. [1] Киев Индепендент со ссылкой на сводки: за сутки атаки убили 7 человек и ранили 71 по всей стране. [2] Дальше.'}],
+      'inserts': [{'marker': 1, 'kind': 'card', 'source_title': 'Заголовок по-русски'}, {'marker': 2, 'kind': 'card', 'source_title': '⚡️ Attacks kill 7, injure 71 across the country over past day', 'source_name': 'Kyiv Independent'}]}
+check(whois.said_title(FS, '2') == 'За сутки атаки убили 7 человек и ранили 71 по всей стране.' and whois.said_title(FS, '1') == '', 'русский заголовок — словами ведущего, без названия издания', whois.said_title(FS, '2'))
+db.x("INSERT INTO k_episodes (id, direction_id, status, script) VALUES ('f1', 'news', 'inserts_ready', %s)", (Jsonb(FS),))
+for m in ('1', '2'):
+    db.x("INSERT INTO k_inserts VALUES ('f1', %s, 'card', '{}', %s, 'ok', '')", (m, f'/m/{m}.mp4'))
+r = whois.run('f1', lambda *a: {'people': []}, worker, None)
+row = db.q1("SELECT path, spec FROM k_inserts WHERE episode_id = 'f1' AND marker = '2'")
+check([x['marker'] for x in r['ru']] == ['2'] and row['path'] == '/m/ins_2_ru.mov' and DREW[-1]['data']['orig'].startswith('Attacks kill 7') and DREW[-1]['kind'] == 'card', 'английский заголовок — карточка по-русски, свой заголовок издания ниже', (r, row))
+check(whois.run('f1', lambda *a: {'people': []}, worker, None)['ru'] == [] and db.q1("SELECT path FROM k_inserts WHERE episode_id = 'f1' AND marker = '1'")['path'] == '/m/1.mp4', 'второй раз не переделываем, русскую не трогаем')
+db.x("DELETE FROM k_episodes WHERE id = 'f1'")
+db.x("DELETE FROM k_inserts WHERE episode_id = 'f1'")
+
 # ---------- метка, изменённый сценарий, ошибки, переключатель
 people.upsert({'name': 'Пётр Громкий', 'role': 'ведущий', 'label': 'propaganda', 'label_text': 'пропагандист, санкции ЕС', 'label_src': 'https://eur-lex.europa.eu/x'})
 CARDS[2].update(bio='Ведёт вечернюю программу')

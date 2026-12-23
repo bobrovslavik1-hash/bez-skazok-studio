@@ -253,6 +253,40 @@ def find(eid: str, script: dict, ask, ws: str = config.WORKSPACE) -> list:
     return out
 
 
+def said_title(script: dict, marker: str) -> str:
+    """Что ведущий говорит у этой метки — одно предложение: для карточки источника с заголовком не по-русски."""
+    for sg in script.get('segments') or []:
+        t = str((sg or {}).get('text') or '')
+        m = re.search(r'\s*\[%s\]' % re.escape(marker), t)
+        if not m:
+            continue
+        s = re.split(r'(?<=[.!?…])\s+', re.sub(r'\s*\[\d+\]', '', t[:m.start()]).strip())[-1].strip()
+        k = s.find(': ')                                   # «Киев Индепендент пишет: за сутки…» → «За сутки…»: издание на карточке и так есть
+        if 0 < k <= 70 and len(s) - k > 32:
+            s = s[k + 2:].strip(' «»"')
+        return s[:1].upper() + s[1:] if 25 <= len(s) <= 190 else ''
+    return ''
+
+
+def foreign_cards(eid: str, script: dict, brand: dict, worker, dry: bool = False) -> list:
+    """Карточка источника с английским заголовком: крупно — по-русски, словами ведущего, ниже — заголовок издания как есть."""
+    ins, out = {str(i.get('marker')): i for i in script.get('inserts') or [] if isinstance(i, dict)}, []
+    for r in db.q("SELECT marker, path, spec FROM k_inserts WHERE episode_id = %s AND kind = 'card' AND status = 'ok'", (eid,)):
+        i = ins.get(r['marker']) or {}
+        title = re.sub(r'^[^\w«"]+', '', str(i.get('source_title') or '')).strip()
+        if len(re.findall(r'[A-Za-z]', title)) < 15 or re.search(r'[а-яіїєґ]{3}', title, re.I) or (r['spec'] or {}).get('ru_title'):
+            continue
+        ru = said_title(script, r['marker'])
+        if not ru:
+            continue
+        g = worker('/graphic', {'episode_id': eid, 'name': 'ins_%s_ru' % re.sub(r'[^0-9A-Za-z]', '', r['marker']) + ('_try' if dry else ''), 'kind': 'card', 'brand': brand, 'index': r['marker'],
+                                'seconds': i.get('seconds') or 6, 'data': {'title': ru, 'orig': title[:180], 'source': i.get('source_name') or '', 'date': i.get('source_date') or '', 'url': i.get('source_url') or ''}})
+        if g.get('path') and (dry or db.x("UPDATE k_inserts SET path = %s, spec = coalesce(spec, '{}'::jsonb) || %s WHERE episode_id = %s AND marker = %s AND path = %s",
+                                          (g['path'], Jsonb({'ru_title': ru}), eid, r['marker'], r['path']))):
+            out.append({'marker': r['marker'], 'title': ru})
+    return out
+
+
 def build(eid: str, ask, worker, dry: bool = False, ws: str = config.WORKSPACE) -> dict:
     """Карточки выпуска: найти, нарисовать, поставить. dry — только нарисовать и показать, что вышло бы."""
     e = db.q1('SELECT direction_id, status, script FROM k_episodes WHERE id = %s', (eid,)) or {}
@@ -261,6 +295,11 @@ def build(eid: str, ask, worker, dry: bool = False, ws: str = config.WORKSPACE) 
     d = db.q1('SELECT name, brand_color, accent_color, logo_url FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, e.get('direction_id') or '')) or {}
     brand = {'brand_color': d.get('brand_color') or '#111111', 'accent_color': d.get('accent_color') or '#E53935', 'logo_url': d.get('logo_url') or '', 'channel': d.get('name') or ''}
     script, old = json.loads(json.dumps(e['script'])), e['script']
+    try:
+        ru = foreign_cards(eid, script, brand, worker, dry)
+    except Exception as ex:  # noqa — карточка источника остаётся как была
+        log.info('карточка с заголовком не по-русски %s: %s', eid, ex)
+        ru = []
     res, rows = [], []
     for n, c in enumerate(sorted(find(eid, script, ask, ws), key=lambda c: c.get('at') or (99, 0), reverse=True)):   # с конца: номера слов не сдвигаются
         g = worker('/graphic', {'episode_id': eid, 'name': f'who_{n}' + ('_try' if dry else ''), 'kind': 'lower', 'brand': brand, 'seconds': CFG['seconds'],
@@ -273,12 +312,12 @@ def build(eid: str, ask, worker, dry: bool = False, ws: str = config.WORKSPACE) 
         rows.append((mk, g['path'], c, bool(c.get('marker'))))
         res.append({'marker': mk, 'name': c['name'], 'role': c['role'], 'bio': c['bio'], 'tag': c['tag'], 'photo': bool(g.get('photo')), 'path': g['path'], 'q': c['q']})
     if dry or not rows:
-        return {'cards': res[::-1]}
+        return {'cards': res[::-1], 'ru': ru}
     with db.pool.connection() as conn, conn.transaction():
         if any(not ex for *_, ex in rows):
             n = conn.execute("UPDATE k_episodes SET script = %s WHERE id = %s AND status = 'inserts_ready' AND script = %s", (Jsonb(script), eid, Jsonb(old))).rowcount
             if not n:
-                return {'cards': [], 'why': 'сценарий успели изменить — карточки не ставлю'}
+                return {'cards': [], 'ru': ru, 'why': 'сценарий успели изменить — карточки не ставлю'}
         for mk, path, c, ex in rows:
             spec = Jsonb({'who': {k: c[k] for k in ('name', 'role', 'bio', 'tag', 'q')}, 'credit': 'Фото: Wikimedia Commons' if c['photo'] else '', 'precheck': 'ok', 'precheck_path': path})
             if ex:
@@ -288,7 +327,7 @@ def build(eid: str, ask, worker, dry: bool = False, ws: str = config.WORKSPACE) 
                              (eid, mk, spec, path, 'Кто это: ' + c['name'][:80]))
     keep = {k: v for k, v in shown(ws).items() if v > (_now() - dt.timedelta(days=40)).isoformat()}
     db.set_setting('whois:shown', dict(keep, **{people.norm(c['name']): _now().isoformat() for *_, c, _ in rows}), ws)
-    return {'cards': res[::-1]}
+    return {'cards': res[::-1], 'ru': ru}
 
 
 def run(eid: str, ask, worker, was: dict | None = None, dry: bool = False, ws: str = config.WORKSPACE) -> dict:
