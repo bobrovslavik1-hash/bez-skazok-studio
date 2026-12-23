@@ -686,7 +686,7 @@ def read_file(ctx, node, items):
         if not os.path.isfile(path):
             continue          # узел n8n (версия 1): файла нет — элемента нет
         ext = os.path.splitext(path)[1].lstrip('.')
-        mime = mimetypes.guess_type(path)[0] or ('application/x-subrip' if ext == 'srt' else 'text/plain')
+        mime = {'srt': 'application/x-subrip', 'mp4': 'video/mp4', 'jpg': 'image/jpeg'}.get(ext) or mimetypes.guess_type(path)[0] or 'text/plain'
         b = {'path': path, 'fileName': os.path.basename(path), 'mimeType': mime}
         j = {'mimeType': mime, 'fileType': 'video' if mime.startswith('video/') else 'image' if mime.startswith('image/') else 'text' if mime.startswith('text/') else None,
              'fileName': b['fileName'], 'fileExtension': ext, 'fileSize': _size(os.path.getsize(path))}
