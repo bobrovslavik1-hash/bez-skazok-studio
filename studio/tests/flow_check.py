@@ -201,7 +201,7 @@ T['tick'] = G('tick', 'по часам', [N('Часы', 'scheduleTrigger', {'rul
                                    N('Да', 'if', {'conditions': {'options': {'caseSensitive': True, 'leftValue': '', 'typeValidation': 'loose', 'version': 2}, 'combinator': 'and', 'conditions': [{'id': '1', 'leftValue': '={{ $json.n }}', 'rightValue': 0, 'operator': {'type': 'number', 'operation': 'gt'}}]}}, v=2.3),
                                    HTTP('Сделать', M + '/tick')], {'Часы': 'Есть работа?', 'Есть работа?': 'Да', 'Да': [['Сделать'], []]})
 T['cl'] = G('cl', 'с Claude', [TR, N('Claude', 'httpRequest', {'method': 'POST', 'url': M + '/claude/v1/messages?for=api.anthropic.com', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'anthropicApi', 'sendBody': True, 'specifyBody': 'json',
-                                                               'jsonBody': "={{ { episode_id: $json.body.episode_id, model: 'x' } }}"}, v=4.4, credentials={'anthropicApi': {'id': 'clTEST', 'name': 'Claude тест'}})], {'Старт': 'Claude'})
+                                                               'jsonBody': "={{ { episode_id: $json.body.episode_id, model: 'x' } }}"}, v=4.4, credentials={'anthropicApi': {'id': 'clTEST', 'name': 'Claude тест'}}), HTTP('Дальше', M + '/next')], {'Старт': 'Claude', 'Claude': 'Дальше'})
 runs.flows()
 runs._flows.update({k: engine.Flow(copy.deepcopy(g)) for k, g in T.items()})
 
@@ -243,6 +243,7 @@ bad = [f.name for k, f in mine.items() if k not in DIFF and runs._norm(f.raw) !=
 check(not bad, 'графы в коде = снимок живых процессов n8n/живые', bad)
 a, b = runs._norm(mine['kp9CvIgXSqh4ADTH'].raw), runs._norm(live['kp9CvIgXSqh4ADTH'])
 check(all(a['nodes'][x] == b['nodes'][x] for x in a['nodes']) and set(b['nodes']) - set(a['nodes']) == {'Направления', 'Источники', 'Последние материалы', 'Молчащие ленты', 'Есть молчащие?', 'Сообщить: ленты'}, 'Уборка: убрана только ветка с Google-таблицей')
+check(runs.origin() == {k: runs.print_of(live[k]) for k in mine}, 'origin.json: отпечатки — от снимка n8n/живые (python3 n8n/tools/to_flow.py --origin)', [k for k in mine if runs.origin().get(k) != runs.print_of(live[k])])
 check(set(plan.META) | set(plan.SUBS) == set(mine) and not set(plan.META) & set(plan.SUBS), 'в списке для людей — каждый процесс, ровно один раз', set(mine) ^ (set(plan.META) | set(plan.SUBS)))
 unknown = [(f.name, n['name'], n['type']) for f in mine.values() for n in f.nodes.values() if n['type'].split('.')[-1] not in nodes.TYPES and n['type'].split('.')[-1] not in nodes.TRIGGERS]
 check(not unknown, 'все виды узлов движок умеет', unknown)
@@ -409,7 +410,6 @@ for f in ('order', 'fail'):
 # ---------- 6. перевод процесса ----------
 NOTE, BOT = 'ebYyKz1YbyYeV4ir', 'Cg95IoXRHtX0gl9w'
 Mock.n8n = {'wf': {k: dict(copy.deepcopy(g), active=True, staticData={'global': {'x': 7}} if k == NOTE else None) for k, g in live.items()}}
-Mock.n8n['wf']['kp9CvIgXSqh4ADTH'].update(copy.deepcopy({k: mine['kp9CvIgXSqh4ADTH'].raw[k] for k in ('nodes', 'connections')}))
 
 
 def refuse(fid, to=True):
@@ -452,6 +452,15 @@ Mock.n8n['wf'][NOTE]['nodes'][1]['parameters']['rule'] = {'interval': [{'field':
 e = refuse(NOTE)
 check('меняли после снимка' in e and Mock.n8n['wf'][NOTE]['active'], 'в n8n что-то поправили после снимка — не переводим, правка не потеряется', e)
 Mock.n8n['wf'][NOTE] = dict(copy.deepcopy(live[NOTE]), active=True)
+K7, VIEWS, EARLY = 'kp9CvIgXSqh4ADTH', 'Ap1dkyGC7V8tSNRu', 'DHw51MX7j19PgNND'
+c = runs.switch(K7, True, 'тест')
+check(c['studio'] and c['ahead'] and not runs.card(NOTE)['ahead'], 'граф поправили в коде, в n8n всё та же версия — перевести можно; экран знает, что в n8n старее', c)
+Mock.n8n['wf'][VIEWS]['nodes'] = Mock.n8n['wf'][VIEWS]['nodes'][1:] + [dict(live[VIEWS]['nodes'][0], name='Новый узел', type='n8n-nodes-base.code')]
+r = runs.switch_many([EARLY, VIEWS, 'нет такого'], True, 'тест')
+check(len(r['done']) == 1 and [x['title'] for x in r['bad']] == ['Просмотры', 'нет такого'] and runs.on(EARLY) and not runs.on(VIEWS), '«Перевести все»: что можно — переведено, остальное — с причиной', r)
+Mock.n8n['wf'][VIEWS] = dict(copy.deepcopy(live[VIEWS]), active=True)
+r = runs.switch_many([K7, EARLY], False, 'тест')
+check(len(r['done']) == 2 and not r['bad'] and not runs.any_on() and all(Mock.n8n['wf'][x]['active'] for x in (K7, EARLY)), '«Вернуть всё в n8n»', r)
 Mock.plan['tg_bad'] = True
 e = refuse(BOT)
 check('Вернул в n8n' in e and Mock.n8n['wf'][BOT]['active'] and not runs.on(BOT), 'Telegram не принял адрес — бот вернулся в n8n', e)
@@ -489,7 +498,7 @@ Mock.n8n['ex'] = [{'id': '900', 'status': 'success', 'mode': 'webhook', 'started
 L = logs.list_runs(limit=50, view='all')['runs']
 check(L[0]['id'] == '900' and L[-1]['id'] == '899' and any(x.get('by') == 'studio' for x in L) and [x['started_at'] for x in L] == sorted([x['started_at'] for x in L], reverse=True), 'журнал: запуски n8n и Студии одним списком, новые сверху', [x['id'] for x in L][:5])
 d = logs.run_details(str(r.id), samples=True)
-check(d['workflow'] == 'с Claude' and d['by'] == 'studio' and 'n8n_link' not in d and [x['node'] for x in d['nodes']] == ['Старт', 'Claude'], 'подробности запуска Студии — в том же виде', d)
+check(d['workflow'] == 'с Claude' and d['by'] == 'studio' and 'n8n_link' not in d and [x['node'] for x in d['nodes']] == ['Старт', 'Claude', 'Дальше'], 'подробности запуска Студии — в том же виде', d)
 Mock.n8n['down'] = True
 try:
     n8n.executions()

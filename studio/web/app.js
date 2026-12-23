@@ -520,7 +520,7 @@
   // адреса страниц прежние, меняется только то, где их искать
   const MAIN = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats', '#/month', '#/hub'];   // (18.12) «Короткие новости» — вертикальная часть студии, свой раздел   // (10.12) «Месяц · отчёт» — месячная статистика (этап 4) отдельным пунктом
   const HUB = [['#/directions', 'Направления'], ['#/sources', 'Источники'], ['#/connections', 'Подключения'], ['#/costs', 'Расходы'],
-    ['#/logs', 'Журнал'], ['#/versions', 'Версии'], ['#/settings', 'Общие']];
+    ['#/logs', 'Журнал'], ['#/flows', 'Процессы'], ['#/versions', 'Версии'], ['#/settings', 'Общие']];
   const HUB_PATHS = HUB.map(x => x[0]);
   const inHub = h => HUB_PATHS.some(x => h === x || h.startsWith(x + '/'));
   // счётчик у пункта меню: новые выпуски на проверке и новые сценарии на запись (янтарь) — с тех пор, как ты открыл раздел;
@@ -5156,6 +5156,7 @@
       catch (e) { toast(e.message, true); ev.target.disabled = false; }
     });
     load(false);
+    if (params.get('run')) openRun(params.get('run'));   // ссылка из сообщения о сбое (23.12)
   }
 
   async function openRun(id) {
@@ -5170,7 +5171,8 @@
     d0.querySelector('.d-b').innerHTML = `
       <div class="actions" style="margin-bottom:16px">${badge(label, tone)}
         <a class="btn small" href="/api/runs/${encodeURIComponent(r.id)}/download" download>${I.download}Скачать JSON</a>
-        ${r.n8n_link ? `<a class="btn small" href="${esc(r.n8n_link)}" target="_blank" rel="noopener">${I.ext}Открыть в n8n</a>` : ''}</div>
+        ${r.n8n_link ? `<a class="btn small" href="${esc(r.n8n_link)}" target="_blank" rel="noopener">${I.ext}Открыть в n8n</a>` : ''}
+        ${r.live ? `<button class="btn small" id="rstop">Остановить</button>` : ''}${r.by === 'studio' ? '<span class="faint">вела Студия</span>' : ''}</div>
       ${r.error ? `<div class="errbox"><b>${esc(r.error.node || 'Ошибка')}</b><div style="margin-top:4px">${esc(r.error.message || '')}</div>
         ${r.error.description ? `<div class="muted" style="margin-top:6px">${esc(r.error.description)}</div>` : ''}</div>` : ''}
       <div class="section-t">Как прошло</div>
@@ -5183,6 +5185,12 @@
           <div class="bar" style="height:3px;margin-top:6px"><i style="width:${Math.round((n.ms || 0) / slow * 100)}%"></i></div></td>
           <td class="r num">${n.ms != null ? (n.ms >= 1000 ? (n.ms / 1000).toFixed(1) + ' с' : n.ms + ' мс') : '—'}</td><td class="r num">${n.items ?? '—'}</td></tr>`).join('')}
       </table></div>`;
+    const st = d0.querySelector('#rstop');
+    if (st) st.addEventListener('click', async () => {
+      if (!confirm('Остановить этот запуск? Начатое не доделается.')) return;
+      st.disabled = true;
+      try { await api(`/api/runs/${encodeURIComponent(r.id)}/stop`, { body: {} }); toast('Останавливаю — закончит текущий шаг'); } catch (e) { toast(e.message, true); }
+    });
   }
 
   // ---------- Расходы ----------
@@ -5738,6 +5746,90 @@
         ${v.active ? '' : `<button class="btn small" data-vback="${v.id}" data-vname="${esc(v.name)}">Вернуть настройки ${esc(v.name)}</button>`}</div>
       <div class="ver-diff hidden"></div></div>`;
   }
+  // ---------- Процессы (23.12, задача 80): кто ведёт работу — n8n или сама Студия ----------
+  const FLOW_ST = { success: ['ok', 'прошёл'], error: ['err', 'ошибка'], crashed: ['err', 'оборвался'], canceled: ['', 'остановлен'], running: ['warn', 'идёт'] };
+  const FLOW_HELD = ['publish', 'montage', 'bot'];   // пока идёт выпуск, эти части не переводим
+  function flowRow(f, busy) {
+    const held = busy && FLOW_HELD.includes(f.part);
+    const why = held ? 'Идёт выпуск — переведу, когда закончится' : (!f.studio && f.stop.length ? 'Пока нельзя: ' + f.stop.join('; ') : '');
+    const l = f.last_run, [tone, label] = l ? (FLOW_ST[l.status] || ['', l.status]) : [];
+    return `<li class="flow"><span class="dot ${f.studio ? 'ok' : ''}"></span>
+      <div class="grow"><div class="title">${esc(f.title)}</div>
+        <div class="meta"><span>${esc(f.what)}</span>${f.when ? `<span class="faint">${esc(f.when)}</span>` : ''}</div>
+        ${f.with.length ? `<div class="flow-sub">вместе с ним: ${esc(f.with.join(', '))}</div>` : ''}
+        ${l && f.studio ? `<div class="flow-sub">последний запуск: <a href="#/logs?run=${esc(l.id)}">${esc(label)}, ${when(l.at)}</a></div>${l.error ? `<div class="errtxt" title="${esc(l.error)}">${esc(String(l.error).slice(0, 200))}</div>` : ''}`
+          : (f.studio && f.last_tick ? `<div class="flow-sub">проверял ${when(f.last_tick)} — делать было нечего</div>` : '')}
+        ${f.note && !f.studio ? `<div class="flow-sub">${esc(f.note)}</div>` : ''}</div>
+      <div class="side-val">${badge(f.studio ? 'ведёт Студия' : 'ведёт n8n', f.studio ? 'ok' : '')}
+        <button class="btn small" data-flow="${esc(f.id)}" data-to="${f.studio ? '' : '1'}" ${why ? `disabled title="${esc(why)}"` : ''}>${f.studio ? 'Вернуть в n8n' : 'Перевести на Студию'}</button></div></li>`;
+  }
+
+  async function pageFlows(view) {
+    view.innerHTML = head('Процессы', 'Кто ведёт работу: n8n или сама Студия. Переводи по одному — вернуть обратно можно в любой момент.',
+      `<button class="btn" id="rf">${I.refresh}Обновить</button>`) + loading();
+    let d;
+    try { d = await api('/api/flows'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const lg = d.logins || {}, rows = lg.logins || [], have = rows.filter(x => x.have).length, rep = lg.report || {};
+    const bad = rows.filter(x => ['expired', 'error'].includes(x.state));
+    const logins = `<div class="card" style="margin-bottom:16px"><div class="card-h"><h2>Входы сервисов</h2>${badge(bad.length ? 'войти заново: ' + bad.length : `${have} из ${rows.length}`, bad.length ? 'err' : have === rows.length ? 'ok' : 'warn')}</div>
+      <div class="card-b"><div class="muted">Claude, YouTube, боты Telegram, расшифровка и сток. Раньше эти входы лежали только в n8n. Кнопка просит сервер перенести их в Студию — до 2 минут, вводить ничего не надо. В n8n они остаются как были.</div>
+        <div class="actions" style="margin:12px 0">${lg.wanted ? `<span class="muted">Переношу… обычно до 2 минут</span>` : `<button class="btn ${lg.missing ? 'primary' : ''}" id="lwant">${lg.missing ? 'Перенести входы из n8n' : 'Перенести заново'}</button>`}
+          ${rep.at ? `<span class="faint">${rep.error ? 'не вышло: ' + esc(rep.error) : `перенесено ${when(rep.at)}${(rep.missing || []).length ? ', не нашлись: ' + esc(rep.missing.join(', ')) : ''}`}</span>` : ''}</div>
+        <details ${bad.length ? 'open' : ''}><summary class="faint">Список входов</summary><ul class="rows">${rows.map(x => `<li class="flow"><span class="dot ${!x.have ? '' : ['expired', 'error'].includes(x.state) ? 'err' : 'ok'}"></span>
+          <div class="grow"><div class="title">${esc(x.name)}</div><div class="meta"><span>${esc(x.kind)}</span><span class="faint">${esc(x.flows.length)} ${x.flows.length === 1 ? 'процесс' : x.flows.length < 5 ? 'процесса' : 'процессов'}</span></div>
+            ${x.error ? `<div class="errtxt">${esc(x.error)}</div>` : ''}</div>
+          <div class="side-val">${badge(!x.have ? 'в n8n' : x.state === 'ok' ? 'работает' : ['expired', 'error'].includes(x.state) ? 'войти заново' : 'перенесён', !x.have ? '' : ['expired', 'error'].includes(x.state) ? 'err' : 'ok')}
+            ${x.have ? `<button class="btn small" data-login="${esc(x.id)}">Проверить</button>` : ''}</div></li>`).join('')}</ul></details></div></div>`;
+    const top = `<div class="card" style="margin-bottom:16px"><div class="card-b"><div class="big-num" style="font-size:26px">Студия ведёт ${d.on} из ${d.total}</div>
+      <div class="bar" style="height:6px;margin:10px 0"><i style="width:${Math.round(d.on / Math.max(1, d.total) * 100)}%"></i></div>
+      <div class="muted">${d.on === d.total ? 'Все процессы ведёт Студия. n8n стоит выключенным про запас: вернуть можно любой процесс или всё сразу.' : 'Каждый процесс ведёт кто-то один. Перевод: n8n выключает его у себя, Студия включает у себя; не вышло — сама вернёт как было.'}</div>
+      ${d.on ? `<div class="actions" style="margin-top:12px"><button class="btn small" id="fback">Вернуть всё в n8n</button></div>` : ''}
+      ${d.busy ? `<div class="note" style="margin-top:12px">Сейчас идёт выпуск ${esc(d.busy)}: бота, публикацию и монтаж переведу после него, остальное можно.</div>` : ''}
+      ${d.node ? '' : '<div class="note" style="margin-top:12px">На сервере ещё нет Node — появится с обновлением Студии.</div>'}</div></div>`;
+    view.lastElementChild.outerHTML = `<div>${top}${logins}${(d.parts || []).map(p => {
+      const fs = d.flows.filter(f => f.part === p.id);
+      const held = d.busy && FLOW_HELD.includes(p.id), can = held ? [] : fs.filter(f => !f.studio && !f.stop.length);
+      return `<div class="card" style="margin-bottom:16px"><div class="card-h"><h2>${esc(p.name)}</h2><span class="flow-h">${can.length > 1 ? `<button class="btn small" data-part="${esc(p.id)}">Перевести все</button>` : ''}<span class="faint">${fs.filter(f => f.studio).length} из ${fs.length}</span></span></div><div class="card-b flush"><ul class="rows">${fs.map(f => flowRow(f, d.busy)).join('')}</ul></div></div>`;
+    }).join('')}</div>`;
+    view.querySelector('#rf').addEventListener('click', () => route());
+    const w = view.querySelector('#lwant');
+    if (w) w.addEventListener('click', async () => {
+      w.disabled = true;
+      try { await api('/api/flows/logins', { body: { do: 'want' } }); toast('Попросил сервер перенести входы — до 2 минут'); route(); } catch (e) { toast(e.message, true); w.disabled = false; }
+    });
+    view.querySelectorAll('[data-login]').forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { const r = await api('/api/flows/logins', { body: { do: 'check', id: b.dataset.login } }); toast(r.ok ? 'Вход работает' : 'Не работает: ' + r.error, !r.ok); route(); } catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+    view.querySelectorAll('[data-flow]').forEach(b => b.addEventListener('click', async () => {
+      const f = d.flows.find(x => x.id === b.dataset.flow), to = !!b.dataset.to;
+      if (!confirm(to ? `Перевести «${f.title}» на Студию?\n\nВ n8n процесс выключится, дальше его ведёт Студия. Если что-то не так — «Вернуть в n8n» одной кнопкой.`
+        : `Вернуть «${f.title}» в n8n?\n\nСтудия перестанет его вести, в n8n он включится — как было раньше.${f.ahead ? ' Там прежняя версия, без последних правок.' : ''}`)) return;
+      b.disabled = true; b.textContent = 'Секунду…';
+      try { await api('/api/flows/switch', { body: { id: f.id, studio: to } }); toast(to ? `«${f.title}» ведёт Студия` : `«${f.title}» снова ведёт n8n`); } catch (e) { toast(e.message, true); }
+      route();
+    }));
+    const many = async (btn, ids, to, ask) => {
+      if (!confirm(ask)) return;
+      btn.disabled = true; btn.textContent = 'Секунду…';
+      try {
+        const r = await api('/api/flows/switch', { body: { ids, studio: to } });
+        toast(r.bad.length ? `Готово: ${r.done.length}. Не вышло: ${r.bad.map(x => `«${x.title}» — ${x.why}`).join('; ')}` : `${to ? 'Ведёт Студия' : 'Снова ведёт n8n'}: ${r.done.length}`, !!r.bad.length);
+      } catch (e) { toast(e.message, true); }
+      route();
+    };
+    view.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => {
+      const p = d.parts.find(x => x.id === b.dataset.part), fs = d.flows.filter(f => f.part === p.id && !f.studio && !f.stop.length);
+      many(b, fs.map(f => f.id), true, `Перевести на Студию всю часть «${p.name}»?\n\n${fs.map(f => '• ' + f.title).join('\n')}\n\nВернуть можно по одному или всё сразу.`);
+    }));
+    const back = view.querySelector('#fback');
+    if (back) back.addEventListener('click', () => {
+      const fs = d.flows.filter(f => f.studio);
+      many(back, fs.map(f => f.id), false, `Вернуть в n8n всё, что ведёт Студия (${fs.length})?\n\nСтанет как было до перевода.${fs.some(f => f.ahead) ? ' В n8n прежние версии, без последних правок.' : ''}`);
+    });
+    if (lg.wanted) setTimeout(() => { if (location.hash.startsWith('#/flows')) route(); }, 10000);
+  }
+
   async function pageVersions(view) {
     view.innerHTML = head('Версии', 'Снимок настроек, источников и процессов. Выпуск считается по версии, которая действовала, когда он записан',
       `<button class="btn primary" id="vnew">${I.plus || '+'}Зафиксировать версию</button>`) + loading();
@@ -6499,7 +6591,7 @@
   }
   document.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); toggleDemo(); } });
 
-  const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/shorts': pageShorts, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/versions': pageVersions, '/settings': pageSettings };
+  const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/shorts': pageShorts, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/flows': pageFlows, '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
     if (!state.user) return;

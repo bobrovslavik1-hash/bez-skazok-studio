@@ -71,7 +71,14 @@ def _body(w: dict, settings_all: bool = True) -> dict:
     return {'name': w['name'], 'nodes': w.get('nodes') or [], 'connections': w.get('connections') or {}, 'settings': st}
 
 
+def _mine(wid: str) -> None:
+    """23.12 (задача 80): процесс уже ведёт Студия — правка в n8n ничего бы не изменила."""
+    if n8n._own().on(wid):
+        raise EditError(f'этот процесс ведёт Студия, а не n8n: правь граф в коде — studio/app/flow/graphs/{wid}.json; вернуть в n8n — flows_tool(action="n8n")')
+
+
 def _save(wid: str, w: dict, actor: str, reason: str) -> dict:
+    _mine(wid)
     cur = n8n.workflow(wid)
     db.x('INSERT INTO studio_n8n_backups (wid, name, graph, actor, reason) VALUES (%s, %s, %s, %s, %s)',
          (wid, cur.get('name'), Jsonb({'nodes': cur.get('nodes'), 'connections': cur.get('connections'),
@@ -286,6 +293,8 @@ def create(name: str, graph: str, actor: str = 'claude-mcp') -> dict:
 
 def set_active(ref: str, active: bool, actor: str = 'claude-mcp') -> dict:
     wid, name = find(ref)
+    if active:
+        _mine(wid)
     n8n._send('POST', f'/workflows/{wid}/{"activate" if active else "deactivate"}')
     db.audit(actor, 'n8n_active', {'wid': wid, 'name': name, 'active': bool(active)})
     return {'ok': True, 'id': wid, 'name': name, 'active': n8n.workflow(wid).get('active')}

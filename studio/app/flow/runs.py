@@ -35,6 +35,7 @@ _on: dict = {'at': 0.0, 'ids': set()}
 _closing = threading.Event()
 _seen: collections.deque = collections.deque(maxlen=300)   # номера последних сообщений Telegram
 _started = False
+_origin: dict = {}
 
 
 # ---------- графы ----------
@@ -330,27 +331,50 @@ def _norm(g: dict) -> dict:
     return {'nodes': json.loads(json.dumps(ns, sort_keys=True)), 'links': {s: x for s, x in links.items() if any(x)}, 'error': (g.get('settings') or {}).get('errorWorkflow') or ''}
 
 
+def print_of(g: dict) -> str:
+    """Отпечаток графа: одинаков, пока не поменялось то, что влияет на работу."""
+    return hashlib.sha256(json.dumps(_norm(g), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def origin() -> dict:
+    """id → отпечаток процесса n8n, с которого снят граф в коде (origin.json, пишет n8n/tools/to_flow.py). Дальше граф правим только в коде."""
+    global _origin
+    if not _origin:
+        with open(os.path.join(HERE, 'origin.json'), encoding='utf-8') as f:
+            _origin = json.load(f)
+    return _origin
+
+
+def ahead(flow_id: str) -> list:
+    """Какие графы семьи в коде уже новее, чем в n8n: вернуть в n8n можно, но там — прежняя версия."""
+    return [flows()[i].name for i in family(flow_id) if origin().get(i) not in (None, print_of(flows()[i].raw))]
+
+
 def drift(flow_id: str) -> list:
-    """Чем живой процесс в n8n отличается от графа в коде: в n8n правили после снимка — переводить нельзя, потеряется правка."""
+    """Чем живой процесс в n8n отличается от того, с которого снят код: в n8n правили после снимка — переводить нельзя, потеряется правка.
+    Код ушёл вперёд, а в n8n всё тот же процесс — можно."""
     f = flows().get(flow_id)
     if f is None or not n8n.enabled():
         return []
-    a, b = _norm(f.raw), _norm(n8n.workflow(flow_id))
+    w = n8n.workflow(flow_id)
+    if print_of(w) == origin().get(flow_id):
+        return []
+    a, b = _norm(f.raw), _norm(w)
     out = [f'узел «{x}» есть только в n8n' for x in b['nodes'] if x not in a['nodes']] + [f'узел «{x}» есть только в коде' for x in a['nodes'] if x not in b['nodes']]
     out += [f'узел «{x}» отличается' for x in a['nodes'] if x in b['nodes'] and a['nodes'][x] != b['nodes'][x]]
     if a['links'] != b['links']:
         out.append('связи узлов отличаются')
     if a['error'] != b['error']:
         out.append('обработчик сбоя отличается')
-    return out
+    return out                       # пусто — в n8n уже стоит та же версия, что в коде
 
 
-def ready(flow_id: str, live: bool = True) -> list:
+def ready(flow_id: str, live: bool = True, have: dict | None = None, node: str | None = None) -> list:
     """Что мешает перевести процесс на Студию. Пусто — можно."""
     bad = []
-    if not node_ok():
+    if not (node_ok() if node is None else node):
         bad.append('на сервере нет Node — обнови Студию')
-    need, have = logins.needed({i: flows()[i] for i in family(flow_id)}), logins.have()
+    need, have = logins.needed({i: flows()[i] for i in family(flow_id)}), logins.have() if have is None else have
     miss = sorted({x['name'] for cid, x in need.items() if cid not in have})
     if miss:
         bad.append('нет входов: ' + ', '.join(miss))
@@ -425,6 +449,19 @@ def switch(flow_id: str, to_studio: bool, actor: str = '?') -> dict:
     db.audit(actor, 'flow_switch', {'flow': f.name, 'to': 'studio' if to_studio else 'n8n'})
     log.info('движок: «%s» ведёт %s', f.name, 'Студия' if to_studio else 'n8n')
     return card(flow_id)
+
+
+def switch_many(ids: list, to_studio: bool, actor: str = '?') -> dict:
+    """Несколько процессов подряд («Перевести все», «Вернуть всё в n8n»). Один не вышел — остальные всё равно идут, список неудач в ответе."""
+    done, bad = [], []
+    for i in ids:
+        title = (plan.META.get(i) or {}).get('title') or str(i)
+        try:
+            switch(i, to_studio, actor)
+            done.append(title)
+        except (ValueError, n8n.N8nError) as e:
+            bad.append({'title': title, 'why': str(e)[:300]})
+    return {'done': done, 'bad': bad}
 
 
 def guard_twice() -> list:
@@ -607,7 +644,7 @@ def card(flow_id: str, st: dict | None = None, last: dict | None = None) -> dict
     subs = [plan.SUBS.get(i) or flows()[i].name for i in family(flow_id)[1:] if i in flows() and i != 'neIAc6S8GoHNipQs']
     return {'id': flow_id, 'name': f.name, 'title': m.get('title') or f.name, 'what': m.get('what') or '', 'part': m.get('part') or '', 'n': m.get('n') or 99, 'when': ', '.join(dict.fromkeys(when)),
             'studio': bool(s['on_studio']), 'since': s['since'].isoformat() if s.get('since') else None, 'by': s.get('changed_by'), 'note': s.get('note'),
-            'last_tick': s['last_tick'].isoformat() if s.get('last_tick') else None, 'with': subs, 'last_run': last}
+            'last_tick': s['last_tick'].isoformat() if s.get('last_tick') else None, 'with': subs, 'last_run': last, 'ahead': bool(ahead(flow_id))}
 
 
 def listing() -> dict:
@@ -615,6 +652,7 @@ def listing() -> dict:
     last = {r['flow_id']: {'id': str(r['id']), 'status': r['status'], 'at': r['started_at'].isoformat(), 'error': (r['error'] or {}).get('message')}
             for r in db.q('SELECT DISTINCT ON (flow_id) flow_id, id, status, started_at, error FROM studio_flow_runs ORDER BY flow_id, id DESC')}
     blank = {'on_studio': False}
-    rows = [card(i, dict(blank, **(st.get(i) or {})), last.get(i)) for i in plan.META if i in flows()]
+    have, node = logins.have(), node_ok()
+    rows = [dict(card(i, dict(blank, **(st.get(i) or {})), last.get(i)), stop=ready(i, False, have, node)) for i in plan.META if i in flows()]
     return {'parts': [{'id': a, 'name': b} for a, b in plan.PARTS], 'flows': sorted(rows, key=lambda r: r['n']), 'on': sum(r['studio'] for r in rows), 'total': len(rows),
-            'live': len(_live), 'busy': busy(), 'node': node_ok(), 'left': plan.LEFT, **{'logins': logins.status()}}
+            'live': len(_live), 'busy': busy(), 'node': node, 'left': plan.LEFT, **{'logins': logins.status()}}

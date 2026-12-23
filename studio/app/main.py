@@ -1062,6 +1062,8 @@ def flows_view(user=Depends(auth.current_user)):
 async def flows_switch(request: Request, user=Depends(auth.current_user)):
     auth.require_write(request)
     b = await _body(request)
+    if isinstance(b.get('ids'), list):   # «Перевести все» у части и «Вернуть всё в n8n»
+        return await run_in_threadpool(flow.switch_many, [str(x) for x in b['ids']][:60], b.get('studio') is True, user['login'])
     return await run_in_threadpool(_src_errors, flow.switch, str(b.get('id') or ''), b.get('studio') is True, user['login'])
 
 

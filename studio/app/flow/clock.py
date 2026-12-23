@@ -62,7 +62,7 @@ def human(cron: str) -> str:
     """«*/2 * * * *» → «каждые 2 мин», «40 3 * * *» → «в 03:40»."""
     m, h, dom, mon, dow = cron.split()
     if (h, dom, mon, dow) == ('*', '*', '*', '*'):
-        if m == '*':
+        if m in ('*', '*/1'):
             return 'каждую минуту'
         if m.startswith('*/'):
             return f'каждые {m[2:]} мин'

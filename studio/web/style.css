@@ -192,6 +192,13 @@ select.input { padding-right: 8px; }
 .rows .meta { color: var(--muted); font-size: 12.5px; margin-top: 2px; display: flex; gap: 10px; flex-wrap: wrap; }
 .rows .errtxt { color: var(--err); font-size: 12.5px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rows .side-val { color: var(--muted); font-size: 12.5px; text-align: right; white-space: nowrap; }
+.rows .flow-sub { color: var(--faint); font-size: 12.5px; line-height: 1.4; margin-top: 3px; }
+.flow-h { display: inline-flex; align-items: center; gap: 12px; }
+@media (max-width: 700px) {   /* на телефоне кнопка процесса — отдельной строкой под описанием */
+  .rows > li.flow { flex-wrap: wrap; }
+  .rows > li.flow .title { white-space: normal; }
+  .rows > li.flow .side-val { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-left: 20px; }
+}
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; margin: 0; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; text-align: right; font-weight: 500; }

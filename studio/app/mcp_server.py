@@ -381,6 +381,38 @@ async def n8n_undo(workflow: str, backup_id: int | None = None) -> dict:
 
 
 @mcp.tool()
+async def flows_tool(action: str = 'list', flow: str = '') -> dict:
+    """Процессы студии: кто ведёт — n8n или движок Студии (23.12, задача 80; экран «Процессы»). action:
+    list — все процессы и входы сервисов; check — можно ли перевести (сверяет с живым n8n, ничего не меняет);
+    studio — перевести на Студию; n8n — вернуть в n8n. Переводить и возвращать — только по прямой просьбе Алекса.
+    flow — id процесса, часть имени или часть студии: service, answers, stats, publish, bot, montage; пусто — все (кроме studio).
+    Процесс, который ведёт Студия, правят в коде: studio/app/flow/graphs/<id>.json, а не через n8n_edit_node."""
+    return await _ed(flow_mcp, action, flow)
+
+
+def flow_mcp(action: str, ref: str) -> dict:
+    from .flow import plan, runs
+    ref = str(ref or '').strip()
+    ids = [i for i, m in plan.META.items() if not ref or ref in (i, m['part']) or ref.lower() in (m['title'] + ' ' + runs.flows()[i].name).lower()]
+    if ref in plan.SUBS:
+        raise ValueError(f'это под-процесс («{plan.SUBS[ref]}») — идёт вместе с тем, кто его зовёт')
+    if not ids:
+        raise ValueError(f'нет процесса «{ref}»')
+    if action == 'check':
+        return {'flows': [{'id': i, 'title': plan.META[i]['title'], 'studio': runs.on(i), 'stop': runs.ready(i)} for i in ids], 'busy': runs.busy()}
+    if action in ('studio', 'n8n'):
+        if not ref:
+            raise ValueError('назови процесс или часть студии')
+        return dict(runs.switch_many(ids, action == 'studio', 'mcp'), on=sum(runs.on(i) for i in plan.META), total=len(plan.META))
+    if action != 'list':
+        raise ValueError('action: list, check, studio или n8n')
+    d = runs.listing()
+    keep = ('id', 'title', 'part', 'studio', 'since', 'when', 'last_tick', 'last_run', 'note', 'stop', 'ahead')
+    return {'on': d['on'], 'total': d['total'], 'live': d['live'], 'busy': d['busy'], 'node': d['node'], 'flows': [{k: f[k] for k in keep if f.get(k)} for f in d['flows'] if f['id'] in ids],
+            'logins': [{k: x[k] for k in ('name', 'kind', 'have', 'state', 'error') if x.get(k) not in (None, '')} for x in d['logins']['logins']], 'logins_report': d['logins']['report'], 'logins_wanted': d['logins']['wanted']}
+
+
+@mcp.tool()
 async def claude_tasks(view: str = 'open', limit: int = 10) -> list:
     """Журнал задач Claude (общий для всех аккаунтов): view open — незаконченные, all — все. С планом, шагами и «что дальше».
     Вызывай в начале каждого чата: если есть открытая задача — её продолжают, а не начинают заново."""
