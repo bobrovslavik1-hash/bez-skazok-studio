@@ -66,7 +66,7 @@ def two(fid, new, first):   # процесс с двумя входами: ко�
     g = graph(fid); g['id'] = new; g['nodes'].sort(key=lambda n: n['name'] != first); return g
 import twin
 _g = twin.graph
-EX = {'K10pdf0000000000': two(K10, 'K10pdf0000000000', 'Студия шлёт PDF'), 'BKnight000000000': two(BK, 'BKnight000000000', 'Каждую ночь 03:40')}
+EX = {'K10pdf0000000000': two(K10, 'K10pdf0000000000', 'Студия шлёт PDF'), 'BKnight000000000': two(BK, 'BKnight000000000', 'Каждую ночь 03:40'), 'BKweek0000000000': two(BK, 'BKweek0000000000', 'Расписание: суббота 18:00')}
 twin.graph = lambda f: copy.deepcopy(EX[f]) if f in EX else _g(f)
 T = Twin([AL, K8, K8B, K8K, K8R, K9, K13, K10, CLA, CHK, K7, GD, HB, *EX]); T.calm = 4
 T.mock.routes += [S, tg, yt]
@@ -122,4 +122,9 @@ case('Диск: папки нет', GD, GO, D, reset=rs(nofolder=True))
 case('Диск: нечего', GD, GO, D, reset=rs(nodo=True))
 case('Копия процессов', HB, GO, D, reset=rs())
 case('Копия процессов: нечего', HB, GO, D, reset=rs(nodo=True))
+WF = [{'id': 'w1', 'name': 'К1 «тест»', 'active': True, 'nodes': [{'name': 'Узел', 'type': 'x.code', 'parameters': {'jsCode': 'a < b && "c"'}}], 'connections': {}, 'settings': {}}, {'id': 'w2', 'name': 'WF-2', 'active': False, 'nodes': [], 'connections': {}, 'settings': {}}]
+from app import config
+config.N8N_API_URL, config.N8N_API_KEY = MOCK + '/n8napi', 'x'
+T.mock.routes.insert(0, lambda r: None if not r['path'].startswith('/n8napi/workflows') else (200, {'data': WF, 'nextCursor': None}) if r['path'].endswith('/workflows') else (200, next(w for w in WF if r['path'].endswith(w['id']))))
+case('Копия процессов по субботам', 'BKweek0000000000', GO, D, reset=rs(), hits=lambda h: [x for x in h if not x['path'].startswith('/n8napi')])
 print('итог', T.good, T.bad); T.n.stop(); os._exit(0)
