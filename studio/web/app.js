@@ -5937,10 +5937,10 @@
     const kb = n => n == null ? '—' : n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' МБ' : Math.max(1, Math.round(n / 1024)) + ' КБ';
     const row = (t, x, extra) => x ? `<dt>${t}</dt><dd>${dt(x.at)} · ${kb(x.bytes)}${extra}${x.sent_at ? ' · ушла в Telegram' : ' · <span class="muted">ещё не в Telegram</span>'}</dd>` : `<dt>${t}</dt><dd class="muted">ещё не было</dd>`;
     box.innerHTML = `<div class="card-h"><h2>🔐 Ключ копий</h2>${k.set ? badge('создан', 'ok') : badge('не создан', 'warn')}</div><div class="card-b">
-      <p style="margin-top:0">Каждую ночь сервер копирует то, чего нет в копии базы: входы n8n, ключ шифрования n8n, studio.env, worker.env, ключ Google, compose и Caddyfile.
+      <p style="margin-top:0">Каждую ночь сервер копирует то, чего нет в копии базы: входы n8n, подключения Студии (Facebook, Threads, Instagram, Telegram-канал, Apify), ключи шифрования и настройки сервера.
         Копию он шифрует ключом копий, а открыть её можно только твоим паролем. Пароль нигде не хранится — ни на сервере, ни у Claude.</p>
       <dl class="kv">${row('Процессы n8n', L.workflows, L.workflows && L.workflows.workflows != null ? ` · ${L.workflows.workflows} шт.` : '')}
-        ${k.set ? row('Секреты', L.secrets, L.secrets && L.secrets.files != null ? ` · файлов ${L.secrets.files}` : '') : ''}
+        ${k.set ? row('Секреты', L.secrets, L.secrets && L.secrets.files != null ? ` · входов n8n ${L.secrets.credentials ?? '—'}, ключей Студии ${L.secrets.studio_keys ?? '—'}, файлов ${L.secrets.files}` : '') : ''}
         ${run.started_at ? `<dt>Последний запуск</dt><dd>${when(run.started_at)}${(run.errors || []).filter(e => !/ключ копий не создан/.test(e)).length ? ` · <span class="errtxt">${esc(run.errors.filter(e => !/ключ копий не создан/.test(e)).join('; '))}</span>` : ''}</dd>` : ''}
         ${k.set ? `<dt>Ключ</dt><dd>создан ${dt(k.created_at)} · …${esc(k.recipient_tail || '')}${k.sent_at ? ' · файл ключа в Telegram' : ' · файл ключа придёт в Telegram в течение часа'}</dd>` : ''}</dl>
       ${!owner ? '<p class="muted" style="margin-bottom:0">Ключ создаёт только владелец кабинета.</p>' : k.set ? `
@@ -5970,7 +5970,7 @@
         const r = await api('/api/copies/check', { body: { password: inp.value } });
         inp.value = '';
         const cp = r.copy;
-        toast(!cp ? 'Пароль подходит. Копии секретов ещё не было — проверь завтра' : cp.ok ? `Пароль подходит, копия открывается: файлов ${cp.files}, входов n8n ${cp.credentials ?? '—'}` : 'Пароль подходит, но копия не открылась: ' + cp.error, cp && !cp.ok);
+        toast(!cp ? 'Пароль подходит. Копии секретов ещё не было — проверь завтра' : cp.ok ? `Пароль подходит, копия открывается: файлов ${cp.files}, входов n8n ${cp.credentials ?? '—'}, ключей Студии ${cp.studio_keys ?? '—'}` : 'Пароль подходит, но копия не открылась: ' + cp.error, cp && !cp.ok);
       } catch (e) { toast(e.message, true); }
       btn.disabled = false;
     });

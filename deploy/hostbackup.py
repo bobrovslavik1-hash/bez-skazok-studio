@@ -7,7 +7,9 @@
      файлы забирает `docker compose cp` во временную папку (права 700), в контейнере сразу стирает.
   2. Процессы — gzip → Студия (`python -m app.hostbackup put workflows`): хранится 3 дня, ночью уходит в Telegram.
   3. Архив секретов: .env, docker-compose.yml, override, Caddyfile, studio.env, .studio-state, install_konveyer.sh,
-     konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n + manifest.json (размер и sha256 каждого
+     konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n, ключи и входы самой Студии (23.12: Facebook,
+     Threads, Telegram-канал, Apify, входы процессов — в копии базы их нет; Студия отдаёт их зашифрованными, открывает STUDIO_SECRET
+     из studio.env этого же архива) + manifest.json (размер и sha256 каждого
      файла, версия n8n, коммит, имя сервера) → проверка, что архив читается → Студия (`put secrets`) шифрует ключом копий.
      Ключа копий ещё нет — Студия отвечает «ключ не создан», это не сбой.
   4. Код студии целиком — `git archive` папки studio-src (секретов в репозитории нет) → Студия (`put code`) → ночью на Google Диск
@@ -67,6 +69,16 @@ def n8n_export(d: str, tmp: str, what: str) -> bytes:
         return body
     finally:
         sh(['docker', 'compose', 'exec', '-T', 'n8n', 'rm', '-f', inside], d, timeout=60)
+
+
+def studio_keys(d: str) -> tuple:
+    """Ключи и входы Студии (настройки key:*) — как лежат в её базе, зашифрованными. → (байты JSON, сколько)."""
+    r = sh(['docker', 'compose', 'exec', '-T', 'studio', 'python', '-m', 'app.vault', 'export'], d, timeout=120)
+    try:
+        body = r.stdout.decode().strip().splitlines()[-1]
+        return body.encode(), len(json.loads(body)['rows'])
+    except (ValueError, IndexError, KeyError, TypeError):
+        raise RuntimeError(f'Студия не отдала свои ключи (код {r.returncode})')
 
 
 def code_archive(src: str) -> bytes:
@@ -154,9 +166,17 @@ def run(d: str) -> dict:
             extra['n8n/credentials.json'] = n8n_export(d, tmp, 'credentials')
         except Exception as e:   # noqa
             rep['steps']['credentials'] = {'error': str(e)[:300]}
-        r = sh(['crontab', '-l'], d, timeout=30)
-        if r.returncode == 0:
-            extra['host/crontab-root.txt'] = r.stdout
+        try:   # папку host/ restore.sh на диск не кладёт, прежний — тоже
+            extra['host/studio-keys.json'], n = studio_keys(d)
+            rep['steps']['keys'] = {'keys': n}
+        except Exception as e:   # noqa
+            rep['steps']['keys'] = {'error': str(e)[:300]}
+        try:
+            r = sh(['crontab', '-l'], d, timeout=30)
+            if r.returncode == 0:
+                extra['host/crontab-root.txt'] = r.stdout
+        except OSError:   # 23.12: на свежей Ubuntu cron не стоит — без этого после восстановления не делалась бы ни одна копия
+            pass
         try:
             raw, man = build_archive(d, extra, meta)
             verify_archive(raw, man)

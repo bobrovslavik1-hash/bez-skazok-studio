@@ -186,11 +186,13 @@ def check(cid: str) -> dict:
 
 
 def main(argv: list) -> int:
-    """Для сервера: python -m app.flow.logins wanted | take (входы — на вход JSON) | fail ТЕКСТ. Значений не печатает."""
+    """Для сервера: python -m app.flow.logins wanted | missing | take (входы — на вход JSON) | fail ТЕКСТ. Значений не печатает."""
     db.init()
     try:
         if argv[:1] == ['wanted']:
             print('yes' if db.get_setting(WANT, None) else 'no')
+        elif argv[:1] == ['missing']:           # скольких входов не хватает процессам (restore.sh)
+            print(status()['missing'])
         elif argv[:1] == ['take']:
             print(json.dumps(take(json.loads(sys.stdin.buffer.read().decode())), ensure_ascii=False))
         elif argv[:1] == ['fail']:

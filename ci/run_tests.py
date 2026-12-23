@@ -66,6 +66,7 @@ STUDIO = [
     ('steps_check', 'pg', [[PY, T + 'steps_check.py']]),   # 22.12 задача 70: сверка планов монтажа, шаги выпуска
     ('flow_check', 'pg', [[PY, T + 'flow_check.py']]),   # 23.12 задача 80: движок процессов вместо n8n — ход, продолжение после сбоя, перевод туда и обратно
     ('logins_move_check', 'pg', [[PY, T + 'logins_move_check.py']]),   # 23.12 задача 80: входы из n8n в Студию — значения не попадают на диск и в журналы
+    ('keys_copy_check', 'pg', [[PY, T + 'keys_copy_check.py']]),   # 23.12 задача 80: ключи и входы Студии в копии секретов — старый сервер → копия → новый сервер
     ('n8nedit_check', None, [[PY, T + 'n8nedit_check.py']]),
     ('n8nlint_check', None, [[PY, T + 'n8nlint_check.py']]),   # 14.12 задача 47: надёжность процессов n8n
     ('inventory_check', None, [[PY, T + 'inventory_check.py']]),   # 18.12 Главный план 4.1: опись сервера без секретов

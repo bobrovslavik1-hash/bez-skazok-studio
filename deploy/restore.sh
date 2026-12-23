@@ -133,7 +133,17 @@ echo "$(git -C "$DIR/studio-src" rev-parse --short HEAD) $(date '+%d.%m.%Y %H:%M
 docker compose build -q studio >/dev/null && docker compose up -d studio >/dev/null 2>&1 || fail "Студия не собралась"
 for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q studio)" 2>/dev/null)" = healthy ] && break; sleep 3; done
 docker compose exec -T studio python -m app.backup restore < "$DBFILE" | tail -n 5 || fail "копия базы не залилась"
-# процессы, которые вела сама Студия (23.12, задача 80): входов у неё ещё нет — пауза; включим в шаге 8, когда n8n их отдаст
+# --- ключи и входы самой Студии (23.12, задача 80): Facebook, Threads, Instagram, Telegram-канал, Apify, Gemini, входы процессов. В копии базы
+# их нет. На стенде только проверяем, что открываются: с настоящими ключами две Студии сразу сбили бы входы рабочей
+KEYS="$W/s/host/studio-keys.json"
+if [ -f "$KEYS" ]; then
+  DRYKEYS=""; [ "$STAND" = 1 ] && DRYKEYS=--dry
+  docker compose exec -T studio python -m app.vault import $DRYKEYS < "$KEYS" | sed 's/^/   /' || echo "   ⚠️ часть входов подключить заново: Студия → «Подключения» и «Общие»"
+else
+  echo "   ⚠️ в этой копии нет ключей Студии (старая): Facebook, Threads, Telegram-канал и Apify подключить заново в Студии"
+fi
+# --- конец ключей Студии
+# процессы, которые вела сама Студия (23.12, задача 80): пауза; включим в шаге 8, когда проверим её входы
 FLOWS_ON=$(echo "UPDATE studio_flow_state SET on_studio = FALSE, note = 'восстановление' WHERE on_studio RETURNING flow_id;" |
   docker compose exec -T "$PG_SERVICE" psql -qtA -U "$PG_USER" -d "$PG_DB" 2>/dev/null | grep -c . || true)
 
@@ -167,9 +177,10 @@ else
   done
   echo "   включено процессов: $((WANT - $(echo $TODO | wc -w))) из $WANT${TODO:+ · не включились: $TODO (в Студии: n8n_set_active, или включи руками в n8n)}"
 fi
-# --- процессы Студии (23.12): входы — из только что восстановленного n8n; на стенде не включаем
+# --- процессы Студии (23.12): входы вернулись из копии ключей Студии (шаг 7); чего-то нет — берём у восстановленного n8n. На стенде не включаем
 if [ "${FLOWS_ON:-0}" -gt 0 ] && [ "$STAND" != 1 ]; then
-  python3 -I "$DIR/studio-src/deploy/logins_move.py" --dir "$DIR" | sed 's/^/   /'
+  docker compose exec -T studio python -m app.flow.logins missing </dev/null 2>/dev/null | grep -qx 0 ||
+    python3 -I "$DIR/studio-src/deploy/logins_move.py" --dir "$DIR" | sed 's/^/   /'
   echo "UPDATE studio_flow_state SET on_studio = TRUE, note = NULL WHERE note = 'восстановление';" |
     docker compose exec -T "$PG_SERVICE" psql -qtA -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1
   echo "   Студия снова ведёт процессов: $FLOWS_ON"

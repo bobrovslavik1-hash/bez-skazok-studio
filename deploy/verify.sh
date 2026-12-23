@@ -48,6 +48,9 @@ fi
 SET=$(sql "SELECT count(*) FROM studio_settings;")
 [ "${SET:-0}" -gt 0 ] 2>/dev/null && ok "настройки Студии: $SET" || no "настроек Студии нет"
 
+KEYS=$(docker compose exec -T studio python -m app.vault check </dev/null 2>/dev/null | tail -n 1)
+case "$KEYS" in *"все открываются"*) ok "ключи и входы Студии: $KEYS" ;; *) no "ключи и входы Студии: ${KEYS:-нет ответа} — STUDIO_SECRET в studio.env не тот?" ;; esac
+
 # 4. n8n: процессы и входы
 NW=$(docker compose exec -T n8n n8n list:workflow 2>/dev/null | grep -c '|')
 if [ -n "$WF" ] && [ -f "$WF" ]; then
