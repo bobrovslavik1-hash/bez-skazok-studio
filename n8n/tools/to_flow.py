@@ -3,6 +3,7 @@
 
     python3 n8n/tools/to_flow.py --origin          # отпечатки n8n/живые → studio/app/flow/origin.json
     python3 n8n/tools/to_flow.py --take ID [ID …]  # граф из n8n/живые → studio/app/flow/graphs (затирает правки этого графа в коде!)
+    python3 n8n/tools/to_flow.py --edit ФАЙЛ …     # правки процессов файлом (studio/app/n8n_edits/*.json) → в графы кода, а не в n8n
     python3 n8n/tools/to_flow.py --diff            # чем графы в коде уже отличаются от n8n
 
 origin.json — с какой версии n8n снят каждый граф. По нему Студия перед переводом видит, правили ли процесс в n8n после снимка
@@ -41,6 +42,23 @@ def main(argv: list) -> int:
             json.dump({i: runs.print_of(lv[i]) for i in sorted(lv) if i not in plan.LEFT}, f, indent=1)
             f.write('\n')
         print('отпечатков:', len(lv) - len(plan.LEFT))
+        return 0
+    if argv[:1] == ['--edit']:
+        from app import n8nedit
+        for p in argv[1:]:
+            with open(p, encoding='utf-8') as f:
+                d = json.load(f)
+            for name, x in d.items():
+                if not isinstance(x, dict) or not x.get('edits'):
+                    continue
+                path = os.path.join(FLOW, 'graphs', x['id'] + '.json')
+                with open(path, encoding='utf-8') as f:
+                    g = json.load(f)
+                for e in x['edits']:
+                    n8nedit._apply(g, e['node'], e['field'], e['new'] if isinstance(e.get('new'), str) else json.dumps(e.get('new'), ensure_ascii=False), e.get('old') or '')
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump(g, f, ensure_ascii=False, indent=1)
+                print(f'{os.path.basename(p)}: {name} — правок {len(x["edits"])}')
         return 0
     if argv[:1] == ['--diff']:
         for i, f in sorted(runs.flows().items(), key=lambda kv: kv[1].name):
