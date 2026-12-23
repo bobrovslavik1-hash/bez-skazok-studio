@@ -10,12 +10,12 @@ import time
 import urllib.parse
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, livevideo, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
+from . import alerts, analyst, apify, auth, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, livevideo, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
 from .mcp_server import mcp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
@@ -341,6 +341,22 @@ async def analyst_internal(request: Request):
     v = _src_errors(analyst.view, did, month, config.WORKSPACE)
     rp = v.get('report') or {}
     return {k: rp.get(k) for k in ('id', 'status', 'stage', 'error', 'send_error', 'retried', 'keys_n', 'has_pdf', 'sent_at')} | {'recs': len(v.get('recs') or [])}
+
+
+# ---------- фабрика вставок в коде (23.12, задача 79) ----------
+@app.post('/internal/factory')
+def factory_internal(request: Request, b: dict = Body(default={})):
+    """n8n К4 (ключ сервера монтажа): сделать вставки сценария episode_id (only_markers — только эти). Ждёт до конца, до 25 минут.
+    ok: false — выключено или это делает только n8n: К4 идёт своим ходом."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    only = b.get('only_markers') if 'only_markers' in b else None
+    if isinstance(only, str):
+        only = [x for x in re.split(r'[|,]', only) if x.strip()]
+    if only is not None and not isinstance(only, list):
+        only = []
+    return factory.run(str(b.get('episode_id') or ''), only)
 
 
 # ---------- полная ночная копия базы (12.12) ----------

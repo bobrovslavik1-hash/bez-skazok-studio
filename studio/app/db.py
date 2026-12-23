@@ -797,6 +797,8 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ins_look TEXT NOT NULL
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_short_inserts TEXT NOT NULL DEFAULT 'FALSE';
 -- 23.12 (задача 78) «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии (worker/subfix.py). Включение — по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_sub_fix TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12 (задача 79) «Фабрика вставок в Студии»: файлы вставок делает код Студии (factory.py), а не процесс n8n К4. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_factory_py TEXT NOT NULL DEFAULT 'FALSE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """
