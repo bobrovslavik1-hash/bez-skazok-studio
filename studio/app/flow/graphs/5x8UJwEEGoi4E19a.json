@@ -1223,7 +1223,7 @@
     "genericAuthType": "httpHeaderAuth",
     "sendBody": true,
     "specifyBody": "json",
-    "jsonBody": "={{ (() => { const s = $('Старт').first().json || {}; const b = { episode_id: String($json.id || '') }; if (Object.prototype.hasOwnProperty.call(s, 'only_markers')) b.only_markers = s.only_markers; return b; })() }}",
+    "jsonBody": "={{ (() => { const s = $('Старт').first().json || {}; const b = { episode_id: String($json.id || '') }; if ('only_markers' in s) b.only_markers = s.only_markers; return b; })() }}",
     "options": {
      "timeout": 1800000
     }
