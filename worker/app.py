@@ -5427,7 +5427,7 @@ def do_live_cut(b):
     pr = probe(src)
     a, z = mlive.tidy_window(b.get('scenes') or [], b.get('a') or 0, b.get('b') or 0, pr['duration'], want=float(b.get('want') or 10), max_len=float(b.get('max_len') or 25))
     out = os.path.join(epdir(ep, 'live' if b.get('dry') else 'inserts'), clean(b.get('name') or cid) + '.mp4')
-    mlive.cut(src, a, z, out, sh, W, H)
+    mlive.cut(src, a, z, out, sh)
     q = probe(out)
     return {'path': out, 'ms': int(round(q['duration'] * 1000)), 'a': a, 'b': z, 'w': q['width'], 'h': q['height'], 'url': pub(out)}
 

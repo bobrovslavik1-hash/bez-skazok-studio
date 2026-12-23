@@ -202,10 +202,11 @@ def tidy_window(sc, a, b, dur, want=10.0, max_len=25.0):
     return round(a, 2), round(min(b, a + max_len), 2)
 
 
-def cut(path, a, b, out, sh, w=1920, h=1080):
-    """Кусок [a, b] → вставка: без звука, в рамке кадра, 30 к/с. Перекодируем — рез точно по кадру, а не по ключевому."""
+def cut(path, a, b, out, sh, box=1920):
+    """Кусок [a, b] → вставка: без звука, 30 к/с, в своём размере (длинная сторона не больше box, увеличивать не увеличиваем): вертикальный
+    ролик в коротких 9:16 встаёт на весь кадр без мыла. Перекодируем — рез точно по кадру, а не по ключевому."""
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % a, '-i', path, '-t', '%.3f' % (b - a), '-an', '-vf',
-        'scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30,setsar=1' % (w, h),
+        "scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30,setsar=1" % (box, box),
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], 600)
     return out
 

@@ -72,6 +72,7 @@ EXTRA = [
     ('studio_words_emo', 'TRUE', 'workspace_id, h'),
     ('studio_video_review', 'TRUE', 'id'),
     ('studio_media', 'TRUE', 'id'),                                    # медиатека: паспорта роликов и фото (23.12)
+    ('studio_people', 'TRUE', 'id'),                                   # реестр людей: имена, должности, метки (23.12)
     ('studio_competitors', 'TRUE', 'workspace_id, id'),
     ('studio_comp_videos', 'TRUE', 'workspace_id, video_id'),
     ('studio_comp_snaps', 'TRUE', 'workspace_id, video_id, day'),
@@ -113,6 +114,7 @@ EXCLUDED = {
     'studio_metrics': 'замеры нагрузки сервера (хранятся 45 дней)',
     'studio_n8n_backups': 'копии процессов до правок (сами процессы — в субботнем файле и в 10 последних версиях)',
     'studio_review_frames': 'кадры для разбора видео (рабочий материал Gemini)',
+    'studio_media_thumbs': 'миниатюры медиатеки — паспорта и ссылки в копии, картинки появятся заново',
     'k_items': 'собранные материалы источников — соберутся заново',
     'studio_host_backups': 'копии секретов и процессов n8n (18.12, Главный план 4.2) — сами уходят в Telegram каждую ночь',
 }

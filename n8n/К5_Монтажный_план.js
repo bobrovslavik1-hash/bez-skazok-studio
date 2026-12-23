@@ -538,9 +538,9 @@ const holdMs = (kind, it, endIdx, atMs) => {
   if (rw) want = Math.max(want, Math.round(rw / 2.5 * 1000) + 2000);
   return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));
 };
-// живое видео по сюжетам (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет (spec.live.ms) и держится целиком под
-// голос ведущего, как у Наки (10–35 с). Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт fx_max_host
-const LIVE_MAX_MS = 25000, UNDER_LIVE = ['source_media', 'wikimedia', 'stock'];
+// живое видео (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет (8–15 с, spec.live.ms) и держится целиком под голос
+// ведущего. Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт fx_max_host
+const LIVE_MAX_MS = 15000, UNDER_LIVE = ['source_media', 'wikimedia', 'stock'];
 const liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };
 const byMarker = {}; for (const r of ins) byMarker[String(r.marker)] = r;
 const placed = []; const missed = []; const posOf = {};

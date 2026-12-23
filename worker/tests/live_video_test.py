@@ -116,7 +116,7 @@ check(not x['ok'] and 'запрещён' in x['why'], 'внутренние ад
 c = api.post('/live/cut', json={'episode_id': 'ep1', 'id': 'v1', 'name': 'ins_8_live', 'a': 9.2, 'b': 20.9, 'scenes': r['scenes']}).json()
 p = app.probe(c['path'])
 check(c['path'].endswith('ep1/inserts/ins_8_live.mp4') and not p['audio'] and abs(c['ms'] / 1000 - (c['b'] - c['a'])) < 0.2, 'кусок вырезан, без звука: %s–%s' % (c['a'], c['b']))
-check((p['width'], p['height']) == (1920, 1080) and 9.0 <= c['a'] <= 9.3 and c['b'] <= 21.1, 'во весь кадр, край у склейки — на ней')
+check((p['width'], p['height']) == (1280, 720) and 9.0 <= c['a'] <= 9.3 and c['b'] <= 21.1, 'размер ролика как был, край у склейки — на ней')
 c = api.post('/live/cut', json={'episode_id': 'ep1', 'id': 'v1', 'name': 'x', 'a': 18, 'b': 27, 'scenes': r['scenes'], 'dry': True}).json()
 check('/live/x.mp4' in c['path'] and not (c['a'] < 21 and c['b'] > 23), 'через чёрное не режет: %s–%s, репетиция — в папку live' % (c['a'], c['b']))
 fr = live.frame(c['path'], 0.05)
@@ -126,7 +126,7 @@ check(live.tidy_window([], 5, 55, 60, max_len=25) == (5.0, 30.0), 'не доль
 check(live.tidy_window([], 4, 9, 9.0, want=10) == (0.0, 9.0), 'ролик короче 10 с — весь')
 t = api.post('/live/probe', json={'episode_id': 'ep1', 'id': 'tall', 'media_url': URL + 'tall.mp4'}).json()
 c2 = api.post('/live/cut', json={'episode_id': 'ep1', 'id': 'tall', 'name': 'ins_9_live', 'a': 9.2, 'b': 20, 'scenes': t['scenes']}).json()
-check(t['h'] > t['w'] and c2['h'] == 1080 and c2['w'] < 700, 'вертикальное видео остаётся вертикальным: %dx%d' % (c2['w'], c2['h']))
+check(t['h'] > t['w'] and (c2['w'], c2['h']) == (t['w'], t['h']), 'вертикальное видео остаётся вертикальным, без уменьшения: %dx%d' % (c2['w'], c2['h']))
 x = api.post('/live/cut', json={'episode_id': 'ep1', 'id': 'нет', 'name': 'z', 'a': 0, 'b': 5})
 check(x.status_code == 500 and 'не скачан' in x.json()['error'], 'нет исходника — понятная ошибка')
 

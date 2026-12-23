@@ -1,5 +1,5 @@
 {
- "about": "Правки живых процессов n8n 23.12 (задача 76, «Живое видео по сюжетам»): node, field, old → new. Вносит Студия одной записью: n8n_edit_batch(процесс, этот файл), сначала dry_run. Без живого видео (spec.live) план и сообщение — как были. Откат — n8n_undo.",
+ "about": "Правки живых процессов n8n 23.12 (задача 76, «Живое видео»): node, field, old → new. Вносит Студия одной записью: n8n_edit_batch(процесс, этот файл), сначала dry_run. Без живого видео (spec.live) план и сообщение — как были. КН2 ждёт, пока длинному подберут видео, — короткий возьмёт его же. Откат — n8n_undo.",
  "К5": {
   "id": "AZq1S2T4y61hvIFi",
   "edits": [
@@ -7,7 +7,7 @@
     "node": "Монтажный план",
     "field": "parameters.jsCode",
     "old": "  return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));\n};\n",
-    "new": "  return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));\n};\n// живое видео по сюжетам (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет (spec.live.ms) и держится целиком под\n// голос ведущего, как у Наки (10–35 с). Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт fx_max_host\nconst LIVE_MAX_MS = 25000, UNDER_LIVE = ['source_media', 'wikimedia', 'stock'];\nconst liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };\n",
+    "new": "  return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));\n};\n// живое видео (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет (8–15 с, spec.live.ms) и держится целиком под голос\n// ведущего. Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт fx_max_host\nconst LIVE_MAX_MS = 15000, UNDER_LIVE = ['source_media', 'wikimedia', 'stock'];\nconst liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };\n",
     "why": "живое видео: длина куска и что под ним прячем"
    },
    {
@@ -30,6 +30,18 @@
     "old": "const missed = st.inserts_missed || [];\n",
     "new": "// 23.12 (задача 76): живое видео по сюжетам — сколько встало и на сколько секунд; фото, которые закрыло видео, — не потеря, в «Не встали» не идут\nconst missed = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео');\nconst lv = ((plan.edl || {}).inserts || []).filter(x => x.live);\nif (lv.length) msg += '🎬 Живое видео: ' + lv.length + ' ' + (lv.length % 10 === 1 && lv.length % 100 !== 11 ? 'кусок' : (lv.length % 10 >= 2 && lv.length % 10 <= 4 && (lv.length % 100 < 12 || lv.length % 100 > 14) ? 'куска' : 'кусков')) + ', всего ' + mm(lv.reduce((s, x) => s + x.dur_ms, 0)) + '\\n';\n",
     "why": "строка «Живое видео» в сообщении с превью; фото под видео не считаются потерянными"
+   }
+  ]
+ },
+ "КН2": {
+  "id": "74cAgRYoBgtdcdnj",
+  "edits": [
+   {
+    "node": "Сценарий коротких без вставок",
+    "field": "parameters.query",
+    "old": "       AND l.status IN ('inserts_ready', 'used', 'recording', 'rendering', 'preview_ready', 'publish_requested', 'publishing', 'published', 'partial')))\n",
+    "new": "       AND l.status IN ('inserts_ready', 'used', 'recording', 'rendering', 'preview_ready', 'publish_requested', 'publishing', 'published', 'partial')\n       -- 23.12 (задача 76): длинному ещё подбирают живое видео (fx_live_video) — ждём, но не дольше 20 минут: короткий возьмёт то же видео\n       AND (l.status <> 'inserts_ready' OR l.meta ? 'live_video' OR l.updated_at < now() - interval '20 minutes'\n            OR NOT EXISTS (SELECT 1 FROM studio_directions ld WHERE ld.workspace_id = 'main' AND ld.id = l.direction_id AND upper(coalesce(to_jsonb(ld)->>'fx_live_video', 'FALSE')) = 'TRUE'))))\n",
+    "why": "короткий ждёт живое видео длинного"
    }
   ]
  }
