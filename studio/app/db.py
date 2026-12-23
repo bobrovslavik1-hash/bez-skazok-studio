@@ -797,6 +797,10 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ins_look TEXT NOT NULL
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_short_inserts TEXT NOT NULL DEFAULT 'FALSE';
 -- 23.12 (задача 78) «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии (worker/subfix.py). Включение — по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_sub_fix TEXT NOT NULL DEFAULT 'FALSE';
+-- Включено у новостей один раз по слову Алекса; выключишь в Студии — не включится снова
+UPDATE studio_directions SET fx_ins_look = 'TRUE', fx_short_inserts = 'TRUE', fx_sub_fix = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_look_2312');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_look_2312', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 23.12 (задача 79) «Фабрика вставок в Студии»: файлы вставок делает код Студии (factory.py), а не процесс n8n К4. Включение — по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_factory_py TEXT NOT NULL DEFAULT 'FALSE';
 -- 23.12 (задача 79) «Сценарий пишет Студия»: отбор, статьи и сценарий — код Студии (scriptwork.py) теми же узлами, а не процесс n8n К3. Включение — по слову Алекса
