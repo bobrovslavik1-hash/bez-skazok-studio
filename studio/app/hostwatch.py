@@ -102,6 +102,48 @@ def _alert_once(key: str, text: str) -> None:
     db.set_setting(key, {'at': now.isoformat()})
 
 
+# ---------- память самой Студии (23.12, задача 80): она теперь ведёт процессы, её падение посреди дела важнее ----------
+CGROUP = '/sys/fs/cgroup'
+OWN_SHARE = 0.85          # занято больше 85% потолка контейнера — сообщение
+
+
+def own() -> dict:
+    """Память контейнера Студии, МБ: занято (без файлового кэша — его система отдаст сама) и потолок."""
+    try:
+        with open(CGROUP + '/memory.stat') as f:
+            st = dict(line.split() for line in f)
+        with open(CGROUP + '/memory.max') as f:
+            top = f.read().strip()
+        return {'mb': round((int(st['anon']) + int(st.get('kernel', 0))) / 1048576), 'limit_mb': round(int(top) / 1048576) if top.isdigit() else None}
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
+def came_up() -> None:
+    """Студия запустилась. Прошлая не попрощалась — упала или её убила нехватка памяти: записываем, сколько памяти у неё было."""
+    up, now = db.get_setting('studio:up', {}) or {}, dt.datetime.now(dt.timezone.utc).isoformat()
+    if up.get('at') and not up.get('clean'):
+        c = {'at': now, 'last_seen': up['at'], 'mb': up.get('mb'), 'limit_mb': up.get('limit_mb')}
+        up['crashes'] = ((up.get('crashes') or []) + [c])[-10:]
+        log.warning('прошлая Студия оборвалась: последний замер %s, память %s из %s МБ', c['last_seen'], c['mb'], c['limit_mb'])
+    db.set_setting('studio:up', dict(up, at=now, clean=False))
+
+
+def went_down() -> None:
+    db.set_setting('studio:up', dict(db.get_setting('studio:up', {}) or {}, clean=True))
+
+
+def _own_sample() -> None:
+    o = own()
+    if not o:
+        return
+    up = db.get_setting('studio:up', {}) or {}
+    db.set_setting('studio:up', dict(up, **o, at=dt.datetime.now(dt.timezone.utc).isoformat(), clean=False, peak_mb=max(o['mb'], up.get('peak_mb') or 0)))
+    if o['limit_mb'] and o['mb'] > o['limit_mb'] * OWN_SHARE:
+        _alert_once('host_alert_studio_ram', f"🧠 Студии не хватает памяти: занято {o['mb']} из {o['limit_mb']} МБ. Если упадёт — поднимется сама и продолжит процессы с того же шага.\n"
+                                             'Напиши Claude: «Студии мало памяти».')
+
+
 def sample() -> dict:
     """Один замер: пишет строку в историю и проверяет, не пора ли тревожить."""
     global _low_mem_streak
@@ -111,6 +153,7 @@ def sample() -> dict:
     db.x('INSERT INTO studio_metrics (ram_used_pct, ram_avail_gb, swap_used_gb, cpu_pct, steal_pct, load1, disk_free_gb, busy) '
          'VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
          (s.get('ram_used_pct'), s.get('ram_avail_gb'), s.get('swap_used_gb'), cpu, steal, s.get('load1'), s.get('disk_free_gb'), busy))
+    _own_sample()
     free, total = s.get('disk_free_gb'), s.get('disk_total_gb')
     if free is not None and total and free < max(10.0, total * 0.1):
         _alert_once('host_alert_disk', f'💾 На сервере осталось {free:g} ГБ из {total:g} — монтажу скоро не хватит места.\n'
@@ -127,6 +170,10 @@ def sample() -> dict:
 
 
 def loop() -> None:
+    try:
+        came_up()
+    except Exception:  # noqa
+        log.exception('сторож сервера: отметка запуска')
     time.sleep(20)
     _cpu_since_last()  # точка отсчёта для загрузки процессора
     n = 0
@@ -210,8 +257,13 @@ def summary() -> dict:
         left = _days_left(s.get('disk_free_gb'), rate)
         if left is not None:
             s['disk_days_left'] = left
+    up = db.get_setting('studio:up', {}) or {}
+    if up.get('mb'):
+        s['studio'] = {'mb': up['mb'], 'limit_mb': up.get('limit_mb'), 'peak_mb': up.get('peak_mb'), 'crashes': (up.get('crashes') or [])[-3:]}
     # вердикт простыми словами
     level, notes = 0, []
+    if up.get('limit_mb') and (up.get('peak_mb') or 0) >= up['limit_mb'] * OWN_SHARE:
+        level, notes = 1, [f"Студии на пике мало памяти ({up['peak_mb']} из {up['limit_mb']} МБ)"]
     free, total = s.get('disk_free_gb'), s.get('disk_total_gb')
     if free is not None and total and free < max(10.0, total * 0.1):
         level, notes = 2, notes + ['диск почти заполнен']

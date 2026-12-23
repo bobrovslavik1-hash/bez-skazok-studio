@@ -1,11 +1,12 @@
 # Студия «Без сказок»: веб-панель, API, MCP-вход для Claude и движок процессов (23.12: то, что раньше вёл n8n)
-FROM node:24-slim AS node
+FROM node:26-slim AS node
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install -r requirements.txt
-# Код узлов процессов исполняет Node той же версии, что была у n8n (app/flow/box.js). Не запустился — сборка падает, работает прежняя Студия
+# Код узлов процессов исполняет Node той же версии, что в n8n на сервере (app/flow/box.js). Не запустился — сборка падает, работает прежняя Студия
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 RUN node -e "structuredClone({}); require('readline')" && node --version
 COPY app ./app

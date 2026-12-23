@@ -71,6 +71,6 @@ jobs:
           b = box.Box()
           b.call('init', exec={}, wf={'id': 'x', 'name': 'x'}, nodes=['А'], links={}, stat={})
           r = b.call('code', node='А', js='return [{json: {sum: items.length + 1, v: process.version}}]', items=[{'json': {}}], mode='runOnceForAllItems')
-          assert r['out'][0]['json']['sum'] == 2 and box.node_ok().startswith('v24.'), r
+          assert r['out'][0]['json']['sum'] == 2 and box.node_ok().startswith('v26.'), r
           import app.main
           "
