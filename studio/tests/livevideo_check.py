@@ -300,7 +300,7 @@ MODE['cut_fail'] = set()
 # ---------- n8n выключен: вставки как были, две попытки и одно сообщение
 seed('lv-4')
 b4 = ins('lv-4')
-MODE['ask'] = 'процесс n8n «Claude смотрит видео» выключен или не создан'
+MODE['ask'] = 'ключа Claude в Студии нет: «Процессы» → «Перенести входы из n8n»'
 NOTES.clear()
 lv.tick(); lv.tick(); lv.tick()
 v4 = db.q1("SELECT meta->'live_video' AS v FROM k_episodes WHERE id = 'lv-4'")['v']

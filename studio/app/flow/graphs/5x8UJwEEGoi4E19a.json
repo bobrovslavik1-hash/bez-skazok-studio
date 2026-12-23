@@ -1209,6 +1209,81 @@
      "name": "Конвейер — ключ сервера монтажа"
     }
    }
+  },
+  {
+   "name": "Студия: фабрика вставок",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "onError": "continueRegularOutput",
+   "notes": "23.12 (задача 79): файлы вставок делает код Студии (studio/app/factory.py), если у направления включена «Фабрика вставок в Студии». Ждёт до 30 минут. Выключено или Студия не ответила — ниже всё как раньше.",
+   "parameters": {
+    "method": "POST",
+    "url": "http://studio:8000/internal/factory",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ (() => { const s = $('Старт').first().json || {}; const b = { episode_id: String($json.id || '') }; if (Object.prototype.hasOwnProperty.call(s, 'only_markers')) b.only_markers = s.only_markers; return b; })() }}",
+    "options": {
+     "timeout": 1800000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   },
+   "id": "8d2b2923-c9b1-442d-8e4f-f3f687f8c796",
+   "position": [
+    30,
+    160
+   ]
+  },
+  {
+   "name": "Делает n8n?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "parameters": {
+    "options": {},
+    "conditions": {
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     },
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "9b0f6a51-3d0e-4a4e-9a57-7b2f0a5c2312",
+       "leftValue": "={{ $json.ok === true }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "false",
+        "singleValue": true
+       }
+      }
+     ]
+    }
+   },
+   "id": "93730341-a1fc-47ed-a4a4-753bce09b93e",
+   "position": [
+    85,
+    240
+   ]
+  },
+  {
+   "name": "Сделала Студия",
+   "type": "n8n-nodes-base.noOp",
+   "typeVersion": 1,
+   "parameters": {},
+   "id": "2342b529-533f-42b6-8c51-4ca9b452837e",
+   "position": [
+    345,
+    420
+   ]
   }
  ],
  "connections": {
@@ -1441,7 +1516,7 @@
    "main": [
     [
      {
-      "node": "Направления",
+      "node": "Студия: фабрика вставок",
       "type": "main",
       "index": 0
      }
@@ -1603,6 +1678,35 @@
     [
      {
       "node": "Итог вставки",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Студия: фабрика вставок": {
+   "main": [
+    [
+     {
+      "node": "Делает n8n?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Делает n8n?": {
+   "main": [
+    [
+     {
+      "node": "Направления",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Сделала Студия",
       "type": "main",
       "index": 0
      }

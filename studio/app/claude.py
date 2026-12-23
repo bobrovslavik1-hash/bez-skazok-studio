@@ -25,12 +25,24 @@ def _n8n_base() -> str:
     return config.N8N_API_URL.rsplit('/api/', 1)[0]
 
 
-def direct(ws: str = config.WORKSPACE) -> bool:
-    """Ключ вставлен в Студии — n8n для Claude не нужен."""
+def _key(ws: str = config.WORKSPACE) -> str | None:
+    """Ключ Claude: вставлен в Настройках или перенесён из n8n вместе с остальными входами («Процессы» → «Перенести входы», 23.12, задача 80)."""
     try:
-        return bool(vault.get('anthropic', ws))
+        k = vault.get('anthropic', ws)
+        if k:
+            return k
+        from .flow import logins
+        for cid, r in logins.have().items():
+            if r.get('type') == 'anthropicApi' and r.get('state') != 'error':
+                return logins.get(cid, 'anthropicApi').get('apiKey') or None
     except Exception:   # noqa — нет STUDIO_SECRET или базы: идём через n8n
-        return False
+        pass
+    return None
+
+
+def direct(ws: str = config.WORKSPACE) -> bool:
+    """Ключ есть в Студии — n8n для Claude не нужен."""
+    return bool(_key(ws))
 
 
 def _error(j) -> str:
@@ -55,7 +67,7 @@ def _record(eid: str, purpose: str, j: dict, ws: str) -> None:
 
 def call(body: dict, purpose: str, eid: str = '', timeout: float = 600, ws: str = config.WORKSPACE, tries: int = 1, wait: float = 5) -> dict:
     """Запрос к Claude (`body` — как у Anthropic: model, max_tokens, system, messages…) → ответ целиком. Сбой сети и 5xx/429 — ещё попытка."""
-    key, last = (vault.get('anthropic', ws) if direct(ws) else None), ''
+    key, last = (_key(ws) if direct(ws) else None), ''
     for i in range(max(1, tries)):
         if i:
             time.sleep(wait)
@@ -68,7 +80,7 @@ def call(body: dict, purpose: str, eid: str = '', timeout: float = 600, ws: str 
             last = 'нет ответа (' + type(e).__name__ + ')'
             continue
         if not key and r.status_code == 404:
-            raise ClaudeError('процесс n8n «Claude смотрит видео» выключен или не создан')
+            raise ClaudeError('ключа Claude в Студии нет: «Процессы» → «Перенести входы из n8n»')
         try:
             j = r.json()
         except ValueError:
