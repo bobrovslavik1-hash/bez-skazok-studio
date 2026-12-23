@@ -1,4 +1,6 @@
 // Разбор сценария: проверка, файл для суфлёра, запись в базу
+// 23.12 (задача 79): сценарий уже написала и разобрала Студия («Сценарий пишет Студия», fx_script_py) — отдаём её выход как есть, дальше только доставка
+const ST = $input.first().json || {}; if (ST.ok === true && ST.item && ST.item.json) return [ST.item];
 const c = $('Конфиг').first().json;
 const sources = $('Промпт сценария').first().json.sources || {};
 const txt = (($input.first().json.content || []).find(b => b.type === 'text') || {}).text || '';

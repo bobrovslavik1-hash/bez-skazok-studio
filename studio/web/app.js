@@ -4047,7 +4047,7 @@
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
-      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_hidden_pauses: false, fx_script_align: false, fx_threads_hook: false, fx_audio_master: false, fx_day_thought: false, fx_len_test: false, fx_plan_py: false, fx_ear: false, fx_resume: true, fx_local_asr: false, fx_asr_reuse: true, fx_stinger_quiet: true, fx_review_reel: true, fx_insert_fix: true, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_cover_v2: false, fx_corner: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_pulse: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_short_chunks: true, fx_auto_report: false, fx_retention_plus: false, fx_video_review: false, fx_comments: false, fx_tg_stats: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
+      fx_speedup: true, fx_shorts_fit: true, fx_long_inserts: true, fx_cover: true, fx_cover_pick: true, fx_fb_thumb: true, fx_fb_intro: true, fx_smart_anchors: true, fx_clean_shots: false, fx_pip_docs: false, fx_pip_mix: false, fx_hidden_pauses: false, fx_script_align: false, fx_threads_hook: false, fx_audio_master: false, fx_day_thought: false, fx_len_test: false, fx_plan_py: false, fx_ear: false, fx_resume: true, fx_local_asr: false, fx_asr_reuse: true, fx_stinger_quiet: true, fx_review_reel: true, fx_insert_fix: true, fx_live_video: false, fx_media: false, fx_ins_look: false, fx_short_inserts: false, fx_sub_fix: false, fx_factory_py: false, fx_script_py: false, fx_soft_cuts: true, fx_exit: false, fx_locator_map: false, fx_map_route: false, fx_live_media: false, fx_read_time: false, fx_smart_inserts: false, fx_own_opinion: false, fx_speech_report: false, fx_file_check: false, fx_smart_sources: false, fx_yt_captions: false, fx_ai_label: true, fx_anchor_order: true, fx_fast_redo: true, fx_precheck: false, fx_cold_open: false, fx_align: false, fx_max_host: false, fx_keyterms: false, fx_stinger: false, fx_doubts: false, fx_voice_opinion: false, fx_stinger_gap: false, fx_live: true, fx_tidy: true, fx_multicam: false, fx_keyguard: false, fx_memory: false, fx_echelon: false, fx_cover_rotation: false, fx_cover_v2: false, fx_corner: false, fx_yt_deep: false, fx_month_stats: false, fx_alerts: false, fx_pulse: false, fx_early_stats: false, fx_retake_window: true, fx_chunk_by_cuts: true, fx_short_chunks: true, fx_auto_report: false, fx_retention_plus: false, fx_video_review: false, fx_comments: false, fx_tg_stats: false, publish_youtube: false, youtube_privacy: 'private', publish_facebook: false, publish_threads: false, publish_instagram: false, publish_telegram: false,
       brand_color: '#111111', accent_color: '#E53935',
       logo_url: '', drive_folder_id: '', folder_url: '' };
     const sw = (k, on, off) => `<label class="switch${off ? ' off' : ''}"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}${off ? ' disabled' : ''}><i></i></label>`;
@@ -4122,6 +4122,13 @@
         ${row('Уход вставки', sw('fx_exit', v.fx_exit === true), 'карточка уезжает вниз, тихий «вжух», когда после вставки снова ты. Выключи — просто гаснет')}
         ${row('Карта-локатор', sw('fx_locator_map', v.fx_locator_map === true), 'настоящая карта: наезд на место, сверху область, крупно название, снизу страна. Координаты пишет сценарист — внешние сервисы не нужны. Выключи — просто название места')}
         ${row('Карта удара с расстоянием', sw('fx_map_route', v.fx_map_route === true), 'удар или атака: линия от места пуска (если известно; иначе от Киева — для целей вне Украины) до цели и «≈ 990 км от Киева». Выключи — обычная карта с наездом')}
+        ${row('Новый вид вставок', sw('fx_ins_look', v.fx_ins_look === true), 'окошко с тобой в углу — лицо крупнее, скруглённые края, плавно въезжает; скрин статьи всегда крупно, чтобы его можно было прочитать; когда речь о человеке — карточка «кто это»: фото, должность, одна строка о нём. Выключи — как раньше')}
+        ${row('Вставки в шортсах', sw('fx_short_inserts', v.fx_short_inserts === true), 'в шортсах из длинного выпуска — те же фото, видео, карты, цифры и цитаты, что и в нём: вставка сверху, ты снизу; цитата и цифра — карточкой на весь экран. Лицо по центру, субтитры прежние. Выключи — только ты и субтитры')}
+        ${row('Субтитры по сценарию', sw('fx_sub_fix', v.fx_sub_fix === true), 'имена, названия и числа на экране — как в сценарии: «The Insider», а не «Зейнсайд», «37 спасателей», а не «три темспасателей». Меняется только текст, который звучит так же; сказал по-своему — в субтитрах то, что сказано. Выключи — субтитры прямо из расшифровки')}
+        ${row('Фабрика вставок в Студии', sw('fx_factory_py', v.fx_factory_py === true), 'файлы вставок делает код Студии, а не процесс n8n: сбой повторяет одну вставку, а не всё сразу. Вид и порядок — те же. Не вышло или выключено — делает n8n, как раньше')}
+        ${row('Сценарий пишет Студия', sw('fx_script_py', v.fx_script_py === true), 'отбор новостей, чтение статей и сценарий делает код Студии, а не процесс n8n: те же правила, тот же Claude, тот же результат в боте. Сбой, выпуск по теме или выключено — пишет n8n, как раньше')}
+        ${row('Живое видео', sw('fx_live_video', v.fx_live_video === true), '3 видео на выпуск, по 8–15 секунд под твой голос, в углу — источник. После вставок Студия сама ищет видео событий в каналах и в твоей ленте, Claude смотрит кадры и берёт самые сильные из разных сюжетов. Один и тот же ролик второй раз не ставит. Кровь и чужой город — нет. Не нашлось — остаётся фото. Короткий берёт те же видео. ≈ 8 центов на выпуск, итог — в Telegram')}
+        ${row('Медиатека: паспорта и люди', sw('fx_media', v.fx_media === true), 'у каждого фото и видео записано, что на нём, кто и откуда — само, подтверждать ничего не надо. Фото уже стояло в прошлом выпуске — вместо него скрин статьи. Долго говоришь один — на экране новые фото той же новости, а не то же самое второй раз. У пропагандиста в подписи — метка')}
         ${row('Больше живых кадров', sw('fx_live_media', v.fx_live_media === true), 'сценарист ставит на каждый сюжет 2+ настоящих фото или видео из источников, видео — в первую очередь; из поста Telegram сначала пробуем скачать видео, не вышло — фото. Выключи — как раньше: фото источника хотя бы раз на сюжет')}
         ${row('Длина по времени чтения', sw('fx_read_time', v.fx_read_time === true), 'скрины, посты и цитаты держатся, пока их можно прочитать (10–16 с), фото — 8–12 с')}
         ${row('Вставки по смыслу', sw('fx_smart_inserts', v.fx_smart_inserts === true), 'сценарист: цитаты по-русски с пометкой «перевод», посты каналов карточкой, у каждой вставки роль, архивное фото человека — только с подписью имени, карта — только где место названо')}
@@ -5898,6 +5905,7 @@
               <li>Токен никому не пересылай и в чат не вставляй.</li></ol></div></div>
           <div class="card" id="svc-apify"></div>
           <div class="card" id="svc-gemini"></div>
+          <div class="card" id="svc-claude"></div>
           <div class="card" id="copies-key"></div>
           <div class="card"><div class="card-h"><h2>Сменить пароль</h2></div><div class="card-b">
             <div class="form-row" style="margin-bottom:8px"><input class="input" type="password" id="pw0" placeholder="Текущий пароль" autocomplete="current-password" style="flex:1"></div>
@@ -5919,6 +5927,7 @@
       </div>`;
     drawApify($('#svc-apify'), (d.services || {}).apify || {}, d.role === 'owner');
     drawGemini($('#svc-gemini'), (d.services || {}).gemini || {}, d.role === 'owner');
+    drawClaude($('#svc-claude'), (d.services || {}).anthropic || {}, d.role === 'owner');
     drawCopies($('#copies-key'), d.role === 'owner');
     view.querySelector('[data-look-s]').addEventListener('click', openLook);
     $('#pwsave').addEventListener('click', async () => {
@@ -6087,6 +6096,37 @@
       if (!confirm('Отключить Gemini? Разбор видео перестанет делаться. Ключ удалится с нашего сервера.')) return;
       off.disabled = true;
       try { const r = await api('/api/services/gemini', { method: 'DELETE' }); drawGemini(box, r, owner); toast('Gemini отключён'); }
+      catch (e) { toast(e.message, true); off.disabled = false; }
+    });
+  }
+
+  // Claude (23.12, задача 79) — чтобы Студия звала Claude сама, без n8n. Ключа нет — всё идёт через n8n, как раньше.
+  function drawClaude(box, g, owner) {
+    if (!box) return;
+    box.innerHTML = `<div class="card-h"><h2>Ключи сервисов: Claude</h2>${g.set ? badge('Студия зовёт сама', 'ok') : badge('через n8n', 'ok')}</div><div class="card-b">
+      <p style="margin-top:0">Сейчас ключ Claude лежит в n8n, и Студия просит Claude через него. Вставишь ключ сюда — живое видео, карточки «кто это» и сценарий пойдут напрямую, n8n для них не нужен.
+        Делать это не обязательно: и так всё работает. Расход виден там же — «Расходы».</p>
+      ${g.set ? `<dl class="kv"><dt>Ключ</dt><dd class="mono">…${esc(g.last4 || '')}</dd></dl>${owner ? '<div class="form-row" style="margin-top:12px"><button class="btn small" id="cloff">Отключить</button></div>' : ''}`
+      : owner ? `<ol class="steps">
+          <li>Открой <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com → API keys</a> — тот же аккаунт, где баланс для n8n.</li>
+          <li>Нажми «Create Key», назови «Студия», скопируй ключ (начинается с sk-ant-) и вставь сюда. Студия проверит его и хранит зашифрованным. Никому не пересылай и в чат не вставляй.</li></ol>
+        <form class="form-row" id="clform" autocomplete="off"><input class="input" type="password" id="cltoken" placeholder="Ключ Claude (sk-ant-…)" autocomplete="off" spellcheck="false" style="flex:1;min-width:220px">
+          <button class="btn primary" type="submit">Подключить</button></form>`
+      : '<p class="muted" style="margin-bottom:0">Подключить ключ может только владелец кабинета.</p>'}</div>`;
+    const form = $('#clform', box);
+    if (form) form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const inp = $('#cltoken', box), btn = form.querySelector('button'), token = inp.value.trim();
+      if (!token) { toast('Вставь ключ', true); return; }
+      btn.disabled = true; btn.textContent = 'Проверяю…';
+      try { const r = await api('/api/services/anthropic', { body: { token } }); inp.value = ''; toast('Claude подключён: Студия зовёт его сама'); drawClaude(box, r, owner); }
+      catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Подключить'; }
+    });
+    const off = $('#cloff', box);
+    if (off) off.addEventListener('click', async () => {
+      if (!confirm('Отключить ключ Claude в Студии? Запросы снова пойдут через n8n. Ключ удалится с нашего сервера.')) return;
+      off.disabled = true;
+      try { const r = await api('/api/services/anthropic', { method: 'DELETE' }); drawClaude(box, r, owner); toast('Отключено: снова через n8n'); }
       catch (e) { toast(e.message, true); off.disabled = false; }
     });
   }

@@ -768,6 +768,39 @@ CREATE UNIQUE INDEX IF NOT EXISTS studio_layout_presets_one_active ON studio_lay
 -- 19.12 (задача 68, шаг 9): fx_v_go — в подписях коротких (Facebook, Telegram) ссылка «полный выпуск» идёт через /go/ Студии,
 -- чтобы считать переходы в длинный выпуск. Выключено: адрес Студии в подписи виден зрителю — включать по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_go TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12, задача 76 «Живое видео» (livevideo.py, worker/live.py): после вставок сценария Студия сама ищет видео событий в каналах и ленте,
+-- Claude смотрит кадры и берёт 3 самых сильных на выпуск, по 8–15 с, вместо фото. Выключено — вставки как раньше. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_live_video TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12, задача 77 «Медиатека с паспортом» (media.py): паспорт каждого фото вставок и каждого просмотренного ролика — откуда, что видно, кто, где,
+-- отпечатки картинки, в каких выпусках стояло (used). key — один вид адреса: t.me/канал/номер у поста, ph:отпечаток у фото. hidden — «не
+-- показывать» (рукой из Студии). file — копия фото на сервере монтажа (_library)
+CREATE TABLE IF NOT EXISTS studio_media (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', kind TEXT NOT NULL, key TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL DEFAULT '', source_rank INT NOT NULL DEFAULT 1, published_at TIMESTAMPTZ, text TEXT NOT NULL DEFAULT '',
+  what TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '', people JSONB NOT NULL DEFAULT '[]'::jsonb, graphic BOOLEAN NOT NULL DEFAULT FALSE,
+  hidden BOOLEAN NOT NULL DEFAULT FALSE, credit TEXT NOT NULL DEFAULT '', file TEXT NOT NULL DEFAULT '', dur_s REAL, w INT, h INT,
+  hash JSONB NOT NULL DEFAULT '[]'::jsonb, used JSONB NOT NULL DEFAULT '[]'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (workspace_id, kind, key));
+CREATE INDEX IF NOT EXISTS studio_media_time ON studio_media (workspace_id, kind, published_at DESC);
+CREATE TABLE IF NOT EXISTS studio_media_thumbs (media_id BIGINT PRIMARY KEY REFERENCES studio_media (id) ON DELETE CASCADE, jpg BYTEA NOT NULL);
+-- реестр людей (people.py): имена и должности из сценариев; метка (пропагандист, санкции, розыск МУС) — только с официальной ссылкой или рукой
+CREATE TABLE IF NOT EXISTS studio_people (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', key TEXT NOT NULL, name TEXT NOT NULL, aliases JSONB NOT NULL DEFAULT '[]'::jsonb,
+  role TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', label_text TEXT NOT NULL DEFAULT '', label_src TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '', locked BOOLEAN NOT NULL DEFAULT FALSE, mentions INT NOT NULL DEFAULT 0, last_ep TEXT NOT NULL DEFAULT '', last_at TIMESTAMPTZ,
+  added_by TEXT NOT NULL DEFAULT 'auto', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (workspace_id, key));
+-- fx_media — «Медиатека: паспорта и люди». Выключено — ничего не собирается. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_media TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12 (задача 78) «Новый вид вставок»: окошко ведущего крупнее и со скруглением, скрин статьи не в углу, карточка «кто это». Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ins_look TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12 (задача 78) «Вставки в шортсах»: фото, видео, карты и карточки длинного — в его шортсах 9:16. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_short_inserts TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12 (задача 78) «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии (worker/subfix.py). Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_sub_fix TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12 (задача 79) «Фабрика вставок в Студии»: файлы вставок делает код Студии (factory.py), а не процесс n8n К4. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_factory_py TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12 (задача 79) «Сценарий пишет Студия»: отбор, статьи и сценарий — код Студии (scriptwork.py) теми же узлами, а не процесс n8n К3. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_script_py TEXT NOT NULL DEFAULT 'FALSE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

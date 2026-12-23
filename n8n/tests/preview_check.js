@@ -3,12 +3,12 @@
 const fs = require('fs'), path = require('path');
 const code = fs.readFileSync(path.join(__dirname, '..', 'К5_Превью.js'), 'utf8');
 let bad = 0; const ok = (c, t) => { console.log((c ? '✓ ' : '✗ ') + t); if (!c) bad++; };
-function run(stats) {
+function run(stats, inserts = []) {
   const st = Object.assign({ total_ms: 1500000, cut_ms: 180000, inserts_placed: 40, inserts_missed: [], low_conf: [], opinion: [],
     hidden_cuts: [{ at_ms: 61000, kind: 'второй заход' }, { at_ms: 122000, kind: 'повтор слова' }], local_asr: { status: 'ok', inserted: 0, retimed: 3 } }, stats);
   const D = {
     'Эпизод': [{ episode_id: 'news-t', script_id: 's1', has_script: true }],
-    'Монтажный план': [{ stats: st, edl: { inserts: [] }, chapters_text: '' }],
+    'Монтажный план': [{ stats: st, edl: { inserts }, chapters_text: '' }],
     'Рендер готов': [{ result: { final_url: 'https://x/final.mp4', shorts: [], review: { url: 'https://x/r.mp4', n: 3, duration_ms: 21000 } } }],
     'Итог проверки': [{ qc_ok: true, bad: [], pre: true }],
     'Сверка со сценарием': [{ coverage: 97 }],
@@ -29,5 +29,10 @@ ok(c.includes('👂 Склейки на слух: чистых 5 из 5\n'), 'в
 const d = run({ ear: { off: 'timeout', error: '' } });
 ok(d.includes('ℹ️ Слух не сработал (timeout)') && d.includes('глянь стыки'), 'слух не сработал — сказано почему, прежняя строка на месте');
 ok([a, b, c, d].every(t => t.length < 4000), 'сообщение влезает в Telegram');
+// 23.12 (задача 76): живое видео
+const e1 = run({ inserts_missed: [{ marker: '2', why: 'под живым видео' }, { marker: '9', why: 'фраза не найдена' }] }, [{ marker: '1', live: true, dur_ms: 18000 }, { marker: '3', live: true, dur_ms: 14000 }, { marker: '4', dur_ms: 8000 }]);
+ok(e1.includes('🎬 Живое видео: 2 куска, всего 0:32\n'), 'живое видео — сколько кусков и секунд');
+ok(e1.includes('Не встали 1 из 41') && !e1.includes('№2 '), 'фото под живым видео — не в списке «Не встали»');
+ok(!a.includes('Живое видео'), 'без живого видео — строки нет');
 if (bad) { console.log('ОШИБОК: ' + bad); process.exit(1); }
 console.log('Всё сходится');

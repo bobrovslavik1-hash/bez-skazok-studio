@@ -538,6 +538,20 @@ const holdMs = (kind, it, endIdx, atMs) => {
   if (rw) want = Math.max(want, Math.round(rw / 2.5 * 1000) + 2000);
   return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));
 };
+// живое видео (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет (8–15 с, spec.live.ms) и держится целиком под голос
+// ведущего. Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт fx_max_host
+const LIVE_MAX_MS = 15000, UNDER_LIVE = ['source_media', 'wikimedia', 'stock'];
+const liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };
+// 23.12 (задача 78, fx_short_inserts) «Вставки в шортсах»: слова цитаты, цифры и поста едут вместе со вставкой — в шортсе из них своя карточка 9:16
+const cardWords = (kind, it) => {
+  if (!FXN('fx_short_inserts') || !['quote', 'number', 'post'].includes(kind)) return {};
+  const v = {};
+  for (const [k, f] of [['quote', 'quote'], ['label', 'label'], ['number', 'number'], ['post_text', 'post_text'], ['channel', 'channel'], ['lang', 'lang'], ['source', 'source_name'], ['date', 'source_date']]) {
+    const s = String(it[f] || '').slice(0, 600);
+    if (s) v[k] = s;
+  }
+  return { v };
+};
 const byMarker = {}; for (const r of ins) byMarker[String(r.marker)] = r;
 const placed = []; const missed = []; const posOf = {};
 const put = (it, file, r, confSet) => {
@@ -547,7 +561,8 @@ const put = (it, file, r, confSet) => {
   else if (file.kind === 'screenshot' && spec.captured_at) { const d = new Date(spec.captured_at); if (!isNaN(d)) badge += ' · снято ' + d.toLocaleString('ru-RU', { timeZone: 'Europe/Sofia', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
   const conf = confSet !== undefined ? confSet : Math.round((r.pick.sc / Math.max(1, r.pick.len)) * 100) / 100; // доля слов якоря, найденных в речи
   const atMs = Math.max(0, Math.round(toOut(W[r.pick.p].s)) - 200);
-  placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf });
+  const live = file.kind === 'source_media' ? liveMs(spec) : 0;
+  placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: live || holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf, ...(live ? { live: true } : {}), ...cardWords(file.kind, it) });
   posOf[String(it.marker)] = r.pick.p;
 };
 // вставки по месту в тексте (03.12, fx_anchor_order «Вставки по месту в тексте»): фразу ищем не дальше ~4 минут речи от прошлой
@@ -684,7 +699,12 @@ if (OPS.length) try {
     let a = -1;
     for (const s of sentsOf(segs[si]).slice(-2).reverse()) {   // конец фактов: последняя (или предпоследняя) фраза сюжета, последний дубль
       const hit = findAll(s, from, lim);
-      if (hit.length) { const e = hit[hit.length - 1].end, pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break; }   // хвост фразы, сказанный чуть иначе, — ещё факты
+      if (hit.length) {
+        let e = hit[hit.length - 1].end;
+        // 23.12 (fx_short_inserts): окно поиска на два слова шире фразы — случайно совпавшее слово следующей («…именно мосты? Ну, так же») — уже мнение
+        if (FXN('fx_short_inserts')) { const z = norm(s).slice(-1)[0]; for (let k = Math.max(hit[hit.length - 1].p, e - 2); k < e; k++) if (WT[k] === z && /[.!?…]$/.test(W[k].t)) { e = k; break; } }
+        const pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break;   // хвост фразы, сказанный чуть иначе, — ещё факты
+      }
       const f = findFuzzyAll(s, from, true, lim);
       if (f.length) { a = phraseEnd(f[f.length - 1].end) + 1; break; }
     }
@@ -777,7 +797,16 @@ for (const [g0, g1] of gapWin) {
   placed.push({ marker: 'R' + (++stN), kind: 'stinger', path: '/data/media/_brand/stinger.mp4', at_ms: g0, dur_ms: GAP_MS, layout: 'full', badge: '', conf: 1, gap: true });
 }
 placed.sort((a, b) => a.at_ms - b.at_ms);
-for (let i = 0; i < placed.length; i++) { const nx = placed[i + 1]; if (nx && placed[i].at_ms + placed[i].dur_ms > nx.at_ms - 300) placed[i].dur_ms = Math.max(0, nx.at_ms - 300 - placed[i].at_ms); if (placed[i].at_ms + placed[i].dur_ms > total) placed[i].dur_ms = Math.max(0, total - placed[i].at_ms - 200); }
+const underLive = new Set();   // живое видео: картинки, которые начались бы посреди него, — в запас
+placed.forEach((p, i) => {
+  if (!p.live) return;
+  for (const q of placed.slice(i + 1)) {
+    if (q.at_ms >= p.at_ms + p.dur_ms - 300 || q.live || !UNDER_LIVE.includes(q.kind)) break;
+    q.dur_ms = 0; q.why = 'под живым видео'; underLive.add(q);
+  }
+});
+const row = placed.filter(p => !underLive.has(p));
+for (let i = 0; i < row.length; i++) { const nx = row[i + 1]; if (nx && row[i].at_ms + row[i].dur_ms > nx.at_ms - 300) row[i].dur_ms = Math.max(0, nx.at_ms - 300 - row[i].at_ms); if (row[i].at_ms + row[i].dur_ms > total) row[i].dur_ms = Math.max(0, total - row[i].at_ms - 200); }
 for (const p of placed) if (p.gap) p.dur_ms = GAP_MS;   // вклейка целиком под «Радаром» (соседи подрезаны выше)
 // мнение своими словами: в блоке мнения ведущий в кадре — вставки туда не заходят (заставка главы стоит уже на следующем сюжете)
 for (const r of OPR) for (const p of placed) {
@@ -795,10 +824,11 @@ if (FXN('fx_pip_mix') && HOST_CAM) {
 // 18.12 «Ведущий крупно, вставка в углу» (fx_corner, Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи (1-е, 3-е, 5-е…) —
 // маленькой карточкой справа сверху, ведущий на весь кадр (сервер монтажа: layout 'corner'; старый сервер рисует как 'full_pip').
 // Видео с места, карты и своя графика — как было: им нужен весь кадр
+// 23.12 «Новый вид вставок» (fx_ins_look): скрин статьи в углу не прочитать — в угол только фото, скрин остаётся крупно
 if (FXN('fx_corner') && HOST_CAM) {
   let n = 0;
   for (const p of inserts) {
-    if (p.kind !== 'screenshot' && p.kind !== 'source_media') continue;
+    if (p.kind !== 'source_media' && (p.kind !== 'screenshot' || FXN('fx_ins_look'))) continue;
     if (/\.(mp4|mov|webm|mkv|m4v)$/i.test(String(p.path || ''))) continue;
     if (n++ % 2 === 0) p.layout = 'corner';
   }
@@ -823,6 +853,8 @@ if (MAXH && HOST_CAM) try {
   const addC = (mk, file, pri) => { const si = segOfMk[String(mk)]; if (si === undefined || !file || !PICT.includes(String(file.kind)) || (pool[si] || []).some(x => x.mk === String(mk))) return; (pool[si] = pool[si] || []).push({ mk: String(mk), file, pri, used: 0 }); };
   for (const ms of missed) addC(ms.marker, byMarker[String(ms.marker)], 0);
   for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);
+  // 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного
+  if (FXN('fx_media') && Array.isArray(script.spares)) script.spares.forEach((x, i) => { const si = x && typeof x.seg === 'number' ? x.seg : -1; if (Number.isInteger(si) && si >= 0 && x.path) (pool[si] = pool[si] || []).push({ mk: 'ф' + (i + 1), file: { kind: 'source_media', path: String(x.path), spec: { badge: String(x.badge || '') } }, pri: 0.5, used: 0 }); });
   const cover = inserts.map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((a, b) => a[0] - b[0]);
   const free = []; let last = 0;
   for (const [a, b] of cover) { if (a - last > LIMIT) free.push([last, a]); last = Math.max(last, b); }
@@ -833,11 +865,11 @@ if (MAXH && HOST_CAM) try {
       const at = t0 + Math.min(15000, (b - t0 - FILL) / 2);
       if (at + FILL > b - 1500 || at > total - 4000) break;
       const si = segAtT(at);
-      const c = (pool[si] || []).filter(x => (x.pri === 0 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];
+      const c = (pool[si] || []).filter(x => (x.pri < 1 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];
       if (!c) break;
       c.used++;
       const spec = typeof c.file.spec === 'string' ? JSON.parse(c.file.spec || '{}') : (c.file.spec || {});
-      fills.push({ marker: c.pri === 0 ? c.mk : c.mk + 'п' + c.used, kind: c.file.kind, path: c.file.path, at_ms: Math.round(at), dur_ms: FILL, layout: 'full_pip', badge: spec.badge || '', conf: 1, fill: true });
+      fills.push({ marker: c.pri < 1 ? c.mk : c.mk + 'п' + c.used, kind: c.file.kind, path: c.file.path, at_ms: Math.round(at), dur_ms: FILL, layout: 'full_pip', badge: spec.badge || '', conf: 1, fill: true });
       t0 = at + FILL;
     }
   }
@@ -946,6 +978,9 @@ if (EAR && Array.isArray(EAR.review)) REVIEW.splice(0, REVIEW.length, ...EAR.rev
 const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) => Object.assign({ in_ms: Math.round(a), out_ms: Math.round(b) }, (sp || 1) > 1 ? { speed: sp } : {})), inserts, shorts, srt, duration_ms: Math.round(total), brand,
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
+  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
+  ...(FXN('fx_sub_fix') ? { say: segs.map(sg => String(sg.text || '').slice(0, 20000)) } : {}),   // 23.12 «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии
+  short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
   stinger_intro: STING,   // 05.12: заставка выпуска — «Радар» (сервер монтажа)
   gaps: GAPS.map(g => ({ at_ms: Math.round(g.h), dur_ms: GAP_MS })),   // 05.12: вклейки под «Радар» без паузы (сервер монтажа)
   soft_cuts: FX('fx_soft_cuts'),   // мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс

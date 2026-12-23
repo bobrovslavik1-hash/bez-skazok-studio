@@ -1,0 +1,105 @@
+{
+ "about": "К4 «Фабрика вставок» и КН2 «Вставки 9:16» 23.12 (задача 79): К4 сначала спрашивает Студию (/internal/factory); сделала — процесс закончен (одной строкой, чтобы К3 пошёл дальше), нет — прежний ход. КН2 берёт сценарий, только если фабрика в Студии выключена или дважды не смогла. Вносит n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "К4": {
+  "id": "5x8UJwEEGoi4E19a",
+  "edits": [
+   {
+    "node": "Загрузить эпизод",
+    "field": "__insert__",
+    "new": {
+     "node": {
+      "name": "Студия: фабрика вставок",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "onError": "continueRegularOutput",
+      "notes": "23.12 (задача 79): файлы вставок делает код Студии (studio/app/factory.py), если у направления включена «Фабрика вставок в Студии». Ждёт до 30 минут. Выключено или Студия не ответила — ниже всё как раньше.",
+      "parameters": {
+       "method": "POST",
+       "url": "http://studio:8000/internal/factory",
+       "authentication": "genericCredentialType",
+       "genericAuthType": "httpHeaderAuth",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ (() => { const s = $('Старт').first().json || {}; const b = { episode_id: String($json.id || '') }; if (Object.prototype.hasOwnProperty.call(s, 'only_markers')) b.only_markers = s.only_markers; return b; })() }}",
+       "options": {
+        "timeout": 1800000
+       }
+      },
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "iIalyrDIP0hwQiM2",
+        "name": "Конвейер — ключ сервера монтажа"
+       }
+      }
+     },
+     "before": "Направления"
+    },
+    "why": "вставки делает код Студии, если включено"
+   },
+   {
+    "node": "Студия: фабрика вставок",
+    "field": "__insert__",
+    "new": {
+     "node": {
+      "name": "Делает n8n?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+       "options": {},
+       "conditions": {
+        "options": {
+         "version": 2,
+         "leftValue": "",
+         "caseSensitive": true,
+         "typeValidation": "loose"
+        },
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "9b0f6a51-3d0e-4a4e-9a57-7b2f0a5c2312",
+          "leftValue": "={{ $json.ok === true }}",
+          "rightValue": "",
+          "operator": {
+           "type": "boolean",
+           "operation": "false",
+           "singleValue": true
+          }
+         }
+        ]
+       }
+      }
+     },
+     "before": "Направления"
+    },
+    "why": "не сделала — прежний ход"
+   },
+   {
+    "node": "Делает n8n?",
+    "field": "__insert__",
+    "new": {
+     "node": {
+      "name": "Сделала Студия",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {}
+     },
+     "before": "",
+     "output": 1
+    },
+    "why": "сделала — одна строка на выходе, К3 идёт дальше"
+   }
+  ]
+ },
+ "КН2": {
+  "id": "74cAgRYoBgtdcdnj",
+  "edits": [
+   {
+    "node": "Сценарий коротких без вставок",
+    "field": "parameters.query",
+    "old": "WHERE d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_inserts = 'TRUE'\n",
+    "new": "WHERE d.format = 'vertical' AND d.enabled = 'TRUE' AND d.fx_v_inserts = 'TRUE'\n  -- 23.12 (задача 79): вставки 9:16 делает код Студии (factory.py); КН2 — запасной ход: выключено или Студия дважды не смогла\n  AND (upper(coalesce(to_jsonb(d)->>'fx_factory_py', 'FALSE')) <> 'TRUE' OR (e.meta->'kn2_studio'->>'state' = 'fail' AND (e.meta->'kn2_studio'->>'tries')::int >= 2))\n",
+    "why": "вставки 9:16 делает Студия, КН2 — запасной"
+   }
+  ]
+ }
+}
