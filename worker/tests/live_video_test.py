@@ -140,4 +140,25 @@ x = api.post('/live/clean', json={'episode_id': 'ep1', 'keep_reel': True}).json(
 check(x['freed_mb'] > 0 and os.listdir(os.path.join(MEDIA, 'ep1', 'live')) == ['reel.mp4'], 'после репетиции остаётся только нарезка')
 x = api.post('/live/clean', json={'episode_id': 'ep1'}).json()
 check(x['ok'] and not os.path.exists(os.path.join(MEDIA, 'ep1', 'live')) and os.path.isfile(os.path.join(MEDIA, 'ep1', 'inserts', 'ins_8_live.mp4')), 'уборка: исходники ушли, вставка осталась')
+# ---------- чёрные поля, впечатанные в ролик (задача 78)
+def vf(name, flt, src='testsrc2=s=1280x720:r=25:d=6'):
+    q = os.path.join(WEB, name)
+    ff('-f', 'lavfi', '-i', src, '-vf', flt, '-pix_fmt', 'yuv420p', q)
+    return q
+
+
+PILL = vf('pill.mp4', 'crop=405:720,pad=1280:720:(ow-iw)/2:0:black')
+k = app.mlive.bars(PILL, 0, 5)
+check(k and abs(k[0] - 405 / 1280) < .03 and k[1] == 1.0 and abs(k[2] - .342) < .03, 'вертикальное видео в кадре 16:9: поля по бокам найдены')
+out = os.path.join(WEB, 'pill_cut.mp4')
+app.mlive.cut(PILL, 0, 5, out, app.sh)
+pr = app.probe(out)
+check(abs(pr['width'] / pr['height'] - 405 / 720) < .04, 'вырезано без полей — снова вертикальное')
+k = app.mlive.bars(vf('box.mp4', 'crop=1280:536,pad=1280:720:0:(oh-ih)/2:black'), 0, 5)
+check(k and k[0] == 1.0 and abs(k[1] - 536 / 720) < .04, 'кино в рамке: поля сверху и снизу')
+check(app.mlive.bars(vf('plain.mp4', 'null'), 0, 5) is None, 'обычный ролик не режем')
+check(app.mlive.bars(vf('one.mp4', 'crop=900:720,pad=1280:720:0:0:black'), 0, 5) is None, 'поле только с одной стороны — это не рамка')
+night = vf('night.mp4', "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill,drawbox=x=560:y=300:w=160:h=120:color=white:t=fill:enable='gt(t,2)',gblur=sigma=30")
+check(app.mlive.bars(night, 0, 5) is None, 'ночь и вспышка в середине — не поля')
+
 print('\nЖивое видео на сервере монтажа: %d проверок, все прошли' % N[0])

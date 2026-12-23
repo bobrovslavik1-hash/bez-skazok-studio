@@ -202,10 +202,43 @@ def tidy_window(sc, a, b, dur, want=10.0, max_len=25.0):
     return round(a, 2), round(min(b, a + max_len), 2)
 
 
+def bars(path, a, b):
+    """Чёрные поля, впечатанные в ролик (вертикальное видео в кадре 16:9, кино в рамке): какую часть кадра оставить — (ширина, высота, x, y) долями или None.
+    Поле — полоса, чёрная во всех кадрах куска, с двух сторон поровну и с ровной границей: ночное небо и тёмные края за поле не принимаем."""
+    bw, bh = 192, 108
+    p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % a, '-t', '%.2f' % (b - a), '-i', path, '-an', '-vf', 'fps=3,scale=%d:%d:flags=area,format=gray' % (bw, bh),
+                        '-f', 'rawvideo', 'pipe:1'], capture_output=True, timeout=120)
+    n = len(p.stdout) // (bw * bh)
+    if n < 2:
+        return None
+    top = np.frombuffer(p.stdout[:n * bw * bh], np.uint8).reshape(n, bh, bw).max(axis=0).astype(int)      # самое светлое за кусок в каждой точке
+
+    def side(m):          # m — строки × столбцы: сколько столбцов чёрные слева и справа, и ровная ли граница
+        dark = m.max(axis=0) <= 20
+        if dark.all() or not dark.any():
+            return 0, 0
+        lo, hi = int(np.argmin(dark)), int(np.argmin(dark[::-1]))
+        w = m.shape[1]
+        lit = sorted(float((m[:, c] > 45).mean()) for c in (min(w - 1, lo + 1), max(0, w - hi - 2)))       # сразу за полем — картинка, а не постепенный свет
+        ok = lo >= .04 * w and hi >= .04 * w and abs(lo - hi) <= .03 * w and lo + hi <= .75 * w and lit[1] >= .5 and lit[0] >= .15
+        return (lo, hi) if ok else (0, 0)
+    x0, x1 = side(top)
+    y0, y1 = side(top.T)
+    if not (x0 or y0):
+        return None
+    fx, fy = (x0 + 1) / bw if x0 else 0.0, (y0 + 1) / bh if y0 else 0.0            # чуть внутрь: тонкая кромка поля не остаётся
+    return round(1 - fx - ((x1 + 1) / bw if x1 else 0), 4), round(1 - fy - ((y1 + 1) / bh if y1 else 0), 4), round(fx, 4), round(fy, 4)
+
+
 def cut(path, a, b, out, sh, box=1920):
     """Кусок [a, b] → вставка: без звука, 30 к/с, в своём размере (длинная сторона не больше box, увеличивать не увеличиваем): вертикальный
     ролик в коротких 9:16 встаёт на весь кадр без мыла. Перекодируем — рез точно по кадру, а не по ключевому."""
+    try:
+        k = bars(path, a, b)
+    except Exception:  # noqa — поля не посчитались: кусок как есть
+        k = None
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % a, '-i', path, '-t', '%.3f' % (b - a), '-an', '-vf',
+        ('crop=iw*%.4f:ih*%.4f:iw*%.4f:ih*%.4f,' % k if k else '') +
         "scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30,setsar=1" % (box, box),
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], 600)
     return out
