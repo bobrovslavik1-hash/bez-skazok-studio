@@ -10,3 +10,4 @@ youtube-transcript-api>=1.2.5,<2
 cryptography>=42,<60
 telethon>=1.40,<2
 pyrage>=1.2,<2
+mini-racer==0.14.1

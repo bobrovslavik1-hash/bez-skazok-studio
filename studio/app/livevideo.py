@@ -18,7 +18,7 @@
 
 Паспорт каждого просмотренного ролика — в медиатеке (media.py): то же видео второй раз в другой выпуск не ставим.
 
-Ключ Anthropic — только в n8n: процесс «Студия · 🎬 Claude смотрит видео» (POST /webhook/studio-live-video), расход считает costs.py.
+Claude — через `claude.call`: ключ в Студии — напрямую, нет — процесс n8n «Студия · 🎬 Claude смотрит видео» (POST /webhook/studio-live-video), расход считает costs.py.
 Любая ошибка — вставки остаются как были: фото из источников. Репетиция (dry) в выпуске ничего не меняет.
 
 Проверка на настоящих каналах 23.12 (сутки к выпуску 22.12): 241 видео, 156 Telegram отдаёт файлом (остальные больше 20 МБ)."""
@@ -33,11 +33,10 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 from psycopg.types.json import Jsonb
 
-from . import config, db, media, people, whois
+from . import claude, config, db, media, people, whois
 from .media import ham, tg_key
 
 log = logging.getLogger('studio.livevideo')
-WEBHOOK = '/webhook/studio-live-video'
 EVERY_SEC = 60
 HOURS = 10                 # сценарии старше не трогаем
 WPS = 2.2                  # слов в секунду у ведущего (≈130 в минуту) — прикидка, сколько места до следующей вставки
@@ -167,10 +166,6 @@ def stories(script: dict, rows: list) -> list:
 
 
 # ---------- Claude ----------
-def _n8n_base() -> str:
-    return config.N8N_API_URL.rsplit('/api/', 1)[0]
-
-
 def _json(txt: str) -> dict:
     """Последний целый JSON-объект ответа (модель иногда пишет пару слов до него)."""
     t = re.sub(r'^```(?:json)?\s*|\s*```\s*$', '', str(txt or '').strip())
@@ -189,18 +184,13 @@ def _json(txt: str) -> dict:
 
 
 def ask(purpose: str, eid: str, model: str, system: str, content: list, effort: str = '') -> dict:
-    body = {'episode_id': eid, 'purpose': purpose, 'body': {'model': model, 'system': system, 'effort': effort, 'messages': [{'role': 'user', 'content': content}]}}
-    r = httpx.post(_n8n_base() + WEBHOOK, headers={'X-Worker-Key': config.WORKER_KEY}, json=body, timeout=600)
-    if r.status_code == 404:
-        raise LiveError('процесс n8n «Claude смотрит видео» выключен или не создан')
-    if r.status_code != 200:
-        raise LiveError(f'n8n ответил {r.status_code}')
-    j = r.json()
-    j = (j[0] if j else {}) if isinstance(j, list) else j
-    if j.get('error'):
-        e = j['error']
-        raise LiveError('Claude: ' + str(e.get('message') if isinstance(e, dict) else e)[:200])
-    return _json('\n'.join(b.get('text') or '' for b in j.get('content') or [] if isinstance(b, dict) and b.get('type') == 'text'))
+    body = {'model': model, 'max_tokens': 16000, 'system': system, 'messages': [{'role': 'user', 'content': content}]}
+    if effort and 'sonnet' in model:
+        body['output_config'] = {'effort': effort}
+    try:
+        return _json(claude.text(claude.call(body, purpose, eid)))
+    except claude.ClaudeError as e:
+        raise LiveError(str(e))
 
 
 MATCH_SYSTEM = """Ты монтажёр новостного выпуска. Ведущий читает сюжеты, под его голос нужно живое видео с места событий.
