@@ -768,6 +768,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS studio_layout_presets_one_active ON studio_lay
 -- 19.12 (задача 68, шаг 9): fx_v_go — в подписях коротких (Facebook, Telegram) ссылка «полный выпуск» идёт через /go/ Студии,
 -- чтобы считать переходы в длинный выпуск. Выключено: адрес Студии в подписи виден зрителю — включать по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_go TEXT NOT NULL DEFAULT 'FALSE';
+-- 23.12, задача 76 «Живое видео по сюжетам» (livevideo.py, worker/live.py): после вставок сценария Студия сама ищет видео событий в каналах
+-- и ленте, Claude смотрит кадры, фото меняется на живое видео 8–25 с под голос. Выключено — вставки как раньше. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_live_video TEXT NOT NULL DEFAULT 'FALSE';
+-- медиатека: паспорт каждого просмотренного ролика и фото — откуда, что видно, кто, где, отпечатки картинки, в каких выпусках стоял (used)
+CREATE TABLE IF NOT EXISTS studio_media (
+  id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT 'main', kind TEXT NOT NULL, url TEXT NOT NULL, source_name TEXT NOT NULL DEFAULT '',
+  source_rank INT NOT NULL DEFAULT 1, published_at TIMESTAMPTZ, text TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '',
+  people JSONB NOT NULL DEFAULT '[]'::jsonb, tags JSONB NOT NULL DEFAULT '[]'::jsonb, rights TEXT NOT NULL DEFAULT '', graphic BOOLEAN NOT NULL DEFAULT FALSE,
+  dur_s REAL, w INT, h INT, hash JSONB NOT NULL DEFAULT '[]'::jsonb, used JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (workspace_id, kind, url));
+CREATE INDEX IF NOT EXISTS studio_media_time ON studio_media (workspace_id, kind, published_at DESC);
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

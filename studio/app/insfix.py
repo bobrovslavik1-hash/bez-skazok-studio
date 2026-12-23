@@ -98,7 +98,7 @@ def run_once() -> list:
     rows = db.q("""SELECT i.episode_id, i.marker, i.kind, i.spec, i.status, i.note, e.direction_id, e.script->>'title' AS title
                    FROM k_inserts i JOIN k_episodes e ON e.id = i.episode_id
                    WHERE e.status IN ('script_ready', 'inserts_ready') AND e.created_at > now() - make_interval(hours => %s)
-                     AND i.status IN ('fail', 'bad') AND NOT (coalesce(i.spec, '{}'::jsonb) ? 'fix')
+                     AND i.status IN ('fail', 'bad') AND NOT (coalesce(i.spec, '{}'::jsonb) ? 'fix') AND NOT (coalesce(i.spec, '{}'::jsonb) ? 'live')
                    ORDER BY i.episode_id, i.marker""", (HOURS,))
     done, flags = [], {}
     for r in rows:

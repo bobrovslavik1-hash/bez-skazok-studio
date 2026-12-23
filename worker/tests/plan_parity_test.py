@@ -40,7 +40,7 @@ def load(path):
     return d['words'], d['script']
 
 
-def inserts(script, rnd=None):
+def inserts(script, rnd=None, live=0):
     out = []
     for k, i in enumerate(script.get('inserts') or []):
         kind = i.get('kind')
@@ -61,6 +61,12 @@ def inserts(script, rnd=None):
                 r['kind'] = rnd.choice(['wikimedia', 'stock', 'callout', 'lower', 'quote', 'card', 'diagram'])
             if rnd.random() < .05:
                 r['note'] = ''
+            # 23.12 (задача 76): живое видео — вырезанный кусок держится целиком, картинки под ним уходят в запас
+            if rnd.random() < .12 and isinstance(r['spec'], dict):
+                r['spec'] = dict(r['spec'], live=rnd.choice([{'ms': 12000}, {'ms': 18000.4}, {'ms': '9000'}, {'ms': 31000}, {'ms': 24999.5}, {'ms': 5200}, {'ms': 0}, {'ms': None},
+                                                             {'ms': 'x'}, {'ms': -5}, {}, None, [], 'да']))
+        elif live and kind == 'source_media' and k % live == 0:
+            r.update(path='/m/ins_%s_live.mp4' % i.get('marker'), spec=dict(r['spec'], live={'ms': 14000 + 1000 * (k % 9)}))
         out.append(r)
     return out
 
@@ -259,6 +265,8 @@ def main():
             for nm, d in (('новости', NEWS), ('без значений', {'id': 'news'}), ('всё выкл.', {'id': 'news', **{k: 'FALSE' for k in FLAGS}}), ('всё вкл.', {'id': 'news', **{k: 'TRUE' for k in FLAGS}})):
                 names.append('%s · %s' % (os.path.basename(f), nm))
                 cases.append(case(w, s, d))
+            names.append('%s · живое видео' % os.path.basename(f))
+            cases.append(case(w, s, NEWS, inserts(s, live=2)))
         for k in range(a.n):
             rnd = random.Random(a.seed * 100003 + k)
             w, s = rnd.choice(recs)

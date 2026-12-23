@@ -53,6 +53,7 @@ STUDIO = [
     ('tg_stats_check', 'pg', [[PY, T + 'tg_stats_check.py']]),
     ('tidy_check', 'pg', [[PY, T + 'tidy_check.py']]),
     ('insfix_check', 'pg', [[PY, T + 'insfix_check.py']]),   # 14.12 задача 47: ремонт вставок до записи
+    ('livevideo_check', 'pg', [[PY, T + 'livevideo_check.py']]),   # 23.12 задача 76: живое видео по сюжетам — каналы, отбор, замена фото, откат
     ('hostwatch_check', 'pg', [[PY, T + 'hostwatch_check.py']]),   # 12.12: прогноз диска неделя к неделе, Telegram < 14 дней
     ('video_review_check', 'pg', [[PY, T + 'video_review_check.py']]),
     ('voice_check', 'pg', [[PY, T + 'voice_check.py']]),
@@ -95,6 +96,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('script_align_check', None, [['node', N + 'script_align_check.js', K5, N + 'data_2026-11-30.json.gz', N + 'data_2026-12-01.json.gz', N + 'data_2026-12-10.json.gz']]),   # 18.12 Главный план 5: дубли по сценарию, главы по выравниванию   # 18.12 задача 57: вставка в углу (layout 'corner')
     ('plan_py_check', None, [['node', N + 'plan_py_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 22.12 задача 70: план на Python — сверка и переключатель в узле
     ('plan_parity_test', None, [[PY, W + 'plan_parity_test.py', '--n', '60']]),   # 22.12 задача 70: worker/plan.py = узел «Монтажный план» до миллисекунды
+    ('live_video_check', None, [['node', N + 'live_video_check.js']]),   # 23.12 задача 76: процесс «Claude смотрит видео» — потолки и граф
     ('snapshot_check', None, [[PY, N + 'snapshot_check.py']]),   # 22.12 задача 74: снимок процессов без адресов триггеров, сборка с новыми
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
@@ -115,6 +117,7 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'ear_test', 'ear_model_test', 'ear_lab_test', 'plan_ear_test',   # 22.12 задача 71: слух — склейки и оговорки по звуку (без модели, с настоящей GigaAM, весь путь К5 → план)
     'corner_layout_test',   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
     'audio_master_test',   # 18.12 задача 65 (Главный план 6.1): звук −14 LUFS, пик ≤ −1 dBTP, видео не пережимается
+    'live_video_test',   # 23.12 задача 76: живое видео — склейки, чёрные кадры, вырезка куска, нарезка репетиции
     'steps_test',   # 22.12 задача 70: шаги — повтор одного шага, докачка, сервер убит посреди сборки
     'vertical_test',   # 18.12 задача 68: короткие новости 9:16 — правила кадра, субтитры не на лице, эталонный ролик 24 с, кадры шаблонов
     'short_cuts_test',      # 22.12 задача 72 (Л1): короткие — дубли и титры по сценарию, репетиция из длинной записи

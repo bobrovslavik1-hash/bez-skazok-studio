@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
+from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -639,6 +639,23 @@ async def video_review_tool(episode_id: str = '', action: str = 'get', direction
     if action == 'state':
         return await _run(video_review.state)
     return await _run(video_review.public, episode_id)
+
+
+@mcp.tool()
+async def live_video_tool(action: str = 'state', episode_id: str = '', settings: dict | None = None) -> dict:
+    """Живое видео по сюжетам (23.12, livevideo.py): после вставок сценария Студия ищет видео событий в каналах и ленте, Claude смотрит
+    кадры, фото меняется на видео 8–25 с под голос. action: state — где включено, последние прогоны, медиатека, последняя репетиция;
+    rehearse — репетиция на сценарии episode_id (в фоне 3–8 минут, в выпуске ничего не меняет, нарезка — ссылкой в бот, ~15–20 центов);
+    run — подобрать и поставить сейчас; undo — вернуть прежние фото; settings — показать или поменять настройки (settings={'picks': 3})."""
+    if action == 'rehearse':
+        return await _run(livevideo.run_bg, episode_id, True)
+    if action == 'run':
+        return await _run(livevideo.run_bg, episode_id, False)
+    if action == 'undo':
+        return {'back': await _run(livevideo.restore, episode_id)}
+    if action == 'settings':
+        return await _run(livevideo.set_cfg, settings or {})
+    return await _run(livevideo.state)
 
 
 @mcp.tool()

@@ -40,6 +40,10 @@ try:  # 22.12 задача 71: «слух» — склейки и оговорк
     import ear as mear
 except Exception:  # noqa
     mear = None
+try:  # 23.12 задача 76: живое видео для вставок (live.py); нет модуля — /live/* отвечают «нет модуля», вставки как раньше
+    import live as mlive
+except Exception:  # noqa
+    mlive = None
 try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py); нет модуля — длинные как раньше, /vertical/* отвечают «нет модуля»
     import vertical
 except Exception:  # noqa
@@ -5398,6 +5402,65 @@ async def insert_frames(req: Request):
     return await bg(do_insert_frames, b.get('items'), max(256, min(1024, int(b.get('box') or 640))))
 
 
+# ---------- живое видео по сюжетам (23.12, задача 76): скачать, разобрать, вырезать — worker/live.py; что и куда ставить, решает Студия (livevideo.py) ----------
+def do_live_probe(b):
+    """Один ролик-кандидат: скачать целиком, склейки, кадры для просмотра. Не подошёл — {ok: false, why}: это не сбой, Студия возьмёт другой."""
+    d, cid = epdir(b.get('episode_id'), 'live'), clean(b.get('id'))
+    max_s = max(20, min(300, int(b.get('max_s') or mlive.MAX_S)))
+    try:
+        p = mlive.grab(d, cid, str(b.get('media_url') or ''), str(b.get('post_url') or ''), fetch, sh, safe_url, max_mb=max(5, min(200, int(b.get('max_mb') or 60))), max_s=max_s)
+        return dict(mlive.scan(p, probe, n=max(1, min(10, int(b.get('n') or 6))), box=max(256, min(768, int(b.get('box') or 448))), max_s=max_s), ok=True, id=cid)
+    except Exception as e:  # noqa
+        try:
+            os.remove(os.path.join(d, cid + '.mp4'))
+        except OSError:
+            pass
+        return {'ok': False, 'id': cid, 'why': str(e).strip()[-300:]}
+
+
+def do_live_cut(b):
+    """Кусок ролика → вставка выпуска (dry — в папку live: репетиция, выпуск не трогаем)."""
+    ep, cid = b.get('episode_id'), clean(b.get('id'))
+    src = os.path.join(epdir(ep, 'live'), cid + '.mp4')
+    if not os.path.isfile(src):
+        raise ValueError('ролик %s не скачан' % cid)
+    pr = probe(src)
+    a, z = mlive.tidy_window(b.get('scenes') or [], b.get('a') or 0, b.get('b') or 0, pr['duration'], want=float(b.get('want') or 10), max_len=float(b.get('max_len') or 25))
+    out = os.path.join(epdir(ep, 'live' if b.get('dry') else 'inserts'), clean(b.get('name') or cid) + '.mp4')
+    mlive.cut(src, a, z, out, sh, W, H)
+    q = probe(out)
+    return {'path': out, 'ms': int(round(q['duration'] * 1000)), 'a': a, 'b': z, 'w': q['width'], 'h': q['height'], 'url': pub(out)}
+
+
+def do_live_reel(b):
+    root, items = os.path.realpath(MEDIA), []
+    for it in (b.get('items') or [])[:40]:
+        p = os.path.realpath(str(it.get('path') or ''))
+        if p.startswith(root + os.sep) and os.path.isfile(p):
+            items.append({'path': p, 'label': it.get('label')})
+    if not items:
+        raise ValueError('нечего собирать')
+    out = mlive.reel(items, os.path.join(epdir(b.get('episode_id'), 'live'), 'reel.mp4'), sh, FONT, each=max(2.0, min(12.0, float(b.get('each') or 6))))
+    return {'path': out, 'url': pub(out), 'n': len(items), 's': round(probe(out)['duration'], 1)}
+
+
+def do_live_clean(ep):
+    d = os.path.join(MEDIA, clean(ep), 'live')
+    n = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d)) if os.path.isdir(d) else 0
+    shutil.rmtree(d, ignore_errors=True)
+    return {'ok': True, 'freed_mb': round(n / 1e6, 1)}
+
+
+LIVE_FN = {'probe': do_live_probe, 'cut': do_live_cut, 'reel': do_live_reel, 'clean': lambda b: do_live_clean(b.get('episode_id'))}
+
+
+@app.post('/live/{what}')
+async def live_video(what: str, req: Request):
+    if mlive is None or what not in LIVE_FN:
+        return JSONResponse({'error': 'нет модуля live' if mlive is None else 'нет такого действия'}, status_code=501 if mlive is None else 404)
+    return await bg(LIVE_FN[what], await req.json())
+
+
 @app.post('/frames')
 async def frames(req: Request):
     b = await req.json()
@@ -5742,7 +5805,7 @@ def _store_cat(rel):
         return 'final'
     if rel.startswith('out' + os.sep):
         return 'shorts' if f.startswith('short') else 'out_other'
-    if rel.startswith('inserts' + os.sep):
+    if rel.startswith(('inserts' + os.sep, 'live' + os.sep)):   # live — ролики-кандидаты живого видео (23.12), уходят после подбора
         return 'inserts'
     return 'other'
 
@@ -6142,7 +6205,8 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
            (('plan_py',) if mplan is not None else ('plan_py_missing',)) + (('steps',) if STEPS_ON else ('steps_off',)) + \
            (('ear',) if EAR_ON else ('ear_off',)) + \
-           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3', 'v_script_cuts', 'v_rehearse') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
+           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3', 'v_script_cuts', 'v_rehearse') if vertical is not None else ('vertical_missing',)) + \
+           (('live_video',) if mlive is not None else ('live_video_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
 def features():

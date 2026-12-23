@@ -23,7 +23,7 @@ from functools import lru_cache
 
 import numpy as np
 
-VERSION = 'p2'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
+VERSION = 'p3'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
 
 # ---------- мелочи языка: те же правила, что у JS (иначе план разойдётся с узлом n8n) ----------
 _WS = '\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'   # что JS считает пробелом (\s)
@@ -476,6 +476,10 @@ def align_order(words, said, skip=-1.0, extra=-0.6):
 HOLD = {'source_media': (8, 12), 'screenshot': (9, 14), 'card': (9, 14), 'quote': (9, 15), 'map': (9, 14), 'number': (6, 9), 'post': (9, 15)}
 # длина по времени чтения (03.12, fx_read_time): документ держится, пока текст на нём можно прочитать (≈2,5 слова в секунду + 2 с)
 READ_LIM = {'screenshot': (10, 16), 'post': (10, 16), 'quote': (10, 16), 'card': (9, 15), 'source_media': (8, 12), 'wikimedia': (7, 10), 'map': (9, 12), 'number': (6, 9)}
+# живое видео по сюжетам (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет и держится целиком под голос ведущего
+# (как у Наки: 10–35 с). Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт «не дольше 30 с одному в кадре»
+LIVE_MAX_MS = 25000
+UNDER_LIVE = ('source_media', 'wikimedia', 'stock')
 GAP_MS = 1700     # вклейка под «Радар» без паузы
 AHEAD = 600       # ≈ 4 минуты речи: дальше от прошлой вставки фразу не ищем (fx_anchor_order)
 STINGER = '/data/media/_brand/stinger.mp4'
@@ -1212,6 +1216,13 @@ class Plan:
         sp = file.get('spec')
         return json.loads(sp or '{}') if isinstance(sp, str) else _or(sp, {})
 
+    @staticmethod
+    def live_ms(spec):
+        """Длина куска живого видео, мс (spec.live.ms); 0 — обычная вставка."""
+        lv = spec.get('live') if isinstance(spec, dict) else None
+        v = js_num(lv.get('ms', _MISSING)) if isinstance(lv, dict) else 0
+        return min(LIVE_MAX_MS, jround(v)) if v > 0 else 0
+
     def put(self, it, file, r, conf=None):
         spec, kind = self.spec_of(file), file.get('kind')
         badge = _or(spec.get('badge'), '')
@@ -1225,8 +1236,9 @@ class Plan:
         if conf is None:
             conf = jround((pick['sc'] / max(1, pick['len'])) * 100) / 100   # доля слов якоря, найденных в речи
         at_ms = max(0, jround(self.to_out(self.s[pick['p']])) - 200)
-        self.placed.append({'marker': _s(it, 'marker'), 'kind': kind, 'path': file.get('path'), 'at_ms': at_ms, 'dur_ms': self.hold_ms(kind, it, pick['end'], at_ms),
-                            'layout': 'full' if (kind == 'source_media' or not self.HOST_CAM) else 'full_pip', 'badge': badge, 'conf': conf})
+        live = self.live_ms(spec) if kind == 'source_media' else 0
+        self.placed.append(dict({'marker': _s(it, 'marker'), 'kind': kind, 'path': file.get('path'), 'at_ms': at_ms, 'dur_ms': live or self.hold_ms(kind, it, pick['end'], at_ms),
+                                 'layout': 'full' if (kind == 'source_media' or not self.HOST_CAM) else 'full_pip', 'badge': badge, 'conf': conf}, **({'live': True} if live else {})))
         self.pos_of[_s(it, 'marker')] = pick['p']
 
     def miss(self, it, why):
@@ -1575,8 +1587,16 @@ class Plan:
         """Соседние вставки не наезжают друг на друга, в мнении ведущий в кадре, раскладка (окошко, на весь кадр, карточка в углу)."""
         placed, total = self.placed, self.total
         placed.sort(key=lambda p: p['at_ms'])
-        for i, p in enumerate(placed):
-            nx = placed[i + 1] if i + 1 < len(placed) else None
+        for i, p in enumerate(placed):   # живое видео: картинки, которые начались бы посреди него, — в запас
+            if not p.get('live'):
+                continue
+            for q in placed[i + 1:]:
+                if q['at_ms'] >= p['at_ms'] + p['dur_ms'] - 300 or q.get('live') or q['kind'] not in UNDER_LIVE:
+                    break
+                q.update(dur_ms=0, why='под живым видео', under=True)
+        row = [p for p in placed if not p.pop('under', False)]
+        for i, p in enumerate(row):
+            nx = row[i + 1] if i + 1 < len(row) else None
             if nx and p['at_ms'] + p['dur_ms'] > nx['at_ms'] - 300:
                 p['dur_ms'] = max(0, nx['at_ms'] - 300 - p['at_ms'])
             if p['at_ms'] + p['dur_ms'] > total:

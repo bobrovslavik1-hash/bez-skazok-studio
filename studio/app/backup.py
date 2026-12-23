@@ -71,6 +71,7 @@ EXTRA = [
     ('studio_speech', 'TRUE', 'episode_id'),                           # голос: темп, паразиты, высота
     ('studio_words_emo', 'TRUE', 'workspace_id, h'),
     ('studio_video_review', 'TRUE', 'id'),
+    ('studio_media', 'TRUE', 'id'),                                    # медиатека: паспорта роликов и фото (23.12)
     ('studio_competitors', 'TRUE', 'workspace_id, id'),
     ('studio_comp_videos', 'TRUE', 'workspace_id, video_id'),
     ('studio_comp_snaps', 'TRUE', 'workspace_id, video_id, day'),
