@@ -55,6 +55,7 @@ STUDIO = [
     ('insfix_check', 'pg', [[PY, T + 'insfix_check.py']]),   # 14.12 задача 47: ремонт вставок до записи
     ('livevideo_check', 'pg', [[PY, T + 'livevideo_check.py']]),   # 23.12 задача 76: живое видео по сюжетам — каналы, отбор, замена фото, откат
     ('whois_check', 'pg', [[PY, T + 'whois_check.py']]),   # 23.12 задача 78: карточка «кто это» — место, Викиданные, однофамильцы, фото, повторы
+    ('media_check', 'pg', [[PY, T + 'media_check.py']]),   # 23.12 задача 77: паспорта фото, повторы, метки людей
     ('hostwatch_check', 'pg', [[PY, T + 'hostwatch_check.py']]),   # 12.12: прогноз диска неделя к неделе, Telegram < 14 дней
     ('video_review_check', 'pg', [[PY, T + 'video_review_check.py']]),
     ('voice_check', 'pg', [[PY, T + 'voice_check.py']]),
@@ -118,7 +119,7 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'ear_test', 'ear_model_test', 'ear_lab_test', 'plan_ear_test',   # 22.12 задача 71: слух — склейки и оговорки по звуку (без модели, с настоящей GigaAM, весь путь К5 → план)
     'corner_layout_test',   # 18.12 задача 57: «Ведущий крупно, вставка в углу» (layout 'corner')
     'audio_master_test',   # 18.12 задача 65 (Главный план 6.1): звук −14 LUFS, пик ≤ −1 dBTP, видео не пережимается
-    'live_video_test', 'ins_look_test', 'short_look_test', 'subfix_test',   # 23.12 задача 76: живое видео — склейки, чёрные кадры, вырезка куска, нарезка репетиции
+    'live_video_test', 'ins_look_test', 'short_look_test', 'subfix_test', 'media_photos_test',   # 23.12 задача 76: живое видео — склейки, чёрные кадры, вырезка куска, нарезка репетиции
     'steps_test',   # 22.12 задача 70: шаги — повтор одного шага, докачка, сервер убит посреди сборки
     'vertical_test',   # 18.12 задача 68: короткие новости 9:16 — правила кадра, субтитры не на лице, эталонный ролик 24 с, кадры шаблонов
     'short_cuts_test',      # 22.12 задача 72 (Л1): короткие — дубли и титры по сценарию, репетиция из длинной записи

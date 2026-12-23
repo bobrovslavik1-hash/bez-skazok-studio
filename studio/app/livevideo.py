@@ -680,6 +680,8 @@ def tick(ws: str = config.WORKSPACE) -> list:
                    ORDER BY e.created_at DESC LIMIT 5""", (HOURS,))
     todo = lambda v: (v or {}).get('state') != 'done' and int((v or {}).get('tries') or 0) < int(cfg(ws)['tries'])  # noqa: E731
     who = {r['id']: r['w'] for r in db.q("SELECT id, meta->'whois' AS w FROM k_episodes WHERE id = ANY(%s)", ([r['id'] for r in rows],))} if rows else {}
+    if rows:
+        people.seed(ws)      # официальный список меток — один раз на версию файла
     for r in rows:   # сначала паспорта и повторы (меньше минуты), потом видео: оно первым заменит то, что зритель уже видел
         did, busy = r['direction_id'] or '', False
         if todo(who.get(r['id'])) and whois.flag_on(did, ws):     # карточки «кто это» — первыми: они меняют список вставок

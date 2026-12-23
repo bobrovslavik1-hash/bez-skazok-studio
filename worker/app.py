@@ -5796,7 +5796,59 @@ def do_live_clean(b):
     return {'ok': True, 'freed_mb': round(n / 1e6, 1)}
 
 
-LIVE_FN = {'probe': do_live_probe, 'cut': do_live_cut, 'reel': do_live_reel, 'clean': do_live_clean}
+LIBRARY = '_library'      # медиатека (23.12, задача 77): копии фото, стоявших в выпусках; обычная уборка их не трогает
+
+
+def _in_media(path):
+    p, root = os.path.realpath(str(path or '')), os.path.realpath(MEDIA)
+    return p if p.startswith(root + os.sep) and os.path.isfile(p) else ''
+
+
+def do_live_photos(b):
+    """Паспорт фото: отпечаток (тот же снимок узнаётся в другом размере и сжатии), размеры, кадр 512 px для просмотра. Не открылось — пропускаем."""
+    import numpy as np
+    from PIL import Image, ImageOps
+    out = []
+    for it in (b.get('items') or [])[:80]:
+        p = _in_media(it.get('path'))
+        if not p:
+            continue
+        try:
+            im = ImageOps.exif_transpose(Image.open(p)).convert('RGB')
+            w, h = im.size
+            sig = mlive.dhash(np.asarray(im.convert('L').resize((mlive.GW, mlive.GH), Image.BILINEAR)))
+            im.thumbnail((512, 512))
+            f = io.BytesIO()
+            im.save(f, 'JPEG', quality=80)
+            out.append({'id': str(it.get('id')), 'sig': sig, 'w': w, 'h': h, 'b64': base64.b64encode(f.getvalue()).decode()})
+        except Exception as e:  # noqa
+            print('паспорт фото не вышел:', p, str(e)[:120], flush=True)
+    return {'photos': out}
+
+
+def do_live_keep(b):
+    """Копия фото выпуска в медиатеку (_library/<отпечаток>.jpg): длинная сторона до 1920, уже лежит — не переписываем."""
+    from PIL import Image, ImageOps
+    d, out = os.path.join(MEDIA, LIBRARY), []
+    os.makedirs(d, exist_ok=True)
+    for it in (b.get('items') or [])[:80]:
+        p, name = _in_media(it.get('path')), clean(it.get('name'))
+        if not p or not name:
+            continue
+        dst = os.path.join(d, name + '.jpg')
+        try:
+            if not os.path.isfile(dst):
+                im = ImageOps.exif_transpose(Image.open(p)).convert('RGB')
+                im.thumbnail((1920, 1920))
+                im.save(dst + '.tmp', 'JPEG', quality=88)
+                os.replace(dst + '.tmp', dst)
+            out.append({'id': str(it.get('id')), 'file': dst})
+        except Exception as e:  # noqa
+            print('фото в медиатеку не легло:', p, str(e)[:120], flush=True)
+    return {'files': out}
+
+
+LIVE_FN = {'probe': do_live_probe, 'cut': do_live_cut, 'reel': do_live_reel, 'clean': do_live_clean, 'photos': do_live_photos, 'keep': do_live_keep}
 
 
 @app.post('/live/{what}')
@@ -6203,7 +6255,7 @@ def do_cleanup(days, raw_days):
     now, freed = time.time(), 0
     for name in os.listdir(MEDIA):
         p = os.path.join(MEDIA, name)
-        if not os.path.isdir(p):
+        if not os.path.isdir(p) or name == LIBRARY:
             continue
         times = [os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs] or [os.path.getmtime(p)]
         if now - max(times) > days * 86400:
@@ -6542,7 +6594,7 @@ async def vertical_preset():
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
