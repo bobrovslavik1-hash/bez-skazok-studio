@@ -3305,7 +3305,7 @@ def cap_zones(ins, edl, size=None, tone=None):
         kind, lay = str(it.get('kind') or ''), it.get('layout', 'full_pip')
         if kind in ('chapter', 'stinger') or kind in gfx.OVERLAY_KINDS:
             continue
-        at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
+        at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000) + float(it.get('_hold') or 0)
         z = {'a': int(at * 1000), 'b': int((at + du) * 1000)}
         try:
             if kind in gfx.CARD_KINDS:
@@ -3658,6 +3658,23 @@ def pip_assets(folder):
     fp = os.path.join(folder, 'pip_frame.png')
     fr.save(fp)
     return mp, fp
+
+
+JOIN_MS = 600   # между вставками меньше — ведущий только мелькнёт
+
+
+def join_inserts(ins):
+    """23.12 (edl.pip_look = 2): между соседними вставками план оставляет 0,3 с, и ведущий успевал мелькнуть. Теперь первая не гаснет, а держится
+    (_hold, секунды), пока вторая не проявится поверх неё. Надписи, карточка в углу и «Радар» — как были; время самих вставок не меняется."""
+    full = lambda it: str(it.get('kind') or '') not in gfx.OVERLAY_KINDS and it.get('kind') != 'stinger' and it.get('layout') != 'corner'  # noqa: E731
+    out = list(ins)
+    row = sorted((i for i, it in enumerate(ins) if full(it)), key=lambda i: float(ins[i].get('at_ms', 0)))
+    for i, j in zip(row, row[1:]):
+        p, q = ins[i], ins[j]
+        room = float(q.get('at_ms', 0)) - float(p.get('at_ms', 0)) - max(1000.0, float(p.get('dur_ms', 6000)))
+        if i < j and 0 <= room <= JOIN_MS:      # i < j: вторая рисуется поверх первой
+            out[i] = dict(p, _hold=round((room + min(400.0, float(q.get('dur_ms', 6000)) / 2)) / 1000, 3))
+    return out
 
 
 def pip_slide(spans, base):
@@ -4523,7 +4540,7 @@ def do_render(ep, edl):
     czones = []
     if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts') and not edl.get('_safe'):   # 23.12: строка не заходит под окошко, на светлом — тёмные буквы
         try:
-            czones = cap_zones(ins, edl)
+            czones = cap_zones(join_inserts(ins), edl)
         except Exception as e:  # noqa
             print('субтитры по вставкам не вышли, ставлю прежние:', str(e)[:200], flush=True)
     has_subs = bool(words_to_ass_wide(cap['words'], subs_ass, ass_color(brand.get('accent_color')), zones=czones) or srt_to_ass_wide(cap['srt'], subs_ass))
@@ -4539,6 +4556,7 @@ def do_render(ep, edl):
         except Exception as e:  # noqa
             print('новое окошко ведущего не собралось, ставлю прежнее:', str(e)[:200], flush=True)
             pip2 = None
+    ins_j = join_inserts(ins) if pip2 and not edl.get('_safe') else ins      # только картинка: звук, субтитры и шортсы считают по плану
     cache = {}
 
     def once(key, fn):
@@ -4564,7 +4582,7 @@ def do_render(ep, edl):
         Zms = int(round(Z * 1000))
         lo, hi = -3.0, L1 + 3.0
         ins_l = []
-        for it in ins:
+        for it in ins_j:
             a_ms = int(round(float(it.get('at_ms', 0))))
             ins_l.append(dict(it, at_ms=a_ms - Zms, _raw=grid(out_to_raw(ungapped(a_ms / 1000.0, gaps), keep))))
         zs_l = [(S - Z, E - Z, z_, cx, cy, T_) for S, E, z_, cx, cy, T_ in zs if S - Z < hi and E + T_ - Z > lo]
@@ -4595,7 +4613,7 @@ def do_render(ep, edl):
         Z = part[3] if (part and len(part) > 3) else None
         if Z is None:
             ins_v, zs_v, kg_v, lay_v, sw_v, cta_v, total_v, vtotal_v, subs_v, z0 = \
-                ins, zs, kg_spans, mc_lay, speed_win, cta_at, total, vtotal, (subs_ass if has_subs else ''), T0
+                ins_j, zs, kg_spans, mc_lay, speed_win, cta_at, total, vtotal, (subs_ass if has_subs else ''), T0
         else:
             ins_v, zs_v, kg_v, lay_v, sw_v, cta_v, total_v, vtotal_v, subs_v = local_view(Z, T1)
             z0 = Z
@@ -4650,7 +4668,8 @@ def do_render(ep, edl):
         cur, pip_on, nin = 'base', [], (2 if use_ph else 1)  # nin — номер следующего входа ffmpeg (0 — исходник, 1 — телефон)
         for k, it in enumerate(ins_v, start=1):
             at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
-            if T1 is not None and (at + du < T0 - 0.5 or at > T1 + 0.5):
+            hold_s = float(it.get('_hold') or 0)      # следующая вставка вплотную: эта держится под ней, а не гаснет
+            if T1 is not None and (at + du + hold_s < T0 - 0.5 or at > T1 + 0.5):
                 continue  # вставка не в этом куске
             kind = str(it.get('kind') or '')
             is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
@@ -4662,14 +4681,14 @@ def do_render(ep, edl):
                 base_k = cur
                 try:
                     bgp = once(('chap', k), lambda: chapter_bg(raw, it['_raw'] if '_raw' in it else out_to_raw(ungapped(at, gaps), keep),
-                                                               du + 0.5, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
+                                                               du + 0.5 + hold_s, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
                     if bgp not in tmp_files:
                         tmp_files.append(bgp)
                     args += IN1 + ['-i', bgp]
-                    fl.append("[%d:v]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[cb%d]"
-                              % (nin, fd, max(0.0, du - fd), fd, at, k))
+                    fl.append("[%d:v]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1%s,setpts=PTS-STARTPTS+%.3f/TB[cb%d]"
+                              % (nin, fd, '' if hold_s else ',fade=t=out:st=%.3f:d=%.2f:alpha=1' % (max(0.0, du - fd), fd), at, k))
                     nin += 1
-                    fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du, k))
+                    fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du + hold_s, k))
                     base_k = 'cm%d' % k
                 except Exception as e:
                     print('фон заставки главы не вышел, ставлю плашку прямо на видео:', e, flush=True)
@@ -4698,6 +4717,9 @@ def do_render(ep, edl):
                 cur = 'v%d' % k
                 continue
             fd = min(0.4, du / 2)  # плавный въезд/уезд (кроссфейд поверх ведущего)
+            du += hold_s
+            fout = '' if hold_s else ',fade=t=out:st=%.3f:d=%.2f:alpha=1' % (max(0.0, du - fd), fd)
+            stay = 'tpad=stop_mode=clone:stop_duration=%.3f,' % (hold_s + .1) if hold_s else ''      # видео под следующей вставкой стоит на последнем кадре
             mw, mh = (0, 0)
             if kind not in gfx.CARD_KINDS:
                 try:
@@ -4736,9 +4758,9 @@ def do_render(ep, edl):
                     nin += 4
                     args += IN1 + ['-i', bg_p] + IN1 + ['-i', shadow_p] + IN1 + ['-i', mask_p]
                 if is_video:
-                    args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
-                    fl.append("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
-                              % (vI, FPS, cw, ch, cw, ch, k))
+                    args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % (du - hold_s), '-i', it['path']]
+                    fl.append("[%d:v]fps=%d,%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
+                              % (vI, FPS, stay, cw, ch, cw, ch, k))
                 elif kind == 'screenshot':  # документ (скрин статьи, пост): без наезда — текст стоит ровно, не «дрожит» (04.12)
                     args += IN1 + ['-i', it['path']]
                     fl.append("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,loop=loop=%d:size=1:start=0,"
@@ -4774,18 +4796,18 @@ def do_render(ep, edl):
                             % (FONT, tf, CARD_M + 26, CARD_M + ch - 26))
                 fl.append(lay + '[kl%d]' % k)
                 if corner:   # карточка (с тенью) сама по себе, на месте в углу; въезд — плавное появление
-                    fl.append(("[kl%d]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,"
-                               "setpts=PTS-STARTPTS+%.3f/TB[i%d]") % (k, fd, max(0.0, du - fd), fd, at, k))
+                    fl.append(("[kl%d]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1%s,"
+                               "setpts=PTS-STARTPTS+%.3f/TB[i%d]") % (k, fd, fout, at, k))
                     fl.append("[%s][i%d]overlay=x=%d:y=%d:eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]"
                               % (cur, k, cx - CARD_M, cy - CARD_M, at, at + du, k))
                     cur = 'v%d' % k
                     continue
                 fl.append('[%d:v]loop=loop=%d:size=1:start=0,setpts=N/%d/TB,format=yuv420p[kb%d]' % (bI, nf, FPS, k))
                 # уход вставки (переключатель «Уход вставки»): карточка уезжает вниз, пока гаснет
-                y_out = ("+70*max(0,(t-%.3f)/%.2f)" % (max(0.0, du - fd), fd)) if edl.get('exit_fx') else ''
+                y_out = ("+70*max(0,(t-%.3f)/%.2f)" % (max(0.0, du - fd), fd)) if edl.get('exit_fx') and not hold_s else ''
                 fl.append(("[kb%d][kl%d]overlay=x=%d:y='%d+30*max(0,1-t/0.45)%s':shortest=1,format=yuva420p,"
-                           "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[i%d]")
-                          % (k, k, cx - CARD_M, cy - CARD_M, y_out, fd, max(0.0, du - fd), fd, at, k))
+                           "fade=t=in:st=0:d=%.2f:alpha=1%s,setpts=PTS-STARTPTS+%.3f/TB[i%d]")
+                          % (k, k, cx - CARD_M, cy - CARD_M, y_out, fd, fout, at, k))
                 fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + du, k))
                 cur = 'v%d' % k
                 if pip_doc:
@@ -4803,22 +4825,22 @@ def do_render(ep, edl):
                 ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+%s)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                       % (ii, FPS, hold, W * 2, H * 2, '0.00012*on,1.02' if kind == 'map' else '0.00045*on,1.05', W, H, FPS))   # у карты свой наезд, табличка — у края кадра
             elif is_video:  # горизонтальное видео — на весь кадр без полос
-                args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
-                ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, W, H, W, H)
+                args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % (du - hold_s), '-i', it['path']]
+                ch = '[%d:v]fps=%d,%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, stay, W, H, W, H)
             else:  # картинка своей графики (запасной вариант без анимации) — на весь кадр с лёгким наездом
                 args += IN1 + ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
                 ch = ("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
                       "zoompan=z='min(1.0+0.00060*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                       % (ii, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
-            ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1' % (fd, max(0.0, du - fd), fd)
+            ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1%s' % (fd, fout)
             bd = once(('badge', k), lambda: badge_png(out, k, it['badge'], W - 120)) if it.get('badge') else None
             if bd:   # на весь кадр подпись — слева сверху: внизу субтитры и окошко ведущего
                 if bd[0] not in tmp_files:
                     tmp_files.append(bd[0])
                 args += IN1 + ['-i', bd[0]]
                 fl.append(ch + ',setpts=PTS-STARTPTS[kq%d]' % k)
-                fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1[kd%d]'
-                          % (nin, int(round(du * FPS)) + 2, FPS, fd, max(0.0, du - fd), fd, k))
+                fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB,fade=t=in:st=0:d=%.2f:alpha=1%s[kd%d]'
+                          % (nin, int(round(du * FPS)) + 2, FPS, fd, fout, k))
                 ch = '[kq%d][kd%d]overlay=44:40:eof_action=pass,format=yuva420p' % (k, k)
                 nin += 1
             elif it.get('badge'):  # запасной путь: подпись drawtext

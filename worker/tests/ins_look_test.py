@@ -169,6 +169,23 @@ check('окошко въезжает снизу: в начале вставки 
 f2 = frame(7.5, 'b.png')
 b2 = at(f2, 52, 62)
 check('видео на весь кадр: подпись слева сверху, внизу чисто', sum(b2) < 330 and at(f2, 52, 1010)[1] > 120, (b2, at(f2, 52, 1010)))
+# вставки почти вплотную (план оставляет 0,3 с): ведущий между ними не мелькает, время самих вставок не меняется
+I1, I2 = edl['inserts']
+J = [dict(I1, at_ms=1500, dur_ms=2000), dict(I2, at_ms=3800, dur_ms=2700), dict(I1, marker='3', at_ms=6800, dur_ms=2200)]
+jn = app.join_inserts(J + [{'marker': '4', 'kind': 'lower', 'path': b_, 'at_ms': 9100, 'dur_ms': 800}])
+check('соседние вставки держатся до следующей', [x.get('_hold') for x in jn] == [0.7, 0.7, None, None] and [(x['at_ms'], x['dur_ms']) for x in jn[:3]] == [(x['at_ms'], x['dur_ms']) for x in J] and '_hold' not in J[0], jn)
+check('далеко, «Радар» и карточка в углу — как были', not any('_hold' in x for x in app.join_inserts([J[0], dict(J[1], at_ms=4200)]) + app.join_inserts([J[0], dict(J[1], kind='stinger')])
+      + app.join_inserts([J[0], dict(J[1], layout='corner')]) + app.join_inserts([J[1], J[0]])))
+zj = app.cap_zones(app.join_inserts(J), edl, lambda p: (1600, 900), lambda p, m=False: '')
+check('субтитры на стыке не прыгают на место ведущего', zj[0]['b'] - app.CAP_FADE >= 3800 + app.CAP_FADE, zj)
+blue, green, red_ = (lambda c: c[2] > 150 and c[0] < 110), (lambda c: c[1] > 110 and c[0] < 90), (lambda c: c[0] > 150 and c[2] < 110)
+r = app.do_render_safe(ep, dict(edl, inserts=J))
+g1, g2 = at(frame(3.65, 'j1.png'), 700, 400), at(frame(6.65, 'j2.png'), 700, 400)
+check('в промежутке — прежняя вставка, а не ведущий', not r.get('safe_mode') and blue(g1) and green(g2), (r.get('safe_mode'), g1, g2))
+check('следующая вставка — на своём месте', green(at(frame(5.0, 'j3.png'), 700, 400)) and blue(at(frame(8.0, 'j4.png'), 700, 400)) and red_(at(frame(9.6, 'j5.png'), 700, 400)))
+old_ = {k_: v for k_, v in edl.items() if k_ != 'pip_look'}
+r = app.do_render_safe(ep, dict(old_, inserts=J))
+check('переключатель выключен — как раньше', not r.get('safe_mode') and red_(at(frame(3.65, 'j6.png'), 700, 400)), at(frame(3.65, 'j6.png'), 700, 400))
 print('кадры:', tmp)
 print('ВСЁ OK' if ok else 'ЕСТЬ ОШИБКИ')
 sys.exit(0 if ok else 1)
