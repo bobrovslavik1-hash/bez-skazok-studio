@@ -8,6 +8,7 @@
 import json
 import os
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -229,8 +230,10 @@ check({x['id']: x for x in logins.status()['logins']}[NEWS]['state'] == 'expired
 ok, msg = sign(NEWS, 'news')
 check(ok and use(NEWS) == 'ya.news' and {x['id']: x for x in logins.status()['logins']}[NEWS]['state'] == 'ok', 'вошли заново — процессы снова работают', msg)
 G['dead'].add(token(NEWS))
-use(NEWS)
-check(len(box()) == 2, 'умер ещё раз — новое сообщение')
+ts = [threading.Thread(target=use, args=(NEWS,)) for _ in range(6)]
+[t.start() for t in ts]
+[t.join() for t in ts]
+check(len(box()) == 2, 'умер ещё раз — новое сообщение, и тоже одно, хотя споткнулись сразу шесть запусков', box())
 sign(NEWS, 'news')
 
 # --- кнопка «Проверить»

@@ -654,3 +654,8 @@ uvicorn app.main:app --reload
 перевод и возврат — по одному, частью или всё сразу (`runs.switch`). Входы сервисов — `deploy/logins_move.py` по кнопке «Перенести входы из n8n». Каждый выполненный узел — в базе
 (`studio_flow_runs`, `studio_flow_nodes`), после перезапуска процесс продолжается с того же узла. Вопросы Студии процессам (бывшие вебхуки) — `runs.post`, сообщения боту — `POST /tg/<id>` с секретом.
 Инструмент графов — `n8n/tools/to_flow.py`. Тесты: `flow_check`, `logins_move_check`; сверка с настоящим n8n — `n8n/tests/twin` (не в CI). Подробно — `docs/УХОД_ОТ_N8N.md`, карта СС13.
+
+### Ключи Студии в копии секретов, вход в Google из Студии (23.12 вечер, задача 80)
+- `studio/app/vault.py`: `python -m app.vault export | import [--dry] | check` — строки `key:*` (подключения, ключи сервисов, входы процессов) зашифрованными, как в базе. `deploy/hostbackup.py` кладёт их в архив секретов (`host/studio-keys.json`), `restore.sh` возвращает, `verify.sh` проверяет, что открываются. `python -m app.flow.logins missing` — сколько входов не хватает процессам.
+- `studio/app/flow/gsignin.py`: `POST /api/flows/logins {do: 'google', id}` → ссылка на окно Google и что вписать в Google Cloud; `GET /oauth/google/callback` → сверка канала → новый долгий ключ. Маршрут стоит раньше `/oauth/{kind}/callback` (Meta).
+- Тесты: `keys_copy_check` (старый сервер → копия → новый сервер), `google_signin_check`.

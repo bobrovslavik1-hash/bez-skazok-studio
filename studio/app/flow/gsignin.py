@@ -102,7 +102,7 @@ def _get(url: str, tok: str, params: dict) -> tuple:
                 return r.status_code, {}
         if n < 2:
             time.sleep(1.5 * (n + 1))
-    raise SignError('Google не ответил на проверку канала — попробуй ещё раз через минуту')
+    raise SignError('Google не ответил на проверку канала, попробуй ещё раз через минуту')
 
 
 def _why(d: dict) -> str:
@@ -130,7 +130,7 @@ def _youtube(cid: str, tok: str) -> str:
     if code != 200:
         raise SignError(f'YouTube не показал канал этого аккаунта: {_why(d) or code}')
     if not d.get('items'):
-        raise SignError('У этого аккаунта Google нет канала YouTube. Войди тем, где канал')
+        raise SignError('У этого аккаунта Google нет канала YouTube')
     ch = d['items'][0]
     title, ids = str((ch.get('snippet') or {}).get('title') or ch['id']), videos(cid)
     if ids:
@@ -138,7 +138,7 @@ def _youtube(cid: str, tok: str) -> str:
         if code != 200:
             raise SignError(f'YouTube не дал сверить канал: {_why(d) or code}')
         if ch['id'] not in {(v.get('snippet') or {}).get('channelId') for v in d.get('items') or []}:
-            raise SignError(f'Это другой канал — «{title}»: последних выпусков этого входа на нём нет. Прежний вход не тронут. Нажми «Войти заново» и выбери аккаунт с нужным каналом')
+            raise SignError(f'Это другой канал — «{title}»: последних выпусков этого входа на нём нет')
     return f'канал «{title}»'
 
 
@@ -153,7 +153,7 @@ def _reports(cid: str, tok: str) -> str:
     if code != 200:
         raise SignError(f'YouTube не дал сверить канал отчётов: {_why(d) or code}')
     if not any((r[1] if len(r) > 1 else 0) for r in d.get('rows') or []):
-        raise SignError('Это другой канал: просмотров последних выпусков у него нет. Прежний вход не тронут. Нажми «Войти заново» и выбери аккаунт с нужным каналом')
+        raise SignError('Это другой канал: просмотров последних выпусков у него нет')
     return 'отчёты YouTube, канал тот же'
 
 
@@ -166,7 +166,7 @@ def _drive(cid: str, tok: str) -> str:
     if folder:
         code, d = _get(f'{API}/drive/v3/files/{urllib.parse.quote(str(folder))}', tok, {'fields': 'id'})
         if code != 200:
-            raise SignError(f'На Диске {mail or "этого аккаунта"} нет папки с нашими копиями — это другой аккаунт. Прежний вход не тронут')
+            raise SignError(f'На Диске {mail or "этого аккаунта"} нет папки с нашими копиями — это другой аккаунт')
     return f'Диск {mail}'.strip()
 
 
@@ -194,7 +194,10 @@ def finish(code: str, state: str, base: str, who: str) -> str:
     lost = [s for s in want if s not in got and (not had or s in had)]      # чего не было и у прежнего входа, того не требуем
     if got and lost:
         raise SignError('В окне Google сняты галочки, а без них процессы не работают. Нажми «Войти заново» и оставь все галочки')
-    owner = whose(cid, kind, d['access_token'])
+    try:
+        owner = whose(cid, kind, d['access_token'])
+    except SignError as e:
+        raise SignError(f'{e}. Прежний вход не тронут. Нажми «Войти заново» и выбери аккаунт с нужным каналом')
     data = {k: v for k, v in c.items() if not k.startswith('_')}
     data['oauthTokenData'] = dict(old, **{k: d[k] for k in ('access_token', 'refresh_token', 'scope', 'token_type', 'expires_in') if d.get(k) is not None})
     logins.put(cid, r.get('name') or '', kind, data, who, here=True, owner=owner)

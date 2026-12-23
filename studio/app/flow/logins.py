@@ -29,6 +29,7 @@ DEAD = {'invalid_grant': 'доступ отозван или устарел', 'i
 WANT, REPORT = 'flow:logins_want', 'flow:logins_report'
 _tokens: dict = {}
 _lock = threading.Lock()
+_say = threading.Lock()            # о закрытом входе говорит один запуск, даже если на нём споткнулись сразу три
 
 
 class Unsure(Exception):
@@ -76,8 +77,9 @@ def mark(cid: str, state: str, error: str = '') -> None:
 
 def _died(cid: str, name: str, why: str) -> None:
     """Google закрыл вход посреди работы: пометить и один раз сказать человеку, что нажать."""
-    was = (_row(cid) or {}).get('state')
-    mark(cid, 'expired', why)
+    with _say:
+        was = (_row(cid) or {}).get('state')
+        mark(cid, 'expired', why)
     if was != 'expired':
         db.notify(f'🔑 Google закрыл вход «{name}» ({why}). Процессы с ним стоят, остальные работают.\nОткрой Студию → «Процессы» → «Входы сервисов» → «Войти заново»'
                   + (f': {config.PUBLIC_URL}/#/flows' if config.PUBLIC_URL else ''), 'flow')

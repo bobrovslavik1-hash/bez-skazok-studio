@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, '..', 'web')
 FIX = os.path.join(HERE, 'fixtures', 'ui')
 OUT = '/tmp/ui_shots'
-PAGES = ['/', '/episodes', '/prompter', '/stats', '/directions', '/sources', '/connections', '/costs', '/logs', '/versions', '/settings']
+PAGES = ['/', '/episodes', '/prompter', '/stats', '/directions', '/sources', '/connections', '/costs', '/logs', '/flows', '/versions', '/settings']
 ONLY = sys.argv[1:] or PAGES
 
 
