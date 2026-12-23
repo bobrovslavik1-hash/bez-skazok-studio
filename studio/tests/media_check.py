@@ -106,9 +106,10 @@ prop = db.q1("INSERT INTO studio_sources (workspace_id, direction_id, type, url,
 U = 'https://cdn.example/'
 for k, (name, media_url, src_id, hours) in enumerate([('Канал А', U + 'mist.jpg?t=1', None, 2), ('Рупор', U + 'z.jpg', prop, 2), ('Канал Б', U + 'v.mp4', None, 2), ('Канал В', U + 'text.jpg', None, 3),
                                                        ('Канал Г', U + 'same.jpg', None, 3), ('Канал Д', U + 'small.jpg', None, 4), ('Канал Е', U + 'dead.jpg', None, 4), ('Канал Ж', U + 'old.jpg', None, 60),
-                                                       ('Сайт', U + 'used.jpg', None, 1), ('Канал И', U + 'later.jpg', None, -1)], 1):
-    db.x("INSERT INTO k_items (direction_id, source_id, source_name, source_type, url, title, summary, media_url, published_at) VALUES ('news', %s, %s, 'telegram', %s, %s, 'подробности', %s, now() - make_interval(hours => %s))",
-         (src_id, name, 'https://t.me/c/%d' % k, 'Запись %d' % k, media_url, hours))
+                                                       ('Сайт', U + 'used.jpg', None, 1), ('Канал И', U + 'later.jpg', None, -1),
+                                                       ('Канал К', U + 'photos/2020_03/arch.jpg', None, 2), ('Канал Л', U + 'thumbs/630_360_x.jpg', None, 2), ('Погода', U + 'sun.jpg', None, 1)], 1):
+    db.x("INSERT INTO k_items (direction_id, source_id, source_name, source_type, url, title, summary, media_url, published_at) VALUES ('news', %s, %s, 'telegram', %s, %s, 'долгий рассказ', %s, now() - make_interval(hours => %s))",
+         (src_id, name, 'https://t.me/c/%d' % k, 'Завтра солнце' if name == 'Погода' else 'Міст розбитий, мост разбит %d' % k, media_url, hours))
 SRC = {'S1-1': {'media_url': U + 'used.jpg?token=2', 'title': 'первый', 'source_name': 'Сайт', 'url': 'https://site.example/1', 'date': '2026-12-22T09:01'},
        'S1-2': {'media_url': U + 'own.jpg', 'title': 'второй снимок того же', 'source_name': 'Агентство', 'url': 'https://ag.example/2', 'date': '2026-12-22T09:05'},
        'S2-1': {'media_url': '', 'title': 'без фото', 'source_name': 'Сайт'}, 'S3-1': {'media_url': U + 'own3.jpg', 'title': 'сюжет не вошёл', 'source_name': 'Сайт'}}
@@ -151,7 +152,7 @@ db.set_setting('media:cfg', {'spare_try': 9}, ws)
 r = media.spares('sp', ask2, ws)
 sp = db.q1("SELECT script->'spares' AS s FROM k_episodes WHERE id = 'sp'")['s']
 check(sorted(x.split(' | ')[1] for x in got_list[0].split('ЗАПИСИ С ФОТО')[1].strip().split('\n')) == ['Канал А', 'Канал В', 'Канал Г', 'Канал Д', 'Канал Е'],
-      'в подбор идут свежие записи с фото: без пропаганды, видео, старых, вышедших позже и уже стоящих', got_list[0][-300:])
+      'в подбор идут свежие записи с фото: без пропаганды, видео, старых, вышедших позже, миниатюр, архивных, не про сюжеты выпуска и уже стоящих', got_list[0][-300:])
 check([(x['seg'], x['badge']) for x in sp] == [(1, 'Источник: Агентство'), (1, 'Ефим Громкий — пропагандист, санкции ЕС · Источник: Канал А')] and r['kept'] == 2,
       'к сюжету: снимок из его же источника и из ленты; текст картинкой, повтор, мелкое и нескачанное — нет; у пропагандиста метка', (sp, r))
 check(len(looked) == 1 and len(looked[0]) == 3 and all(x['media_id'] and x['path'].startswith('/m/spare_z2_') for x in sp), 'Claude смотрит только новые снимки, паспорта записаны', looked)
