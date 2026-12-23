@@ -133,6 +133,9 @@ echo "$(git -C "$DIR/studio-src" rev-parse --short HEAD) $(date '+%d.%m.%Y %H:%M
 docker compose build -q studio >/dev/null && docker compose up -d studio >/dev/null 2>&1 || fail "Студия не собралась"
 for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q studio)" 2>/dev/null)" = healthy ] && break; sleep 3; done
 docker compose exec -T studio python -m app.backup restore < "$DBFILE" | tail -n 5 || fail "копия базы не залилась"
+# процессы, которые вела сама Студия (23.12, задача 80): входов у неё ещё нет — пауза; включим в шаге 8, когда n8n их отдаст
+FLOWS_ON=$(echo "UPDATE studio_flow_state SET on_studio = FALSE, note = 'восстановление' WHERE on_studio RETURNING flow_id;" |
+  docker compose exec -T "$PG_SERVICE" psql -qtA -U "$PG_USER" -d "$PG_DB" 2>/dev/null | grep -c . || true)
 
 step "8. n8n: процессы и входы"
 docker compose up -d n8n >/dev/null 2>&1 || fail "n8n не запустился"
@@ -164,6 +167,14 @@ else
   done
   echo "   включено процессов: $((WANT - $(echo $TODO | wc -w))) из $WANT${TODO:+ · не включились: $TODO (в Студии: n8n_set_active, или включи руками в n8n)}"
 fi
+# --- процессы Студии (23.12): входы — из только что восстановленного n8n; на стенде не включаем
+if [ "${FLOWS_ON:-0}" -gt 0 ] && [ "$STAND" != 1 ]; then
+  python3 -I "$DIR/studio-src/deploy/logins_move.py" --dir "$DIR" | sed 's/^/   /'
+  echo "UPDATE studio_flow_state SET on_studio = TRUE, note = NULL WHERE note = 'восстановление';" |
+    docker compose exec -T "$PG_SERVICE" psql -qtA -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1
+  echo "   Студия снова ведёт процессов: $FLOWS_ON"
+fi
+# --- конец процессов Студии
 docker compose restart n8n >/dev/null 2>&1
 
 step "9. Всё остальное: сервер монтажа, Caddy, RSSHub"

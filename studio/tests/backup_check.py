@@ -115,7 +115,7 @@ allt = [r['t'] for r in db.q("SELECT tablename AS t FROM pg_tables WHERE scheman
 known = {t for t, _, _ in backup.TABLES} | set(backup.EXCLUDED)
 check(set(allt) <= known, 'каждая таблица Студии — в копии или в исключениях с причиной: ' + (', '.join(sorted(set(allt) - known)) or 'новых нет'))
 for t in allt:
-    if t in ('studio_workspaces',):
+    if t in ('studio_workspaces', 'studio_flow_nodes'):   # выходы узлов держатся за свой запуск; в копию не идут
         continue
     for row in fill(t):
         if t == 'studio_versions':

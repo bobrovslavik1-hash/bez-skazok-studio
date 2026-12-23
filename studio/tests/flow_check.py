@@ -96,6 +96,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
         if p.startswith('/tg/bot'):
             if me.plan.get('tg_bad') and p.endswith('setWebhook'):
                 return 400, {'ok': False, 'description': 'Bad Request: bad webhook'}, None
+            if p.endswith('getWebhookInfo'):
+                return 200, {'ok': True, 'result': {'url': me.plan.get('tg_url') or ''}}, None
             return 200, {'ok': True, 'result': {'message_id': 5}}, None
         if p == '/gtoken':
             return 200, {'access_token': 'gt', 'expires_in': 3599}, None
@@ -473,6 +475,12 @@ Mock.hits.clear()
 runs.switch(BOT, True, 'тест')
 h = next(json.loads(h[4]) for h in Mock.hits if h[1].endswith('/setWebhook'))
 check(h['url'] == f'https://studio.example/tg/{BOT}' and h['secret_token'] == runs.tg_secret(BOT) and set(h['allowed_updates']) == {'message', 'callback_query'}, 'бот: Telegram шлёт в Студию, с секретом', h)
+
+Mock.hits.clear()
+Mock.plan['tg_url'] = f'https://studio.example/tg/{BOT}'
+check(runs.tg_check() == [] and not any(h[1].endswith('/setWebhook') for h in Mock.hits), 'бот на месте — ничего не трогаем')
+Mock.plan['tg_url'] = 'https://старый.адрес/tg/1'
+check(len(runs.tg_check()) == 1 and json.loads(next(h[4] for h in Mock.hits if h[1].endswith('/setWebhook')))['url'] == f'https://studio.example/tg/{BOT}', 'Telegram шлёт не сюда (сменился адрес сервера) — Студия подключает бота заново')
 
 # ---------- 7. бот: чужое — мимо ----------
 msg = {'update_id': 71, 'message': {'message_id': 1, 'from': {'id': 5}, 'chat': {'id': 5, 'type': 'private'}, 'date': 1, 'text': '/news 30'}}
