@@ -649,3 +649,8 @@ uvicorn app.main:app --reload
 оба плана (`tr.ear`). Проверка на прошлой записи — MCP `local_asr_check` action `ear` / `ear_status` (на готовом ролике — `ear_final`), лаборатория с известным ответом —
 `lab` / `lab_final` (`worker/ear_lab.py`). Тесты: `worker/tests/ear_test.py`, `ear_lab_test.py`, `ear_model_test.py`
 (настоящая модель). Конец прошлой фразы больше не принимается за дубль — `n8n/tests/retake_tail_check.js`. Подробно — карта, 10я-Л2.
+### Процессы: движок Студии вместо n8n (23.12, Главный план 10, задача 80)
+`studio/app/flow/` выполняет те же процессы, что жили в n8n (графы — `graphs/*.json`, сняты с `n8n/живые`). Кто ведёт каждый — экран «Процессы» (`/api/flows`) или MCP `flows_tool`;
+перевод и возврат — по одному, частью или всё сразу (`runs.switch`). Входы сервисов — `deploy/logins_move.py` по кнопке «Перенести входы из n8n». Каждый выполненный узел — в базе
+(`studio_flow_runs`, `studio_flow_nodes`), после перезапуска процесс продолжается с того же узла. Вопросы Студии процессам (бывшие вебхуки) — `runs.post`, сообщения боту — `POST /tg/<id>` с секретом.
+Инструмент графов — `n8n/tools/to_flow.py`. Тесты: `flow_check`, `logins_move_check`; сверка с настоящим n8n — `n8n/tests/twin` (не в CI). Подробно — `docs/УХОД_ОТ_N8N.md`, карта СС13.

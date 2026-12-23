@@ -235,6 +235,10 @@ def _clock() -> None:
         last = dt.datetime.fromisoformat(s) if s else None
     except Exception:  # noqa
         pass
+    try:
+        guard_twice()                    # Студия лежала, и процессы включили в n8n руками — уступаем до первого запуска по часам
+    except Exception as e:  # noqa
+        log.warning('движок: сверка с n8n при запуске: %s', e)
     while not _closing.is_set():
         now = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
         if last is None or now > last:
@@ -483,7 +487,7 @@ def switch_many(ids: list, to_studio: bool, actor: str = '?') -> dict:
 
 def guard_twice() -> list:
     """Процесс включили в n8n руками, пока его ведёт Студия, — уступаем n8n и говорим об этом: вдвоём нельзя (двойные публикации)."""
-    if not n8n.enabled():
+    if not n8n.enabled() or not any_on():
         return []
     try:
         wf = n8n.workflows(True)

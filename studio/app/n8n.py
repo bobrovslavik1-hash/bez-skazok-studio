@@ -2,6 +2,7 @@
 
 23.12 (задача 80): процессы по одному переезжают в движок Студии (app/flow). Запуски — и n8n, и движка — отдаём отсюда одним списком и в одном
 виде: журнал, расходы, алерты и «Ход выпуска» не разбирают, кто вёл процесс. Свой запуск видно по номеру (от 5 триллионов)."""
+import logging
 import threading
 import time
 
@@ -9,6 +10,7 @@ import httpx
 
 from . import config
 
+log = logging.getLogger('studio.n8n')
 _cache: dict = {}
 _lock = threading.Lock()
 
@@ -179,7 +181,13 @@ def executions(limit: int = 50, status: str | None = None, workflow_id: str | No
         return page
     data = list(page.get('data') or [])
     low = min((_start(e) for e in data if _start(e)), default='') if page.get('nextCursor') else ''
-    mine = _own().executions(250 if low else limit, status, workflow_id, before=upper or None, after=low or None)
+    try:
+        mine = _own().executions(250 if low else limit, status, workflow_id, before=upper or None, after=low or None)
+    except Exception as e:  # noqa — движок не запустился (нет его таблиц): журнал n8n работает как раньше
+        if own is True:
+            raise
+        log.warning('запуски движка не прочитались: %s', e)
+        mine = []
     if page.get('nextCursor'):
         nxt = f"{page['nextCursor']}~{low}"
     else:
