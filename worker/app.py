@@ -5785,7 +5785,7 @@ async def trim(req: Request):
             await asyncio.to_thread(shutil.rmtree, p, True)
         return {'ok': True, 'freed_mb': round(freed / 1048576), 'deleted': not os.path.exists(p)}
     if b.get('delete_raw'):
-        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'phone.mp4', 'v_raw.mp4', os.path.join('v', 'proxy.mp4')):   # 06.12: выровненный телефон NODA — тоже запись; 19.12: короткие — запись 4K и лёгкая копия
+        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'phone.mp4', 'v_raw.mp4', os.path.join('v', 'proxy.mp4'), os.path.join('v', 'takes.mov'), os.path.join('v', 'takes.mp3')):   # 06.12: выровненный телефон NODA — тоже запись; 19.12: короткие — запись 4K и лёгкая копия
             fp = os.path.join(epdir(b.get('episode_id')), f)
             if os.path.exists(fp):
                 freed += os.path.getsize(fp)
@@ -5820,7 +5820,7 @@ def _store_cat(rel):
     f = os.path.basename(rel)
     if f == 'orig.mp4':
         return 'orig'
-    if rel in ('v_raw.mp4', os.path.join('v', 'proxy.mp4')):   # 19.12: короткие — запись 4K и лёгкая копия
+    if rel in ('v_raw.mp4', os.path.join('v', 'proxy.mp4'), os.path.join('v', 'takes.mov'), os.path.join('v', 'takes.mp3')):   # 19.12: короткие — запись 4K и лёгкая копия; 24.12 takes — она же, собранная по порядку
         return 'raw'
     if rel.startswith('v_work' + os.sep) and os.path.splitext(f)[1].lower() in ('.mp4', '.mkv', '.m4a', '.wav'):
         return 'chunks'

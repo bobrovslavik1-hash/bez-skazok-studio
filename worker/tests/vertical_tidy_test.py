@@ -26,7 +26,7 @@ def check(cond, msg, extra=''):
 
 
 M = app.MEDIA
-FILES = ('v_raw.mp4', 'v/proxy.mp4', 'v/prep.json', 'v_work/v_plan.json', 'v_work/seg_000.mp4', 'v_work/host_cut.mkv', 'v_work/audio.m4a',
+FILES = ('v_raw.mp4', 'v/proxy.mp4', 'v/takes.mov', 'v/takes.mp3', 'v/prep.json', 'v_work/v_plan.json', 'v_work/seg_000.mp4', 'v_work/host_cut.mkv', 'v_work/audio.m4a',
          'v_work/inserts/card_3.png', 'out/final.mp4', 'out/final_tg.mp4', 'audio.mp3', 'v_inserts/map916_12.mp4')
 
 
@@ -65,7 +65,7 @@ E2 = 'short_day-20261219-1900-vb'
 make(E2)
 r = asyncio.run(app.trim(Req({'episode_id': E2, 'delete_raw': True})))
 check(r['ok'] and r['freed_mb'] >= 0, 'после публикации: уборка ответила')
-check(not has(E2, 'v_raw.mp4') and not has(E2, 'v/proxy.mp4'), 'после публикации: запись 4K и лёгкая копия убраны')
+check(not has(E2, 'v_raw.mp4') and not has(E2, 'v/proxy.mp4') and not has(E2, 'v/takes.mov') and not has(E2, 'v/takes.mp3'), 'после публикации: запись 4K, лёгкая копия и собранная по порядку убраны')
 check(not has(E2, 'v_work/seg_000.mp4') and not has(E2, 'v_work/host_cut.mkv') and not has(E2, 'v_work/audio.m4a'), 'после публикации: куски сборки убраны')
 check(has(E2, 'v_work/v_plan.json') and has(E2, 'v_work/inserts/card_3.png') and has(E2, 'out/final.mp4') and has(E2, 'out/final_tg.mp4'),
       'после публикации: план, карточки, ролик и версия для Telegram остаются')

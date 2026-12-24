@@ -163,5 +163,10 @@ j = V.retell(dict(base, words=aai(mid)), tmp)
 check(j['takes'].get('error') and len(j['words']) == len(mid) and j['prepared']['proxy'] == host, 'сборка не вышла — монтаж как раньше', j['takes'])
 K.build = keep_build
 check(V.auto_notes({}, {}, {'note': 'Перечитывал'})[0] == 'Перечитывал', 'в сообщении с превью — что сделано с перечиткой')
+# ---------- новый файл доезжает до сервера ----------
+W_ = os.path.join(HERE, '..')
+copied = ' '.join(ln for ln in open(os.path.join(W_, 'Dockerfile'), encoding='utf-8') if ln.startswith('COPY')).split()
+lost = [f for f in sorted(os.listdir(W_)) if f.endswith('.py') and f not in copied]
+check(not lost, 'все модули сервера монтажа есть в образе (worker/Dockerfile)', lost)
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)
