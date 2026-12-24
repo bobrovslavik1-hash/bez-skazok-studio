@@ -226,12 +226,13 @@ def near(xs, t, d=0.25):
     return float(xs[i] - t) if abs(xs[i] - t) <= d else None
 
 
-def measure(path, plan, res, marks):
+def measure(path, plan, res, marks, late=0.0):
+    """late — в самой записи звук позже картинки на столько секунд: в ролике должно остаться так же."""
     it = res.get('intro') or {}
     shift = float(it.get('seconds') or 0) if it.get('style') in ('stamp', 'cover') else 0.0
     ex = expected(marks, plan['keep'], shift)
     b, (f, nf, _) = beeps(path), flashes(path)
-    rows = [(t, near(b, t), near(f, t)) for _, t in ex]
+    rows = [(t, near(b, t), near(f, t - late)) for _, t in ex]
     au = [(t, x) for t, x, _ in rows if x is not None]
     vi = [(t, y) for t, _, y in rows if y is not None]
     med = lambda q: float(np.median(q)) if len(q) else None  # noqa: E731
@@ -331,7 +332,7 @@ def run(name, sc, assets):
     late_marks = [m + late for m in marks]
     if (res.get('takes') or {}).get('cuts'):
         late_marks = moved(late_marks, res['takes']['cuts'])
-    m = measure(out, plan, res, late_marks)
+    m = measure(out, plan, res, late_marks, late / 1000)
     m.update(secs=round(time.time() - t0), face=bool((prep.get('face') or {}).get('found')), cut_s=res.get('cut_s'), retakes=res.get('retakes'), by=res.get('cuts_by'),
              note=res.get('cuts_note'), used=len(res.get('inserts_used') or []), fails=len(res.get('insert_fails') or []), len_ok=res.get('len_ok'),
              trim=res.get('tail_trim'), takes=(res.get('takes') or {}).get('note'), warn=len((res.get('check') or {}).get('warnings') or []), said=' '.join(w[2] for w in plan['words'][-6:]))
