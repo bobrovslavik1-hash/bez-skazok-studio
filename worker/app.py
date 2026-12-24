@@ -5193,6 +5193,12 @@ def do_render(ep, edl):
         s_words = cap['shorts'].get(str(s.get('name') or '')) or s.get('words') or []
         make_ass(s_words, assf, ass_color(brand.get('accent_color')))
         sb = mat_spans(s.get('words')) if edl.get('bleep', True) else []
+        if sb and len(rng) > 1:
+            try:
+                real_s = real_time(rng)[0]      # 24.12: слова — по времени плана, шортс режется по кадрам
+                sb = [[real_s(a), real_s(b)] for a, b in sb]
+            except Exception as x:  # noqa — писк по времени плана, как раньше
+                print('шортс %s: шкала звука не вышла — %s' % (name, str(x)[:200]), flush=True)
         extra, bp = [], os.path.join(out, name + '_bleep.wav')
         try:
             if sb and np is not None and write_sfx([(a, bleep_tone(b - a), .28) for a, b in sb], sum(y - x for x, y in rng) + .5, bp):
@@ -5646,7 +5652,7 @@ def nb_frames(path):
                    '-of', 'csv=p=0', path]).strip().split()[0])
 
 
-CHUNK_CACHE_V = 'c1'  # меняется, если меняется способ сборки куска, — старые готовые куски тогда не подходят
+CHUNK_CACHE_V = 'c2'  # меняется, если меняется способ сборки куска, — старые готовые куски тогда не подходят (c2 — 24.12: склейки кадр в кадр, писк точно на мате)
 CHUNK_CUTS_V = 'k1'   # то же для кусков по склейкам записи (своё время куска, отпечаток файлов без пути)
 
 
