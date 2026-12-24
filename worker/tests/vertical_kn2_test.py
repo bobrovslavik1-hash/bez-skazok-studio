@@ -116,5 +116,27 @@ tops = [int(x) for x in re.findall(r"class='rc [^']*' style='left:\d+px;top:(-?\
 check(all(300 <= t <= 1240 for t in tops), 'подписи городов — только в безопасной зоне', tops[:8])
 check(hh == hh2 and 'width:1920px;height:1080px' in hh, 'без canvas — прежняя карта 1920×1080')
 
+# ---------- 24.12 (задача 83): вставку длинных забраковали или заменили уже после КН2 ----------
+_d = tempfile.mkdtemp(prefix='vkn2_')
+_im = {}
+for _n in ('ins_07.jpg', 'ins_12.jpg', 'ins_7_fix.png', 'card_5.png'):
+    from PIL import Image as _I
+    _im[_n] = os.path.join(_d, _n)
+    _I.new('RGB', (1080, 1920) if 'card' in _n else (1280, 720), (90, 90, 90)).save(_im[_n])
+_sc = {'segments': [], 'inserts': [{'marker': m, 'kind': k, 'source_name': 'Axios', 'v_layout': 'split'} for m, k in (('7', 'source_media'), ('12', 'source_media'), ('5', 'number'), ('30', 'source_media'))],
+       'v': {'ready': {'7': {'path': _im['ins_07.jpg'], 'kind': 'image', 'source': 'Українська правда', 'layout': 'split'},
+                       '12': {'path': _im['ins_12.jpg'], 'kind': 'image', 'source': 'Axios', 'layout': 'split'},
+                       '5': {'path': _im['card_5.png'], 'kind': 'card', 'layout': 'card'},
+                       '30': {'path': _im['ins_07.jpg'], 'kind': 'image', 'source': 'Axios', 'layout': 'split'}}}}
+_rows = [{'marker': '7', 'kind': 'screenshot', 'status': 'ok', 'path': _im['ins_7_fix.png'], 'note': 'фото не подошло — скрин статьи'},
+         {'marker': '12', 'kind': 'screenshot', 'status': 'bad', 'path': _im['ins_12.jpg'], 'note': 'Проверка до записи: на кадре раненый, а фраза про интервью'},
+         {'marker': '5', 'kind': 'number', 'status': 'bad', 'path': '', 'note': 'у длинных цифра не вышла'},
+         {'marker': '30', 'kind': 'source_media', 'status': 'ok', 'path': _im['ins_07.jpg'], 'note': ''}]
+_out, _fl = v.inserts_from_long(_sc, _rows, os.path.join(_d, 'w'))
+check('12' not in _out and [f['marker'] for f in _fl] == ['12'] and 'раненый' in _fl[0]['why'], 'забракованная проверкой картинка в короткий не идёт — на её месте ведущий', _fl)
+check(_out['7']['path'] == _im['ins_7_fix.png'] and _out['7']['kind'] == 'screenshot', 'заменённую картинку берём новую')
+check(_out['5']['path'] == _im['card_5.png'] and _out['30']['path'] == _im['ins_07.jpg'], 'своя карточка и нетронутая вставка — как приготовил КН2')
+_out2, _ = v.inserts_from_long(_sc, [], os.path.join(_d, 'w'))
+check(sorted(_out2) == ['12', '30', '5', '7'], 'строк длинных нет — всё как приготовил КН2')
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

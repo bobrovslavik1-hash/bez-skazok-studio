@@ -2307,6 +2307,18 @@ def inserts_from_long(script, rows, work, preset=None):
         if not mk:
             continue
         rd = ready.get(mk)
+        # 24.12 (задача 83): КН2 взял файл длинных в 14:30, а в 14:31 «Проверка вставок до записи» его забраковала — под словами об интервью встал бы
+        # чужой раненый человек. Файл длинных (не своя карточка и не карта 9:16) сверяем со вставкой, какой она стала к монтажу:
+        # забракована — на её месте ведущий, заменили другой — берём замену
+        now_ = byrow.get(mk)
+        if isinstance(rd, dict) and now_ and rd.get('kind') != 'card' and not rd.get('map916'):
+            st_ = str(now_.get('status') or 'ok')
+            if st_ not in ('ok', 'done'):
+                fails.append({'marker': mk, 'kind': str(ins.get('kind') or ''), 'why': (now_.get('note') or 'у длинных вставка ' + st_)[:160]})
+                continue
+            if now_.get('path') and str(now_['path']) != str(rd.get('path')) and os.path.exists(str(now_['path'])):
+                rd = None                 # ниже — обычный путь: файл, вид и подпись новой вставки
+                ins = dict(ins, kind=now_.get('kind') or ins.get('kind'))
         if isinstance(rd, dict) and rd.get('path') and os.path.exists(str(rd['path'])):
             out[mk] = {k: rd[k] for k in ('path', 'kind', 'layout', 'source', 'own', 'mute', 'duration', 'ss') if k in rd}
             continue
