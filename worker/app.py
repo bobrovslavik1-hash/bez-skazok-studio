@@ -40,6 +40,14 @@ try:  # 22.12 задача 71: «слух» — склейки и оговорк
     import ear as mear
 except Exception:  # noqa
     mear = None
+try:  # 23.12 задача 76: живое видео для вставок (live.py); нет модуля — /live/* отвечают «нет модуля», вставки как раньше
+    import live as mlive
+except Exception:  # noqa
+    mlive = None
+try:  # 23.12 задача 78: субтитры по сценарию (subfix.py); нет модуля — субтитры из расшифровки, как раньше
+    import subfix
+except Exception:  # noqa
+    subfix = None
 try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py); нет модуля — длинные как раньше, /vertical/* отвечают «нет модуля»
     import vertical
 except Exception:  # noqa
@@ -971,6 +979,44 @@ async def pdf(req: Request):
     return Response(data, media_type='application/pdf')
 
 
+def person_photo(url):
+    """Фото для карточки «кто это» (23.12): скачать, вырезать портрет вокруг лица, вернуть data:image. Лица нет или их несколько — '' (карточка без фото:
+    чужое лицо хуже пустого места)."""
+    tmp = os.path.join(MEDIA, '_thumbs', uuid.uuid4().hex)
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        from PIL import Image, ImageOps
+        import cv2
+        import numpy as np
+        src = os.path.join(tmp, 'p')
+        fetch(str(url), src, max_mb=25)
+        im = ImageOps.exif_transpose(Image.open(src)).convert('RGB')
+        im.thumbnail((1400, 1400))
+        a = np.ascontiguousarray(np.asarray(im)[:, :, ::-1])
+        h, w = a.shape[:2]
+        k = min(1.0, 640.0 / max(w, h))
+        small = cv2.resize(a, (max(1, int(w * k)), max(1, int(h * k)))) if k < 1 else a
+        det = cv2.FaceDetectorYN.create(FACE_MODEL, '', (small.shape[1], small.shape[0]), 0.7, 0.3, 50)
+        _, f = det.detect(small)
+        f = sorted(([float(v) / k for v in x[:4]] for x in (f if f is not None else [])), key=lambda b: -b[2] * b[3])
+        if not f or f[0][3] < 60 or (len(f) > 1 and f[1][2] * f[1][3] > .35 * f[0][2] * f[0][3]):
+            return ''
+        x, y, fw, fh = f[0]
+        ph = min(h, fh * 2.15)                         # портрет: голова и плечи, пропорции места в карточке
+        pw = min(w, ph * .84)
+        ph = pw / .84
+        x0, y0 = min(max(0, x + fw / 2 - pw / 2), w - pw), min(max(0, y - fh * .52), max(0, h - ph))
+        out = im.crop((int(x0), int(y0), int(x0 + pw), int(min(h, y0 + ph)))).resize((400, 476), Image.LANCZOS)
+        b = io.BytesIO()
+        out.save(b, 'JPEG', quality=88)
+        return 'data:image/jpeg;base64,' + base64.b64encode(b.getvalue()).decode()
+    except Exception as e:  # noqa
+        print('фото для карточки не вышло:', str(url)[:120], str(e)[:160], flush=True)
+        return ''
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @app.post('/graphic')
 async def graphic(req: Request):
     """Карточка-вставка: анимированный ролик (mp4) на весь кадр. Тема и раскладка зависят от номера вставки —
@@ -998,10 +1044,13 @@ async def graphic(req: Request):
             return JSONResponse({'error': 'нет текста надписи'}, status_code=400)
         secs = min(seconds, 6.0)
         out = os.path.join(ins_dir, name + '.mov')
+        d.pop('photo', None)
+        if kind == 'lower' and d.get('photo_url'):   # карточка «кто это»: портрет из Викиданных
+            d['photo'] = await bg(person_photo, d['photo_url'])
         page_html = gfx.lower(d, brand, secs) if kind == 'lower' else gfx.callout(d, brand, secs)
         n = await shoot(page_html, secs, folder, transparent=True, full=True)
         await bg(encode_frames, folder, n, secs, out, True)
-        return {'path': out, 'credit': '', 'kind': kind}
+        return dict({'path': out, 'credit': '', 'kind': kind}, **({'photo': bool(d.get('photo'))} if d.get('photo_url') else {}))
     if kind == 'icon' and not str(d.get('label') or '').strip():
         return JSONResponse({'error': 'нет подписи для карточки'}, status_code=400)
     try:
@@ -3267,7 +3316,7 @@ def ass_txt(x):
     return str(x).replace('{', '(').replace('}', ')').replace('\\', '/')
 
 
-def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34):
+def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34, digits='&H4FD5FF&'):
     """Реплика [(начало, конец, слово)] → по строке ASS на каждое слово: оно подсвечено цветом канала и чуть «подпрыгивает»,
     цифры в остальное время — жёлтые. Длинная реплика — в две строки, перенос одинаковый для всех слов (строка не прыгает)."""
     words = [ass_txt(mask_mat(w[2])).upper() if upper else ass_txt(mask_mat(w[2])) for w in cue]
@@ -3280,26 +3329,108 @@ def karaoke_lines(cue, accent, upper=False, pop=108, split_at=34):
         for i, w in enumerate(words):
             if i == j:
                 w = '{\\1c%s\\fscx%d\\fscy%d\\t(0,140,\\fscx100\\fscy100)}%s{\\r}' % (accent, pop, pop, w)
-            elif re.search(r'\d', w):
-                w = '{\\1c&H4FD5FF&}%s{\\r}' % w
+            elif digits and re.search(r'\d', w):
+                w = '{\\1c%s}%s{\\r}' % (digits, w)
             line += ('\\N' if i == br else (' ' if i else '')) + w
         out.append(line)
     return out
 
 
-def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34):
+def karaoke_events(cues, style, accent, upper=False, pop=108, split_at=34, zones=()):
+    """zones (23.12, cap_zones) — что под субтитрами: место, цвет и перенос — по кадру, на котором слово звучит (сменился кадр посреди
+    слова — строка меняется вместе с ним, посередине перехода; пока кадр тот же, строка не прыгает)."""
     ev = []
-    for cue in cues:
-        lines = karaoke_lines(cue, accent, upper, pop, split_at)
+    for ci, cue in enumerate(cues):
+        nxt = cues[ci + 1][0][0] if ci + 1 < len(cues) else 1e12      # 23.12: строка уходит, когда началась следующая (была видна ещё до 0,2 с поверх неё)
+        end = max(cue[-1][1], cue[-1][0] + 250)
+        if min(end, max(nxt, cue[0][0])) - cue[0][0] < 100:      # слово без длины перед новой фразой: строка мелькнула бы на 1–3 кадра
+            continue
+        zs = [dict(z, a=z['a'] + CAP_FADE, b=z['b'] - CAP_FADE) for z in zones if z['a'] < end and z['b'] > cue[0][0]]
+        looks = {}
         for j, w in enumerate(cue):
             a = w[0]
-            b = cue[j + 1][0] if j + 1 < len(cue) else max(w[1], w[0] + 250)
-            ev.append('Dialogue: 0,%s,%s,%s,,0,0,0,,%s' % (ass_time(a), ass_time(max(b, a + 40)), style, lines[j]))
+            b = cue[j + 1][0] if j + 1 < len(cue) else min(max(w[1], w[0] + 250), max(nxt, a))
+            if b - a < 10:      # два слова в один миг: подсветится следующее. Раньше держали 40 мс поверх него — строка на кадр двоилась
+                continue
+            cuts = [a] + sorted({x for z in zs for x in (z['a'], z['b']) if a + 60 < x < b - 60}) + [b]
+            for n, (x, y) in enumerate(zip(cuts, cuts[1:])):
+                z = next((z for z in zs if z['a'] <= (x + y) / 2 < z['b']), {})
+                tone, cx, sp = z.get('tone') or '', z.get('cx'), z.get('split') or split_at
+                key = (tone, 100 if n else pop, sp)      # после смены кадра слово второй раз не подпрыгивает
+                if key not in looks:
+                    looks[key] = karaoke_lines(cue, CAP_TONES[tone][1] if tone else accent, upper, key[1], sp, **({'digits': CAP_TONES[tone][2]} if tone else {}))
+                ml, mr = (max(1, 2 * cx - W), max(1, W - 2 * cx)) if cx else (0, 0)     # поля строки: середина текста — cx
+                ev.append('Dialogue: 0,%s,%s,%s,,%d,%d,0,,%s' % (ass_time(x), ass_time(y), CAP_TONES[tone][0] if tone else style, ml, mr, looks[key][j]))
     return ev
 
 
-def make_ass(words, path, accent='&H3539E5&'):
-    """Субтитры шортса 9:16: по 1–3 слова крупно, активное слово — цветом канала."""
+# Субтитры и вставка под ними (23.12, edl.pip_look = 2). Тон: стиль ASS, цвет звучащего слова (пусто — цвет канала), цвет цифр (пусто — как текст)
+CAP_TONES = {'light': ('SubL', '&H2222C6&', ''), 'red': ('SubR', '&H4FD5FF&', ''), 'map': ('SubM', '&H2222C6&', '')}
+CAP_PIP_CX = 716      # середина карточки фото, когда ведущий в окошке справа (card_geom)
+CAP_ONE = 58          # знаков в одной строке под фото (реплика не длиннее 38 и ещё слово)
+CAP_FADE = 200        # вставка проявляется и уходит за 0,4 с — субтитры меняются посередине
+
+
+def cap_tone(path, on_map=False, box=(.175, .845, .825, .978)):
+    """Фон графики под субтитрами: 'light' — светлый и ровный (буквы тёмные, без обводки), 'red' — яркий фон темы (слово жёлтым), 'map' — светлая
+    карта, '' — как обычно. box — где в кадре субтитры: слева, сверху, справа, снизу, доли."""
+    import numpy as np
+    t = 0.0
+    try:
+        t = float(probe(path)['duration']) * .6
+    except Exception:  # noqa — картинка
+        pass
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % t, '-i', path, '-frames:v', '1', '-vf', 'scale=160:90,format=rgb24', '-f', 'rawvideo', '-'],
+                       capture_output=True, timeout=30).stdout
+    if len(r) < 160 * 90 * 3:
+        return ''
+    a = np.frombuffer(r[:160 * 90 * 3], np.uint8).reshape(90, 160, 3)[int(box[1] * 90):int(box[3] * 90), int(box[0] * 160):int(box[2] * 160)].astype(float)
+    y = a @ np.array([.299, .587, .114])
+    if on_map:      # светлая карта: реки и границы под буквами — тёмные буквы с белым ореолом, как подписи городов
+        return 'map' if y.mean() >= 170 else ''
+    if y.std() > 16:
+        return ''
+    m = a.reshape(-1, 3).mean(0)
+    return 'light' if y.mean() >= 185 else 'red' if m[0] - max(m[1], m[2]) >= 80 and m[0] >= 150 else ''
+
+
+def cap_zones(ins, edl, size=None, tone=None):
+    """Где субтитрам нужно другое место или цвет: ведущий в окошке справа — строка по центру карточки (у графики — короче, в две строки),
+    светлая или красная карточка — свои цвета. ins — вставки плана; size(path) → (ширина, высота), tone(path) — для проверок."""
+    size = size or (lambda p: (lambda pr: (pr['width'], pr['height']))(probe(p)))
+    out = []
+    for it in ins:
+        kind, lay = str(it.get('kind') or ''), it.get('layout', 'full_pip')
+        if kind in ('chapter', 'stinger') or kind in gfx.OVERLAY_KINDS:
+            continue
+        at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000) + float(it.get('_hold') or 0)
+        z = {'a': int(at * 1000), 'b': int((at + du) * 1000)}
+        try:
+            if kind in gfx.CARD_KINDS:
+                if lay != 'full':
+                    z['split'] = 36
+                tn = (tone or cap_tone)(it['path'], kind == 'map')
+                if tn:
+                    z['tone'] = tn
+            else:
+                mw, mh = size(it['path'])
+                video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
+                full = video and mw / float(mh) >= 1.5      # видео на весь кадр
+                if not full and lay != 'corner':
+                    z['split'] = CAP_ONE            # карточка фото стоит над одной строкой: вторая легла бы на снимок
+                if lay != 'full' if full else lay not in ('corner', 'full') and edl.get('pip_docs') and (kind == 'screenshot' or edl.get('pip_mix')):
+                    z['cx'] = CAP_PIP_CX
+        except Exception as e:  # noqa — эта вставка: субтитры как обычно
+            print('субтитры под вставкой %s — как обычно: %s' % (it.get('marker'), str(e)[:120]), flush=True)
+            continue
+        if len(z) > 2:
+            out.append(z)
+    return sorted(out, key=lambda z: z['a'])
+
+
+def make_ass(words, path, accent='&H3539E5&', low=520, tone=''):
+    """Субтитры шортса 9:16: по 1–3 слова крупно, активное слово — цветом канала. low — отступ снизу. tone (cap_tone) — для карточки на весь экран:
+    'light' — тёмные буквы без обводки, 'red' — белые, звучащее слово жёлтым."""
     ws = [(int(w['s']), int(w['e']), str(w['w'])) for w in words if str(w.get('w') or '').strip()]
     lines, buf = [], []
     for w in ws:
@@ -3312,9 +3443,12 @@ def make_ass(words, path, accent='&H3539E5&'):
     head = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\n\n[V4+ Styles]\n'
             'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, '
             'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
-            'Style: Main,%s,82,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2,2,60,60,520,1\n\n'
-            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % SUB_FONT
-    ev = karaoke_events(lines, 'Main', accent, upper=True, pop=112, split_at=16)
+            'Style: Main,%s,82,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2,2,60,60,%d,1\n\n'
+            '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % (SUB_FONT, low)
+    if tone in ('light', 'red'):
+        look = {'light': '&H00191512,&H000000FF,&H00FFFFFF,&H64000000,0,0,0,0,100,100,0,0,1,0,0', 'red': '&H00FFFFFF,&H000000FF,&H00101018,&H64000000,0,0,0,0,100,100,0,0,1,4,1'}[tone]
+        head = head.replace('&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,2', look).replace('Style: Main,', 'Style: %s,' % CAP_TONES[tone][0])
+    ev = karaoke_events(lines, 'Main', accent, upper=True, pop=112, split_at=16, zones=[{'a': -10 ** 9, 'b': 10 ** 9, 'tone': tone}] if tone in ('light', 'red') else ())
     with open(path, 'w', encoding='utf-8') as f:
         f.write(head + '\n'.join(ev) + '\n')
 
@@ -3333,7 +3467,7 @@ def wide_cues(words):
     return cues
 
 
-def words_to_ass_wide(words, path, accent, shift_ms=None, span_ms=None):
+def words_to_ass_wide(words, path, accent, shift_ms=None, span_ms=None, zones=()):
     """Субтитры длинного видео по словам ([[начало, конец, слово]] в мс): реплики как в SRT, активное слово подсвечено.
     shift_ms/span_ms (10.12, куски по склейкам записи): только реплики куска — время от его начала (shift_ms), длина span_ms."""
     cues = wide_cues(words)
@@ -3343,7 +3477,9 @@ def words_to_ass_wide(words, path, accent, shift_ms=None, span_ms=None):
     if not cues:
         return False
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(WIDE_HEAD + '\n'.join(karaoke_events(cues, 'Sub', accent, split_at=44)) + '\n')
+        if zones and shift_ms:
+            zones = [dict(z, a=z['a'] - shift_ms, b=z['b'] - shift_ms) for z in zones]
+        f.write((WIDE_HEAD_Z if zones else WIDE_HEAD) + '\n'.join(karaoke_events(cues, 'Sub', accent, split_at=44, zones=zones)) + '\n')
     return True
 
 
@@ -3352,6 +3488,13 @@ WIDE_HEAD = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\
              'ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
              'Style: Sub,%s,52,&H00FFFFFF,&H000000FF,&H00101010,&H96000000,0,0,0,0,100,100,0,0,1,4.5,1.5,2,140,140,66,1\n\n'
              '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n') % SUB_FONT
+
+
+# те же субтитры плюс стили по фону: тёмные буквы без обводки на светлой карточке, белые с мягкой обводкой на красной, тёмные с ореолом на карте
+WIDE_HEAD_Z = WIDE_HEAD.replace('\n\n[Events]', ('\nStyle: SubL,%s,52,&H00191512,&H000000FF,&H00FFFFFF,&H96000000,0,0,0,0,100,100,0,0,1,0,0,2,140,140,66,1'
+                                               '\nStyle: SubR,%s,52,&H00FFFFFF,&H000000FF,&H00101018,&H96000000,0,0,0,0,100,100,0,0,1,3,1,2,140,140,66,1'
+                                               '\nStyle: SubM,%s,52,&H00191512,&H000000FF,&H00FFFFFF,&H96000000,0,0,0,0,100,100,0,0,1,5,0,2,140,140,66,1') % ((SUB_FONT,) * 3)
+                                + '\n\n[Events]', 1)
 
 
 def srt_to_ass_wide(srt, path, shift_ms=None, span_ms=None):
@@ -3460,6 +3603,7 @@ def cta_time(srt, ins, total, intro_s):
     return None
 
 
+SHORT_LOOK_V = 'v2'      # вид шортса со вставками: поменялся — готовые шортсы при пересборке не берутся
 CARD_R, CARD_M = 30, 64  # карточка фото/вертикального видео: радиус скругления и поле под тень (px при 1080p)
 
 
@@ -3467,20 +3611,202 @@ PIP_W = 520                      # окошко ведущего в углу (ш
 PIP_ROOM = PIP_W + 40 + 40       # с окошком карточка-документ уходит левее: справа место под окошко
 
 
-def card_geom(w, h, pip=False):
+PIP2_W, PIP2_H, PIP2_R, PIP2_M, PIP2_PAD = 468, 312, 24, 44, 40   # окошко 23.12 (edl.pip_look = 2): размер, скругление, поле под тень, отступ от края
+SAFE_TOP, SAFE_BOT = 44, 940     # карточка вставки стоит выше строки субтитров (её верх — около 955)
+
+
+def short_items(ins, rng, keep, gaps):
+    """23.12 «Вставки в шортсах»: вставки длинного, которые попали в шортс, — {t, d: секунды шортса, kind, path, source, v}, и запас —
+    фото и видео того же сюжета (от заставки главы до шортса), которых в шортсе нет. rng — куски записи шортса, секунды записи."""
+    lo, hi = rng[0][0], rng[-1][1]
+
+    def loc(r):
+        acc = 0.0
+        for a, b in rng:
+            if r <= a:
+                return acc
+            if r <= b:
+                return acc + r - a
+            acc += b - a
+        return acc
+    out, story, seen = [], [], set()
+    for it in sorted(ins, key=lambda x: float(x.get('at_ms', 0))):
+        kind = str(it.get('kind') or '')
+        at, du = float(it.get('at_ms', 0)) / 1000, float(it.get('dur_ms', 0)) / 1000
+        r0, r1 = (out_to_raw(ungapped(x, gaps), keep) for x in (at, at + du))
+        if kind == 'chapter':
+            if r0 < lo + 2.0:          # начался новый сюжет: прежние картинки уже не про него
+                story = []
+            continue
+        if kind == 'stinger' or kind in gfx.OVERLAY_KINDS or not os.path.isfile(str(it.get('path') or '')):
+            continue
+        x = {'kind': kind, 'path': it['path'], 'source': str(it.get('badge') or ''), 'v': it.get('v') or {}, 'marker': str(it.get('marker') or '')}
+        if r1 > lo + 1.0 and r0 < hi - 1.0:
+            t0, t1 = loc(max(r0, lo)), loc(min(r1, hi))
+            if t1 - t0 >= 1.5 and it['path'] not in seen:
+                seen.add(it['path'])
+                out.append(dict(x, t=round(t0, 3), d=round(t1 - t0, 3)))
+        elif r0 < lo and kind == 'source_media':
+            story.append(x)
+    pool = []
+    for x in reversed(story):          # ближайшие к шортсу — первыми, каждая один раз
+        if x['path'] not in seen:
+            seen.add(x['path'])
+            pool.append(x)
+    return out, sorted(pool, key=lambda x: os.path.splitext(x['path'])[1].lower() not in VIDEO_EXT)
+
+
+def short_card(it, folder, preset, i):
+    """Цитата, цифра и пост длинного — карточкой 9:16 с тем же текстом (it['v'] — слова карточки из сценария). Нет слов — None."""
+    v, k = it.get('v') or {}, it['kind']
+    if k == 'quote' and v.get('quote'):
+        d = {'text': v['quote'], 'author': v.get('label') or '', 'note': gfx.tr_note(v)}
+    elif k == 'number' and v.get('number'):
+        d = {'value': v['number'], 'label': v.get('label') or ''}
+    elif k == 'post' and v.get('post_text'):
+        d = {'channel': v.get('channel') or v.get('source') or 'Telegram', 'text': gfx.whole(v['post_text'], 340), 'when': gfx.nice_date(v.get('date'))}
+    else:
+        return None
+    return vertical.card_png(os.path.join(folder, 'card_%d.png' % i), preset, k, d)
+
+
+def short_vertical(name, items, pool, words, face, base, assf, out, accent=None):
+    """Шортс со вставками: base — готовый кусок ведущего (широкий кадр, звук собран) → 9:16 вертикальным движком (шаблоны коротких новостей).
+    Субтитры — прежние (assf). → путь ролика и что вышло."""
+    work = os.path.join(out, name + '_v')
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work, exist_ok=True)
+    try:
+        pre = vertical._merge(vertical.load_preset(None), vertical.SHORT_LOOK)
+        if re.fullmatch(r'#[0-9a-fA-F]{6}', str(accent or '')):
+            pre['style']['accent'] = accent
+        for i, it in enumerate(items):
+            it['card'] = short_card(it, work, pre, i)
+        for it in items + pool:
+            pr = probe(it['path'])
+            it['info'] = {'w': pr.get('width') or 0, 'h': pr.get('height') or 0, 'duration': pr.get('duration') or 0}
+        ws = [[int(w['s']) / 1000.0, int(w['e']) / 1000.0, str(w['w'])] for w in words if str(w.get('w') or '').strip()]
+        total = float(probe(base)['duration'])
+        plan = vertical.short_plan(ws, items, total, pre, pool)
+        by = {}      # 23.12: на светлой карточке — тёмные буквы, на красной — звучащее слово жёлтым
+        for sg in plan['segments']:
+            pc = (sg.get('insert') or {}).get('path')
+            tn = cap_tone(pc, box=(.12, (vertical.SHORT_SUBS - 190) / 1920., .88, vertical.SHORT_SUBS / 1920.)) if sg.get('layout') == 'card' and pc else ''
+            if tn:
+                sg['tone'] = tn
+                if tn not in by:
+                    by[tn] = os.path.join(work, 'subs_%s.ass' % tn)
+                    make_ass(words, by[tn], ass_color(accent), 1920 - vertical.SHORT_SUBS, tn)
+        plan.update(host_cut=base, wide=True, face=face, ass=assf, ass_by=by, audio='host')
+        dst = os.path.join(out, name + '.v.mp4')
+        r = vertical.render(plan, work, dst)
+        return dst, {'inserts': len(plan['used']), 'segments': r['segments'], 'secs': r['seconds'], 'host_share': r['check']['stats'].get('host_share')}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def host_face(raw, out):
+    """Где лицо ведущего на записи — один раз на запись (out/host_face.json). Нет лица — None."""
+    st = os.stat(raw)
+    key, p = '%d-%d' % (st.st_size, int(st.st_mtime)), os.path.join(out, 'host_face.json')
+    try:
+        with open(p, encoding='utf-8') as f:
+            j = json.load(f)
+        if j.get('key') == key:
+            return j.get('face')
+    except (OSError, ValueError):
+        pass
+    face = vertical.detect_face(raw, 9, (960, 540))
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({'key': key, 'face': face}, f)
+    return face
+
+
+def pip_crop(face):
+    """Кусок записи для окошка (23.12): лицо крупнее и по центру, глаза — на 42 % высоты. face — vertical.detect_face(запись).
+    Лица не нашли (или в кадре экран) — None: в окошке весь кадр, как раньше. → (ширина, высота, x, y) в точках кадра W×H."""
+    try:
+        fh = float(face['fh'])
+        if not .05 <= fh <= .6:
+            return None
+        h = min(.86, max(.38, fh / .46))
+        w = h * H * PIP2_W / float(PIP2_H) / W
+        x, y = min(1 - w, max(0.0, face['cx'] - w / 2)), min(1 - h, max(0.0, face['ey'] - h * .42))
+        return tuple(int(v) // 2 * 2 for v in (w * W, h * H, x * W, y * H))
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+def pip_assets(folder):
+    """Окошко ведущего 23.12: маска скругления и мягкая тень с тонкой светлой обводкой — PNG."""
+    from PIL import Image, ImageDraw, ImageFilter
+    w, h, m, r, ss = PIP2_W, PIP2_H, PIP2_M, PIP2_R, 4
+    mask = Image.new('L', (w * ss, h * ss), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w * ss - 1, h * ss - 1], radius=r * ss, fill=255)
+    mp = os.path.join(folder, 'pip_mask.png')
+    mask.resize((w, h), Image.LANCZOS).save(mp)
+    a = Image.new('L', (w + 2 * m, h + 2 * m), 0)
+    ImageDraw.Draw(a).rounded_rectangle([m, m + 10, m + w, m + h + 10], radius=r, fill=150)
+    a = a.filter(ImageFilter.GaussianBlur(18))
+    fr = Image.new('RGBA', a.size, (0, 0, 0, 0))
+    fr.putalpha(a)
+    ring = Image.new('L', (a.width * ss, a.height * ss), 0)
+    ImageDraw.Draw(ring).rounded_rectangle([(m - 3) * ss, (m - 3) * ss, (m + w + 3) * ss - 1, (m + h + 3) * ss - 1], radius=(r + 3) * ss, fill=235)
+    fr.paste(Image.new('RGBA', a.size, (245, 245, 245, 255)), (0, 0), ring.resize(a.size, Image.LANCZOS))
+    fp = os.path.join(folder, 'pip_frame.png')
+    fr.save(fp)
+    return mp, fp
+
+
+JOIN_MS = 600   # между вставками меньше — ведущий только мелькнёт
+
+
+def join_inserts(ins):
+    """23.12 (edl.pip_look = 2): между соседними вставками план оставляет 0,3 с, и ведущий успевал мелькнуть. Теперь первая не гаснет, а держится
+    (_hold, секунды), пока вторая не проявится поверх неё. Надписи, карточка в углу и «Радар» — как были; время самих вставок не меняется."""
+    full = lambda it: str(it.get('kind') or '') not in gfx.OVERLAY_KINDS and it.get('kind') != 'stinger' and it.get('layout') != 'corner'  # noqa: E731
+    out = list(ins)
+    row = sorted((i for i, it in enumerate(ins) if full(it)), key=lambda i: float(ins[i].get('at_ms', 0)))
+    for i, j in zip(row, row[1:]):
+        p, q = ins[i], ins[j]
+        room = float(q.get('at_ms', 0)) - float(p.get('at_ms', 0)) - max(1000.0, float(p.get('dur_ms', 6000)))
+        if i < j and 0 <= room <= JOIN_MS:      # i < j: вторая рисуется поверх первой
+            out[i] = dict(p, _hold=round((room + min(400.0, float(q.get('dur_ms', 6000)) / 2)) / 1000, 3))
+    return out
+
+
+def pip_slide(spans, base):
+    """Высота окошка по времени: въезжает снизу за 0,38 с и так же уходит. Вставки вплотную — между ними окошко не дёргается."""
+    t = []
+    for i, (a, b) in enumerate(spans):
+        far = lambda x, y: x is None or y is None or y - x >= .6  # noqa: E731
+        inn = far(spans[i - 1][1] if i else None, a)
+        out_ = far(b, spans[i + 1][0] if i + 1 < len(spans) else None)
+        p = []
+        if inn:
+            p.append('pow(max(0,1-(t-%.3f)/0.38),3)' % a)
+        if out_:
+            p.append('pow(max(0,(t-%.3f)/0.30),2)' % (b - .30))
+        if p:
+            t.append('between(t,%.3f,%.3f)*(%s)' % (a, b, '+'.join(p)))
+    return '%d+%d*(%s)' % (base, PIP2_H + PIP2_PAD + PIP2_M, '+'.join(t)) if t else str(base)
+
+
+def card_geom(w, h, pip=False, room=0):
     """Размер и место карточки: вписываем в 80% кадра с сохранением пропорций (вертикальное видео — узкая карточка по центру).
     pip — справа внизу будет окошко ведущего: карточка вписывается в поле левее него (как «документ + ведущий» в новостях)."""
     a = (w / float(h)) if (w and h) else 16 / 9.0
     if pip:
         left = 60
-        maxw, maxh = W - left - PIP_ROOM, int(H * 0.86)
+        maxw, maxh = W - left - (room or PIP_ROOM), min(int(H * 0.86), SAFE_BOT - SAFE_TOP)
     else:
         maxw, maxh = int(W * 0.80), int(H * 0.80)
     cw, ch = (maxw, maxw / a) if a >= maxw / float(maxh) else (maxh * a, maxh)
     cw, ch = max(64, int(cw) // 2 * 2), max(64, int(ch) // 2 * 2)
+    cy = int(min((H - ch) / 2.0, SAFE_BOT - ch)) // 2 * 2      # 23.12: высокая карточка не ложится на субтитры
     if pip:
-        return cw, ch, int(left + (maxw - cw) / 2) // 2 * 2, (H - ch) // 2
-    return cw, ch, (W - cw) // 2, (H - ch) // 2
+        return cw, ch, int(left + (maxw - cw) / 2) // 2 * 2, cy
+    return cw, ch, (W - cw) // 2, cy
 
 
 CORNER_W, CORNER_HMAX, CORNER_PAD = 0.34, 0.50, 48   # 18.12 вставка в углу: ширина — 34 % кадра, высота — до 50 %, поле — 48 px (1080p)
@@ -3515,6 +3841,33 @@ def card_assets(folder, k, cw, ch):
     sp = os.path.join(folder, 'card_shadow_%d.png' % k)
     sh_img.save(sp)
     return mp, sp
+
+
+def badge_png(folder, k, text, maxw):
+    """Подпись вставки («Источник: …») плашкой канала (23.12): Montserrat, скруглённая, тёмная — вместо серого прямоугольника drawtext.
+    Не помещается — сначала без слова «Источник:», потом с многоточием. Не вышло — None (будет прежняя подпись)."""
+    try:
+        from PIL import Image, ImageDraw
+        ss, h, padx = 2, 46, 18
+        f = vertical.pil_font(25 * ss, 'semi')
+        dr = ImageDraw.Draw(Image.new('L', (8, 8)))
+        wide = lambda t: dr.textlength(t, font=f) / ss + 2 * padx  # noqa: E731
+        t = re.sub(r'\s+', ' ', str(text or '')).strip()[:90]
+        if wide(t) > maxw:
+            t = re.sub(r'^Источник:\s*', '', t)
+        while wide(t) > maxw and len(t) > 6:
+            t = t.rstrip('…')[:-1].rstrip() + '…'
+        w = int(wide(t)) + 1
+        im = Image.new('RGBA', (w * ss, h * ss), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(im)
+        dr.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=11 * ss, fill=(15, 17, 20, 205))
+        dr.text((padx * ss, h * ss // 2 - 1), t, font=f, fill=(255, 255, 255, 240), anchor='lm')
+        p = os.path.join(folder, 'badge_%d.png' % k)
+        im.resize((w, h), Image.LANCZOS).save(p)
+        return p, w, h
+    except Exception as e:  # noqa
+        print('плашка источника не нарисовалась, ставлю прежнюю подпись:', str(e)[:200], flush=True)
+        return None
 
 
 def card_bg(raw, rt, path, color):
@@ -4062,8 +4415,31 @@ def zoom_filter(zs, off=0):
             % (zt, xt, yt, W, H, FPS))
 
 
+def captions(edl):
+    """Слова и файл субтитров для экрана. edl.say (тексты сценария, «Субтитры по сценарию», 23.12) — имена, названия и числа пишем как в
+    сценарии; время слов, нарезка и писк — по расшифровке, как были. Не вышло — субтитры прежние."""
+    c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0}
+    if not edl.get('say') or subfix is None:
+        return c
+    try:
+        if c['words'] and all(isinstance(w, (list, tuple)) and len(w) >= 3 for w in c['words']):
+            ws, n = subfix.fix(c['words'], edl['say'])
+            if [w[2] for w in ws] != [str(w[2]) for w in c['words']]:
+                c.update(words=ws, srt=subfix.srt(ws, wide_cues) if c['srt'] else '', fixed=n)
+        for s in edl.get('shorts') or []:
+            ws, n = subfix.fix_short(s.get('words') or [], edl['say'])
+            if ws is not s.get('words') and ws:
+                c['shorts'][str(s.get('name') or '')] = ws
+        print('субтитры по сценарию: исправлено мест %d' % c['fixed'], flush=True)
+    except Exception as e:  # noqa
+        print('субтитры по сценарию не вышли, ставлю прежние:', str(e)[:200], flush=True)
+        c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0}
+    return c
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
+    cap = captions(edl)
     raw = os.path.join(d, 'raw.mp4')
     if not os.path.exists(raw):
         raise RuntimeError('нет исходника raw.mp4 — запись нужно скачать заново (кнопка «Пересобрать»)')
@@ -4259,8 +4635,26 @@ def do_render(ep, edl):
             sfx_ev += [(0.0, 'whoosh', .12)] + [(pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times()]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
     subs_ass = os.path.join(out, 'subs_wide.ass')
-    has_subs = bool(words_to_ass_wide(edl.get('words'), subs_ass, ass_color(brand.get('accent_color'))) or srt_to_ass_wide(edl.get('srt') or '', subs_ass))
+    czones = []
+    if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts') and not edl.get('_safe'):   # 23.12: строка не заходит под окошко, на светлом — тёмные буквы
+        try:
+            czones = cap_zones(join_inserts(ins), edl)
+        except Exception as e:  # noqa
+            print('субтитры по вставкам не вышли, ставлю прежние:', str(e)[:200], flush=True)
+    has_subs = bool(words_to_ass_wide(cap['words'], subs_ass, ass_color(brand.get('accent_color')), zones=czones) or srt_to_ass_wide(cap['srt'], subs_ass))
     tmp_files = list(ov.values())
+    pip2 = None      # 23.12: новый вид окошка ведущего (edl.pip_look = 2); не вышло — прежнее окошко
+    if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts'):
+        try:
+            screen = zinfo is not None and zinfo > .25     # запись экрана: лицо в уголке не вырезаем
+            face = None if (screen or vertical is None) else host_face(raw, out)
+            mp_, fp_ = pip_assets(out)
+            pip2 = {'crop': pip_crop(face), 'mask': mp_, 'frame': fp_}
+            tmp_files += [mp_, fp_]
+        except Exception as e:  # noqa
+            print('новое окошко ведущего не собралось, ставлю прежнее:', str(e)[:200], flush=True)
+            pip2 = None
+    ins_j = join_inserts(ins) if pip2 and not edl.get('_safe') else ins      # только картинка: звук, субтитры и шортсы считают по плану
     cache = {}
 
     def once(key, fn):
@@ -4286,7 +4680,7 @@ def do_render(ep, edl):
         Zms = int(round(Z * 1000))
         lo, hi = -3.0, L1 + 3.0
         ins_l = []
-        for it in ins:
+        for it in ins_j:
             a_ms = int(round(float(it.get('at_ms', 0))))
             ins_l.append(dict(it, at_ms=a_ms - Zms, _raw=grid(out_to_raw(ungapped(a_ms / 1000.0, gaps), keep))))
         zs_l = [(S - Z, E - Z, z_, cx, cy, T_) for S, E, z_, cx, cy, T_ in zs if S - Z < hi and E + T_ - Z > lo]
@@ -4301,8 +4695,8 @@ def do_render(ep, edl):
         if has_subs:   # свои субтитры куска: только его реплики, время от начала куска
             pth = os.path.join(out, 'subs_k%d.ass' % Zms)
             span = int((L1 + 1.0) * 1000)
-            ok_ = (words_to_ass_wide(edl.get('words'), pth, sub_acc, Zms, span) if wide_cues(edl.get('words'))
-                   else srt_to_ass_wide(edl.get('srt') or '', pth, Zms, span))
+            ok_ = (words_to_ass_wide(cap['words'], pth, sub_acc, Zms, span, czones) if wide_cues(cap['words'])
+                   else srt_to_ass_wide(cap['srt'], pth, Zms, span))
             if ok_:
                 subs_l = pth
                 if pth not in tmp_files:
@@ -4317,7 +4711,7 @@ def do_render(ep, edl):
         Z = part[3] if (part and len(part) > 3) else None
         if Z is None:
             ins_v, zs_v, kg_v, lay_v, sw_v, cta_v, total_v, vtotal_v, subs_v, z0 = \
-                ins, zs, kg_spans, mc_lay, speed_win, cta_at, total, vtotal, (subs_ass if has_subs else ''), T0
+                ins_j, zs, kg_spans, mc_lay, speed_win, cta_at, total, vtotal, (subs_ass if has_subs else ''), T0
         else:
             ins_v, zs_v, kg_v, lay_v, sw_v, cta_v, total_v, vtotal_v, subs_v = local_view(Z, T1)
             z0 = Z
@@ -4346,6 +4740,8 @@ def do_render(ep, edl):
             kl = keyguard.graph(fl, kg_v, 'bg', T0, T1 if T1 is not None else vtotal_v, W, H)
             fl.append('[%s]null[bgk]' % kl)
         fl += ['[%s]split=2[b0][pipsrc]' % ('bgk' if kg_v else 'bg'),
+              ('[pipsrc]%sscale=%d:%d:force_original_aspect_ratio=increase:flags=bicubic,crop=%d:%d,setsar=1,format=yuva420p[pip]'
+               % (('crop=%d:%d:%d:%d,' % pip2['crop']) if pip2['crop'] else '', PIP2_W, PIP2_H, PIP2_W, PIP2_H)) if pip2 else
               '[pipsrc]scale=520:-2,setsar=1%s[pip]' % ((',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else '')]
         bl = 'b0'
         if zs_v:
@@ -4370,7 +4766,8 @@ def do_render(ep, edl):
         cur, pip_on, nin = 'base', [], (2 if use_ph else 1)  # nin — номер следующего входа ffmpeg (0 — исходник, 1 — телефон)
         for k, it in enumerate(ins_v, start=1):
             at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
-            if T1 is not None and (at + du < T0 - 0.5 or at > T1 + 0.5):
+            hold_s = float(it.get('_hold') or 0)      # следующая вставка вплотную: эта держится под ней, а не гаснет
+            if T1 is not None and (at + du + hold_s < T0 - 0.5 or at > T1 + 0.5):
                 continue  # вставка не в этом куске
             kind = str(it.get('kind') or '')
             is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
@@ -4382,14 +4779,14 @@ def do_render(ep, edl):
                 base_k = cur
                 try:
                     bgp = once(('chap', k), lambda: chapter_bg(raw, it['_raw'] if '_raw' in it else out_to_raw(ungapped(at, gaps), keep),
-                                                               du + 0.5, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
+                                                               du + 0.5 + hold_s, os.path.join(out, 'chap_bg_%d.mp4' % k), bgc))
                     if bgp not in tmp_files:
                         tmp_files.append(bgp)
                     args += IN1 + ['-i', bgp]
-                    fl.append("[%d:v]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[cb%d]"
-                              % (nin, fd, max(0.0, du - fd), fd, at, k))
+                    fl.append("[%d:v]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1%s,setpts=PTS-STARTPTS+%.3f/TB[cb%d]"
+                              % (nin, fd, '' if hold_s else ',fade=t=out:st=%.3f:d=%.2f:alpha=1' % (max(0.0, du - fd), fd), at, k))
                     nin += 1
-                    fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du, k))
+                    fl.append("[%s][cb%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[cm%d]" % (cur, k, at, at + du + hold_s, k))
                     base_k = 'cm%d' % k
                 except Exception as e:
                     print('фон заставки главы не вышел, ставлю плашку прямо на видео:', e, flush=True)
@@ -4418,6 +4815,9 @@ def do_render(ep, edl):
                 cur = 'v%d' % k
                 continue
             fd = min(0.4, du / 2)  # плавный въезд/уезд (кроссфейд поверх ведущего)
+            du += hold_s
+            fout = '' if hold_s else ',fade=t=out:st=%.3f:d=%.2f:alpha=1' % (max(0.0, du - fd), fd)
+            stay = 'tpad=stop_mode=clone:stop_duration=%.3f,' % (hold_s + .1) if hold_s else ''      # видео под следующей вставкой стоит на последнем кадре
             mw, mh = (0, 0)
             if kind not in gfx.CARD_KINDS:
                 try:
@@ -4432,7 +4832,7 @@ def do_render(ep, edl):
             # документ (скрин статьи, пост) — ведущий в окошке в углу, карточка левее (переключатель «Ведущий в окошке на документах»)
             pip_doc = (not corner) and bool(edl.get('pip_docs')) and (kind == 'screenshot' or bool(edl.get('pip_mix'))) and it.get('layout', 'full_pip') != 'full'
             if as_card:
-                cw, ch, cx, cy = corner_geom(mw, mh) if corner else card_geom(mw, mh, pip_doc)
+                cw, ch, cx, cy = corner_geom(mw, mh) if corner else card_geom(mw, mh, pip_doc, (PIP2_W + 2 * PIP2_PAD) if pip2 else 0)
                 nf = max(1, int(round(du * FPS)))
                 try:
                     if corner:   # ведущий на весь кадр — размытый фон под карточкой не нужен
@@ -4456,9 +4856,9 @@ def do_render(ep, edl):
                     nin += 4
                     args += IN1 + ['-i', bg_p] + IN1 + ['-i', shadow_p] + IN1 + ['-i', mask_p]
                 if is_video:
-                    args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
-                    fl.append("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
-                              % (vI, FPS, cw, ch, cw, ch, k))
+                    args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % (du - hold_s), '-i', it['path']]
+                    fl.append("[%d:v]fps=%d,%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuva420p[km%d]"
+                              % (vI, FPS, stay, cw, ch, cw, ch, k))
                 elif kind == 'screenshot':  # документ (скрин статьи, пост): без наезда — текст стоит ровно, не «дрожит» (04.12)
                     args += IN1 + ['-i', it['path']]
                     fl.append("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,loop=loop=%d:size=1:start=0,"
@@ -4475,7 +4875,16 @@ def do_render(ep, edl):
                 fl.append('[km%d][kk%d]alphamerge[kc%d]' % (k, k, k))
                 fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[ks%d]' % (sI, nf, FPS, k))
                 lay = "[ks%d][kc%d]overlay=%d:%d:shortest=1,format=rgba" % (k, k, CARD_M, CARD_M)
-                if it.get('badge'):  # подпись — в углу карточки
+                bd = once(('badge', k), lambda: badge_png(out, k, it['badge'], cw - 44)) if it.get('badge') else None
+                if bd:       # подпись плашкой — в нижнем левом углу карточки
+                    if bd[0] not in tmp_files:
+                        tmp_files.append(bd[0])
+                    args += IN1 + ['-i', bd[0]]
+                    fl.append(lay + '[kq%d]' % k)
+                    fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[kd%d]' % (nin, nf, FPS, k))
+                    lay = '[kq%d][kd%d]overlay=%d:%d:shortest=1,format=rgba' % (k, k, CARD_M + 22, CARD_M + ch - 22 - bd[2])
+                    nin += 1
+                elif it.get('badge'):  # запасной путь: подпись drawtext
                     tf = os.path.join(out, 'badge_%d.txt' % k)
                     with open(tf, 'w', encoding='utf-8') as f:  # узкая карточка (вертикальное видео) — подпись короче
                         f.write(str(it['badge'])[:max(14, min(90, int((cw - 70) / 17)))])
@@ -4485,22 +4894,22 @@ def do_render(ep, edl):
                             % (FONT, tf, CARD_M + 26, CARD_M + ch - 26))
                 fl.append(lay + '[kl%d]' % k)
                 if corner:   # карточка (с тенью) сама по себе, на месте в углу; въезд — плавное появление
-                    fl.append(("[kl%d]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,"
-                               "setpts=PTS-STARTPTS+%.3f/TB[i%d]") % (k, fd, max(0.0, du - fd), fd, at, k))
+                    fl.append(("[kl%d]format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1%s,"
+                               "setpts=PTS-STARTPTS+%.3f/TB[i%d]") % (k, fd, fout, at, k))
                     fl.append("[%s][i%d]overlay=x=%d:y=%d:eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]"
                               % (cur, k, cx - CARD_M, cy - CARD_M, at, at + du, k))
                     cur = 'v%d' % k
                     continue
                 fl.append('[%d:v]loop=loop=%d:size=1:start=0,setpts=N/%d/TB,format=yuv420p[kb%d]' % (bI, nf, FPS, k))
                 # уход вставки (переключатель «Уход вставки»): карточка уезжает вниз, пока гаснет
-                y_out = ("+70*max(0,(t-%.3f)/%.2f)" % (max(0.0, du - fd), fd)) if edl.get('exit_fx') else ''
+                y_out = ("+70*max(0,(t-%.3f)/%.2f)" % (max(0.0, du - fd), fd)) if edl.get('exit_fx') and not hold_s else ''
                 fl.append(("[kb%d][kl%d]overlay=x=%d:y='%d+30*max(0,1-t/0.45)%s':shortest=1,format=yuva420p,"
-                           "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1,setpts=PTS-STARTPTS+%.3f/TB[i%d]")
-                          % (k, k, cx - CARD_M, cy - CARD_M, y_out, fd, max(0.0, du - fd), fd, at, k))
+                           "fade=t=in:st=0:d=%.2f:alpha=1%s,setpts=PTS-STARTPTS+%.3f/TB[i%d]")
+                          % (k, k, cx - CARD_M, cy - CARD_M, y_out, fd, fout, at, k))
                 fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + du, k))
                 cur = 'v%d' % k
                 if pip_doc:
-                    pip_on.append('between(t,%.3f,%.3f)' % (at, at + du))
+                    pip_on.append((at, at + du))
                 continue
             ii = nin
             nin += 1
@@ -4511,18 +4920,28 @@ def do_render(ep, edl):
                 except Exception:
                     md = du
                 hold = ('tpad=stop_mode=clone:stop_duration=%.3f,' % (du - md + 0.1)) if du > md + 0.05 else ''
-                ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+0.00045*on,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
-                      % (ii, FPS, hold, W * 2, H * 2, W, H, FPS))
+                ch = ("[%d:v]fps=%d,%sscale=%d:%d,zoompan=z='min(1.0+%s)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
+                      % (ii, FPS, hold, W * 2, H * 2, '0.00012*on,1.02' if kind == 'map' else '0.00045*on,1.05', W, H, FPS))   # у карты свой наезд, табличка — у края кадра
             elif is_video:  # горизонтальное видео — на весь кадр без полос
-                args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % du, '-i', it['path']]
-                ch = '[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, W, H, W, H)
+                args += IN1 + ['-stream_loop', '-1', '-t', '%.3f' % (du - hold_s), '-i', it['path']]
+                ch = '[%d:v]fps=%d,%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1' % (ii, FPS, stay, W, H, W, H)
             else:  # картинка своей графики (запасной вариант без анимации) — на весь кадр с лёгким наездом
                 args += IN1 + ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % du, '-i', it['path']]
                 ch = ("[%d:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
                       "zoompan=z='min(1.0+0.00060*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,setsar=1"
                       % (ii, FPS, W * 2, H * 2, W * 2, H * 2, W, H, FPS))
-            ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1' % (fd, max(0.0, du - fd), fd)
-            if it.get('badge'):  # подпись на кадре: «Иллюстрация», «Архивное фото», «Скриншот · …»
+            ch += ',format=yuva420p,fade=t=in:st=0:d=%.2f:alpha=1%s' % (fd, fout)
+            bd = once(('badge', k), lambda: badge_png(out, k, it['badge'], W - 120)) if it.get('badge') else None
+            if bd:   # на весь кадр подпись — слева сверху: внизу субтитры и окошко ведущего
+                if bd[0] not in tmp_files:
+                    tmp_files.append(bd[0])
+                args += IN1 + ['-i', bd[0]]
+                fl.append(ch + ',setpts=PTS-STARTPTS[kq%d]' % k)
+                fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB,fade=t=in:st=0:d=%.2f:alpha=1%s[kd%d]'
+                          % (nin, int(round(du * FPS)) + 2, FPS, fd, fout, k))
+                ch = '[kq%d][kd%d]overlay=44:40:eof_action=pass,format=yuva420p' % (k, k)
+                nin += 1
+            elif it.get('badge'):  # запасной путь: подпись drawtext
                 tf = os.path.join(out, 'badge_%d.txt' % k)
                 with open(tf, 'w', encoding='utf-8') as f:
                     f.write(str(it['badge'])[:90])
@@ -4533,9 +4952,20 @@ def do_render(ep, edl):
             fl.append("[%s][i%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[v%d]" % (cur, k, at, at + du, k))
             cur = 'v%d' % k
             if it.get('layout', 'full_pip') != 'full':
-                pip_on.append('between(t,%.3f,%.3f)' % (at, at + du))
-        if pip_on:  # ведущий в углу поверх вставки
-            fl.append("[%s][pip]overlay=W-w-40:H-h-40:enable='%s'[vbody]" % (cur, '+'.join(pip_on)))
+                pip_on.append((at, at + du))
+        pip_en = '+'.join('between(t,%.3f,%.3f)' % x for x in pip_on)
+        if pip_on and pip2:  # 23.12: окошко со скруглением, обводкой и тенью; лицо крупнее; въезжает снизу
+            args += IN1 + ['-i', pip2['frame']] + IN1 + ['-i', pip2['mask']]
+            nfr = int(round(((T1 if T1 is not None else vtotal_v) - T0 + 2.0) * FPS))
+            fl.append('[%d:v]format=gray,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[pm]' % (nin + 1, nfr, FPS))
+            fl.append('[pip][pm]alphamerge[pv]')
+            fl.append('[%d:v]format=rgba,loop=loop=%d:size=1:start=0,setpts=N/%d/TB[pf]' % (nin, nfr, FPS))
+            fl.append('[pf][pv]overlay=%d:%d:shortest=1,format=rgba,setpts=(N+%d)/%d/TB[pw]' % (PIP2_M, PIP2_M, off, FPS))
+            nin += 2
+            fl.append("[%s][pw]overlay=x=%d:y='%s':eof_action=pass:enable='%s'[vbody]"
+                      % (cur, W - PIP2_PAD - PIP2_W - PIP2_M, pip_slide(sorted(pip_on), H - PIP2_PAD - PIP2_H - PIP2_M), pip_en))
+        elif pip_on:  # ведущий в углу поверх вставки
+            fl.append("[%s][pip]overlay=W-w-40:H-h-40:enable='%s'[vbody]" % (cur, pip_en))
         else:
             fl += ['[%s]null[vbody]' % cur, '[pip]nullsink']
         vlast = 'vbody'
@@ -4647,7 +5077,7 @@ def do_render(ep, edl):
         os.replace(final + '.tmp.mp4', final)
     srt = os.path.join(out, 'subs.srt')
     with open(srt, 'w', encoding='utf-8') as f:
-        f.write(mask_text(edl.get('srt') or '') if edl.get('bleep', True) else (edl.get('srt') or ''))
+        f.write(mask_text(cap['srt']) if edl.get('bleep', True) else cap['srt'])
     shorts = []
     # шортс из записи экрана: экран целиком сверху (edl.shorts_layout = 'auto' — сами понимаем, экран это или камера; 'fit'; 'crop' — как раньше)
     lay, short_fit = str(edl.get('shorts_layout') or 'auto'), False
@@ -4676,11 +5106,20 @@ def do_render(ep, edl):
         lo = grid(max(0.0, min(a for a, _ in rng) - 1.0))
         span = max(b for _, b in rng) - lo + 0.5
         e2, name = sel_expr([(a - lo, b - lo) for a, b in rng]), clean(s.get('name') or 'short')
+        s_look, s_items, s_pool = str(edl.get('short_look') or '') == '2' and not short_fit and vertical is not None, [], []
+        if s_look:   # 23.12 «Вставки в шортсах» (fx_short_inserts)
+            try:
+                s_items, s_pool = short_items(ins, rng, keep, gaps)
+            except Exception as e:  # noqa
+                print('вставки шортса не посчитались, шортс как раньше:', str(e)[:200], flush=True)
+                s_look = False
         assf, path = os.path.join(out, name + '.ass'), os.path.join(out, name + '.mp4')
         ssig = None
         if edl.get('chunk_cache'):  # шортс не менялся (тот же кусок записи, слова, цвета) — не собираем заново
             ssig = hashlib.sha1(json.dumps([CHUNK_CACHE_V, s, brand.get('accent_color'), edl.get('bleep', True), edl.get('denoise', True),
-                                            short_fit, bool(po), os.path.getsize(raw)], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+                                            short_fit, bool(po), os.path.getsize(raw)] + ([[SHORT_LOOK_V, s_items, s_pool, [os.path.getsize(x['path']) for x in s_items + s_pool]]]
+                                                                                          if s_look else []) +
+                                            ([cap['shorts'][str(s.get('name') or '')]] if cap['shorts'].get(str(s.get('name') or '')) else []), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
             try:
                 with open(path + '.sig', encoding='utf-8') as f:
                     same_short = f.read().strip() == ssig and os.path.isfile(path)
@@ -4701,7 +5140,8 @@ def do_render(ep, edl):
                 print('шортс %s без изменений — взят готовый' % name, flush=True)
                 shorts.append({'name': name, 'url': pub(path)})
                 continue
-        make_ass(s.get('words') or [], assf, ass_color(brand.get('accent_color')))
+        s_words = cap['shorts'].get(str(s.get('name') or '')) or s.get('words') or []
+        make_ass(s_words, assf, ass_color(brand.get('accent_color')))
         sb = mat_spans(s.get('words')) if edl.get('bleep', True) else []
         extra, bp = [], os.path.join(out, name + '_bleep.wav')
         try:
@@ -4711,6 +5151,41 @@ def do_render(ep, edl):
             print('писк в шортсе не собрался:', e, flush=True)
         tries = [(orig, po)] if po else []
         tries.append((raw, None))
+        if s_look:
+            base, assv = os.path.join(out, name + '_base.mkv'), os.path.join(out, name + '_v.ass')
+            try:
+                make_ass(s_words, assv, ass_color(brand.get('accent_color')), 1920 - vertical.SHORT_SUBS)
+                for k, (src, sp) in enumerate(tries):
+                    g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:%d:flags=bicubic,%ssetsar=1,format=yuv420p[v];[0:a]%s%s[a]"
+                         % (FPS, e2, FPS, min(1620, int((sp or probe(src)).get('height') or 1080)) // 2 * 2, sdr_chain(sp) if sp else '',
+                            cut_audio(e2, bool(edl.get('denoise', True))), mute_expr(sb)))
+                    if extra:
+                        g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
+                    try:
+                        sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % lo, '-t', '%.3f' % span, '-i', src] + extra +
+                           ['-filter_complex', g, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '30',
+                            '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', base], timeout=3600)
+                        break
+                    except Exception:
+                        if k == len(tries) - 1:
+                            raise
+                vp, vi = short_vertical(name, s_items, s_pool, s_words, host_face(raw, out), base, assv, out, brand.get('accent_color'))
+                os.replace(vp, path)
+                if ssig:
+                    with open(path + '.sig', 'w', encoding='utf-8') as f:
+                        f.write(ssig)
+                print('шортс %s со вставками:' % name, vi, flush=True)
+                shorts.append({'name': name, 'url': pub(path), 'inserts': vi['inserts']})
+                if extra and os.path.exists(bp):
+                    os.remove(bp)
+                continue
+            except Exception as e:  # noqa — не вышло: шортс собирается как раньше
+                print('шортс %s со вставками не собрался, собираю как раньше:' % name, str(e)[-400:], flush=True)
+                warn('Вставки в шортс %s не встали — шортс без них, как раньше' % name)
+            finally:
+                for f_ in (base, assv):
+                    if os.path.exists(f_):
+                        os.remove(f_)
         for k, (src, sp) in enumerate(tries):
             if sp:  # 4K: сначала кадр 9:16, потом HDR → SDR уже на маленьком кадре
                 vchain = 'scale=-2:1920:flags=bicubic,crop=1080:1920,' + sdr_chain(sp) + 'setsar=1,subtitles=%s,format=yuv420p' % assf
@@ -4774,7 +5249,7 @@ def do_render(ep, edl):
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
-            'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
+            'sub_fixes': cap['fixed'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None}}
 
@@ -5492,6 +5967,122 @@ async def insert_frames(req: Request):
     return await bg(do_insert_frames, b.get('items'), max(256, min(1024, int(b.get('box') or 640))))
 
 
+# ---------- живое видео по сюжетам (23.12, задача 76): скачать, разобрать, вырезать — worker/live.py; что и куда ставить, решает Студия (livevideo.py) ----------
+def do_live_probe(b):
+    """Один ролик-кандидат: скачать целиком, склейки, кадры для просмотра. Не подошёл — {ok: false, why}: это не сбой, Студия возьмёт другой."""
+    d, cid = epdir(b.get('episode_id'), 'live'), clean(b.get('id'))
+    max_s = max(20, min(300, int(b.get('max_s') or mlive.MAX_S)))
+    try:
+        p = mlive.grab(d, cid, str(b.get('media_url') or ''), str(b.get('post_url') or ''), fetch, sh, safe_url, max_mb=max(5, min(200, int(b.get('max_mb') or 60))), max_s=max_s)
+        return dict(mlive.scan(p, probe, n=max(1, min(10, int(b.get('n') or 6))), box=max(256, min(768, int(b.get('box') or 448))), max_s=max_s), ok=True, id=cid)
+    except Exception as e:  # noqa
+        try:
+            os.remove(os.path.join(d, cid + '.mp4'))
+        except OSError:
+            pass
+        return {'ok': False, 'id': cid, 'why': str(e).strip()[-300:]}
+
+
+def do_live_cut(b):
+    """Кусок ролика → вставка выпуска (dry — в папку live: репетиция, выпуск не трогаем)."""
+    ep, cid = b.get('episode_id'), clean(b.get('id'))
+    src = os.path.join(epdir(ep, 'live'), cid + '.mp4')
+    if not os.path.isfile(src):
+        raise ValueError('ролик %s не скачан' % cid)
+    pr = probe(src)
+    a, z = mlive.tidy_window(b.get('scenes') or [], b.get('a') or 0, b.get('b') or 0, pr['duration'], want=float(b.get('want') or 10), max_len=float(b.get('max_len') or 25))
+    out = os.path.join(epdir(ep, 'live' if b.get('dry') else 'inserts'), clean(b.get('name') or cid) + '.mp4')
+    mlive.cut(src, a, z, out, sh)
+    q = probe(out)
+    return {'path': out, 'ms': int(round(q['duration'] * 1000)), 'a': a, 'b': z, 'w': q['width'], 'h': q['height'], 'url': pub(out)}
+
+
+def do_live_reel(b):
+    root, items = os.path.realpath(MEDIA), []
+    for it in (b.get('items') or [])[:40]:
+        p = os.path.realpath(str(it.get('path') or ''))
+        if p.startswith(root + os.sep) and os.path.isfile(p):
+            items.append({'path': p, 'label': it.get('label')})
+    if not items:
+        raise ValueError('нечего собирать')
+    out = mlive.reel(items, os.path.join(epdir(b.get('episode_id'), 'live'), 'reel.mp4'), sh, FONT, each=max(2.0, min(12.0, float(b.get('each') or 6))))
+    return {'path': out, 'url': pub(out), 'n': len(items), 's': round(probe(out)['duration'], 1)}
+
+
+def do_live_clean(b):
+    """Убрать ролики-кандидаты; keep_reel — после репетиции: остаётся только нарезка, её уберёт обычная уборка."""
+    d, n = os.path.join(MEDIA, clean(b.get('episode_id')), 'live'), 0
+    for f in os.listdir(d) if os.path.isdir(d) else []:
+        if not (b.get('keep_reel') and f == 'reel.mp4'):
+            n += os.path.getsize(os.path.join(d, f))
+            os.remove(os.path.join(d, f))
+    if os.path.isdir(d) and not os.listdir(d):
+        os.rmdir(d)
+    return {'ok': True, 'freed_mb': round(n / 1e6, 1)}
+
+
+LIBRARY = '_library'      # медиатека (23.12, задача 77): копии фото, стоявших в выпусках; обычная уборка их не трогает
+
+
+def _in_media(path):
+    p, root = os.path.realpath(str(path or '')), os.path.realpath(MEDIA)
+    return p if p.startswith(root + os.sep) and os.path.isfile(p) else ''
+
+
+def do_live_photos(b):
+    """Паспорт фото: отпечаток (тот же снимок узнаётся в другом размере и сжатии), размеры, кадр 512 px для просмотра. Не открылось — пропускаем."""
+    import numpy as np
+    from PIL import Image, ImageOps
+    out = []
+    for it in (b.get('items') or [])[:80]:
+        p = _in_media(it.get('path'))
+        if not p:
+            continue
+        try:
+            im = ImageOps.exif_transpose(Image.open(p)).convert('RGB')
+            w, h = im.size
+            sig = mlive.dhash(np.asarray(im.convert('L').resize((mlive.GW, mlive.GH), Image.BILINEAR)))
+            im.thumbnail((512, 512))
+            f = io.BytesIO()
+            im.save(f, 'JPEG', quality=80)
+            out.append({'id': str(it.get('id')), 'sig': sig, 'w': w, 'h': h, 'b64': base64.b64encode(f.getvalue()).decode()})
+        except Exception as e:  # noqa
+            print('паспорт фото не вышел:', p, str(e)[:120], flush=True)
+    return {'photos': out}
+
+
+def do_live_keep(b):
+    """Копия фото выпуска в медиатеку (_library/<отпечаток>.jpg): длинная сторона до 1920, уже лежит — не переписываем."""
+    from PIL import Image, ImageOps
+    d, out = os.path.join(MEDIA, LIBRARY), []
+    os.makedirs(d, exist_ok=True)
+    for it in (b.get('items') or [])[:80]:
+        p, name = _in_media(it.get('path')), clean(it.get('name'))
+        if not p or not name:
+            continue
+        dst = os.path.join(d, name + '.jpg')
+        try:
+            if not os.path.isfile(dst):
+                im = ImageOps.exif_transpose(Image.open(p)).convert('RGB')
+                im.thumbnail((1920, 1920))
+                im.save(dst + '.tmp', 'JPEG', quality=88)
+                os.replace(dst + '.tmp', dst)
+            out.append({'id': str(it.get('id')), 'file': dst})
+        except Exception as e:  # noqa
+            print('фото в медиатеку не легло:', p, str(e)[:120], flush=True)
+    return {'files': out}
+
+
+LIVE_FN = {'probe': do_live_probe, 'cut': do_live_cut, 'reel': do_live_reel, 'clean': do_live_clean, 'photos': do_live_photos, 'keep': do_live_keep}
+
+
+@app.post('/live/{what}')
+async def live_video(what: str, req: Request):
+    if mlive is None or what not in LIVE_FN:
+        return JSONResponse({'error': 'нет модуля live' if mlive is None else 'нет такого действия'}, status_code=501 if mlive is None else 404)
+    return await bg(LIVE_FN[what], await req.json())
+
+
 @app.post('/frames')
 async def frames(req: Request):
     b = await req.json()
@@ -5836,7 +6427,7 @@ def _store_cat(rel):
         return 'final'
     if rel.startswith('out' + os.sep):
         return 'shorts' if f.startswith('short') else 'out_other'
-    if rel.startswith('inserts' + os.sep):
+    if rel.startswith(('inserts' + os.sep, 'live' + os.sep)):   # live — ролики-кандидаты живого видео (23.12), уходят после подбора
         return 'inserts'
     return 'other'
 
@@ -5889,7 +6480,7 @@ def do_cleanup(days, raw_days):
     now, freed = time.time(), 0
     for name in os.listdir(MEDIA):
         p = os.path.join(MEDIA, name)
-        if not os.path.isdir(p):
+        if not os.path.isdir(p) or name == LIBRARY:
             continue
         times = [os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs] or [os.path.getmtime(p)]
         if now - max(times) > days * 86400:
@@ -6228,7 +6819,7 @@ async def vertical_preset():
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
@@ -6236,7 +6827,8 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('local_asr',) if LOCAL_ASR_ON else ('local_asr_missing',)) + ('redo_note',) + \
            (('plan_py',) if mplan is not None else ('plan_py_missing',)) + (('steps',) if STEPS_ON else ('steps_off',)) + \
            (('ear',) if EAR_ON else ('ear_off',)) + \
-           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3', 'v_script_cuts', 'v_rehearse') if vertical is not None else ('vertical_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
+           (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3', 'v_script_cuts', 'v_rehearse') if vertical is not None else ('vertical_missing',)) + \
+           (('live_video',) if mlive is not None else ('live_video_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 
 def features():

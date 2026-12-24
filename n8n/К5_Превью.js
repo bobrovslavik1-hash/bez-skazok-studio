@@ -27,7 +27,10 @@ const KIND = { source_media: 'фото/видео источника', screensho
 const sIns = {}; (script.inserts || []).forEach(x => { sIns[String(x.marker)] = x; });
 const segOf = {}; (script.segments || []).forEach((sg, i) => { for (const m of String(sg.text || '').matchAll(/\[(\d+)\]/g)) segOf[m[1]] = i; });
 const what = (m) => { const x = sIns[String(m)] || {}; const t = String(x.label || x.quote || x.number || x.place || x.person || x.query || x.anchor || '').replace(/\s+/g, ' ').trim(); return (KIND[x.kind] || x.kind || 'вставка') + (t ? ' «' + (t.length > 40 ? t.slice(0, 40) + '…' : t) + '»' : ''); };
-const missed = st.inserts_missed || [];
+// 23.12 (задача 76): живое видео по сюжетам — сколько встало и на сколько секунд; фото, которые закрыло видео, — не потеря, в «Не встали» не идут
+const missed = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео');
+const lv = ((plan.edl || {}).inserts || []).filter(x => x.live);
+if (lv.length) msg += '🎬 Живое видео: ' + lv.length + ' ' + (lv.length % 10 === 1 && lv.length % 100 !== 11 ? 'кусок' : (lv.length % 10 >= 2 && lv.length % 10 <= 4 && (lv.length % 100 < 12 || lv.length % 100 > 14) ? 'куска' : 'кусков')) + ', всего ' + mm(lv.reduce((s, x) => s + x.dur_ms, 0)) + '\n';
 const missBySeg = {}; missed.forEach(x => { const g = segOf[String(x.marker)]; if (g !== undefined) missBySeg[g] = (missBySeg[g] || 0) + 1; });
 const whyOf = (x) => { const g = segOf[String(x.marker)]; if (/не найдена/.test(x.why || '') && g !== undefined && missBySeg[g] >= 2) return 'кусок сюжета «' + String((script.segments[g] || {}).heading || '').slice(0, 40) + '», похоже, не прочитан'; if (/не найдена/.test(x.why || '')) return 'фразу сказал по-другому или пропустил'; return x.why || ''; };
 if (missed.length) msg += '⚠️ <b>Не встали ' + missed.length + ' из ' + (st.inserts_placed + missed.length) + ':</b>\n' + missed.slice(0, 8).map(x => '• №' + esc(x.marker) + ' ' + esc(what(x.marker)) + ' — ' + esc(whyOf(x))).join('\n') + (missed.length > 8 ? '\n…ещё ' + (missed.length - 8) : '') + '\n';

@@ -259,7 +259,7 @@ def host_view(face, zoom, eye_y, sw=PROXY_W, shh=PROXY_H):
     """Ведущий во весь экран: масштаб (ширина ролика × zoom), сдвиг так, чтобы лицо по центру, глаза на высоте eye_y."""
     f = face_or_default(face)
     zoom = max(1.0, float(zoom or 1))
-    s = W / float(sw) * zoom
+    s = max(W / float(sw), H / float(shh)) * zoom      # широкий кадр (шортс из длинного) заполняет экран по высоте
     vw, vh = int(round(sw * s / 2) * 2), int(round(shh * s / 2) * 2)
     x = min(max(0, f['cx'] * vw - W / 2), vw - W)
     y = min(max(0, f['ey'] * vh - float(eye_y)), max(0, vh - H))
@@ -271,7 +271,9 @@ def split_view(face, face_y, top, sw=PROXY_W, shh=PROXY_H):
     Возвращает масштаб кадра и где его верх (oy, может быть > top) — показываем только полосу ниже вставки."""
     f = face_or_default(face)
     y0, y1 = float(face_y[0]), float(face_y[1])
-    s = max(W / float(sw), (y1 - y0) / (f['fh'] * shh))
+    fm = f['ey'] + 0.08 * f['fh']
+    low = min((H - (y0 + y1) / 2) / max(.2, 1 - fm), 400 / f['fh'])     # лицо низко в кадре: чуть крупнее, иначе под лицом не хватит картинки и оно уедет под субтитры
+    s = max(W / float(sw), (y1 - y0) / (f['fh'] * shh), (H - int(top)) / float(shh), low / float(shh))
     vw, vh = int(round(sw * s / 2) * 2), int(round(shh * s / 2) * 2)
     # лицо — серединой в полосу face_y: если оно больше полосы (камера ближе 1 м), выходит поровну вверх и вниз
     face_mid = (f['ey'] + 0.08 * f['fh']) * vh          # середина лица ≈ чуть ниже глаз
@@ -955,6 +957,8 @@ def card_png(path, preset, kind, data, theme=None):
             for ln in alines:
                 dr.text((x0, y), ln, font=fa, fill=pal['author'])
                 y += 48
+            if d.get('note'):   # «перевод с английского»
+                dr.text((x0, y + 4), str(d['note'])[:40], font=pil_font(28, 'semi'), fill=pal['sub'])
     elif kind == 'post':
         dr.rounded_rectangle((x0 - 30, top, W - x0 + 30, low), radius=36, fill=pal['box'])
         fc = pil_font(42, 'bold')
@@ -962,11 +966,15 @@ def card_png(path, preset, kind, data, theme=None):
         dr.text((x0 + 42, top + 82), (str(d.get('channel') or '?')[:1]).upper(), font=fc, fill=(255, 255, 255), anchor='mm')
         dr.text((x0 + 108, top + 60), str(d.get('channel') or ''), font=fc, fill=ink)
         dr.text((x0 + 108, top + 112), str(d.get('when') or ''), font=pil_font(30, 'semi'), fill=pal['when'])
-        ft = pil_font(46, 'semi')
         y = top + 190
-        for ln in _wrap(d.get('text') or '', ft, W - 2 * x0 - 20, dr, 6):
+        for size in (50, 46, 42, 38, 34):   # длинный пост — мельче, но целиком
+            ft = pil_font(size, 'semi')
+            lines = _wrap(d.get('text') or '', ft, W - 2 * x0 - 20, dr, 99)
+            if len(lines) * int(size * 1.42) <= low - 40 - y:
+                break
+        for ln in lines[:max(1, (low - 40 - y) // int(size * 1.42))]:
             dr.text((x0, y), ln, font=ft, fill=pal['box_ink'])
-            y += 66
+            y += int(size * 1.42)
     else:
         title = str(d.get('title') or d.get('text') or '').upper()
         dr.rectangle((x0, 470, x0 + 120, 480), fill=ac)
@@ -1220,14 +1228,15 @@ def seg_cmd(seg, ctx, L, out):
         inputs += _insert_input(ins, Li, info)
         ii, idx = idx, idx + 1
     face = ctx['face']
+    sw, shh = ctx.get('size') or (PROXY_W, PROXY_H)
     hs = f'[{hi}:v]fps={FPS},setpts=PTS-STARTPTS' if hi is not None else ''
     if lay_key in ('host', 'close'):
-        v = host_view(face, lay.get('zoom', 1.0), lay.get('eye_y', 700))
+        v = host_view(face, lay.get('zoom', 1.0), lay.get('eye_y', 700), sw, shh)
         chains.append(f"{hs},scale={v['w']}:{v['h']}:flags=bicubic,crop={W}:{H}:{v['x']}:{v['y']},setsar=1[base]")
     elif lay_key == 'split':
         ic = lay.get('insert') or {}
         iy, ih_ = int(ic.get('y', 300)), int(ic.get('h', 608))
-        v = split_view(face, (lay.get('host') or {}).get('face_y') or [990, 1240], iy + ih_)
+        v = split_view(face, (lay.get('host') or {}).get('face_y') or [990, 1240], iy + ih_, sw, shh)
         info = ctx['infos'].get(ins['path']) or {}
         chains.append(f"[{ii}:v]{_insert_chain(ins, info, W, ih_, L, ctx['motion'])},split=2[ia][ib]")
         chains.append(f'[ia]{_blur_bg()}[bg]')
@@ -1253,7 +1262,7 @@ def seg_cmd(seg, ctx, L, out):
     if lay_key == 'window' or (lay_key == 'card' and need_host):
         wn = lay.get('window') or (p['layouts'].get('window') or {}).get('window') or {'x': 40, 'y': 304, 'd': 400}
         d, wx, wy = int(wn.get('d', 400)), int(wn.get('x', 40)), int(wn.get('y', 304))
-        c = window_crop(face)
+        c = window_crop(face, sw, shh)
         inputs += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % Li, '-i', ctx['assets']['mask']]
         mi, idx = idx, idx + 1
         inputs += ['-loop', '1', '-framerate', str(FPS), '-t', '%.3f' % Li, '-i', ctx['assets']['ring']]
@@ -1280,10 +1289,14 @@ def seg_cmd(seg, ctx, L, out):
             ox = f"'if(lt(t,{a0 + 0.3:.3f}),-w+({ov['x']}+w)*(1-pow(1-(t-{a0:.3f})/0.3,3)),{ov['x']})'"
         chains.append(f"[{oi}:v]format=rgba{fade}[o{k}];[{cur}][o{k}]overlay={ox}:{ov['y']}{en}[c{k}]")
         cur, k = f'c{k}', k + 1
-    ass = out[:-4] + '.ass'
-    n_ev = seg_ass(ass, p, lay_key, ctx['cues'], t0, t0 + L, ctx['word_hl'])
     fonts = next((d for d in FONT_DIRS if os.path.isdir(d)), '')
-    sub = f",ass='{ass}'" + (f":fontsdir='{fonts}'" if fonts else '') if n_ev else ''
+    if ctx.get('ass_full'):   # субтитры всего ролика одним файлом: кадрам сегмента даём их время в ролике
+        af = (ctx.get('ass_by') or {}).get(seg.get('tone')) or ctx['ass_full']      # карточка на весь экран — субтитры под её фон
+        sub = f",setpts=PTS-STARTPTS+{t0:.4f}/TB,ass='{af}'" + (f":fontsdir='{fonts}'" if fonts else '') + ',setpts=PTS-STARTPTS'
+    else:
+        ass = out[:-4] + '.ass'
+        n_ev = seg_ass(ass, p, lay_key, ctx['cues'], t0, t0 + L, ctx['word_hl'])
+        sub = f",ass='{ass}'" + (f":fontsdir='{fonts}'" if fonts else '') if n_ev else ''
     chains.append(f'[{cur}]format=yuv420p{sub},fps={FPS}[v]')
     return ['ffmpeg', '-y', '-v', 'error', *inputs, '-filter_complex', ';'.join(chains), '-map', '[v]',
             '-frames:v', str(frames(L)), '-an', *VENC, out]
@@ -1406,6 +1419,9 @@ def overlays_fn(plan, preset, assets, plates_on=True):
             else:
                 sy = int((preset['layouts'][lay].get('subs') or {}).get('y', 1236))
                 xy = (sx, sy - 2 * int((preset.get('subs') or {}).get('line_px', 80)) - 24 - sh_)
+                if (preset.get('plates') or {}).get('source_top'):   # шортс из длинного: сверху; окно ведущего — тогда под ним
+                    wn = (preset['layouts'].get('window') or {}).get('window') or {}
+                    xy = (sx, top + 18 if lay != 'window' else int(wn.get('y', 304)) + int(wn.get('d', 400)) + 28)
             if lay == 'split' and plates_on:   # в сплите подпись под плашкой сюжета — пока висит плашка, подписи нет
                 cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L})
                 for a, b in zip(cuts, cuts[1:]):
@@ -1564,6 +1580,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     if on('fx_v_plates'):
         lower_cards(segs, preset, assets, infos, os.path.join(work, 'gfx'))
     ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
+           'size': (infos[host]['w'], infos[host]['h']) if plan.get('wide') and infos[host].get('w') else None, 'ass_full': plan.get('ass'), 'ass_by': plan.get('ass_by') or {},
            'cues': cues([w for w in plan.get('words') or [] if len(w) >= 3], **_cue_args(preset)),
            'word_hl': on('fx_v_word_hl') and bool((preset.get('subs') or {}).get('word_hl', True)),
            'motion': True, 'overlays_for': overlays_fn(plan, preset, assets, on('fx_v_plates'))}
@@ -1619,7 +1636,10 @@ def render(plan, work, out, vf_pre='', progress=None):
     video = os.path.join(work, 'video.mp4')
     sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', video])
     audio = os.path.join(work, 'audio.m4a')
-    a_info = build_audio(plan, ctx, total, audio)
+    if plan.get('audio') == 'host':     # звук уже собран (шортс из длинного: чистка, писк, громкость) — берём как есть
+        audio, a_info = host, {'host': True}
+    else:
+        a_info = build_audio(plan, ctx, total, audio)
     ic = intro_cfg(plan, preset)
     intro_res = None
     max_total = float((preset.get('rules') or {}).get('max_total_s', 179))   # YouTube Shorts — до 3:00; запись 2:55 + обложка 1 с проходит
@@ -2195,6 +2215,139 @@ def _break_foreign(segs, fv_max, mins):
             s, run = {'t0': s['t0'], 't1': cut, 'layout': 'host'}, 0.0
         out.append(s)
     return out
+
+
+# ---------- шортс из длинного выпуска со вставками (23.12, задача 78) ----------
+SHORT_SUBS = 1530     # низ субтитров шортса: ниже лица в «сплите» и выше кнопок площадок (безопасная зона — до 1590)
+SHORT_LOOK = {   # поверх пресета: лицо в кадре 16:9 уже крупное — без лишнего приближения; подпись источника — сверху, как у длинного
+    'layouts': {'host': {'zoom': 1.0, 'eye_y': 640}, 'close': {'zoom': 1.16, 'eye_y': 690}, 'split': {'host': {'face_y': [1020, 1280]}}},
+    'plates': {'source_prefix': '', 'source_top': True, 'logo': False, 'counter': False}}
+SHORT_FIRST, SHORT_GAP, SHORT_MIN = 1.6, 1.5, 2.0      # первый кадр — ведущий; дырка между вставками короче 1,5 с — без мелькания; вставка — от 2 с
+
+
+def _short_kind(it):
+    """Вставка длинного → (шаблон, вставка, сколько держать) или None, если в шортсе ей не место."""
+    kind, path, v = str(it.get('kind') or ''), str(it.get('path') or ''), it.get('v') or {}
+    info = it.get('info') or {}
+    vid = os.path.splitext(path)[1].lower() in VIDEO_EXT
+    wide = (info.get('w') or 16) / max(1, info.get('h') or 9) > 0.8
+    src = str(it.get('source') or '').strip()
+    if kind in ('quote', 'number', 'post') and it.get('card'):     # своя карточка 9:16 с тем же текстом
+        n = len(str(v.get('quote') or v.get('post_text') or v.get('label') or ''))
+        return 'card', {'path': it['card'], 'kind': 'card'}, min(6.0, max(3.0, 1.4 + n / 17.0))
+    if kind in ('source_media', 'photo', 'image', 'stock', 'clip'):
+        if vid:
+            d = max(0.0, float(info.get('duration') or 0))
+            return ('split' if wide else 'voice'), {'path': path, 'kind': 'video', 'source': src, 'mute': True}, min(9.0, d or 9.0)
+        return ('split' if wide else 'window'), {'path': path, 'kind': 'image', 'source': src}, 5.5
+    if kind == 'screenshot':
+        return ('split' if wide else 'window'), {'path': path, 'kind': 'screenshot', 'source': src}, 5.5
+    if kind in ('map', 'card', 'quote', 'number', 'post', 'steps', 'diagram', 'bars', 'icon', 'chart') and wide:
+        return 'split', {'path': path, 'kind': 'video' if vid else 'image', 'own': True, 'mute': True}, 7.0 if kind == 'map' else 5.5   # карта: наезд — 3 с
+    return None
+
+
+def _phrase_cuts(words, a, b, lo=2.4, hi=6.0):
+    """Где сменить план ведущего: на концах фраз, куски от lo до hi секунд. → границы внутри (a, b)."""
+    ends = [float(w[1]) for w in words if a + lo <= float(w[1]) <= b - lo and re.search(r'[.!?…,;:—]["»”]?$', str(w[2]))]
+    out, t = [], a
+    while b - t > hi:
+        near = [x for x in ends if t + lo <= x <= t + hi]
+        x = near[-1] if near else next((float(w[1]) for w in reversed(words) if t + lo <= float(w[1]) <= min(t + hi, b - lo)), t + hi)
+        if b - x < lo - 1e-6:
+            break
+        out.append(round(x, 3))
+        t = x
+    return out
+
+
+def _short_fill(ev, pool, words, total, fmax):
+    """Один ведущий дольше 14 с — показываем фото или видео ЭТОГО ЖЕ сюжета (как «не дольше 30 с одному в кадре» у длинных), раз в ~12 с,
+    с начала фразы, каждую картинку один раз. Так живёт и шортс-мнение, где своих вставок нет."""
+    pool, new = list(pool or []), []
+    starts = [float(b[0]) for a, b in zip(words, words[1:]) if re.search(r'[.!?…]["»”]?$', str(a[2]))]
+    edges = [0.0] + [x for e in ev for x in (e[0], e[1])] + [total]
+    for a, b in zip(edges[::2], edges[1::2]):
+        t = a + (2.6 if a == 0 else 6.0)
+        while pool and b - a > 14 and t < b - 7:
+            at = next((x for x in starts if t <= x <= min(t + 6, b - 7)), None)
+            if at is None:
+                t += 6
+                continue
+            got = _short_kind(pool.pop(0))
+            if not got:
+                continue
+            lay, ins, want = got
+            d = min(want, 7.0 if ins.get('kind') == 'video' else 4.6, fmax)
+            new.append([at, at + d, lay, ins])
+            t = at + d + 8.0
+    return sorted(ev + new, key=lambda x: x[0])
+
+
+def short_plan(words, items, total, preset=None, pool=None):
+    """Монтажный план шортса из длинного выпуска: вставки уже стоят на своих словах (их места посчитал план длинного), здесь —
+    шаблоны 9:16, длина и смена плана ведущего. items: [{t, d — секунды шортса, kind, path, source, info, card, v}], pool — фото и видео
+    того же сюжета, которых в шортсе нет (для мест, где ведущий долго один). Первые секунды — ведущий."""
+    p = _merge(load_preset(preset), SHORT_LOOK)
+    r = p.get('rules') or {}
+    fmax = float(r.get('max_foreign_video_s', 9))
+    ev = []
+    src = sorted((dict(i) for i in items or []), key=lambda i: float(i['t']))
+    for k, it in enumerate(src):
+        got = _short_kind(it)
+        if not got:
+            continue
+        lay, ins, want = got
+        a = max(float(it['t']), SHORT_FIRST)
+        left = float(it['t']) + float(it['d']) - a          # сколько вставке осталось по плану длинного
+        if ev and a < ev[-1][1]:
+            if ev[-1][1] - a > 1.0 and a - ev[-1][0] >= SHORT_MIN:   # следующая уже пришла — прошлую заканчиваем
+                ev[-1][1] = a
+            else:
+                a = ev[-1][1]
+        d = min(want, max(left, SHORT_MIN), total - 0.8 - a)
+        if ins.get('kind') == 'video' and not ins.get('own') and ev and a - ev[-1][1] < SHORT_GAP and ev[-1][3].get('kind') == 'video' and not ev[-1][3].get('own'):
+            d = min(d, fmax - (ev[-1][1] - ev[-1][0]))     # чужое видео подряд — не дольше 9 с
+        if d < SHORT_MIN - 0.02:
+            continue
+        ev.append([a, a + d, lay, ins])
+    for x, y in zip(ev, ev[1:]):                          # короткая дырка — без мелькания ведущего
+        if 0 < y[0] - x[1] < SHORT_GAP:
+            grow = y[0] - x[1]
+            if x[3].get('kind') == 'video' and not x[3].get('own') and x[1] - x[0] + grow > fmax:
+                y[0] = x[1]
+            else:
+                x[1] = y[0]
+    ev = _short_fill(ev, pool, words, total, fmax)
+    if ev and total - ev[-1][1] < 1.2:
+        ev[-1][1] = total
+    out, t, n = [], 0.0, 0
+
+    def host(a, b):
+        nonlocal n
+        cuts = [a] + _phrase_cuts(words, a, b) + [b]
+        for x, y in zip(cuts, cuts[1:]):
+            out.append({'t0': round(x, 3), 't1': round(y, 3), 'layout': ('host', 'close')[n % 2]})
+            n += 1
+    for a, b, lay, ins in ev:
+        if a - t > 1e-3:
+            host(t, a)
+        out.append({'t0': round(a, 3), 't1': round(b, 3), 'layout': lay, 'insert': ins})
+        t = b
+    if total - t > 1e-3:
+        host(t, total)
+    out = _break_foreign(out, fmax, SHORT_MIN)
+    plan = {'segments': out, 'words': words, 'preset': p, 'stories': [], 'flags': {'fx_v_plates': False, 'fx_v_intro': False, 'fx_v_len_check': False}}
+    for s_ in out:                                        # лицо — не меньше половины шортса: в карточке появляется окно ведущего
+        if check_plan(plan, p)['stats'].get('host_share', 1) >= float(r.get('min_host_share', .5)):
+            break
+        if s_['layout'] == 'card':
+            s_['window'] = True
+        elif s_['layout'] == 'voice':
+            s_['layout'] = 'window'
+    plan['check'] = check_plan(plan, p)
+    plan['used'] = [i for i in out if i.get('insert')]
+    return plan
 
 
 # ---------- паузы и дубли (шаг 7): что оставить из записи ----------

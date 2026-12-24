@@ -235,14 +235,21 @@ db.x("DELETE FROM studio_settings WHERE key LIKE 'key:login:%%' OR key LIKE 'flo
 
 # ---------- 1. графы = живые процессы, всё в них движок знает ----------
 DIFF = {'kp9CvIgXSqh4ADTH': 'ветка со старой Google-таблицей убрана: о молчащих источниках сообщает Студия (alerts.py)'}
+EDITS = ['k5_2312.json', 'k4_2312.json', 'k3_2312.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задачи 76–79
 live = {}
 for p in glob.glob(os.path.join(ROOT, 'n8n', 'живые', '*.json')):
     g = json.load(open(p, encoding='utf-8'))
     live[g['id']] = g
 mine = {k: f for k, f in runs.flows().items() if k not in T}
+from app import n8nedit  # noqa: E402
+want = copy.deepcopy(live)
+for fn in EDITS:
+    for x in json.load(open(os.path.join(HERE, '..', 'app', 'n8n_edits', fn), encoding='utf-8')).values():
+        for e in (x.get('edits') or []) if isinstance(x, dict) else []:
+            n8nedit._apply(want[x['id']], e['node'], e['field'], e['new'] if isinstance(e.get('new'), str) else json.dumps(e.get('new'), ensure_ascii=False), e.get('old') or '')
 check(set(live) - set(mine) == set(plan.LEFT) and not set(mine) - set(live), 'все процессы студии есть в коде, кроме двух ненужных (%d)' % len(mine), (set(live) ^ set(mine)))
-bad = [f.name for k, f in mine.items() if k not in DIFF and runs._norm(f.raw) != runs._norm(live[k])]
-check(not bad, 'графы в коде = снимок живых процессов n8n/живые', bad)
+bad = [f.name for k, f in mine.items() if k not in DIFF and runs._norm(f.raw) != runs._norm(want[k])]
+check(not bad, 'графы в коде = снимок живых процессов n8n/живые + правки файлом', bad)
 a, b = runs._norm(mine['kp9CvIgXSqh4ADTH'].raw), runs._norm(live['kp9CvIgXSqh4ADTH'])
 check(all(a['nodes'][x] == b['nodes'][x] for x in a['nodes']) and set(b['nodes']) - set(a['nodes']) == {'Направления', 'Источники', 'Последние материалы', 'Молчащие ленты', 'Есть молчащие?', 'Сообщить: ленты'}, 'Уборка: убрана только ветка с Google-таблицей')
 check(runs.origin() == {k: runs.print_of(live[k]) for k in mine}, 'origin.json: отпечатки — от снимка n8n/живые (python3 n8n/tools/to_flow.py --origin)', [k for k in mine if runs.origin().get(k) != runs.print_of(live[k])])

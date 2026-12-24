@@ -159,6 +159,24 @@ def _insert(w: dict, src: dict, spec: str) -> str:
     return f'новый узел «{nd["name"]}» между «{src["name"]}» и «{dst["name"]}»'
 
 
+def _link(w: dict, src: dict, spec: str) -> str:
+    """23.12 (задача 79): связь от выхода output узла src к узлу, который уже есть: {"to": "имя узла", "output": 1}. Остальные связи не трогаются."""
+    try:
+        sp = json.loads(spec) if isinstance(spec, str) else spec
+        to, out = str(sp.get('to') or ''), int(sp.get('output') or 0)
+    except (ValueError, TypeError, AttributeError):
+        raise EditError('__link__: нужен JSON {"to": "узел", "output": 0}')
+    dst = _node(w, to)
+    outs = w.setdefault('connections', {}).setdefault(src['name'], {}).setdefault('main', [])
+    while len(outs) <= out:
+        outs.append([])
+    outs[out] = outs[out] or []
+    if any(c.get('node') == dst['name'] for c in outs[out]):
+        raise EditError(f'связь «{src["name"]}» (выход {out}) → «{dst["name"]}» уже есть')
+    outs[out].append({'node': dst['name'], 'type': 'main', 'index': 0})
+    return f'связь «{src["name"]}» (выход {out}) → «{dst["name"]}»'
+
+
 def _set_setting(wid: str, w: dict, key: str, new: str, actor: str) -> dict:
     """18.12: настройка процесса (не узла), например errorWorkflow — какой процесс сообщает о сбое. Пустое new — убрать."""
     if key not in SETTINGS:
@@ -185,6 +203,8 @@ def _apply(w: dict, node: str, field: str, new: str, old: str = '') -> str:
     n = _node(w, node)
     if field == '__insert__':
         return _insert(w, n, new)
+    if field == '__link__':
+        return _link(w, n, new)
     if field == '__merge__':
         try:
             patch = json.loads(new)
@@ -224,6 +244,7 @@ def _apply(w: dict, node: str, field: str, new: str, old: str = '') -> str:
 def edit_node(ref: str, node: str, field: str, new: str, old: str = '', actor: str = 'claude-mcp') -> dict:
     """field — путь в узле через точку: parameters.jsCode, parameters.options.timeout, disabled, parameters.values.0.value.
     field «__insert__» (15.12): вставить новый узел после node в его связь с узлом before (new — JSON, см. _insert).
+    field «__link__» (23.12): связь от выхода узла node к узлу, который уже есть: new — {"to": "узел", "output": 1}.
     field «__merge__» (18.12): new — JSON-объект полей узла из NODE_KEYS (retryOnFail, maxTries, waitBetweenTries, onError…)
     одной правкой; null — убрать поле. field «__settings__.errorWorkflow» (18.12): настройка процесса, node — любое.
     field «__file__» (22.12): new — имя файла из studio/app/n8n_edits (см. edit_file), old «dry» — только проверить; node — любое."""

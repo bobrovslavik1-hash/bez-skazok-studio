@@ -1,0 +1,103 @@
+{
+ "about": "К3 «Сценарий» 23.12 (задача 79): после «Конфига» К3 спрашивает Студию (/internal/script): написала — К3 только доставляет (суфлёр, лист фактов, запись выпуска, вставки), выключено или сбой — прежний ход целиком. Вносит n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "К3": {
+  "id": "3EI9DdyKU9o7XyfK",
+  "edits": [
+   {
+    "node": "Конфиг",
+    "field": "__insert__",
+    "new": {
+     "before": "Режим",
+     "node": {
+      "name": "Студия: сценарий",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "onError": "continueRegularOutput",
+      "notes": "23.12 (задача 79): сценарий пишет код Студии (studio/app/scriptwork.py) теми же узлами и запросами, если у направления включено «Сценарий пишет Студия». Ждёт до 40 минут. Выключено или Студия не ответила — ниже всё как раньше.",
+      "parameters": {
+       "method": "POST",
+       "url": "http://studio:8000/internal/script",
+       "authentication": "genericCredentialType",
+       "genericAuthType": "httpHeaderAuth",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ ({ start: $('Старт').first().json, cfg: $('Конфиг').first().json }) }}",
+       "options": {
+        "timeout": 2400000
+       }
+      },
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "iIalyrDIP0hwQiM2",
+        "name": "Конвейер — ключ сервера монтажа"
+       }
+      }
+     }
+    },
+    "why": "сценарий пишет код Студии, если включено"
+   },
+   {
+    "node": "Студия: сценарий",
+    "field": "__insert__",
+    "new": {
+     "before": "Режим",
+     "node": {
+      "name": "Пишет n8n?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+       "options": {},
+       "conditions": {
+        "options": {
+         "version": 2,
+         "leftValue": "",
+         "caseSensitive": true,
+         "typeValidation": "loose"
+        },
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "5c1e7a20-6b7f-4d0b-9f0e-79a1c0de2312",
+          "leftValue": "={{ $json.ok === true }}",
+          "rightValue": "",
+          "operator": {
+           "type": "boolean",
+           "operation": "false",
+           "singleValue": true
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    "why": "не написала — прежний ход"
+   },
+   {
+    "node": "Пишет n8n?",
+    "field": "__link__",
+    "new": {
+     "to": "Разбор сценария",
+     "output": 1
+    },
+    "why": "написала — сразу к доставке"
+   },
+   {
+    "node": "Пишет n8n?",
+    "field": "__link__",
+    "new": {
+     "to": "Память: есть лог?",
+     "output": 1
+    },
+    "why": "лог памяти выпусков — в бот, как раньше"
+   },
+   {
+    "node": "Разбор сценария",
+    "field": "parameters.jsCode",
+    "old": "// Разбор сценария: проверка, файл для суфлёра, запись в базу\n",
+    "new": "// Разбор сценария: проверка, файл для суфлёра, запись в базу\n// 23.12 (задача 79): сценарий уже написала и разобрала Студия («Сценарий пишет Студия», fx_script_py) — отдаём её выход как есть, дальше только доставка\nconst ST = $input.first().json || {}; if (ST.ok === true && ST.item && ST.item.json) return [ST.item];\n",
+    "why": "готовый сценарий Студии — насквозь"
+   }
+  ]
+ }
+}
