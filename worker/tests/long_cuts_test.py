@@ -79,5 +79,11 @@ for name, keep in (('настоящий план', real), ('150 кусков, е
     plan_j = app.cut_bounds(keep)
     off = max([abs(x - y) for x, y in zip(joints, plan_j)] or [0])
     check(len(joints) == len(plan_j) and off < 0.001, f'{name}: смягчение щелчка стоит точно на склейке', f'склеек {len(joints)}, мимо до {off:.2f} с')
+# куски по 2 минуты считают время от своего начала, звук — от начала записи: кадр обязан выйти один и тот же (…,05 с — ровно между кадрами)
+bad = [(ms, m) for ms in range(0, 1700000, 730) for m in (0, 1, 599, 3599, 40001) if ms * 30 >= m * 1000
+       and round(app.grid(ms / 1000 - m / 30) * 30) + m != round(app.grid(ms / 1000) * 30)]
+half = [(ms, m) for ms in range(50, 1700000, 100) for m in (1, 599, 3599) if ms * 30 >= m * 1000
+        and round(app.grid(ms / 1000 - m / 30) * 30) + m != round(app.grid(ms / 1000) * 30)]
+check(not bad and not half, 'граница между кадрами округляется одинаково в куске и во всей записи', (bad + half)[:3] or '')
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

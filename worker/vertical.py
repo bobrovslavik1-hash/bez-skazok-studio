@@ -107,11 +107,12 @@ def probe(path) -> dict:
 
 
 def grid(t):
-    return round(float(t) * FPS) / FPS
+    return frames(t) / FPS
 
 
 def frames(t):
-    return int(round(float(t) * FPS))
+    """Ближайший кадр; ровно посередине — всегда вверх (как app.grid)."""
+    return int((float(t) * FPS + 0.500001) // 1)
 
 
 def sel_expr(ranges):

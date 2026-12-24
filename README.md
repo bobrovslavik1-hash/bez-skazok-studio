@@ -650,8 +650,8 @@ uvicorn app.main:app --reload
 (`/drive/list` + `/drive/pair`, переключатель `fx_v_route` у коротких). Тесты: `vertical_sync_test`, `vertical_takes_test`, `vertical_tail_test`, `vertical_phone_test`, `vertical_look_test`, `vertical_chat_test`,
 `folder_pair_test`, `long_cuts_test`. Подробно — карта, КР8 и КР9.
 
-24.12 (задача 83), **длинные:** картинка больше не отстаёт от голоса (к концу выпуска 24.12 — около 0,5 с), писк ложится точно на мат, пауза под «Радар» — точно на стык тем
-(`sel_expr`, `real_time`, `mute_expr` в `worker/app.py`; тесты `long_cuts_test`, `long_sync_test`). Подробно — карта, М15.
+24.12 (задача 83), **длинные:** картинка больше не отстаёт от голоса (18.12 — до 0,77 с, 24.12 — до 0,5 с), писк ложится точно на мат, пауза под «Радар» — точно на стык тем
+(`grid`, `sel_expr`, `real_time`, `mute_expr` в `worker/app.py`; тесты `long_cuts_test`, `long_sync_test`). Подробно — карта, М15.
 
 ### Слух: склейки и оговорки по звуку (22.12, Главный план 5, задача 71)
 `worker/ear.py`, переключатель `fx_ear` (у новостей включён с 22.12, у остальных выключен): до сборки сервер прослушивает каждую склейку дубля и каждую оговорку (GigaAM) и сверяет

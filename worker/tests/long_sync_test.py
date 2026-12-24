@@ -30,9 +30,9 @@ def check(cond, msg, extra=''):
 random.seed(11)
 keep, t = [], 400
 while t < 176000:
-    b = t + random.randint(1700, 3900)
-    keep.append((t, b))
-    t = b + random.randint(180, 700)
+    b = t + random.randint(17, 39) * 100 + random.choice((0, 10, 20, 50, 50, 70))      # как в настоящем плане: кратно 10 мс; …50 мс — ровно
+    keep.append((t, b))                                                                # посередине между кадрами, тут округление и расходилось
+    t = b + random.randint(2, 7) * 100 + random.choice((0, 10, 30, 50, 50, 80))
 RAW_S = keep[-1][1] / 1000 + 2
 
 
@@ -110,7 +110,7 @@ def measure(path):
 
 
 def frames(ms):
-    return round(ms * 30 / 1000)
+    return (ms * 60 + 1000) // 2000      # до ближайшего кадра, ровно посередине — вверх (как app.grid)
 
 
 def expect(keep, joints=()):
