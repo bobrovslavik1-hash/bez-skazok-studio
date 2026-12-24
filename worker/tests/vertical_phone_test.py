@@ -69,5 +69,38 @@ for name, w, h, apac, dflt in (('вертикально, вторая дорож
         check(False, name, str(e)[-200:])
 check(v.audio_map(phone(os.path.join(tmp, 'only.mov'), 270, 480, 'only')) == [], 'читаемого звука нет — пусто, а не чужая дорожка')
 check(v.audio_map(phone(os.path.join(tmp, 'none.mov'), 270, 480, 'none')) == [], 'звука нет — пусто')
+
+# ---------- запись набок: кадр 9:16 вырезаем вокруг лица (24.12) ----------
+from PIL import Image  # noqa: E402
+from skimage import data  # noqa: E402
+
+FACE = Image.fromarray(data.astronaut())      # 512×512, лицо: глаза ≈ (224, 112), высота ≈ 135 точек
+
+
+def scene(path, w, h, cx, face=True, d=3):
+    """Кадр w×h: серый фон, портрет во всю высоту, лицо в точке cx ширины."""
+    im = Image.new('RGB', (w, h), (92, 98, 104))
+    if face:
+        k = h / 512
+        f = FACE.resize((int(512 * k), h))
+        im.paste(f, (int(cx * w - 224 * k), 0))
+    png = path + '.png'
+    im.save(png)
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-t', str(d), '-i', png, '-f', 'lavfi', '-t', str(d), '-i', 'sine=f=300:r=48000',
+                    '-r', '30', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path], check=True)
+    return path
+
+
+for name, cx in (('лицо посередине', 0.5), ('лицо слева', 0.3), ('лицо у самого края', 0.08)):
+    r = v.prepare(scene(os.path.join(tmp, f'turn_{cx}.mov'), 1280, 720, cx), os.path.join(tmp, 'turn'), '')
+    f, b, i = r['face'] or {}, (r['source'] or {}).get('crop') or {}, v.probe(r['proxy'])
+    ok = b and (i['w'], i['h']) == (v.PROXY_W, v.PROXY_H) and f and f['fh'] > 0.18 and 0 <= b['x'] <= 1280 - b['w'] and b['x'] % 2 == 0
+    check(ok and (cx < 0.2 or abs(f['cx'] - 0.5) < 0.06), f'набок, {name}: ведущий на весь экран, а не в окошке', {'crop': b, 'cx': round(f.get('cx', 0), 2), 'fh': round(f.get('fh', 0), 2)})
+r = v.prepare(scene(os.path.join(tmp, 'noface.mov'), 1280, 720, 0.5, face=False), os.path.join(tmp, 'turn'), '')
+check(not (r['source'] or {}).get('crop') and v.probe(r['proxy'])['w'] == v.PROXY_W, 'набок и без лица — прежний вид на размытом фоне')
+r = v.prepare(scene(os.path.join(tmp, 'vert.mov'), 720, 1280, 0.5), os.path.join(tmp, 'turn'), '')
+check(not (r['source'] or {}).get('crop'), 'обычная вертикальная запись — ничего не вырезаем')
+n = v.auto_notes({'w': 1280, 'h': 720, 'crop': {'w': 404}}, {'start': 'так поехали', 'end': 'всё я закончил ' * 9})
+check(len(n) == 2 and 'набок' in n[0] and '«так поехали»' in n[1] and len(n[1]) < 160 and v.auto_notes({'w': 1080, 'h': 1920}, {}) == [], 'в сообщение с превью: что вырезано, и ничего лишнего', n)
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

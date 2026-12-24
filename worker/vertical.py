@@ -155,14 +155,19 @@ def audio_map(path) -> list:
 
 def prepare(src, work, vf_pre=''):
     """Запись 4K → лёгкая копия 1440×2560 30 к/с (дальше всё с неё), звук 48 кГц. vf_pre — перевод HDR в SDR (app.sdr_chain).
-    Не вертикальная запись — вписываем по высоте на размытом фоне (ошибся с поворотом — ролик всё равно соберётся)."""
+    Телефон лежал набок (24.12, задача 83) — вырезаем кадр 9:16 вокруг лица: ведущий на весь экран, как при обычной съёмке.
+    Лицо не нашлось или кадр другой формы — вписываем по высоте на размытом фоне (ролик всё равно соберётся)."""
     os.makedirs(work, exist_ok=True)
     info = probe(src)
     if not info.get('video'):
         raise VerticalError('в записи нет видео')
     out = os.path.join(work, 'proxy.mp4')
     pre = (vf_pre.rstrip(',') + ',') if vf_pre else ''
-    if info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
+    box = turned_box(src, info)
+    if box:
+        info = dict(info, crop=box)
+        pre = f"crop={box['w']}:{box['h']}:{box['x']}:0,{pre}"      # сначала вырезать: перевод HDR считает втрое меньше точек
+    if box or info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
         vf = f'{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,fps={FPS},setsar=1'
         cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf', vf, '-map', '0:v:0'] + audio_map(src)
     else:
@@ -172,6 +177,21 @@ def prepare(src, work, vf_pre=''):
     sh(cmd + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-g', '30',
               '-c:a', 'aac', '-b:a', '192k', '-ar', str(SR), '-movflags', '+faststart', out], timeout=7200)
     return {'proxy': out, 'source': info, 'face': detect_face(out)}
+
+
+def turned_box(src, info):
+    """Запись шире 9:16 — окно 9:16 во всю высоту, лицо по центру: {w, h, x}. Не шире или лица нет — None (прежний вид: размытый фон)."""
+    w, h = int(info.get('w') or 0), int(info.get('h') or 0)
+    cw = int(h * 9 / 16 / 2) * 2
+    if not h or w / h < 9 / 16 + 0.01 or cw < 2:
+        return None
+    try:
+        f = detect_face(src, size=(960, max(2, int(960 * h / w / 2) * 2)))
+    except Exception:  # noqa — поиск лица не должен останавливать монтаж
+        f = None
+    if not f:
+        return None
+    return {'w': cw, 'h': h, 'x': int(min(max(0, f['cx'] * w - cw / 2), w - cw) / 2) * 2}
 
 
 def detect_face(path, n=7, size=(540, 960)):
@@ -2506,7 +2526,24 @@ def auto(job, work, out, vf_pre='', progress=None):
     res.update({'cut_s': ed['cut_s'], 'retakes': ed['retakes'], 'raw_words': len(raw_words), 'insert_fails': fails,
                 'inserts_used': plan.get('used'), 'aligned': plan.get('aligned'), 'plan': os.path.join(work, 'v_plan.json'),
                 'chat': chat or None, 'cuts_by': ed.get('by') or 'words', 'cuts_note': by_text, 'ear': (job.get('ear') or {}).get('stats')})
+    seen = auto_notes(prep.get('source'), chat)
+    if seen and isinstance(res.get('check'), dict):      # первыми: сообщение с превью печатает четыре строки
+        res['check'] = dict(res['check'], warnings=seen + list(res['check'].get('warnings') or []))
     return res
+
+
+def auto_notes(source, chat):
+    """Что сервер решил сам и Алексу стоит глянуть в превью: запись набок, убранные рабочие фразы (24.12, задача 83)."""
+    out, src = [], source or {}
+    if src.get('crop'):
+        out.append('Запись лежала набок: вырезал вертикальный кадр вокруг лица')
+    elif int(src.get('w') or 0) > int(src.get('h') or 0) > 0:
+        out.append('Запись лежала набок, лицо не нашёл: ведущий в окошке на размытом фоне')
+    cut = [(k, str((chat or {}).get(q) or '').strip()) for k, q in (('в начале', 'start'), ('в конце', 'end'))]
+    cut = [f'{k} — «{t if len(t) <= 60 else t[:57].rsplit(" ", 1)[0] + "…"}»' for k, t in cut if t]
+    if cut:
+        out.append('Не взял рабочие фразы: ' + ', '.join(cut))
+    return out
 
 
 # ---------- версия для Telegram (шаг 8): бот отправляет видео до 50 МБ ----------
