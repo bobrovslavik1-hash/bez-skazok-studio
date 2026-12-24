@@ -102,5 +102,27 @@ r = v.prepare(scene(os.path.join(tmp, 'vert.mov'), 720, 1280, 0.5), os.path.join
 check(not (r['source'] or {}).get('crop'), 'обычная вертикальная запись — ничего не вырезаем')
 n = v.auto_notes({'w': 1280, 'h': 720, 'crop': {'w': 404}}, {'start': 'так поехали', 'end': 'всё я закончил ' * 9})
 check(len(n) == 2 and 'набок' in n[0] and '«так поехали»' in n[1] and len(n[1]) < 160 and v.auto_notes({'w': 1080, 'h': 1920}, {}) == [], 'в сообщение с превью: что вырезано, и ничего лишнего', n)
+
+# ---------- звук в файле начинается позже видео ----------
+import numpy as np  # noqa: E402
+
+
+def onset(path):
+    """Когда в файле начинается звук, мс от начала файла."""
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 's16le', '-'], capture_output=True, check=True)
+    x = np.abs(np.frombuffer(r.stdout, np.int16).astype(int))
+    return int(np.nonzero(x > 1500)[0][0]) / 48
+
+
+late = os.path.join(tmp, 'late.mov')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=270x480:r=30:d=3', '-itsoffset', '0.25', '-f', 'lavfi', '-i', 'sine=f=300:r=48000:d=2.5',
+                '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', late], check=True)
+r = v.prepare(late, os.path.join(tmp, 'late'), '')
+mp3 = os.path.join(tmp, 'late.mp3')          # как do_vertical_fetch: звук для расшифровки
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', late] + v.audio_map(late) + ['-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', mp3], check=True)
+a, b = onset(r['proxy']), onset(mp3)
+check(abs(a - 250) < 25 and abs(b - 250) < 60, 'звук начинается на 250 мс позже видео — и в лёгкой копии, и в расшифровке на своём месте', (round(a), round(b)))
+even = phone(os.path.join(tmp, 'even.mov'), 270, 480, '', (True, True))
+check(onset(v.prepare(even, os.path.join(tmp, 'even'), '')['proxy']) < 5, 'обычная запись — звук с самого начала, как и был')
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)

@@ -146,11 +146,13 @@ def soft_cut_chain(bounds, s=0.015):
 def audio_map(path) -> list:
     """Какую звуковую дорожку брать: ['-map', '0:N'] первой, которую ffmpeg умеет читать; звука нет — []. 24.12 (задача 83, стенд):
     iPhone 16 и новее со «Пространственным аудио» пишет две — обычную AAC и apac, которую ffmpeg не читает («no decoder found for: none»):
-    «-map 0:a» на таком файле падает. Порядок дорожек у телефонов разный, поэтому смотрим на формат, а не на номер."""
+    «-map 0:a» на таком файле падает. Порядок дорожек у телефонов разный, поэтому смотрим на формат, а не на номер.
+    Звук в файле начинается позже видео или прерывается — на этом месте тишина (aresample first_pts): дальше монтаж считает его от нуля, и без
+    неё голос уезжал от губ ровно на эту пустоту, а слова расшифровки — от голоса."""
     r = sh(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index,codec_name,channels:stream_disposition=default', '-of', 'json', path], timeout=120)
     st = [x for x in json.loads(r.stdout or '{}').get('streams') or [] if str(x.get('codec_name') or 'unknown') not in ('unknown', 'none') and int(x.get('channels') or 0) > 0]
     st.sort(key=lambda x: (-int((x.get('disposition') or {}).get('default') or 0), int(x['index'])))
-    return ['-map', '0:%d' % int(st[0]['index'])] if st else []
+    return ['-map', '0:%d' % int(st[0]['index']), '-af', 'aresample=async=1:first_pts=0'] if st else []
 
 
 def prepare(src, work, vf_pre=''):
