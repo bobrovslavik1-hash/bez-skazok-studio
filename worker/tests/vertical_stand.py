@@ -5,7 +5,7 @@
 По готовому ролику видно: где сигнал, где вспышка и где они должны быть по плану — звук, картинка и титры не разошлись.
 Дальше всё как на сервере: vertical.prepare → vertical.auto (то же задание, что шлёт КН3) → ролик.
 
-Запуск: python3 worker/tests/vertical_stand.py            # все записи (≈ 25 минут)
+Запуск: python3 worker/tests/vertical_stand.py            # все записи (≈ 1 ч 20 мин на 2 ядрах)
         python3 worker/tests/vertical_stand.py обычная,горизонтально   # только эти
         KEEP=папка — оставить ролики и планы."""
 import gzip
