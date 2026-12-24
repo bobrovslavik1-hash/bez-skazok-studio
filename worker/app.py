@@ -3060,10 +3060,10 @@ def lab_run(d, data, audio, wait_s=1800):
     return _read_json(out) or {'status': 'error', 'error': 'нет итога (см. lab.log)'}
 
 
-def ear_for_plan(ep, data):
+def ear_for_plan(ep, data, audio=None):
     """tr.ear для плана: что ещё вырезать, что вернуть, какие места показать. Слух не сработал — только пометка почему (план не меняется)."""
     try:
-        e = ear_run(epdir(ep), data, os.path.join(epdir(ep), 'audio.mp3'))
+        e = ear_run(epdir(ep), data, audio or os.path.join(epdir(ep), 'audio.mp3'))
     except Exception as x:  # noqa
         e = {'status': 'error', 'error': str(x)[-300:]}
     if e.get('status') == 'done':
@@ -6376,7 +6376,7 @@ async def trim(req: Request):
             await asyncio.to_thread(shutil.rmtree, p, True)
         return {'ok': True, 'freed_mb': round(freed / 1048576), 'deleted': not os.path.exists(p)}
     if b.get('delete_raw'):
-        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'phone.mp4', 'v_raw.mp4', os.path.join('v', 'proxy.mp4')):   # 06.12: выровненный телефон NODA — тоже запись; 19.12: короткие — запись 4K и лёгкая копия
+        for f in ('raw.mp4', 'orig.mp4', 'audio.mp3', 'phone.mp4', 'v_raw.mp4', os.path.join('v', 'proxy.mp4'), os.path.join('v', 'takes.mov'), os.path.join('v', 'takes.mp3')):   # 06.12: выровненный телефон NODA — тоже запись; 19.12: короткие — запись 4K и лёгкая копия
             fp = os.path.join(epdir(b.get('episode_id')), f)
             if os.path.exists(fp):
                 freed += os.path.getsize(fp)
@@ -6411,7 +6411,7 @@ def _store_cat(rel):
     f = os.path.basename(rel)
     if f == 'orig.mp4':
         return 'orig'
-    if rel in ('v_raw.mp4', os.path.join('v', 'proxy.mp4')):   # 19.12: короткие — запись 4K и лёгкая копия
+    if rel in ('v_raw.mp4', os.path.join('v', 'proxy.mp4'), os.path.join('v', 'takes.mov'), os.path.join('v', 'takes.mp3')):   # 19.12: короткие — запись 4K и лёгкая копия; 24.12 takes — она же, собранная по порядку
         return 'raw'
     if rel.startswith('v_work' + os.sep) and os.path.splitext(f)[1].lower() in ('.mp4', '.mkv', '.m4a', '.wav'):
         return 'chunks'
@@ -6616,10 +6616,12 @@ def do_vertical_auto(ep, job):
     def step(i, n):
         prog(label=f'Короткие: кадр {i} из {n}', pct=round(100.0 * i / max(1, n), 1))
     prog(label='Короткие: паузы, дубли и монтажный план', pct=1)
+    # 24.12 (задача 83): прочитал весь текст дважды или перечитал кусок в конце — сначала запись по порядку сценария, дальше всё как обычно
+    job = vertical.retell(job, epdir(ep, 'v'), lambda i, n: prog(label=f'Короткие: ставлю перечитанное на место — кусок {i} из {n}', pct=1))
     # 22.12 (задача 72): «слух» у коротких — тот же ear.py, что у длинных (переключатель fx_ear направления); не вышло — монтаж по словам
     if EAR_ON and str((job.get('direction') or {}).get('fx_ear') or '').upper() == 'TRUE' and (job.get('script') or {}).get('segments'):
         ws = vertical.aai_words(job.get('words') or job.get('transcript') or [])
-        job['ear'] = ear_for_plan(ep, vertical.plan_data(ws, job['script'], **vertical.edit_args(job)))
+        job['ear'] = ear_for_plan(ep, vertical.plan_data(ws, job['script'], **vertical.edit_args(job)), (job.get('takes') or {}).get('audio'))
     res = vertical.auto(job, epdir(ep, 'v_work'), out, '', progress=step)
     res['url'] = pub(out)
     res['final_url'] = res['url']
