@@ -5872,7 +5872,7 @@ def do_vertical_fetch(ep, file_id):
         raise RuntimeError('в файле нет видео или звука')
     # звук для расшифровки — сразу (AssemblyAI начнёт, пока сервер делает лёгкую копию; как /audio у длинных)
     mp3 = os.path.join(epdir(ep), 'audio.mp3')
-    sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', mp3], timeout=1800)
+    sh(['ffmpeg', '-y', '-v', 'error', '-i', raw] + vertical.audio_map(raw) + ['-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', mp3], timeout=1800)
     prog(label='Лёгкая копия 1440×2560 и поиск лица', pct=60)
     res = vertical.prepare(raw, epdir(ep, 'v'), sdr_chain(p))
     res.update({'raw': raw, 'audio_url': pub(mp3), 'duration_ms': int(p['duration'] * 1000)})

@@ -143,6 +143,16 @@ def soft_cut_chain(bounds, s=0.015):
 
 
 # ---------- подготовка записи ----------
+def audio_map(path) -> list:
+    """Какую звуковую дорожку брать: ['-map', '0:N'] первой, которую ffmpeg умеет читать; звука нет — []. 24.12 (задача 83, стенд):
+    iPhone 16 и новее со «Пространственным аудио» пишет две — обычную AAC и apac, которую ffmpeg не читает («no decoder found for: none»):
+    «-map 0:a» на таком файле падает. Порядок дорожек у телефонов разный, поэтому смотрим на формат, а не на номер."""
+    r = sh(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index,codec_name,channels:stream_disposition=default', '-of', 'json', path], timeout=120)
+    st = [x for x in json.loads(r.stdout or '{}').get('streams') or [] if str(x.get('codec_name') or 'unknown') not in ('unknown', 'none') and int(x.get('channels') or 0) > 0]
+    st.sort(key=lambda x: (-int((x.get('disposition') or {}).get('default') or 0), int(x['index'])))
+    return ['-map', '0:%d' % int(st[0]['index'])] if st else []
+
+
 def prepare(src, work, vf_pre=''):
     """Запись 4K → лёгкая копия 1440×2560 30 к/с (дальше всё с неё), звук 48 кГц. vf_pre — перевод HDR в SDR (app.sdr_chain).
     Не вертикальная запись — вписываем по высоте на размытом фоне (ошибся с поворотом — ролик всё равно соберётся)."""
@@ -154,11 +164,11 @@ def prepare(src, work, vf_pre=''):
     pre = (vf_pre.rstrip(',') + ',') if vf_pre else ''
     if info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
         vf = f'{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,fps={FPS},setsar=1'
-        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf', vf]
+        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf', vf, '-map', '0:v:0'] + audio_map(src)
     else:
         fc = (f'[0:v]{pre}split=2[a][b];[a]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=12:2,scale={PROXY_W}:{PROXY_H}[bg];'
               f'[b]scale={PROXY_W}:{PROXY_H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS},setsar=1[v]')
-        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-filter_complex', fc, '-map', '[v]', '-map', '0:a?']
+        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-filter_complex', fc, '-map', '[v]'] + audio_map(src)
     sh(cmd + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-g', '30',
               '-c:a', 'aac', '-b:a', '192k', '-ar', str(SR), '-movflags', '+faststart', out], timeout=7200)
     return {'proxy': out, 'source': info, 'face': detect_face(out)}
@@ -306,8 +316,24 @@ def _down(im, w, h):
     return im.resize((w, h), Image.LANCZOS)
 
 
+TAIL_W = {'и', 'в', 'во', 'на', 'с', 'со', 'к', 'о', 'об', 'у', 'из', 'за', 'для', 'без', 'по', 'от', 'до', 'не', 'а', 'но', 'через', 'при', 'под', 'над', 'про'}
+
+
+def _pieces(word, font, max_w, draw):
+    """Слово шире строки — по дефису («Днепропетровско-» / «Запорожское»), нет дефиса — по буквам с переносом."""
+    if draw.textlength(word, font=font) <= max_w:
+        return [word]
+    if '-' in word[1:-1]:
+        i = word.index('-', 1) + 1
+        return _pieces(word[:i], font, max_w, draw) + _pieces(word[i:], font, max_w, draw)
+    i = len(word) - 1
+    while i > 3 and draw.textlength(word[:i] + '-', font=font) > max_w:
+        i -= 1
+    return [word[:i] + '-'] + _pieces(word[i:], font, max_w, draw) if 3 < i < len(word) - 1 else [word]
+
+
 def _wrap(text, font, max_w, draw, max_lines=3):
-    words, lines, cur = str(text or '').split(), [], ''
+    words, lines, cur = [p_ for w_ in str(text or '').split() for p_ in _pieces(w_, font, max_w, draw)], [], ''
     for wd in words:
         t = (cur + ' ' + wd).strip()
         if draw.textlength(t, font=font) <= max_w or not cur:
@@ -319,10 +345,25 @@ def _wrap(text, font, max_w, draw, max_lines=3):
         lines.append(cur)
     if len(lines) > max_lines:
         lines = lines[:max_lines]
-        while lines[-1] and draw.textlength(lines[-1] + '…', font=font) > max_w:
-            lines[-1] = lines[-1][:-1].rstrip()
-        lines[-1] += '…'
+        last = lines[-1]
+        while last and draw.textlength(last + '…', font=font) > max_w:   # 24.12: по словам, а не «войска через Европу з…»
+            last = last.rsplit(' ', 1)[0] if ' ' in last else last[:-1]
+        while ' ' in last and last.rsplit(' ', 1)[1].lower().strip('«(—–-,') in TAIL_W | {''}:   # «…, Тернополь без…» → «…, Тернополь…»
+            last = last.rsplit(' ', 1)[0]
+        lines[-1] = last.rstrip(' ,;:—–-') + '…'
     return lines
+
+
+def _fit(text, sizes, max_w, draw, max_lines, ss=2):
+    """Самый крупный размер, при котором текст влезает целиком: (шрифт, размер, строки). Не влезает и мелкий — мелкий, с обрезкой по словам."""
+    for size in sizes:
+        f = pil_font(size * ss, 'bold')
+        if any(draw.textlength(x, font=f) > max_w * ss for w_ in str(text or '').split() for x in re.split(r'(?<=-)', w_)):
+            continue                      # слово не влезает даже по дефису — мельче
+        lines = _wrap(text, f, max_w * ss, draw, 99)
+        if len(lines) <= max_lines:
+            return f, size, lines
+    return f, size, _wrap(text, f, max_w * ss, draw, max_lines)
 
 
 def chip_png(path, preset, counter=''):
@@ -397,28 +438,35 @@ def look(plan, preset):
             'intro': pick(want.get('intro') or it.get('variant'), INTRO_VARIANTS, it.get('rotate'), 'photo')}
 
 
-def plate_png_alt(path, preset, n, total, title, style, label=''):
+def plate_png_alt(path, preset, n, total, title, style, label='', width=None, max_lines=2):
     """Плашка сюжета red / white (19.12). red — метка «2/5 | Херсон» белым с чёрным текстом, под ней строки заголовка — каждая
     на своей красной ленте, белым; white — белая коробка с чёрным текстом и красной тенью со сдвигом, метка — красная."""
     from PIL import ImageDraw
     st = preset.get('style') or {}
     ac = hx(st.get('accent'))
     sx = side_x(preset)
-    maxw = W - 2 * sx - 20
+    maxw = int(width or W - 2 * sx - 20)
     ss = 2
-    fl = pil_font(34 * ss, 'bold')
-    ft = pil_font((64 if style == 'red' else 58) * ss, 'bold')   # крупно, как у BBC: читается на телефоне с первого взгляда
     probe_ = ImageDraw.Draw(_canvas(10, 10, ss))
     num = f'{n}/{total}' if total else str(n)
     lab = num + (f'  |  {label}' if label else '')
-    lw = int(probe_.textlength(lab, font=fl) / ss) + 32
+    for size in (34, 30, 26):                                    # метка с длинным местом — мельче; не влезла и так — только номер
+        fl = pil_font(size * ss, 'bold')
+        lw = int(probe_.textlength(lab, font=fl) / ss) + 32
+        if lw <= maxw:
+            break
+    else:
+        lab, fl = num, pil_font(34 * ss, 'bold')
+        lw = int(probe_.textlength(lab, font=fl) / ss) + 32
     lh = 54
     text = str(title or '').strip()
     if style == 'white':
         text = text.upper()
-    lines = _wrap(text, ft, (maxw - 60) * ss, probe_, max_lines=2) or ['']
+    big = 64 if style == 'red' else 58                           # крупно, как у BBC: читается на телефоне с первого взгляда
+    ft, size, lines = _fit(text, (50, 46, 42, 38, 34) if width else (big, big - 6, big - 12, 44), maxw - (60 if style == 'red' else 70), probe_, max_lines)
+    lines = lines or ['']
     tws = [int(probe_.textlength(ln, font=ft) / ss) for ln in lines]
-    th = 84 if style == 'red' else 78
+    th = int(round((84 if style == 'red' else 78) * size / big))
     if style == 'red':
         w = max(lw, max(tws) + 44)
         h = lh + 10 + th * len(lines) + 6 * (len(lines) - 1)
@@ -451,20 +499,20 @@ def plate_png_alt(path, preset, n, total, title, style, label=''):
     return w, h
 
 
-def plate_png(path, preset, n, total, title, style='dark', label=''):
-    """Плашка-заголовок сюжета (2–3 с в начале сюжета): номер «2/5» цветом канала и заголовок до двух строк."""
+def plate_png(path, preset, n, total, title, style='dark', label='', width=None, max_lines=2):
+    """Плашка-заголовок сюжета (2–3 с в начале сюжета): номер «2/5» цветом канала и заголовок до двух строк. width — узкая (рядом с окном
+    ведущего, 24.12): заголовок мельче и до max_lines строк."""
     from PIL import ImageDraw
     if style in ('red', 'white'):
-        return plate_png_alt(path, preset, n, total, title, style, label)
+        return plate_png_alt(path, preset, n, total, title, style, label, width, max_lines)
     st = preset.get('style') or {}
-    ss, w = 2, W - 2 * side_x(preset)
-    f_t = pil_font(50 * ss, 'bold')
+    ss, w = 2, int(width or W - 2 * side_x(preset))
     f_n = pil_font(40 * ss, 'bold')
     dr = ImageDraw.Draw(_canvas(10, 10, ss))
     num = f'{n}/{total}' if total else str(n)
     nw = int(dr.textlength(num, font=f_n) / ss) + 40
-    lines = _wrap(str(title or '').upper(), f_t, (w - nw - 60) * ss, dr, max_lines=2)
-    lh = 60
+    f_t, size, lines = _fit(str(title or '').upper(), (42, 38, 34, 30) if width else (50, 46, 42, 38), w - nw - 60, dr, max_lines)
+    lh = int(round(60 * size / 50))
     h = max(96, 34 + lh * len(lines))
     im = _canvas(w, h, ss)
     dr = ImageDraw.Draw(im)
@@ -1240,7 +1288,12 @@ def build_assets(plan, preset, work):
         pw, ph = plate_png(pp, preset, i + 1, total, s.get('title') or '', lk['plates'], str(s.get('place') or '').strip() or day)
         cp = os.path.join(work, f'chip_{i + 1}.png')
         cw, chh = chip_png(cp, preset, f'{i + 1}/{total}' if (preset.get('plates') or {}).get('counter', True) else '')
-        a['stories'].append({'t0': float(s['t0']), 'plate': pp, 'pw': pw, 'ph': ph, 'chip': cp, 'cw': cw})
+        npth = os.path.join(work, f'plate_{i + 1}n.png')   # 24.12: рядом с окном ведущего — узкая, иначе заголовок ложился на лицо
+        nx = int(win.get('x', 40)) + int(win.get('d', 400)) + int(win.get('ring', 8)) + 24
+        _, nh = plate_png(npth, preset, i + 1, total, s.get('title') or '', lk['plates'], str(s.get('place') or '').strip() or day,
+                          width=W - side_x(preset) - nx, max_lines=4)
+        a['stories'].append({'t0': float(s['t0']), 'plate': pp, 'pw': pw, 'ph': ph, 'chip': cp, 'cw': cw,
+                             'plate_n': npth, 'nx': nx, 'ny': int(win.get('y', 304)) + max(0, (int(win.get('d', 400)) - nh) // 2)})
     cp = os.path.join(work, 'chip_0.png')
     a['chip0'], a['chip0_w'] = cp, chip_png(cp, preset, '')[0]
     ic = intro_cfg(plan, preset)
@@ -1257,6 +1310,46 @@ def build_assets(plan, preset, work):
             sp = os.path.join(work, f'src_{len(a["sources"])}.png')
             a['sources'][src] = (sp,) + source_png(sp, preset, src)
     return a
+
+
+CARD_TOP = 350   # с этой высоты у карточки начинается содержимое (строка «Источник», card_png)
+CARD_LOW = 1030  # и здесь кончается
+
+
+def low_card(seg, preset, assets, work, i):
+    """Карточка, которая стоит в начале сюжета (24.12): плашка с заголовком закрывала её верх. Содержимое — ниже плашки, фон тот же.
+    Возвращает путь новой картинки или None (плашки рядом нет, это не карточка 9:16, опускать некуда)."""
+    from PIL import Image
+    ins = seg.get('insert') or {}
+    pl = preset.get('plates') or {}
+    story_s = float(pl.get('story_s', 2.6))
+    sty = int(pl.get('story_y', int((preset.get('safe') or {}).get('top', 288)) + 12))
+    near_ = [st for st in assets['stories'] if st['t0'] < float(seg['t1']) - 0.05 and st['t0'] + story_s > float(seg['t0']) + 0.05]
+    if seg.get('layout') != 'card' or ins.get('kind') not in ('card', 'image') or not near_ or not str(ins.get('path') or '').lower().endswith(('.png', '.jpg', '.jpeg')):
+        return None
+    subs = (preset['layouts'].get('card') or {}).get('subs') or {}
+    free = int(subs.get('y', 1236)) - 2 * int((preset.get('subs') or {}).get('line_px', 80)) - 24 - CARD_LOW     # до субтитров
+    dy = min(max(st['ph'] for st in near_) + sty + 28 - CARD_TOP, free)
+    im = Image.open(ins['path']).convert('RGB')
+    if dy < 20 or im.size != (W, H):
+        return None
+    out = Image.new('RGB', (W, H))
+    out.paste(im.crop((0, 0, W, CARD_TOP - 10)).resize((W, CARD_TOP - 10 + dy), Image.BICUBIC), (0, 0))   # верх фона растянут — без шва
+    out.paste(im.crop((0, CARD_TOP - 10, W, H - dy)), (0, CARD_TOP - 10 + dy))
+    path = os.path.join(work, 'low_%03d.png' % i)
+    out.save(path)
+    return path
+
+
+def lower_cards(segs, preset, assets, infos, work):
+    for i, s in enumerate(segs):
+        try:
+            lp = low_card(s, preset, assets, work, i)
+        except Exception:  # noqa — не вышло опустить: карточка как раньше
+            lp = None
+        if lp:
+            infos[lp] = infos.get(s['insert']['path']) or probe(lp)
+            s['insert'] = dict(s['insert'], path=lp)
 
 
 def overlays_fn(plan, preset, assets, plates_on=True):
@@ -1305,7 +1398,10 @@ def overlays_fn(plan, preset, assets, plates_on=True):
         for st in stories:
             a, b = st['t0'] - t0, st['t0'] + story_s - t0
             if b > 0 and a < L:
-                out.append({'png': st['plate'], 'x': sx, 'y': sty, 'a': a, 'b': b, 'fade': True})
+                if lay == 'window' or (lay == 'card' and ((preset['layouts'].get('card') or {}).get('window') or seg.get('window'))):
+                    out.append({'png': st['plate_n'], 'x': st['nx'], 'y': st['ny'], 'a': a, 'b': b, 'fade': True})
+                else:
+                    out.append({'png': st['plate'], 'x': sx, 'y': sty, 'a': a, 'b': b, 'fade': True})
         if intro and t0 < i_end:   # плашка дня (заставка overlay): въезд слева в первом сегменте, уход растворением
             out.append({'png': intro['png'], 'x': sx, 'y': sty, 'a': -t0, 'b': i_end - t0, 'fade': True, 'slide': t0 < 0.05})
         # значок: куски сегмента между началами сюжетов и концами плашек
@@ -1445,6 +1541,8 @@ def render(plan, work, out, vf_pre='', progress=None):
             raise VerticalError(f'ролик ведущего {hd:.1f} с короче плана {total:.1f} с')
         trimmed, segs[-1]['t1'], total = round(total - end, 3), end, end   # весь голос на месте: отрезаем только то, чего в записи нет
     assets = build_assets(plan, preset, os.path.join(work, 'gfx'))
+    if on('fx_v_plates'):
+        lower_cards(segs, preset, assets, infos, os.path.join(work, 'gfx'))
     ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
            'cues': cues([w for w in plan.get('words') or [] if len(w) >= 3], **_cue_args(preset)),
            'word_hl': on('fx_v_word_hl') and bool((preset.get('subs') or {}).get('word_hl', True)),
@@ -1568,6 +1666,7 @@ def still(plan, work, t, out_png):
         if pth and pth not in infos:
             infos[pth] = probe(pth)
     assets = build_assets(plan, preset, os.path.join(work, 'gfx'))
+    lower_cards([s], preset, assets, infos, os.path.join(work, 'gfx'))
     ctx = {'preset': preset, 'host': host, 'face': plan.get('face'), 'infos': infos, 'work': work, 'assets': assets,
            'cues': cues(plan.get('words') or [], **_cue_args(preset)), 'word_hl': True, 'motion': True,
            'overlays_for': overlays_fn(plan, preset, assets, True)}
@@ -2301,6 +2400,53 @@ def edit_args(job):
             'retakes': on('cut_retakes'), 'pauses': on('cut_pauses')}
 
 
+# ---------- рабочие фразы до первой строки сценария и после концовки (24.12, задача 83, стенд) ----------
+# «раз, два, проверка, камера пишет, поехали» — и крючок; концовка — и «так, всё, стоп, выключай камеру». Раньше это оставалось в ролике.
+# Вырезаем только явно рабочее. Всё, что похоже на слова зрителю («пишите в комментариях…», «всем привет»), остаётся.
+CHAT_STRONG = re.compile(r'^(стоп\w*|выключ\w+|включ\w+|камер\w+|снято|снята|снима\w+|провер\w+|поехал\w*|погнал\w*|мотор|пишет|пишем|дубл\w+|микрофон\w*|петличк\w*|суфлер\w*)$')
+CHAT_WEAK = {'так', 'итак', 'все', 'ну', 'ладно', 'окей', 'ок', 'вот', 'вроде', 'нормально', 'норм', 'хорошо', 'готово', 'раз', 'два', 'три', 'четыре', 'пять', 'блядь', 'блять',
+             'бля', 'сука', 'нахуй', 'фух', 'уф', 'давай', 'еще', 'и', 'э', 'эм', 'а', 'это', 'тут', 'да', 'отлично', 'начали', 'начинаем', 'начнем', 'хватит', 'хорош', 'идет', 'запись'}
+
+
+def _is_chat(chunk, gap):
+    n = [x for x in (wnorm(w[2]).replace('ё', 'е') for w in chunk) if x]
+    strong = sum(bool(CHAT_STRONG.match(x)) for x in n)
+    weak = sum(x in CHAT_WEAK or x.isdigit() for x in n)
+    if not n or len(n) > 14:
+        return False
+    if strong:
+        return gap >= 0.12 and strong + weak >= 0.6 * len(n)
+    return gap >= 0.5 and weak == len(n)          # одни «так, ну, вот»: рядом с фразой — живая речь, отдельно — нет
+
+
+def drop_chat(script, words):
+    """Слова записи (секунды) без рабочих фраз по краям. Возвращает (слова, {start, end — что убрано}, {lead, tail} для edit_*).
+    Конец режем, только если концовка сценария прочитана: иначе последним может быть мнение. Повтор концовки — дубль, его решает edit_plan."""
+    toks, m = align_words(script, words)
+    if len(toks) < 20 or len(m) < 0.5 * len(toks):
+        return words, {}, {}
+    chat, lt, i, j = {}, {}, 0, len(words) - 1
+    hook = [k for k, t in enumerate(toks) if t[0] == toks[0][0]]
+    outro = [k for k, t in enumerate(toks) if t[0] == toks[-1][0]]
+    near_ = lambda k, d: any(q in m and 0 < (m[q] - m[k]) * d <= 3 for q in (k + d, k + 2 * d))   # noqa: E731 — рядом ещё совпадение: слово на своём месте
+    got = [k for k in hook if k in m and near_(k, 1)]
+    if len([k for k in hook if k in m]) >= 0.5 * len(hook) and got:
+        i = max(0, m[got[0]] - (got[0] - hook[0]))
+        if i > 0 and _is_chat(words[:i], words[i][0] - words[i - 1][1]):
+            chat['start'], lt['lead'] = ' '.join(w[2] for w in words[:i]), min(0.15, max(0.0, words[i][0] - words[i - 1][1] - 0.04))
+        else:
+            i = 0
+    got = [k for k in outro if k in m and near_(k, -1)]
+    if len([k for k in outro if k in m]) >= 0.6 * len(outro) and got:
+        j = min(len(words) - 1, m[got[-1]] + (outro[-1] - got[-1]))
+        rest = words[j + 1:]
+        if rest and _is_chat(rest, words[j + 1][0] - words[j][1]):
+            chat['end'], lt['tail'] = ' '.join(w[2] for w in rest), min(0.35, max(0.05, words[j + 1][0] - words[j][1] - 0.06))
+        else:
+            j = len(words) - 1
+    return (words[i:j + 1], chat, lt) if j - i > 20 else (words, {}, {})
+
+
 def auto(job, work, out, vf_pre='', progress=None):
     """КН3 целиком на сервере монтажа: запись (уже скачана /vertical/fetch) + слова + сценарий коротких + вставки длинных →
     паузы и дубли → монтажный план → ролик. job: {prepared: {proxy, face}, words|transcript, script, long_inserts, preset, flags,
@@ -2317,17 +2463,22 @@ def auto(job, work, out, vf_pre='', progress=None):
         kw['dur'] = probe((job.get('prepared') or {}).get('proxy') or job.get('host'))['duration']
     except Exception:  # noqa — длину не узнали: план как раньше, хвост поправит render
         kw['dur'] = None
-    ed, by_text = None, ''
+    ed, by_text, chat, lt = None, '', {}, {}
+    if sc.get('segments') and on('fx_script_align'):
+        try:
+            raw_words, chat, lt = drop_chat(sc, raw_words)
+        except Exception:  # noqa — не разобрались: запись целиком, как раньше
+            chat, lt = {}, {}
     if sc.get('segments') and on('fx_script_align'):     # 22.12 (задача 72): дубли по сценарию, как у длинных; не вышло — прежнее правило
         try:
-            ed = edit_plan(raw_words, sc, ear=job.get('ear'), **kw)
+            ed = edit_plan(raw_words, sc, ear=job.get('ear'), **kw, **lt)
             toks, m = align_words(sc, ed['words'])
             if len(m) < 0.5 * len(toks):
                 ed, by_text = None, f'запись мало похожа на сценарий ({round(100 * len(m) / max(1, len(toks)))} %)'
         except Exception as e:  # noqa
             ed, by_text = None, 'дубли по сценарию не сработали: ' + str(e)[:160]
     if ed is None:
-        ed = edit_keep(raw_words, pause_cut=kw['pause_cut'] if kw['pauses'] else 99.0, pause_keep=kw['pause_keep'], retakes=kw['retakes'], dur=kw['dur'])
+        ed = edit_keep(raw_words, pause_cut=kw['pause_cut'] if kw['pauses'] else 99.0, pause_keep=kw['pause_keep'], retakes=kw['retakes'], dur=kw['dur'], **lt)
     ins, fails = inserts_from_long(job.get('script') or {}, job.get('long_inserts') or [], os.path.join(work, 'inserts'), p)
     plan = auto_plan(job.get('script') or {}, ed['words'], ins, ed['total'], p)
     fails += [dict(x, kind=(ins.get(x['marker']) or {}).get('kind') or '') for x in plan.get('missed') or []]
@@ -2342,7 +2493,7 @@ def auto(job, work, out, vf_pre='', progress=None):
     res = render(plan, work, out, vf_pre, progress)
     res.update({'cut_s': ed['cut_s'], 'retakes': ed['retakes'], 'raw_words': len(raw_words), 'insert_fails': fails,
                 'inserts_used': plan.get('used'), 'aligned': plan.get('aligned'), 'plan': os.path.join(work, 'v_plan.json'),
-                'cuts_by': ed.get('by') or 'words', 'cuts_note': by_text, 'ear': (job.get('ear') or {}).get('stats')})
+                'chat': chat or None, 'cuts_by': ed.get('by') or 'words', 'cuts_note': by_text, 'ear': (job.get('ear') or {}).get('stats')})
     return res
 
 

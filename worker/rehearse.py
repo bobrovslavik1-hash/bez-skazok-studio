@@ -52,6 +52,18 @@ LAY = {'source_media': 'split', 'wikimedia': 'split', 'stock': 'split', 'screens
        'quote': 'card', 'number': 'card', 'callout': 'card'}
 
 
+def cover_line(heading, n=26):
+    """Строка обложки из заголовка сюжета: целые слова, до n знаков («ЧЕРНИГОВ: УДАР ПО ТОРГ» — 24.12)."""
+    out = ''
+    for w in str(heading or '').upper().split():
+        if out and len(out) + 1 + len(w) > n:
+            break
+        out = (out + ' ' + w).strip()
+    while ' ' in out and out.rsplit(' ', 1)[1].lower() in ('и', 'в', 'на', 'с', 'к', 'о', 'у', 'из', 'за', 'для', 'без', 'по', 'от', 'до', 'не'):
+        out = out.rsplit(' ', 1)[0]
+    return out.rstrip(' ,;:—–-')
+
+
 def short_script(script, long_id, answer):
     """Ответ в виде КН1 → сценарий коротких, как его кладёт узел «Разбор коротких» (то, что нужно КН2, КН3 и монтажному столу)."""
     ins = {str(i.get('marker')): i for i in script.get('inserts') or [] if isinstance(i, dict) and i.get('kind') in LAY}      # схемы и плашки в короткие не идут
@@ -79,7 +91,7 @@ def short_script(script, long_id, answer):
     return {'title': title, 'yt_title': title, 'yt_description': title, 'tags': [], 'format': 'vertical', 'segments': segs, 'chapters': [], 'shorts': [],
             'inserts': [dict(ins[m], v_layout=lay[m]) for m in lay], 'claims': [], 'sources': {},
             'v': {'from': long_id, 'seconds': 170, 'wpm': 150, 'words': sum(n_words(x['text']) for x in segs), 'layouts': lay, 'stories': stories, 'warnings': [],
-                  'cover': [str(x['heading']).upper()[:22] for x in stories[:2]], 'rehearsal': True}}
+                  'cover': [cover_line(x['heading']) for x in stories[:2]], 'rehearsal': True}}
 
 
 def compose(words, script, stories=5, target_words=230, target_s=170.0, long_id='', known=None):
