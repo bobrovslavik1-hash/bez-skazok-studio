@@ -134,13 +134,13 @@ for a, v in ((30, 31), (65, 62)):
     peers.note(P + 'norm', 'youtube', v, now=t + dt.timedelta(minutes=a))
 peers.rule_rise_fall(dirs, NOW, {}, 'main')
 check(not any(P + 'norm' in x for x in outbox()), 'обычный выпуск (×1) — тишина')
-# всплеск Facebook ×5 и шортс ×5,5 через 1 ч
+# всплеск Facebook и шортс ×5 через 3 ч
 t = ep(P + 'fb', 200)
-for a, v in ((60, 600), (185, 1600)):
+for a, v in ((60, 600), (120, 1100), (175, 1550), (185, 1600)):
     peers.note(P + 'fb', 'facebook', v, now=t + dt.timedelta(minutes=a))
     peers.note(P + 'fb', 'youtube_short', int(v * 0.55), item='s2', now=t + dt.timedelta(minutes=a))
 check(peers.rule_social_spike(dirs, NOW, {}, 'main') == 1 and 'Всплеск в Facebook' in outbox()[-1], 'всплеск Facebook (×5) — срочно, «отвечай в комментариях»')
-check(peers.rule_short_hit(dirs, NOW, {}, 'main') == 1 and 'Шортс выстрелил' in outbox()[-1] and 's2' in outbox()[-1], 'шортс ×5,5 к обычному (330 через 1 ч) — срочно')
+check(peers.rule_short_hit(dirs, NOW, {}, 'main') == 1 and 'Шортс выстрелил' in outbox()[-1] and 's2' in outbox()[-1], 'шортс ×5 к обычному (через 3 ч) — срочно')
 check('Видео по теме' in outbox()[-1] and 'комментарий со ссылкой' not in outbox()[-1], '22.12: совет — «Видео по теме» (ссылки в комментариях Shorts не нажимаются)')
 # 18.12: после полуночи по Софии (новый день) то же событие выпуска не приходит второй раз
 n_ob = len(outbox())
@@ -166,9 +166,84 @@ check(n == 1 and 'Шортсы ещё закрыты: 1 из 2' in last and 'М�
       'через 2 ч: какие шортсы ещё закрыты и ссылка, где открыть')
 check('около' in last, 'сколько обычно набирает открытый — из своих чисел')
 check(peers.rule_short_closed(dirs, NOW, {}, 'main') == 0, 'напоминание — одно на выпуск')
+# 24.12 (Главный план 9.1): события одного выпуска — одним сообщением и не раньше 2 часов, а не тремя за час (22 и 23.12)
+def early(eid, plat, pts, item=''):
+    for a_, v_ in pts:
+        peers.note(eid, plat, v_, item=item, now=T0 + dt.timedelta(minutes=a_))
+
+
+def about(eid, since=0):
+    return [x for x in outbox()[since:] if eid in x]
+
+
+T0 = ep(P + 'wave', 90, {'yt_shorts': {'s1': 'WaveOk', 's2': 'WaveShut'}, 'shorts': [{'name': 's2', 'title': 'Почему бьют по Киеву'}]})
+early(P + 'wave', 'facebook', ((60, 860), (85, 1200)))
+early(P + 'wave', 'youtube_short', ((60, 390), (85, 600)), 's1')
+early(P + 'wave', 'youtube_short', ((60, 0), (85, 0)), 's2')
+peers.rule_wave(dirs, NOW, {}, 'main')   # заодно уходит то, что осталось от выпусков выше
+check(not about(P + 'wave'), 'до 2 часов — тишина, даже если уже есть всплеск')
+early(P + 'wave', 'youtube_short', ((118, 1),), 's2')
+LATER = NOW + dt.timedelta(minutes=32)
+peers.rule_wave(dirs, LATER, {}, 'main')
+one = (about(P + 'wave') or [''])[0]
+check(len(about(P + 'wave')) == 1 and one.startswith('📣') and 'Закрыты шортсы: 1 из 2' in one and 'Почему бьют по Киеву' in one and 'WaveShut/edit' in one
+      and 'Facebook: 860 просмотров' in one and one.index('Закрыты') < one.index('Facebook'), 'через 2 часа — одно сообщение: закрытый шортс со ссылкой, потом всплеск')
+check('выстрелил' not in one, 'шортс на первом часу не судим: 390 просмотров (×6 к обычному) — ещё не «выстрелил»')
+rows = db.q("SELECT rule, urgent FROM studio_alerts WHERE key LIKE %s ORDER BY rule", (P + 'wave%',))
+check([(r['rule'], r['urgent']) for r in rows] == [('short_closed', False), ('social_spike', False), ('wave', True)],
+      'срочное одно; каждое событие записано отдельно — для месячного отчёта и чтобы не повторилось')
+peers.rule_wave(dirs, LATER + dt.timedelta(minutes=5), {}, 'main')
+check(len(about(P + 'wave')) == 1, 'через 5 минут — тишина')
+# одно событие — обычный текст; 0 в настройках возвращает прежнее поведение
+T0 = ep(P + 'solo', 130)
+early(P + 'solo', 'facebook', ((60, 900), (125, 1500)))
+peers.rule_wave(dirs, NOW, {}, 'main')
+check(len(about(P + 'solo')) == 1 and about(P + 'solo')[0].startswith('🔥 Всплеск в Facebook'), 'одно событие — его обычное сообщение')
+T0 = ep(P + 'apart', 70)
+early(P + 'apart', 'facebook', ((60, 900), (68, 1000)))
+db.set_setting('alerts:peers', {'wave_after': 0})
+peers.rule_wave(dirs, NOW, {}, 'main')
+check(len(about(P + 'apart')) == 1, "'wave_after': 0 в настройках — порознь и сразу, как раньше")
+db.set_setting('alerts:peers', {})
+# порог Threads и Facebook: 220 просмотров (17.12, за сутки вышло 380) — не всплеск, 461 (22.12, за сутки 11 тысяч) — всплеск
+for i in range(8):
+    T0 = NOW - dt.timedelta(minutes=(i + 2) * 1440)
+    early(f'{P}p{i}', 'threads', ((60, 12), (180, 33), (360, 34)))
+for name, v60 in (('weak', 220), ('good', 461)):
+    T0 = ep(P + name, 130)
+    early(P + name, 'threads', ((60, v60), (125, int(v60 * 1.2))))
+peers.rule_wave(dirs, NOW, {}, 'main')
+check(len(about(P + 'good')) == 1 and not about(P + 'weak'), 'всплеск — от 400 просмотров: 461 да, 220 нет')
+# 22.12: первые часы обычные, а за сутки ×44 и шортс ×3,6 — раньше обо всём этом молчали
+T0 = ep(P + 'boom24', 1450, {'yt_shorts': {'s1': 'BoomShort'}, 'shorts': [{'name': 's1', 'title': 'Мост и ракета'}]})
+early(P + 'boom24', 'youtube', ((60, 58), (180, 150), (360, 300), (1440, 3247)))
+early(P + 'boom24', 'youtube_short', ((60, 200), (180, 190), (360, 290), (1440, 3000)), 's1')
+peers.rule_rise_fall(dirs, NOW, {}, 'main')
+check(not about(P + 'boom24'), 'правило первых часов через сутки молчит — совет «сейчас самое время» опоздал бы')
+peers.rule_wave(dirs, NOW, {}, 'main')
+one = (about(P + 'boom24') or [''])[0]
+check(len(about(P + 'boom24')) == 1 and 'Выпуск взлетел: 3247 просмотров за сутки' in one and 'Шортс «Мост и ракета» выстрелил: 3000 просмотров за 24 ч' in one
+      and 'BoomShort/edit' in one, 'через сутки: взлёт выпуска и шортс (с названием и ссылкой) — одним сообщением')
+peers.rule_wave(dirs, NOW + dt.timedelta(minutes=5), {}, 'main')
+check(len(about(P + 'boom24')) == 1, 'и один раз')
+T0 = ep(P + 'calm24', 1450)
+early(P + 'calm24', 'youtube', ((60, 70), (180, 170), (360, 280), (1440, 1200)))
+peers.rule_wave(dirs, NOW, {}, 'main')
+check(not about(P + 'calm24'), '×2 за сутки — не взлёт, тишина')
+# ошибка в одном правиле: найденное другими уходит, а ошибка видна в общем отчёте
+T0 = ep(P + 'err', 130)
+early(P + 'err', 'facebook', ((60, 900), (125, 1500)))
+keep, peers.rule_day_rise = peers.rule_day_rise, lambda *a, **k: 1 / 0
+try:
+    peers.rule_wave(dirs, NOW, {}, 'main')
+    seen = ''
+except RuntimeError as ex:
+    seen = str(ex)
+peers.rule_day_rise = keep
+check('division by zero' in seen and len(about(P + 'err')) == 1, 'сломалось одно правило — остальные сработали, ошибка названа')
 # 18.12: «×912 к обычному шортсу» при медиане 1 — вместо кратности честное «обычно около N»
 check(peers.vs_usual({'x': 912, 'med': 1.0, 'ratio': 912.0}, 'шортс', 'шортсу') == 'а обычно шортс к этому времени набирает около 1'
-      and peers.vs_usual({'x': 330, 'med': 60.0, 'ratio': 5.5}, 'шортс', 'шортсу') == '×5.5 к обычному шортсу',
+      and peers.vs_usual({'x': 330, 'med': 60.0, 'ratio': 5.5}, 'шортс', 'шортсу') == '×5,5 к обычному шортсу' and peers.vs_usual({'x': 3247, 'med': 75.0, 'ratio': 43.29}) == '×43 к обычному',
       'кратность только при медиане ≥ 10, иначе «а обычно … около N»')
 
 # ---------- 5. «только запись»: итог суток, отписки, стоимость ----------

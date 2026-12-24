@@ -65,6 +65,10 @@ db.x("UPDATE studio_directions SET fx_alerts = 'TRUE', publish_youtube = 'TRUE',
 check(alerts.fire('t', 'k1', 'первое', True, now=NOON) == 'sent' and outbox() == ['первое'], 'срочное уходит в Telegram сразу')
 check(alerts.fire('t', 'k1', 'повтор', True, now=NOON + dt.timedelta(hours=3)) == 'dup' and len(outbox()) == 1, 'повтор за сутки не шлётся')
 check(alerts.fire('t', 'k1', 'завтра', True, now=NOON + dt.timedelta(days=1)) == 'sent', 'на следующий день — снова можно')
+# 24.12 (Главный план 9.1): 19.12 «копия не делалась» пришло в 17:29 и ещё раз сразу после полуночи — новый день не повод повторять
+EVE = NOON + dt.timedelta(days=3, hours=5, minutes=29)
+check(alerts.fire('t', 'k9', 'вечером', True, now=EVE) == 'sent' and alerts.fire('t', 'k9', 'после полуночи', True, now=EVE + dt.timedelta(hours=14)) == 'dup'
+      and alerts.fire('t', 'k9', 'не починили', True, now=EVE + dt.timedelta(hours=21)) == 'sent', 'та же поломка — не чаще раза в 20 часов')
 check(alerts.fire('t', 'k2', 'несрочное', False, now=NOON) == 'logged' and 'несрочное' not in outbox(),
       'несрочное только записано — в Telegram не идёт (вечерней сводки нет)')
 clean()

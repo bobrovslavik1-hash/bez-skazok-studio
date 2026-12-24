@@ -5,7 +5,8 @@
 Несрочное (итог суток, CTR, крючок, отписки, стоимость — шаг 2) только записывается в таблицу studio_alerts: его берут месячный
 отчёт (шаг 3) и команды бота (шаг 10), в Telegram оно само не приходит.
 
-fire(rule, key, text, urgent) — одно правило по одному ключу не чаще раза в сутки (день по Софии). Срочное — сразу в Telegram
+fire(rule, key, text, urgent) — одно правило по одному ключу не чаще раза в сутки (день по Софии), а с 24.12 — и не раньше чем через
+20 часов: 19.12 «копия не делалась» пришло в 17:29 и ещё раз сразу после полуночи. Срочное — сразу в Telegram
 через db.notify; ночью (00:00–07:00 по Софии) копится и приходит одним сообщением утром, кроме «не опубликовалось».
 С 4-го срочного за день в сообщении — подсказка «много — поднять пороги?» (норма 0–2 в день).
 
@@ -24,6 +25,8 @@ fire(rule, key, text, urgent) — одно правило по одному кл
                       (секретов — только когда ключ копий создан) или она не ушла в Telegram за 6 ч. Ночью копится до утра.
   17 short_closed   — шортсы ещё закрыты (22.12, peers.py): через 2 ч после публикации выпуска у шортса 0–2 просмотра — YouTube
                       держит загрузки через API закрытыми, открывает Алекс. Одно сообщение на выпуск со ссылками, что открыть.
+  wave              — одно сообщение о выпуске (24.12, Главный план 9.1, peers.rule_wave): закрытые шортсы, взлёт за сутки, шортс и
+                      всплеск вместе, не раньше чем через 2 часа после публикации.
 
 Переключатель «Алерты в Telegram» (fx_alerts) у направления. Выключен у всех — ничего не проверяется и не шлётся.
 Ошибка в одном правиле — запись в лог, остальные правила работают. Пороги — studio_settings 'alerts:cfg' (без правки кода).
@@ -42,6 +45,7 @@ PT = ZoneInfo('America/Los_Angeles')   # квота YouTube сбрасывает
 DEFAULTS = {
     'quiet_from': 0, 'quiet_to': 7,                  # тишина ночью, часы по Софии
     'urgent_warn': 3,                                # больше 3 срочных за день — подсказка поднять пороги
+    'repeat_h': 20,                                  # одно и то же — не чаще: новый день не повод повторить через 15 минут
     'pub_wait_min': 15, 'pub_max_h': 48,             # «не опубликовалось»: ждём 15 мин, старше 48 ч не смотрим
     'collect_wfs': ['Ap1dkyGC7V8tSNRu', 'MZ4I9BOoHeBnYWk7', 'DHw51MX7j19PgNND'],   # К8, К8-Р, К8-Б (ранние просмотры)
     'early_wf': '',
@@ -132,6 +136,9 @@ def fire(rule: str, key: str, text: str, urgent: bool = True, direction: str = '
     now = now or now_utc()
     c = cfg(ws)
     day = now.astimezone(TZ).date()
+    if db.q1('SELECT 1 AS x FROM studio_alerts WHERE workspace_id = %s AND rule = %s AND key = %s AND at > %s AND at <= %s LIMIT 1',
+             (ws, rule, str(key)[:300], now - dt.timedelta(hours=float(c['repeat_h'])), now)):
+        return 'dup'
     row = db.q1("INSERT INTO studio_alerts (workspace_id, rule, key, day, direction_id, text, urgent, data, at) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (workspace_id, rule, key, day) DO NOTHING RETURNING id",
                 (ws, rule, str(key)[:300], day, direction or None, text[:3500], bool(urgent), db.Jsonb(data or {}), now))

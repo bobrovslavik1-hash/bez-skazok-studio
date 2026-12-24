@@ -18,6 +18,14 @@
   только запись (для месячного отчёта и бота): 6 итог суток, 7 CTR упал, 8 слабый крючок, 11 отписки, 13 стоимость ИИ.
 Ровесников меньше 5 — молчим (первые дни после включения база набирается).
 
+24.12 (Главный план 9.1, пороги по данным 15–23.12):
+  - правила 9, 10 и 17 об одном выпуске — ОДНО сообщение, не раньше чем через 2 часа после публикации (rule_wave): 22 и 23.12 их
+    приходило по три за день. Каждое событие записано отдельно, «только запись». 'wave_after': 0 — порознь, как раньше;
+  - «взлетел за сутки» (rule_day_rise): 22.12 выпуск набрал 3247 против обычных 74 за 24 ч, а правило 4 смотрит только первые 7 часов;
+  - шортсы судим с 3 часов и до суток: на первом часу ×3,4 (22.12) и ×3,0 (23.12) к третьему часу стали ×1,1 и ×1,3 — YouTube раздаёт
+    первую тысячу показов в разное время. А 5097 за сутки (×3,6, 22.12) правило не видело: окно кончалось ровно на 24 ч;
+  - Threads и Facebook — от 400 просмотров, а не 200: 17.12 «всплеск» пришёл на 220, за сутки пост набрал 380.
+
 Переключатель «Просмотры первых суток» (fx_early_stats) — замеры и К8-Б; алерты — под «Алертами в Telegram» (fx_alerts).
 """
 import datetime as dt
@@ -35,8 +43,11 @@ YOUNG = 1440
 PLATS = ('youtube', 'facebook', 'threads', 'telegram', 'youtube_short')
 PLAT_RU = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'telegram': 'Telegram', 'youtube_short': 'шортсы YouTube'}
 DEFAULTS = {'peers_n': 20, 'peers_min': 5, 'z': 3.5, 'up_x': 1.8, 'down_x': 0.55, 'up_min': 100, 'down_base': 50,
-            'spike_x': 3.0, 'spike_min': 200, 'short_x': 3.0, 'short_min': 300, 'ctr_x': 0.7, 'ctr_impr': 1000,
-            'cost_x': 2.0, 'closed_after': 120}   # closed_after — через сколько минут после публикации напомнить о закрытых шортсах
+            'spike_x': 3.0, 'spike_min': 400, 'short_x': 3.0, 'short_min': 300, 'ctr_x': 0.7, 'ctr_impr': 1000,
+            'cost_x': 2.0, 'closed_after': 120,   # closed_after — через сколько минут после публикации напомнить о закрытых шортсах
+            'short_from': 180,              # шортс судим не раньше этого возраста, мин
+            'wave_after': 120,              # всплеск, шортс и закрытые шортсы — одним сообщением не раньше этого возраста; 0 — порознь
+            'day_x': 5.0, 'day_min': 300}   # «взлетел за сутки»: во сколько раз и от скольких просмотров
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS studio_stats_early (
@@ -300,12 +311,22 @@ def _fire_once(rule: str, key: str, txt: str, urgent: bool, d: str, data: dict, 
     return _fire(rule, key, txt, urgent, d, data, now, ws)
 
 
+def _event(out, rule: str, key: str, txt: str, short: str, d: str, data: dict, e: str, age: int, now: dt.datetime, ws: str) -> int:
+    """Событие выпуска: out нет — своё сообщение сразу; out — список, из которого rule_wave соберёт одно (short — строка для него)."""
+    if out is None:
+        return int(_fire_once(rule, key, txt, True, d, data, now, ws) == 'sent')
+    if _once(rule, key, ws):
+        out.append({'rule': rule, 'key': key, 'txt': txt, 'short': short, 'd': d, 'data': data, 'e': e, 'age': age})
+    return 0
+
+
 def vs_usual(cm: dict, who: str = '', dat: str = '') -> str:
     """«×N к обычному…» — только если обычное не около нуля. Медиана < 10 → честно: «а обычно … набирает около N»
     (18.12: «×912 к обычному шортсу» при медиане 1 — число без смысла)."""
     med = float(cm.get('med') or 0)
     if cm.get('ratio') and med >= 10:
-        return f"×{cm['ratio']} к обычному{(' ' + dat) if dat else ''}"
+        r = float(cm['ratio'])
+        return f"×{int(round(r)) if r >= 10 else f'{r:.1f}'.replace('.', ',')} к обычному{(' ' + dat) if dat else ''}"   # ×43, ×3,6
     return f"а обычно {who or 'выпуск'} к этому времени набирает около {int(round(med))}"
 
 
@@ -356,8 +377,23 @@ def rule_rise_fall(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
     return sent
 
 
-def rule_social_spike(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
-    """9 — всплеск Facebook / Threads: просмотры ≥ 3× медианы ровесников площадки (и не меньше 200)."""
+def rule_day_rise(dirs: set, now: dt.datetime, ac: dict, ws: str, out: list | None = None) -> int:
+    """4 за сутки (24.12) — выпуск взлетел: за 24 ч ≥ 5× медианы ровесников и не меньше 300 просмотров. YouTube. Без z: у молодого
+    канала разброс такой, что 22.12 при ×44 вышло всего z = 3,74. Ключ общий с «взлетает» — об одном выпуске одно сообщение."""
+    c, sent = cfg(ws), 0
+    for d, e, t, age in _young_eps(dirs, now, ws, YOUNG + 420):
+        own = _series([e], 'youtube', ws).get((e, '')) if age >= YOUNG else None
+        cm = compare(value_at(own, YOUNG), peers_at(d, 'youtube', YOUNG, t, e, ws, c), c) if own else None
+        if cm and cm['ratio'] and cm['ratio'] >= float(c['day_x']) and cm['x'] >= float(c['day_min']):
+            num = f"{int(cm['x'])} просмотров за сутки, {vs_usual(cm)} (медиана {int(cm['med'])} у {cm['n']} прошлых выпусков)"
+            todo = 'Ответь на свежие комментарии, закрепи свой и поставь этот выпуск в «Видео по теме» у шортсов.'
+            sent += _event(out, 'yt_rise', e, f'🚀 Выпуск взлетел: «{_title(e)}» — {num}.\n{todo}', f'🚀 Выпуск взлетел: {num}. {todo}',
+                           d, {**cm, 'age': 'h24'}, e, age, now, ws)
+    return sent
+
+
+def rule_social_spike(dirs: set, now: dt.datetime, ac: dict, ws: str, out: list | None = None) -> int:
+    """9 — всплеск Facebook / Threads: просмотры ≥ 3× медианы ровесников площадки (и не меньше 400)."""
     c, sent = cfg(ws), 0
     for d, e, t, age in _young_eps(dirs, now, ws, YOUNG):
         eps = None
@@ -376,38 +412,47 @@ def rule_social_spike(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
                 if cm['ratio'] and cm['ratio'] >= float(c['spike_x']) and cm['x'] >= float(c['spike_min']):
                     txt = (f"🔥 Всплеск в {PLAT_RU[p]}: «{_title(e)}» — {int(cm['x'])} просмотров за {AGE_RU[k]}, {vs_usual(cm, 'пост')}.\n"
                            "Отвечай в комментариях, пока пост на волне.")
-                    sent += _fire_once('social_spike', f'{e}:{p}', txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
+                    short = (f"🔥 {PLAT_RU[p]}: {int(cm['x'])} просмотров за {AGE_RU[k]}, {vs_usual(cm, 'пост')}. "
+                             'Отвечай в комментариях, пока пост на волне.')
+                    sent += _event(out, 'social_spike', f'{e}:{p}', txt, short, d, {**cm, 'age': k}, e, age, now, ws)
                 break
     return sent
 
 
-def rule_short_hit(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
-    """10 — шортс выстрелил: ≥ 3× медианы шортсов в том же возрасте (и не меньше 300)."""
+def rule_short_hit(dirs: set, now: dt.datetime, ac: dict, ws: str, out: list | None = None) -> int:
+    """10 — шортс выстрелил: ≥ 3× медианы шортсов в том же возрасте (и не меньше 300). Возраст 3 / 6 / 24 ч — первый час не судим."""
     c, sent = cfg(ws), 0
-    for d, e, t, age in _young_eps(dirs, now, ws, YOUNG):
+    ages = [x for x in AGES[:4] if x[1] >= int(c['short_from'])]
+    for d, e, t, age in _young_eps(dirs, now, ws, YOUNG + 420):
         own = {item: pts for (eid, item), pts in _series([e], 'youtube_short', ws).items()}
         if not own:
             continue
         eps = _episodes(d, ws)
         ser = _series([x for x, _ in eps], 'youtube_short', ws)
-        ids = ((db.q1('SELECT meta FROM k_episodes WHERE id = %s', (e,)) or {}).get('meta') or {}).get('yt_shorts') or {}
+        m = (db.q1('SELECT meta FROM k_episodes WHERE id = %s', (e,)) or {}).get('meta') or {}
+        ids = m.get('yt_shorts') or {}
+        names = {s.get('name'): f"«{s['title']}»" for s in (m.get('shorts') or []) if isinstance(s, dict) and s.get('title')}
         for item, pts in own.items():
-            for k, a in reversed(AGES[:4]):
+            for k, a in reversed(ages):
                 if a > age:
                     continue
                 cm = compare(value_at(pts, a), peers_at(d, 'youtube_short', a, t, e, ws, c, eps, ser), c)
                 if not cm:
                     continue
                 if cm['ratio'] and cm['ratio'] >= float(c['short_x']) and cm['x'] >= float(c['short_min']):
-                    txt = (f"⚡ Шортс выстрелил: «{_title(e)}», шортс {item} — {int(cm['x'])} просмотров за {AGE_RU[k]}, "
+                    who = names.get(item, item)
+                    txt = (f"⚡ Шортс выстрелил: {who} из «{_title(e)}» — {int(cm['x'])} просмотров за {AGE_RU[k]}, "
                            f"{vs_usual(cm, 'шортс', 'шортсу')}.\nПоставь ему «Видео по теме» → полный выпуск: ссылки в комментариях и описании Shorts не нажимаются."
                            + (f"\nhttps://studio.youtube.com/video/{ids[item]}/edit" if ids.get(item) else ''))
-                    sent += _fire_once('short_hit', f'{e}:{item}', txt, True, d, {**cm, 'age': k}, now, ws) == 'sent'
+                    short = (f"⚡ Шортс {who} выстрелил: {int(cm['x'])} просмотров за {AGE_RU[k]}, {vs_usual(cm, 'шортс', 'шортсу')}. "
+                             'Поставь ему «Видео по теме» → полный выпуск.'
+                             + (f"\nhttps://studio.youtube.com/video/{ids[item]}/edit" if ids.get(item) else ''))
+                    sent += _event(out, 'short_hit', f'{e}:{item}', txt, short, d, {**cm, 'age': k}, e, age, now, ws)
                 break
     return sent
 
 
-def rule_short_closed(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
+def rule_short_closed(dirs: set, now: dt.datetime, ac: dict, ws: str, out: list | None = None) -> int:
     """17 — шортсы ещё закрыты (22.12, задача 69): через 2 часа после публикации выпуска — одно сообщение со ссылками, какие открыть."""
     c, sent = cfg(ws), 0
     after = int(c['closed_after'])
@@ -428,7 +473,42 @@ def rule_short_closed(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
         usual = f' Открытый обычно набирает около {int(statistics.median(base))} за сутки, закрытый — ноль.' if len(base) >= 3 else ''
         txt = (f"🔒 Шортсы ещё закрыты: {len(shut)} из {len(own)} у «{_title(e)}».{usual}\n"
                'Открой доступ в Творческой студии YouTube (с телефона тоже можно):\n' + '\n'.join(rows))
-        sent += _fire_once('short_closed', e, txt, True, d, {'items': shut}, now, ws) == 'sent'
+        short = (f"🔒 Закрыты шортсы: {len(shut)} из {len(own)}.{usual}\nОткрой доступ в Творческой студии YouTube:\n" + '\n'.join(rows))
+        sent += _event(out, 'short_closed', e, txt, short, d, {'items': shut}, e, age, now, ws)
+    return sent
+
+
+def rule_wave(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
+    """9, 10, 17 и «взлетел за сутки» вместе (24.12, Главный план 9.1): не раньше чем через 2 часа после публикации — одно сообщение о
+    выпуске: какие шортсы закрыты, взлёт, какой шортс выстрелил, где всплеск. Одно событие — его обычный текст. То, что случится
+    позже, придёт отдельно, но каждое — один раз."""
+    after = int(cfg(ws).get('wave_after') or 0)
+    finders = (rule_short_closed, rule_day_rise, rule_short_hit, rule_social_spike)   # сначала то, что стоит ноль просмотров
+    if not after:
+        return sum(fn(dirs, now, ac, ws) for fn in finders)
+    found: list = []
+    errs = []
+    for fn in finders:
+        try:
+            fn(dirs, now, ac, ws, found)
+        except Exception as ex:   # noqa — одно правило с ошибкой не прячет остальные: сначала шлём найденное, потом говорим об ошибке
+            errs.append(f'{fn.__name__}: {ex}')
+    sent = 0
+    for e in dict.fromkeys(x['e'] for x in found):
+        ev = [x for x in found if x['e'] == e and x['age'] >= after]
+        if len(ev) == 1:
+            x = ev[0]
+            sent += _fire_once(x['rule'], x['key'], x['txt'], True, x['d'], x['data'], now, ws) == 'sent'
+        elif ev:
+            txt = f'📣 «{_title(e)}»\n\n' + '\n\n'.join(x['short'] for x in ev)
+            key = e + '|' + '+'.join(x['rule'] + x['key'][len(e):] for x in ev)   # другой набор событий — другое сообщение
+            st = _fire('wave', key, txt, True, ev[0]['d'], {'events': [x['key'] for x in ev]}, now, ws)
+            if st in ('sent', 'held'):
+                for x in ev:
+                    _fire(x['rule'], x['key'], x['txt'], False, x['d'], x['data'], now, ws)
+            sent += st == 'sent'
+    if errs:
+        raise RuntimeError('; '.join(errs)[:300])
     return sent
 
 
@@ -541,7 +621,7 @@ def rule_cost(dirs: set, now: dt.datetime, ac: dict, ws: str) -> int:
     return n
 
 
-RULES = [('4/5 взлёт и провал', rule_rise_fall), ('9 всплеск FB/Threads', rule_social_spike), ('10 шортс', rule_short_hit), ('17 шортсы закрыты', rule_short_closed)]
+RULES = [('4/5 взлёт и провал', rule_rise_fall), ('9/10/17 первые сутки выпуска', rule_wave)]
 SLOW = [('6 итог суток', rule_day_total), ('7 CTR', rule_ctr), ('8 крючок', rule_hook), ('11 отписки', rule_unsubs), ('13 стоимость', rule_cost)]
 # SLOW — только запись в таблицу, без Telegram: проверяются раз в час (alerts.run_once)
 
