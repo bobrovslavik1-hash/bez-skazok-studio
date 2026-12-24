@@ -453,6 +453,11 @@ LIGHT_CRF = os.environ.get('LIGHT_CRF', '16')
 LIGHT_STREAM = os.environ.get('LIGHT_STREAM', '1') != '0'
 
 
+# Звук в файле с телефона может начаться позже картинки (наушники, внешний микрофон) или прерваться. Без этого он сдвигался к началу, и вся
+# запись шла с голосом мимо губ, а вырезы — мимо слов (24.12, задача 83; у коротких — vertical.audio_map). На этом месте — тишина.
+AUDIO_FROM_0 = 'aresample=async=1:first_pts=0'
+
+
 def light_cmd(inp, p, out):
     """ffmpeg: тяжёлая запись → 1080p, 30 к/с, SDR. inp — параметры входа (['-i', путь] или с заголовками для ссылки)."""
     vf = ('scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic,' % (W, H)) + sdr_chain(p) + \
@@ -460,7 +465,7 @@ def light_cmd(inp, p, out):
     return (['ffmpeg', '-y', '-v', 'error'] + list(inp) + ['-map', '0:v:0', '-map', '0:a:0?', '-vf', vf,
             '-c:v', 'libx264', '-preset', LIGHT_PRESET, '-crf', LIGHT_CRF, '-g', '60', '-pix_fmt', 'yuv420p',
             '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
-            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out])
+            *(['-af', AUDIO_FROM_0] if p.get('audio') else []), '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out])
 
 
 def light_bar(jid, dur, label='Лёгкая копия 1080p', k='light'):
@@ -2566,7 +2571,7 @@ def asr_from_prev(ep, original=False, dirs=None):
 def _do_audio(ep):
     raw = os.path.join(epdir(ep), 'raw.mp4')
     out = os.path.join(epdir(ep), 'audio.mp3')
-    sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', out], timeout=1800)
+    sh(['ffmpeg', '-y', '-v', 'error', '-i', raw, '-vn', '-af', AUDIO_FROM_0, '-ac', '1', '-ar', '16000', '-b:a', '48k', out], timeout=1800)
     dur = probe(raw)['duration']
     try:  # доля ровных блоков: запись экрана > 0.25, камера < 0.08
         sc = screen_share(share_src(raw), dur) if np is not None else None
@@ -3123,7 +3128,7 @@ def soft_cut_chain(bounds):
 def cut_audio(expr, denoise=False, bounds=None):
     """Звук по плану; denoise — чистка голоса: срез гула ниже 70 Гц и шумодав (afftdn) перед выравниванием громкости.
     bounds — склейки в новом времени: на каждой мягкий переход (edl.soft_cuts)."""
-    return ("aresample=48000,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,%s%sloudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+    return ("aresample=48000:async=1:first_pts=0,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,%s%sloudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
             % (expr, soft_cut_chain(bounds or []), 'highpass=f=70,afftdn=nr=10:nf=-40:tn=1,' if denoise else ''))
 
 
@@ -3223,6 +3228,15 @@ def mask_mat(word):
 
 def mask_text(t):
     return re.sub(r'\S+', lambda m: mask_mat(m.group()), str(t or ''))
+
+
+def real_srt(text, at):
+    """Субтитры для YouTube: время плана → где это место в ролике на самом деле (at — из real_time)."""
+    def fix(m):
+        h, mi, sec, ms = map(int, m.groups())
+        t = max(0, int(round(1000.0 * at(h * 3600 + mi * 60 + sec + ms / 1000.0))))
+        return '%02d:%02d:%02d,%03d' % (t // 3600000, t // 60000 % 60, t // 1000 % 60, t % 1000)
+    return re.sub(r'(\d\d):(\d\d):(\d\d),(\d\d\d)', fix, str(text or ''))
 
 
 def mat_spans(words, pad=40):
@@ -4700,7 +4714,7 @@ def do_render(ep, edl):
         os.replace(final + '.tmp.mp4', final)
     srt = os.path.join(out, 'subs.srt')
     with open(srt, 'w', encoding='utf-8') as f:
-        f.write(mask_text(edl.get('srt') or '') if edl.get('bleep', True) else (edl.get('srt') or ''))
+        f.write(real_srt(mask_text(edl.get('srt') or '') if edl.get('bleep', True) else (edl.get('srt') or ''), real))
     shorts = []
     # шортс из записи экрана: экран целиком сверху (edl.shorts_layout = 'auto' — сами понимаем, экран это или камера; 'fit'; 'crop' — как раньше)
     lay, short_fit = str(edl.get('shorts_layout') or 'auto'), False
@@ -4817,6 +4831,9 @@ def do_render(ep, edl):
                             [{'name': x['name'], 'path': os.path.join(out, x['name'] + '.mp4')} for x in shorts], len(speed_win),
                             bool(zinfo is not None and zinfo > .25), OUTRO_EXT_S if has_bump else 0.0)
             fc['secs'] = int(time.time() - t0)
+            lag_ = (chunk_info or {}).get('lag_ms') or 0
+            if abs(lag_) >= 100:   # 24.12: губы файл не выдаёт — ни чёрного кадра, ни тишины; считаем кадры
+                fc['warn'].append('губы расходятся с голосом до %.1f с (к %s) — посмотри это место' % (abs(lag_) / 1000.0, _mmss(chunk_info.get('lag_at_s') or 0)))
         except Exception as e:
             print('проверка файла не сработала:', e, flush=True)
             warn('Проверка готового файла не сработала — ролик без неё')
@@ -5072,6 +5089,16 @@ def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0)
     return {'stop': stop, 'warn': warn, 'info': info}
 
 
+def chunk_frames(pk, gaps, h0):
+    """Сколько кадров должно выйти в куске ролика: по этим же границам режется звук (cut_audio, gap_audio). h0 — где кусок начинается, с, без вклеек."""
+    n = 0
+    for p in pk:
+        a, b, sp = seg(p)
+        n += (max(0, int(round(grid(b) * FPS)) - int(round(grid(a) * FPS))) + sp - 1) // sp
+    h1 = h0 + sum(seg_len(p) for p in pk)
+    return n + sum(int(round(d * FPS)) for h, d in (gaps or []) if h0 - 1e-6 <= h < h1 - 1e-6)
+
+
 def plan_chunks(keep, chunk_s):
     """Куски записи для монтажа по частям: подряд идущие куски плана, примерно по chunk_s секунд ролика.
     Длинный обычный кусок режем по сетке кадров; ускоренный («×3») не режем."""
@@ -5274,6 +5301,7 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
     if len(chunks) < 2:
         raise RuntimeError('ролик короткий — по кускам не нужно')
     parts, temp, off, h0 = [], [], 0, 0.0
+    want, lag, lag_at = 0, 0, 0.0   # 24.12: сколько кадров должно быть по звуку — картинка и голос не должны разойтись
     redo = []   # 15.12: куски, собранные заново: [номер, с какой по какую секунду ролика]
 
     def build(i, pk, h0_, T0_):
@@ -5329,6 +5357,7 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
         for i, pk in enumerate(chunks):
             T0 = off / float(FPS)
             b_ = pre[i] if pre else build(i, pk, h0, T0)
+            want += chunk_frames(pk, gaps, h0)
             h0 += b_['hl']
             args, script, part = b_['args'], b_['script'], b_['part']
             T1 = vtotal if b_['last'] else T0 + b_['hl'] + b_['gl']
@@ -5375,6 +5404,10 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                                                                ' (без изменений — взят готовый)' if hit else ''), flush=True)
             parts.append(part)
             off += n
+            if not b_['last'] and abs(off - want) > abs(lag):   # в последнем куске ещё энд-карта
+                lag, lag_at = off - want, off / float(FPS)
+        if lag:
+            print('картинка и голос разошлись: %+d кадров к %s' % (lag, _mmss(lag_at)), flush=True)
         tv, ta = time.time() - tv, time.time()
         audio = os.path.join(out, 'audio.m4a')
         temp.append(audio)
@@ -5403,7 +5436,7 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                     except OSError:
                         pass
             print('пересборка по кускам: готовыми взято %d из %d%s' % (reused, len(chunks), (' (у прошлого номера — %d)' % from_prev) if from_prev else ''), flush=True)
-        res = {'chunks': len(chunks), 'reused': reused, 'redo': redo}
+        res = {'chunks': len(chunks), 'reused': reused, 'redo': redo, 'lag_ms': int(round(1000.0 * lag / FPS)), 'lag_at_s': round(lag_at, 1)}
         if cuts:   # 10.12: сколько взято у прошлого номера выпуска и сколько шло видео / звук / склейка
             res.update(mode='cuts', from_prev=from_prev, secs={'video': int(tv), 'audio': int(ta), 'concat': int(time.time() - tc)})
         return res

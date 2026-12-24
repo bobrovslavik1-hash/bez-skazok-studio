@@ -154,5 +154,15 @@ check(res['chunks']['mode'] == 'cuts' and res['chunks']['chunks'] >= 3, 'мон�
 out_ = app.epdir(ep, 'out')
 verify(os.path.join(out_, 'final.mp4'), keep, joints, mats, 'выпуск')
 verify(os.path.join(out_, 'short1.mp4'), part, (), [m for m in mats if part[0][0] <= m[0] <= part[-1][1]], 'шортс')
+# сервер сам видит, если картинка и голос разошлись: по числу кадров в кусках
+check(res['chunks']['lag_ms'] == 0, 'самопроверка: кадров в кусках столько же, сколько в звуке', res['chunks']['lag_ms'])
+nb = app.nb_frames
+app.nb_frames = lambda path: nb(path) - (2 if os.sep + 'chunks' + os.sep in path else 0)      # будто каждый кусок вышел на два кадра короче
+again = app.do_render(ep, dict(edl, shorts=[], file_check=True))
+app.nb_frames = nb
+check(again['chunks']['reused'] == again['chunks']['chunks'] and again['chunks']['lag_ms'] <= -100 and any('губы' in x for x in again['file_check']['warn']),
+      'самопроверка: разошлись — в проверке файла строка «губы расходятся с голосом»', again['file_check']['warn'])
+fine = app.do_render(ep, dict(edl, shorts=[], file_check=True))
+check(fine['chunks']['lag_ms'] == 0 and not any('губы' in x for x in fine['file_check']['warn']), 'самопроверка: всё на месте — лишней строки нет', fine['file_check']['warn'])
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)
