@@ -1897,12 +1897,104 @@ def _rehearse_files(folder):
     return out
 
 
+# 24.12 (задача 83) перепутал папку: длинную положил в папку коротких (или наоборот). Раньше процесс той папки забирал чужой файл — час сервера
+# и ролик не того формата, а переложенный потом файл уже не брал никто (k_files помнит его номер). Теперь новый файл сначала смотрим (ffprobe
+# прямо с Диска, 1–3 с) и показываем тому процессу, чей он: стоя и до 15 минут — короткие, лёжа и от 10 минут — длинные. Всё, что между, — как
+# лежит. Какая папка чья, говорит Студия (/drive/pair, переключатель fx_v_route у коротких). Не вышло посмотреть — тоже как лежит.
+PAIR_FILE = os.path.join(STATE, 'folder_pair.json')
+KINDS_FILE = os.path.join(STATE, 'file_kinds.json')
+KIND_SHORT_MAX_S, KIND_LONG_MIN_S = 15 * 60, 10 * 60
+KIND_FRESH_S = 2 * 86400       # старше двух суток не смотрим: они давно разобраны
+KIND_LOOKS, KIND_WAIT_S = 6, 35.0   # столько файлов и секунд за один вопрос n8n (ответ он ждёт минуту)
+KIND_LOCK = threading.Lock()
+
+
+def file_kind(w, h, dur):
+    if not (w and h and dur):
+        return ''
+    if h > w:
+        return 'short' if dur <= KIND_SHORT_MAX_S else ''
+    return 'long' if w > h and dur >= KIND_LONG_MIN_S else ''
+
+
+def _drive_look(fid, token, timeout=15.0):
+    """Ширина, высота (с учётом поворота) и длина видео на Диске — без скачивания."""
+    url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(fid, 120)
+    r = subprocess.run(['ffprobe', '-v', 'error', '-headers', 'Authorization: Bearer %s\r\n' % token, '-select_streams', 'v:0', '-show_entries',
+                        'format=duration:stream=width,height:stream_tags=rotate:stream_side_data=rotation', '-of', 'json', url],
+                       capture_output=True, text=True, timeout=max(1.0, timeout))
+    js = json.loads(r.stdout or '{}')
+    st = (js.get('streams') or [{}])[0]
+    w, h = int(st.get('width') or 0), int(st.get('height') or 0)
+    turns = [x.get('rotation') for x in st.get('side_data_list') or []] + [(st.get('tags') or {}).get('rotate')]
+    if any(abs(int(float(x))) % 180 == 90 for x in turns if x not in (None, '')):
+        w, h = h, w
+    return w, h, float((js.get('format') or {}).get('duration') or 0)
+
+
+def _kind_of(f, token, left):
+    """Чей это файл: long, short или '' (решает папка). left — сколько ещё файлов и до какого времени можно смотреть: [n, срок]."""
+    if not str(f.get('mimeType') or '').startswith('video/') or time.time() - _iso_ts(f.get('createdTime')) > KIND_FRESH_S:
+        return ''
+    k = _read_json(KINDS_FILE).get(f['id'])
+    if k is None and left[0] > 0 and time.time() < left[1]:
+        left[0] -= 1
+        try:
+            w, h, dur = _drive_look(f['id'], token, min(15.0, left[1] - time.time()))
+        except Exception as e:  # noqa — не посмотрели: решает папка
+            print('перепутанная папка: %s не открылся — %s' % (f.get('name'), str(e).replace(token, '***')[:160]), flush=True)
+            return ''
+        if not (w and h and dur):            # Диск ответил пусто — не запоминаем: в следующий раз посмотрим снова
+            return ''
+        k = {'kind': file_kind(w, h, dur), 'w': w, 'h': h, 's': round(dur, 1), 'at': int(time.time())}
+        with KIND_LOCK:                      # К5 и КН3 спрашивают одновременно
+            known = dict(_read_json(KINDS_FILE), **{f['id']: k})
+            known = dict(sorted(known.items(), key=lambda x: x[1].get('at') or 0)[-200:])
+            with open(KINDS_FILE + '.tmp', 'w', encoding='utf-8') as fh:
+                json.dump(known, fh)
+            os.replace(KINDS_FILE + '.tmp', KINDS_FILE)
+    return (k or {}).get('kind') or ''
+
+
+def by_kind(folder, files, token):
+    """Файлы папки без чужих + свои, лежащие в соседней папке. Пары нет или что-то сломалось — список папки как есть."""
+    try:
+        pair = _read_json(PAIR_FILE)
+        folder = str(folder or '')
+        if not pair.get('on') or not pair.get('long') or not pair.get('short') or pair['long'] == pair['short'] or folder not in (pair['long'], pair['short']):
+            return files
+        mine, other = ('long', pair['short']) if folder == pair['long'] else ('short', pair['long'])
+        left = [KIND_LOOKS, time.time() + KIND_WAIT_S]
+        out = [f for f in files if _kind_of(f, token, left) in ('', mine)]
+    except Exception as e:  # noqa — разбор папок не должен держать монтаж
+        print('перепутанная папка: не разобрался — %s' % str(e)[:200], flush=True)
+        return files
+    try:
+        for f in _drive_children(other, token):
+            if _kind_of(f, token, left) == mine:
+                out.append(dict(f, name='%s (лежала в папке %s)' % (f.get('name') or 'запись', 'коротких' if mine == 'long' else 'длинных')))
+    except Exception as e:  # noqa — соседняя папка не открылась: через две минуты спросят снова
+        print('перепутанная папка: соседняя не открылась — %s' % str(e).replace(token, '***')[:200], flush=True)
+    return out
+
+
+@app.post('/drive/pair')
+async def drive_pair(req: Request):
+    b = await req.json()
+    pair = {'on': bool(b.get('on')), 'long': clean(b['long'], 120) if b.get('long') else '', 'short': clean(b['short'], 120) if b.get('short') else ''}
+    if _read_json(PAIR_FILE) != pair:
+        with open(PAIR_FILE + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(pair, f)
+        os.replace(PAIR_FILE + '.tmp', PAIR_FILE)
+    return dict(pair, ok=True)
+
+
 MC_SEEN = {}   # 06.12: подпапки выпусков, которые видел К5 (для «Хода выпуска»: «вижу 2 записи, начну через минуту»)
 
 
 def do_drive_list(folder, subfolders=False):
     token = gtoken()
-    files = _drive_children(folder, token)
+    files = by_kind(folder, _drive_children(folder, token), token)
     if not subfolders:
         return {'files': files + _rehearse_files(folder)}
     # 06.12 NODA: подпапка = выпуск из нескольких записей (ноутбук + телефон). Готовая подпапка отдаётся К5 одним «видео»

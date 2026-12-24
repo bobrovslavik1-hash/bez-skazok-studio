@@ -1301,6 +1301,40 @@ def desk_poll_once(ws: str = config.WORKSPACE) -> int:
     return done
 
 
+# ---------- перепутал папку (24.12, задача 83) ----------
+# Сервер монтажа сам смотрит новую запись (стоя или лёжа, сколько минут) и отдаёт её своему процессу: КН3 — короткие, К5 — длинные, —
+# в какой бы из двух папок она ни лежала (worker/app.py by_kind). Какая папка чья, знает Студия: говорит серверу сразу после перемены
+# и раз в 10 минут. Выключатель — «Перепутал папку» у коротких (fx_v_route).
+LONG_DIR = 'news'              # длинные этой пары — как у КН1
+_PAIR = {'sent': None, 'at': 0.0, 'looked': 0.0}
+
+
+def folder_pair(ws: str = config.WORKSPACE) -> dict:
+    """{on, long, short}: папки Диска. on — разбирать перепутанное: обе папки заданы, разные, и монтаж обеих включён (иначе запись не взял бы никто)."""
+    from . import directions
+    s = _short_dir(ws)
+    try:
+        lng = directions.get(LONG_DIR, ws) or {}
+    except LookupError:
+        lng = {}
+    a, b = str(lng.get('drive_folder_id') or '').strip(), str(s.get('drive_folder_id') or '').strip()
+    return {'on': bool(s.get('fx_v_route') and s.get('enabled') and s.get('fx_v_montage') and lng.get('enabled') and a and b and a != b), 'long': a, 'short': b}
+
+
+def push_pair_once(ws: str = config.WORKSPACE, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    if now - _PAIR['looked'] < 60:
+        return False
+    _PAIR['looked'] = now
+    p = folder_pair(ws)
+    if p == _PAIR['sent'] and now - _PAIR['at'] < 600:
+        return False
+    from . import montage
+    montage._worker('POST', '/drive/pair', timeout=15, json=p)
+    _PAIR.update(sent=p, at=now)
+    return True
+
+
 def desk_loop() -> None:
     import logging
     log = logging.getLogger('studio.shorts')
@@ -1310,6 +1344,10 @@ def desk_loop() -> None:
             desk_poll_once()
         except Exception as e:  # noqa — цикл не должен умирать
             log.warning('стол коротких: %s', e)
+        try:
+            push_pair_once()
+        except Exception as e:  # noqa — сервер монтажа занят или ещё старый: через минуту снова
+            log.info('папки длинных и коротких: %s', e)
         time.sleep(15)
 
 

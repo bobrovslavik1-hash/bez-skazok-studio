@@ -759,6 +759,8 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_transitions TEXT NOT
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_len_check TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_face TEXT NOT NULL DEFAULT 'TRUE';
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_intro TEXT NOT NULL DEFAULT 'FALSE';
+-- 24.12 (задача 83): перепутал папку — запись всё равно попадёт в свой монтаж (сервер монтажа /drive/pair, shorts.push_pair_once)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_v_route TEXT NOT NULL DEFAULT 'TRUE';
 -- пресеты раскладок кадра коротких: JSON с версиями (сохранить — новая версия и действующая; «Вернуть» — старая действующей)
 CREATE TABLE IF NOT EXISTS studio_layout_presets (
   workspace_id TEXT NOT NULL DEFAULT 'main', name TEXT NOT NULL, version INT NOT NULL, data JSONB NOT NULL,

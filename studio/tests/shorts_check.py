@@ -744,5 +744,36 @@ check(cron3['parameters']['rule']['interval'][0]['expression'] == '1-59/2 * * * 
 db.x("DELETE FROM k_episodes WHERE id IN ('short-rec', 'short-new')")
 
 db.x("DELETE FROM studio_directions WHERE id = 'hz'")
+# ---------- 24.12 (задача 83): перепутал папку ----------
+told = []
+montage._worker = lambda method, path, timeout=60, **kw: told.append((method, path, kw.get('json'))) or {'ok': True}
+db.x("INSERT INTO studio_directions (workspace_id, id, name, enabled, drive_folder_id) VALUES ('main', 'news', 'Новости', 'TRUE', 'LONGF') "
+     "ON CONFLICT (workspace_id, id) DO UPDATE SET enabled = 'TRUE', drive_folder_id = 'LONGF'")
+db.x("UPDATE studio_directions SET enabled = 'TRUE', fx_v_montage = 'TRUE', fx_v_route = 'TRUE', drive_folder_id = 'SHORTF' WHERE id = 'short_day'")
+check(directions.get('short_day')['fx_v_route'] is True and 'fx_v_route' in directions.FLAGS, 'переключатель «Перепутал папку» есть и включён')
+check(shorts.folder_pair() == {'on': True, 'long': 'LONGF', 'short': 'SHORTF'}, 'пара папок: длинные и короткие', shorts.folder_pair())
+shorts._PAIR.update(sent=None, at=0.0, looked=0.0)
+check(shorts.push_pair_once(now=1000) and told == [('POST', '/drive/pair', {'on': True, 'long': 'LONGF', 'short': 'SHORTF'})], 'серверу монтажа сказали', told)
+check(not shorts.push_pair_once(now=1030) and not shorts.push_pair_once(now=1100) and len(told) == 1, 'ничего не поменялось — не повторяем')
+check(shorts.push_pair_once(now=1700) and len(told) == 2, 'раз в 10 минут — ещё раз (сервер могли пересобрать)')
+for q, why in (("fx_v_route = 'FALSE'", 'выключили переключатель'), ("fx_v_montage = 'FALSE'", 'монтаж коротких выключен'), ("drive_folder_id = 'LONGF'", 'папка одна и та же'), ("drive_folder_id = ''", 'папки нет')):
+    db.x("UPDATE studio_directions SET fx_v_montage = 'TRUE', fx_v_route = 'TRUE', drive_folder_id = 'SHORTF' WHERE id = 'short_day'")
+    db.x("UPDATE studio_directions SET " + q + " WHERE id = 'short_day'")
+    check(shorts.folder_pair()['on'] is False, 'не разбираем: ' + why)
+db.x("UPDATE studio_directions SET fx_v_montage = 'TRUE', fx_v_route = 'FALSE', drive_folder_id = 'SHORTF' WHERE id = 'short_day'")
+check(shorts.push_pair_once(now=1800) and told[-1][2]['on'] is False, 'перемену сервер узнаёт в течение минуты', told[-1])
+
+
+def _down(*a, **k):
+    raise montage.MontageError('сервер монтажа не ответил')
+
+
+montage._worker = _down
+db.x("UPDATE studio_directions SET fx_v_route = 'TRUE' WHERE id = 'short_day'")
+try:
+    shorts.push_pair_once(now=1900)
+    check(False, 'сервер молчит — ошибка видна циклу')
+except montage.MontageError:
+    check(shorts._PAIR['sent']['on'] is False, 'сервер не ответил — через минуту скажем снова')
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
 sys.exit(1 if fails else 0)
