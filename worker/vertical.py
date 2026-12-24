@@ -115,7 +115,10 @@ def frames(t):
 
 
 def sel_expr(ranges):
-    return '+'.join('gte(t,%.4f)*lt(t,%.4f)' % (grid(a), grid(b)) for a, b in ranges if grid(b) > grid(a))
+    """Какие кадры оставить: с frames(a) по frames(b) − 1. Границы — на полкадра раньше (24.12, задача 82): время ровно на кадре после округления
+    до 4 знаков то теряло кадр, то прибавляло — на 28 кусках ролик ушёл от плана на 0,97 с, а с ним субтитры и вставки. Звук режется
+    порциями в один кадр (asetnsamples=1600) по тем же границам, поэтому не расходится с картинкой."""
+    return '+'.join('gte(t,%.4f)*lt(t,%.4f)' % ((frames(a) - 0.5) / FPS, (frames(b) - 0.5) / FPS) for a, b in ranges if frames(b) > frames(a))
 
 
 def cut_bounds(keep):
@@ -1404,6 +1407,9 @@ def build_audio(plan, ctx, total, out):
 
 
 # ---------- ролик целиком ----------
+TAIL_MAX = 1.5   # на сколько секунд план может быть длиннее записи: столько тишины в конце просто не будет (24.12)
+
+
 def render(plan, work, out, vf_pre='', progress=None):
     """Монтажный план → готовый ролик 1080×1920. Возвращает итог: длина, проверка плана, сколько сегментов, время сборки."""
     import time
@@ -1432,8 +1438,12 @@ def render(plan, work, out, vf_pre='', progress=None):
                 raise VerticalError(f'нет файла вставки: {pth}')
             infos[pth] = probe(pth)
     hd = infos[host].get('duration') or 0
+    trimmed = 0.0
     if hd and hd + 0.2 < total:
-        raise VerticalError(f'ролик ведущего {hd:.1f} с короче плана {total:.1f} с')
+        end = int(hd * FPS) / FPS
+        if total - hd > TAIL_MAX or end - float(segs[-1]['t0']) < 0.5:   # не хватает заметного куска — это уже не хвост, а ошибка плана
+            raise VerticalError(f'ролик ведущего {hd:.1f} с короче плана {total:.1f} с')
+        trimmed, segs[-1]['t1'], total = round(total - end, 3), end, end   # весь голос на месте: отрезаем только то, чего в записи нет
     assets = build_assets(plan, preset, os.path.join(work, 'gfx'))
     ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
            'cues': cues([w for w in plan.get('words') or [] if len(w) >= 3], **_cue_args(preset)),
@@ -1536,7 +1546,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
             'len_ok': (abs(body - tgt) <= tol + 1e-6 and fin['duration'] <= max_total + 0.05) if on('fx_v_len_check') else None,
-            'face': ctx['face'], 'intro': intro_res, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
+            'face': ctx['face'], 'tail_trim': trimmed or None, 'intro': intro_res, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
             'seconds': round(time.time() - t_start, 1)}
 
 
@@ -2077,7 +2087,16 @@ def _strong(tri):
     return sum(len(w) for w in tri) >= 9 and sum(1 for w in tri if w not in SHORT_W) >= 2
 
 
-def edit_keep(words, pause_cut=0.6, pause_keep=0.12, retakes=True, lead=0.15, tail=0.35, max_back=30):
+def _tail_end(last, tail, dur, start):
+    """Где кончается последний кусок: слово + хвост тишины, но не дальше конца записи. 24.12 (задача 82, репетиция): запись кончилась сразу
+    после последнего слова, план просил ещё 0,35 с — «ролик ведущего короче плана», монтаж вставал. dur не известен — как раньше."""
+    b = last + tail
+    if dur and dur > start + 0.1:
+        b = min(b, int(float(dur) * FPS) / FPS)
+    return b
+
+
+def edit_keep(words, pause_cut=0.6, pause_keep=0.12, retakes=True, lead=0.15, tail=0.35, max_back=30, dur=None):
     """Слова записи (секунды записи) → что оставить: дубли и паузы вырезаны.
     Дубль: та же тройка значимых слов сказана снова не дальше max_back слов назад — оставляем последний раз (как у длинных:
     «сбился — повтори фразу»), всё от начала прошлой попытки до новой — в вырез. Работает и для мнения своими словами
@@ -2111,7 +2130,7 @@ def edit_keep(words, pause_cut=0.6, pause_keep=0.12, retakes=True, lead=0.15, ta
         else:
             keep.append([a, b])
     keep[0][0] = max(0.0, kept[0][0] - lead)
-    keep[-1][1] = kept[-1][1] + tail
+    keep[-1][1] = _tail_end(kept[-1][1], tail, dur, keep[-1][0])
     out, off = _lay_out(keep, kept)     # слова во времени ролика: та же сетка кадров, что у cut()
     raw = ws[-1][1] + tail - max(0.0, ws[0][0] - lead)
     return {'keep': [[round(a, 3), round(b, 3)] for a, b in keep], 'words': out, 'retakes': retake_n,
@@ -2133,7 +2152,7 @@ def _lay_out(keep, kept):
     return out, off
 
 
-def edit_plan(words, script, pause_cut=0.6, pause_keep=0.12, retakes=True, pauses=True, lead=0.15, tail=0.35, ear=None):
+def edit_plan(words, script, pause_cut=0.6, pause_keep=0.12, retakes=True, pauses=True, lead=0.15, tail=0.35, ear=None, dur=None):
     """Паузы и дубли по сценарию — тем же кодом, что у длинных (plan.py; 22.12, задача 72). Прежнее правило «та же тройка слов в пределах
     30 слов — дубль» на записях 15–21.12 выбрасывало живой текст: «3 млрд евро и последние кластеры. … сегодня мы выплачиваем ещё 3 млрд евро»
     теряло всё между повторами. Итог — как у edit_keep. ear — итог «слуха» (ear.py): что ещё вырезать и вернуть."""
@@ -2146,7 +2165,7 @@ def edit_plan(words, script, pause_cut=0.6, pause_keep=0.12, retakes=True, pause
     kept = [w for i, w in enumerate(ws) if P.in_keep(P.s[i])]
     if not keep or not kept:
         raise VerticalError('план по сценарию ничего не оставил')
-    keep[0][0], keep[-1][1] = max(0.0, kept[0][0] - lead), kept[-1][1] + tail
+    keep[0][0], keep[-1][1] = max(0.0, kept[0][0] - lead), _tail_end(kept[-1][1], tail, dur, keep[-1][0])
     keep = [k for k in keep if k[1] - k[0] > 0.05]
     out, off = _lay_out(keep, kept)
     gone, n = sorted([a, b] for a, b in P.retakes if b > a), 0
@@ -2294,6 +2313,10 @@ def auto(job, work, out, vf_pre='', progress=None):
         raise VerticalError(f'в расшифровке {len(raw_words)} слов — это не запись коротких')
     sc = job.get('script') or {}
     kw = edit_args(job)
+    try:
+        kw['dur'] = probe((job.get('prepared') or {}).get('proxy') or job.get('host'))['duration']
+    except Exception:  # noqa — длину не узнали: план как раньше, хвост поправит render
+        kw['dur'] = None
     ed, by_text = None, ''
     if sc.get('segments') and on('fx_script_align'):     # 22.12 (задача 72): дубли по сценарию, как у длинных; не вышло — прежнее правило
         try:
@@ -2304,7 +2327,7 @@ def auto(job, work, out, vf_pre='', progress=None):
         except Exception as e:  # noqa
             ed, by_text = None, 'дубли по сценарию не сработали: ' + str(e)[:160]
     if ed is None:
-        ed = edit_keep(raw_words, pause_cut=kw['pause_cut'] if kw['pauses'] else 99.0, pause_keep=kw['pause_keep'], retakes=kw['retakes'])
+        ed = edit_keep(raw_words, pause_cut=kw['pause_cut'] if kw['pauses'] else 99.0, pause_keep=kw['pause_keep'], retakes=kw['retakes'], dur=kw['dur'])
     ins, fails = inserts_from_long(job.get('script') or {}, job.get('long_inserts') or [], os.path.join(work, 'inserts'), p)
     plan = auto_plan(job.get('script') or {}, ed['words'], ins, ed['total'], p)
     fails += [dict(x, kind=(ins.get(x['marker']) or {}).get('kind') or '') for x in plan.get('missed') or []]
