@@ -1,0 +1,137 @@
+"""Длинные новости: писк — на мате, «Радар» — на стыке тем, губы — вместе с голосом, сколько бы склеек ни было (24.12, задача 83).
+План считает время в миллисекундах, а ролик режется по кадрам: на каждой склейке набегала разница. На выпуске 24.12 (65 кусков) к концу писк
+отставал от мата на полсекунды: слово слышно, запикано соседнее. И громкость выключалась порциями по 0,1 с: начало мата было слышно под писком. Настоящий монтаж (do_render, куски по склейкам, вклейки под «Радар») на
+синтетике: белый каждый 15-й кадр и сигнал 2,5 кГц на нём, на «матах» — тон 400 Гц. Замер готового ролика.
+Запуск: python3 worker/tests/long_sync_test.py"""
+import os
+import random
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+os.environ.setdefault('MEDIA_DIR', tempfile.mkdtemp(prefix='lsync_'))
+os.environ.setdefault('STATE_DIR', tempfile.mkdtemp(prefix='lsync_s_'))
+import app  # noqa: E402
+
+fails, SR, GAP = 0, 48000, 1700
+
+
+def check(cond, msg, extra=''):
+    global fails
+    print(('ОК  ' if cond else 'ОШИБКА ') + msg + (('  ' + str(extra)) if extra != '' else ''))
+    fails += 0 if cond else 1
+
+
+# ---------- план: куски с границами мимо сетки кадров, вклейки на стыках, маты ----------
+random.seed(11)
+keep, t = [], 400
+while t < 176000:
+    b = t + random.randint(1700, 3900)
+    keep.append((t, b))
+    t = b + random.randint(180, 700)
+RAW_S = keep[-1][1] / 1000 + 2
+
+
+def to_out(r):
+    acc = 0
+    for a, b in keep:
+        if r <= b:
+            return acc + max(0, r - a)
+        acc += b - a
+    return acc
+
+
+joints = [keep[i][0] for i in (len(keep) // 4, len(keep) // 2, len(keep) * 4 // 5)]      # записи: с этого места — новая тема
+gaps = [to_out(j) for j in joints]
+final_ms = lambda r: to_out(r) + GAP * sum(1 for j in joints if r >= j)  # noqa: E731
+mats = [(a + 500, a + 900) for a, b in keep[3::4] if b - a > 1500]          # 0,4 с мата через полсекунды после начала куска
+words = []
+for a, b in keep:
+    for r in range(a + 60, b - 420, 480):
+        if not any(r < y + 60 and r + 400 > x - 60 for x, y in mats):
+            words.append([final_ms(r), final_ms(r + 400), 'слово'])
+words += [[final_ms(x), final_ms(y), 'блядь'] for x, y in mats]
+words.sort()
+edl = {'keep': [{'in_ms': a, 'out_ms': b} for a, b in keep], 'inserts': [], 'words': words, 'srt': '', 'gaps': [{'at_ms': g, 'dur_ms': GAP} for g in gaps],
+       'duration_ms': sum(b - a for a, b in keep), 'bumpers': False, 'cta': False, 'sfx': False, 'zoom': 'off', 'denoise': False, 'bleep': True, 'soft_cuts': True,
+       'chunk_s': 40, 'chunk_cache': True, 'chunk_by_cuts': True, 'shorts': [], 'file_check': False}
+
+# ---------- запись ----------
+ep = 'lsync-a'
+raw = os.path.join(app.epdir(ep), 'raw.mp4')
+n = int(RAW_S * SR)
+x, tt = np.zeros(n, np.float32), np.arange(int(0.03 * SR)) / SR
+tick = 0.5 * np.sin(2 * np.pi * 2500 * tt)
+for k in range(0, int(RAW_S * 30), 15):
+    if not any(a - 40 <= k * 1000 / 30 <= b + 10 for a, b in mats) and k * 1600 + len(tick) < n:
+        x[k * 1600:k * 1600 + len(tick)] += tick
+for a, b in mats:
+    i, j = a * SR // 1000, b * SR // 1000
+    x[i:j] += 0.4 * np.sin(2 * np.pi * 400 * np.arange(j - i) / SR)
+wav = os.path.join(app.epdir(ep), 'raw.wav')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', wav], input=x.tobytes(), check=True)
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', f"color=c=0x202020:s=640x360:r=30:d={RAW_S:.3f},drawbox=c=white:t=fill:enable='eq(mod(n,15),0)'", '-i', wav,
+                '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '12', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', raw], check=True)
+
+
+# ---------- замер ----------
+def band(x, hz, w=960, step=120):
+    """Громкость частоты hz по времени: окно 20 мс, шаг 2,5 мс."""
+    c = x * np.exp(-2j * np.pi * hz * np.arange(len(x)) / SR)
+    s = np.concatenate([[0], np.cumsum(c)])
+    return np.abs(s[w::step][:(len(x) - w) // step + 1] - s[:-w:step][:(len(x) - w) // step + 1]) / w
+
+
+def measure(path):
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vf', 'crop=iw/3:ih/3:0:0,scale=8:8,format=gray', '-f', 'rawvideo', '-fps_mode', 'passthrough', '-'], capture_output=True, check=True)
+    lum = np.frombuffer(r.stdout, np.uint8).reshape(-1, 64).mean(axis=1)
+    y = np.frombuffer(subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-ac', '1', '-ar', str(SR), '-f', 's16le', '-'], capture_output=True, check=True).stdout, np.int16) / 32768.0
+    return [int(i) for i in np.nonzero(lum > 128)[0]], len(lum), y
+
+
+def frames(ms):
+    return round(ms * 30 / 1000)
+
+
+# где что должно стоять: куски по сетке кадров, вклейка ровно на стыке
+want, at = [], 0
+for a, b in keep:
+    if a in joints:
+        at += round(GAP * 30 / 1000)
+    want += [(at + f - frames(a), f) for f in range(frames(a), frames(b)) if f % 15 == 0]
+    at += frames(b) - frames(a)
+total = at
+place = lambda ms: next(((s + (ms * 30 / 1000 - frames(a))) / 30 for s, a, b in spans if a <= ms <= b), None)  # noqa: E731
+spans, at = [], 0
+for a, b in keep:
+    at += round(GAP * 30 / 1000) if a in joints else 0
+    spans.append((at, a, b))
+    at += frames(b) - frames(a)
+
+res = app.do_render(ep, edl)
+white, nf, y = measure(os.path.join(app.epdir(ep, 'out'), 'final.mp4'))
+check(res['chunks']['mode'] == 'cuts' and res['chunks']['chunks'] >= 3, 'монтаж кусками, как у выпуска', (len(keep), 'склеек', res['chunks']['chunks'], 'куска'))
+near = lambda xs, v: min(xs, key=lambda q: abs(q - v)) - v if len(xs) else 9e9  # noqa: E731
+inner = [(o, f) for o, f in want if any(frames(a) + 2 <= f <= frames(b) - 3 for a, b in keep)]
+ev = [abs(near(white, o)) for o, _ in inner]
+check(abs(nf - total) <= 2 and max(ev) <= 1, 'картинка по плану', f'кадров {nf} из {total}, белые кадры мимо до {max(ev)} к.')
+tk = band(y, 2500)
+on = np.nonzero(tk > 0.35 * np.percentile(tk, 99.5))[0]
+ticks = [i * 120 / SR + 0.01 for k, i in enumerate(on) if k == 0 or i - on[k - 1] > 12]
+heard = [(o / 30, near(ticks, o / 30 + 0.005)) for o, f in inner if not any(x - 60 <= f * 1000 / 30 <= y_ + 30 for x, y_ in mats)]
+ea = [abs(d) for _, d in heard]
+check(max(ea) < 0.030, 'голос по плану и вместе с картинкой, паузы под «Радар» — ровно на стыке', f'сигналов {len(ea)}, мимо до {1000 * max(ea):.0f} мс')
+lo, hi, bad = band(y, 400), band(y, 1000), []
+ref = np.percentile(hi, 99.5)
+for a, b in mats:
+    i, j = int(place(a) * SR / 120), int(place(b) * SR / 120)
+    open_ = float(np.mean(lo[i:j - 8] > 0.12 * ref)) * (b - a)
+    if open_ > 5:
+        bad.append((f'{place(a):.0f} с', f'слышно {open_:.0f} из {b - a} мс'))
+check(not bad, f'писк закрывает мат целиком ({len(mats)} слов)', bad)
+print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')
+sys.exit(1 if fails else 0)
