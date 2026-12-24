@@ -24,7 +24,7 @@ LIKE_BEST = 0.85     # крайняя фраза чтения годится, е
 STRONG = 12          # столько совпавших слов — уже перечитка; меньше — цитата самого себя в своих словах
 NEAR_S, NEAR_W = 90.0, 200             # ближе — дубль найдёт plan.py (его окно 120 с и 250 слов, с запасом)
 SLACK = 4            # на столько слов сценария чтения могут не сойтись краями
-PAUSE_S = 0.8
+PAUSE_S, FIX_S = 0.8, 60.0             # пауза между попытками; одиночную фразу исправляют не позже минуты (или в самом конце записи)
 _END = re.compile(r'[.!?…]+[»"”)\]]*$')
 
 
@@ -141,14 +141,18 @@ def sentences(toks):
     return out
 
 
-def readings(rs):
+def readings(rs, sents):
     """Отрезки → чтения: подряд и вперёд. {a, b — слова записи, lo, hi — слова сценария, at, old — докуда он дочитал раньше}. Новое чтение — когда
     вернулся назад или перепрыгнул через то, что уже читал: перечитал кусок и продолжил с места, где остановился. Пропущенное и нигде не прочитанное
     чтение не рвёт."""
     out, top, seen = [], -1, set()
+
+    def skipped(a, b):   # между a и b — то, что он уже читал: дюжина слов или целая фраза
+        return sum(1 for i in range(a + 1, b) if i in seen) >= STRONG or any(
+            a < x and y < b and y - x >= 3 and sum(1 for i in range(x, y + 1) if i in seen) >= 0.6 * (y - x + 1) for x, y in sents)
     for r in rs:
         c = out[-1] if out else None
-        if c is not None and r['lo'] > c['hi'] and sum(1 for i in range(c['hi'] + 1, r['lo']) if i in seen) < STRONG:
+        if c is not None and r['lo'] > c['hi'] and not skipped(c['hi'], r['lo']):
             c.update(b=r['b'], hi=r['hi'], n=c['n'] + r['n'], at={**c['at'], **r['at']})
         else:
             out.append(dict(r, old=top))
@@ -159,31 +163,38 @@ def readings(rs):
     return out
 
 
+def single(S, T, rs, hush, big):
+    """Одна фраза или её часть, перечитанная между двумя паузами («последнюю цифру перепутал»): среди слов, которым места в сценарии не нашлось.
+    Для path() по всей записи она слишком коротка — два перехода дороже, поэтому сверяем каждый такой кусок отдельно. Похожие слова посреди своей
+    речи (с лишним, с пропусками, ни разу до того не прочитанные) — не она."""
+    used = {j for r in rs for j in r['at'].values()}
+    seen = {i for r in rs for i in r['at']}
+    out, x = [], 0
+    while x < len(T):
+        if x in used:
+            x += 1
+            continue
+        y = x
+        while y + 1 < len(T) and y + 1 not in used and hush(y + 1) < PAUSE_S:
+            y += 1
+        if y - x >= 4 and hush(x) >= PAUSE_S:
+            for r in stretches(*path(S, T[x:y + 1])):
+                width = r['hi'] - r['lo'] + 1
+                if r['n'] >= 5 and r['n'] >= LIKE_BEST * width and r['a'] <= 5 and big(x + r['a'], y) <= r['n'] + 2 and sum(1 for i in r['at'] if i in seen) >= 0.6 * r['n']:
+                    out.append(dict(r, a=x + r['a'], b=x + r['b'], at={i: x + j for i, j in r['at'].items()}, solo=True))
+        x = y + 1
+    return out
+
+
 def find(toks, words):
     """toks — слова сценария [(сегмент, как написано, …)], words — слова записи [начало, конец, слово] в секундах."""
     S, sref = keys([t[1] for t in toks])
     T, tref = keys([w[2] for w in words])
     if len(S) < 30 or len(T) < 30 or len(S) * len(T) > 40e6:
         return None
-    rs = stretches(*path(S, T))
-    strong = [r for r in rs if r['n'] >= STRONG]
-
-    def fits(r):         # короткий отрезок не по порядку — цитата в своих словах, а не перечитка
-        prev = [q for q in strong if q['b'] < r['a']]
-        nxt = [q for q in strong if q['a'] > r['b']]
-        return (not prev or prev[-1]['hi'] < r['lo']) and (not nxt or nxt[0]['lo'] > r['hi'])
-    rd = readings([r for r in rs if r['n'] >= STRONG or fits(r)])
-    if len(rd) < 2:
-        return None
     W = lambda j: words[tref[j]]  # noqa: E731
     hush = lambda j: W(j)[0] - W(j - 1)[1] if j > 0 else 9.0     # noqa: E731 — пауза перед словом j
     big = lambda a, b: sum(1 for j in range(a, b + 1) if len(T[j]) >= 3)  # noqa: E731
-
-    def own_start(a, j):      # «так, мнение ещё раз» (пауза) «я думаю…» — свои слова начинаются после паузы
-        for x in range(min(a + 10, j), a, -1):
-            if hush(x) >= PAUSE_S:
-                return x
-        return a
 
     # фразы сценария — в номерах ключей
     first, last = {}, {}
@@ -200,6 +211,40 @@ def find(toks, words):
     def read(r, s):      # как прочитана фраза в этом чтении: доля слов, первое и последнее совпавшее слово
         got = [i for i in range(s[0], s[1] + 1) if i in r['at']]
         return (sum(cost[i] for i in got) / sum(cost[s[0]:s[1] + 1]), got[0], got[-1]) if got else (0.0, s[1], s[0])
+    rs = stretches(*path(S, T))
+    strong = [r for r in rs if r['n'] >= STRONG]
+
+    def fits(r):         # короткий отрезок не по порядку — цитата в своих словах, а не перечитка
+        prev = [q for q in strong if q['b'] < r['a']]
+        nxt = [q for q in strong if q['a'] > r['b']]
+        return (not prev or prev[-1]['hi'] < r['lo']) and (not nxt or nxt[0]['lo'] > r['hi'])
+
+    rs = [r for r in rs if r['n'] >= STRONG or fits(r)]
+    fix = []
+    for r in single(S, T, rs, hush, big):
+        was = [q['at'][i] for q in rs for i in range(r['lo'], r['hi'] + 1) if i in q['at'] and q['at'][i] < r['a']]
+        tail = not any(q['b'] > r['b'] for q in rs)     # после неё по сценарию больше ничего не читал
+        if was and (tail or W(r['a'])[0] - W(max(was))[0] <= FIX_S):      # иначе это заголовок сюжета вслух, похожий на строчку вступления
+            fix.append(r)
+    for f in fix:        # исправление посреди чтения: до него и после — два отрезка
+        for q in [q for q in rs if q['a'] < f['a'] and q['b'] > f['b']]:
+            rs.remove(q)
+            for part in ({i: j for i, j in q['at'].items() if j < f['a']}, {i: j for i, j in q['at'].items() if j > f['b']}):
+                if part:
+                    rs.append({'a': min(part.values()), 'b': max(part.values()), 'at': part, 'lo': min(part), 'hi': max(part), 'n': len(part)})
+    rs = sorted(rs + fix, key=lambda r: r['a'])
+    # начал заново после паузы не с начала предложения — там и граница: первая половина фразы из одного чтения, вторая — из другого
+    cuts = {r['lo'] for r in rs if hush(r['a']) >= PAUSE_S / 2 or r.get('solo')} | {r['hi'] + 1 for r in rs if r.get('solo')}
+    sents = [(x, y - 1) for a, b in sents for q in [sorted({a, b + 1} | {c for c in cuts if a < c <= b})] for x, y in zip(q, q[1:])]
+    rd = readings(rs, sents)
+    if len(rd) < 2:
+        return None
+    def own_start(a, j):      # «так, мнение ещё раз» (пауза) «я думаю…» — свои слова начинаются после паузы
+        for x in range(min(a + 10, j), a, -1):
+            if hush(x) >= PAUSE_S:
+                return x
+        return a
+
     best = [max(read(r, s) for r in rd) for s in sents]
 
     # Нужны ли мы. plan.py режет «от первой попытки до последней» и смотрит недалеко. Его хватает, если после каждого возврата назад перечитано
