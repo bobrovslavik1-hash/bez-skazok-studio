@@ -1213,7 +1213,8 @@ def seg_cmd(seg, ctx, L, out):
     need_host = lay_key in ('host', 'close', 'split', 'window') or (lay_key == 'card' and (lay.get('window') or seg.get('window')))
     hi = ii = None
     if need_host:
-        inputs += ['-ss', '%.4f' % t0, '-t', '%.4f' % Li, '-i', ctx['host']]
+        # на 5 мс раньше: «0,6667» после округления позже самого кадра 0,66667 — и план начинался со следующего
+        inputs += ['-ss', '%.4f' % max(0.0, t0 - 0.005), '-t', '%.4f' % Li, '-i', ctx['host']]
         hi, idx = idx, idx + 1
     if ins.get('path'):
         info = ctx['infos'].get(ins['path']) or {}
@@ -1538,6 +1539,8 @@ def render(plan, work, out, vf_pre='', progress=None):
     flags = plan.get('flags') or {}
     on = lambda k, d=True: bool(flags.get(k, d))  # noqa: E731
     segs = sorted(plan['segments'], key=lambda s: float(s['t0']))
+    for s in segs:       # 24.12 (задача 83): границы планов — на сетку кадров один раз для всего ролика; раньше длина округлялась у каждого
+        s['t0'], s['t1'] = grid(s['t0']), grid(s['t1'])      # отдельно, и картинка отставала от голоса — до 0,2 с к концу
     total = float(segs[-1]['t1'])
     host = plan.get('host_cut')
     face = plan.get('face')
@@ -2479,11 +2482,51 @@ def drop_chat(script, words):
     return (words[i:j + 1], chat, lt) if j - i > 20 else (words, {}, {})
 
 
+def retell(job, folder, step=None):
+    """Прочитал весь текст дважды, бросил и начал сначала, после концовки перечитал кусок из середины (takes.py, 24.12, задача 83): запись и слова —
+    только последние полные чтения, в порядке сценария. Одно чтение целиком — просто его слова; куски в другом порядке — запись собирается заново
+    (folder/takes.mov, минута-полторы). Не нужно, выключено или не вышло — job как был. Второй раз не делается (job['takes'])."""
+    if job.get('takes') is not None:
+        return job
+    d, sc, kw = job.get('direction') or {}, job.get('script') or {}, edit_args(job)
+    if not sc.get('segments') or not kw['retakes'] or str(d.get('fx_script_align', True)).upper() not in ('TRUE', '1'):
+        return dict(job, takes={})
+    try:
+        import takes as TK
+        ws = aai_words(job.get('words') or job.get('transcript') or [])
+        r = TK.find(_script_tokens(sc), ws)
+        if not r:
+            return dict(job, takes={})
+        info = {'note': r['note'], 'n': r['n'], 'pieces': len(r['pieces']), 'gone_s': r['gone_s']}
+        ms = lambda xs: [{'start': int(round(w[0] * 1000)), 'end': int(round(w[1] * 1000)), 'text': w[2]} for w in xs]  # noqa: E731
+        if len(r['pieces']) == 1:
+            a, b = r['pieces'][0]
+            if a > 0:
+                info['lead'] = round(min(0.15, max(0.0, ws[a][0] - ws[a - 1][1] - 0.04)), 3)
+            if b + 1 < len(ws):
+                info['tail'] = round(min(0.35, max(0.05, ws[b + 1][0] - ws[b][1] - 0.06)), 3)
+            return dict(job, words=ms(ws[a:b + 1]), takes=info)
+        prep = dict(job.get('prepared') or {})
+        src = prep.get('proxy') or job.get('host')
+        cuts = TK.spans(ws, r['pieces'], probe(src)['duration'], fps=FPS)
+        out = os.path.join(folder, 'takes.mov')
+        TK.build(src, cuts, out, sh, FPS, step)
+        mp3 = os.path.join(folder, 'takes.mp3')          # для «слуха» (ear.py): он слушает склейки по этой же записи
+        sh(['ffmpeg', '-y', '-v', 'error', '-i', out, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', mp3], timeout=900)
+        words = TK.relocate(ws, r['pieces'], cuts, FPS)
+        return dict(job, prepared=dict(prep, proxy=out), host=out, words=ms(words), takes=dict(info, audio=mp3, cuts=[list(c) for c in cuts]))
+    except Exception as e:  # noqa — не разобрались: монтаж как раньше
+        print('перечитки: не вышло — %s' % str(e)[:300], flush=True)
+        return dict(job, takes={'error': str(e)[:200]})
+
+
 def auto(job, work, out, vf_pre='', progress=None):
     """КН3 целиком на сервере монтажа: запись (уже скачана /vertical/fetch) + слова + сценарий коротких + вставки длинных →
     паузы и дубли → монтажный план → ролик. job: {prepared: {proxy, face}, words|transcript, script, long_inserts, preset, flags,
     direction: {pause_cut_ms, pause_keep_ms, cut_pauses, cut_retakes}}. Итог: ролик, план (v_plan.json), что вырезано, проверка."""
     p = load_preset(job.get('preset'))
+    job = retell(job, work)
+    tk = job.get('takes') or {}
     d = job.get('direction') or {}
     on = lambda k, dv=True: str(d.get(k, dv)).upper() in ('TRUE', '1') if not isinstance(d.get(k, dv), bool) else d.get(k, dv)  # noqa: E731
     raw_words = aai_words(job.get('words') or job.get('transcript') or [])
@@ -2495,12 +2538,13 @@ def auto(job, work, out, vf_pre='', progress=None):
         kw['dur'] = probe((job.get('prepared') or {}).get('proxy') or job.get('host'))['duration']
     except Exception:  # noqa — длину не узнали: план как раньше, хвост поправит render
         kw['dur'] = None
-    ed, by_text, chat, lt = None, '', {}, {}
+    ed, by_text, chat, lt = None, '', {}, {k: tk[k] for k in ('lead', 'tail') if k in tk}
     if sc.get('segments') and on('fx_script_align'):
         try:
-            raw_words, chat, lt = drop_chat(sc, raw_words)
+            raw_words, chat, lt2 = drop_chat(sc, raw_words)
+            lt = dict(lt, **lt2)
         except Exception:  # noqa — не разобрались: запись целиком, как раньше
-            chat, lt = {}, {}
+            chat = {}
     if sc.get('segments') and on('fx_script_align'):     # 22.12 (задача 72): дубли по сценарию, как у длинных; не вышло — прежнее правило
         try:
             ed = edit_plan(raw_words, sc, ear=job.get('ear'), **kw, **lt)
@@ -2523,18 +2567,20 @@ def auto(job, work, out, vf_pre='', progress=None):
     with open(os.path.join(work, 'v_plan.json'), 'w', encoding='utf-8') as f:
         json.dump(plan, f, ensure_ascii=False)
     res = render(plan, work, out, vf_pre, progress)
-    res.update({'cut_s': ed['cut_s'], 'retakes': ed['retakes'], 'raw_words': len(raw_words), 'insert_fails': fails,
+    res.update({'cut_s': round(ed['cut_s'] + float(tk.get('gone_s') or 0), 2), 'retakes': ed['retakes'] + int(tk.get('n') or 0), 'raw_words': len(raw_words), 'insert_fails': fails,
                 'inserts_used': plan.get('used'), 'aligned': plan.get('aligned'), 'plan': os.path.join(work, 'v_plan.json'),
-                'chat': chat or None, 'cuts_by': ed.get('by') or 'words', 'cuts_note': by_text, 'ear': (job.get('ear') or {}).get('stats')})
-    seen = auto_notes(prep.get('source'), chat)
+                'chat': chat or None, 'takes': tk or None, 'cuts_by': ed.get('by') or 'words', 'cuts_note': by_text, 'ear': (job.get('ear') or {}).get('stats')})
+    seen = auto_notes(prep.get('source'), chat, tk)
     if seen and isinstance(res.get('check'), dict):      # первыми: сообщение с превью печатает четыре строки
         res['check'] = dict(res['check'], warnings=seen + list(res['check'].get('warnings') or []))
     return res
 
 
-def auto_notes(source, chat):
-    """Что сервер решил сам и Алексу стоит глянуть в превью: запись набок, убранные рабочие фразы (24.12, задача 83)."""
+def auto_notes(source, chat, takes=None):
+    """Что сервер решил сам и Алексу стоит глянуть в превью: большие перечитки, запись набок, убранные рабочие фразы (24.12, задача 83)."""
     out, src = [], source or {}
+    if (takes or {}).get('note'):
+        out.append(takes['note'])
     if src.get('crop'):
         out.append('Запись лежала набок: вырезал вертикальный кадр вокруг лица')
     elif int(src.get('w') or 0) > int(src.get('h') or 0) > 0:

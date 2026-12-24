@@ -3011,10 +3011,10 @@ def lab_run(d, data, audio, wait_s=1800):
     return _read_json(out) or {'status': 'error', 'error': 'нет итога (см. lab.log)'}
 
 
-def ear_for_plan(ep, data):
+def ear_for_plan(ep, data, audio=None):
     """tr.ear для плана: что ещё вырезать, что вернуть, какие места показать. Слух не сработал — только пометка почему (план не меняется)."""
     try:
-        e = ear_run(epdir(ep), data, os.path.join(epdir(ep), 'audio.mp3'))
+        e = ear_run(epdir(ep), data, audio or os.path.join(epdir(ep), 'audio.mp3'))
     except Exception as x:  # noqa
         e = {'status': 'error', 'error': str(x)[-300:]}
     if e.get('status') == 'done':
@@ -6025,10 +6025,12 @@ def do_vertical_auto(ep, job):
     def step(i, n):
         prog(label=f'Короткие: кадр {i} из {n}', pct=round(100.0 * i / max(1, n), 1))
     prog(label='Короткие: паузы, дубли и монтажный план', pct=1)
+    # 24.12 (задача 83): прочитал весь текст дважды или перечитал кусок в конце — сначала запись по порядку сценария, дальше всё как обычно
+    job = vertical.retell(job, epdir(ep, 'v'), lambda i, n: prog(label=f'Короткие: ставлю перечитанное на место — кусок {i} из {n}', pct=1))
     # 22.12 (задача 72): «слух» у коротких — тот же ear.py, что у длинных (переключатель fx_ear направления); не вышло — монтаж по словам
     if EAR_ON and str((job.get('direction') or {}).get('fx_ear') or '').upper() == 'TRUE' and (job.get('script') or {}).get('segments'):
         ws = vertical.aai_words(job.get('words') or job.get('transcript') or [])
-        job['ear'] = ear_for_plan(ep, vertical.plan_data(ws, job['script'], **vertical.edit_args(job)))
+        job['ear'] = ear_for_plan(ep, vertical.plan_data(ws, job['script'], **vertical.edit_args(job)), (job.get('takes') or {}).get('audio'))
     res = vertical.auto(job, epdir(ep, 'v_work'), out, '', progress=step)
     res['url'] = pub(out)
     res['final_url'] = res['url']
