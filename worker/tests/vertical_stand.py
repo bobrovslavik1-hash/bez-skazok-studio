@@ -275,7 +275,25 @@ def scenarios():
     add('громко', gain=4.0)
     add('звук позже', audio_late=0.25)
     add('полная', words=full_w, script=full_s)
+    part = full_w[int(len(full_w) * .4):int(len(full_w) * .6)]
+    add('прочитал дважды', words=again(full_w, full_w), script=full_s)
+    add('перечитал середину', words=again(full_w, part), script=full_s)
     return S
+
+
+def again(words, more, gap=2500):
+    """Дочитал — и через паузу ещё раз: весь текст или кусок."""
+    d = words[-1][1] + gap - more[0][0]
+    return words + [[a + d, b + d, t] for a, b, t in more]
+
+
+def moved(marks, cuts):
+    """Отметки (мс) после сборки записи в порядке сценария (takes.py): где они теперь."""
+    out, off = [], 0
+    for f0, f1 in cuts:
+        out += [m - f0 * 1000 / 30 + off * 1000 / 30 for m in marks if f0 / 30 + 0.02 <= m / 1000 < f1 / 30 - 0.09]
+        off += f1 - f0
+    return out
 
 
 def run(name, sc, assets):
@@ -311,10 +329,12 @@ def run(name, sc, assets):
     with open(os.path.join(d, 'work', 'v_plan.json'), encoding='utf-8') as f:
         plan = json.load(f)
     late_marks = [m + late for m in marks]
+    if (res.get('takes') or {}).get('cuts'):
+        late_marks = moved(late_marks, res['takes']['cuts'])
     m = measure(out, plan, res, late_marks)
     m.update(secs=round(time.time() - t0), face=bool((prep.get('face') or {}).get('found')), cut_s=res.get('cut_s'), retakes=res.get('retakes'), by=res.get('cuts_by'),
              note=res.get('cuts_note'), used=len(res.get('inserts_used') or []), fails=len(res.get('insert_fails') or []), len_ok=res.get('len_ok'),
-             trim=res.get('tail_trim'), warn=len((res.get('check') or {}).get('warnings') or []), said=' '.join(w[2] for w in plan['words'][-6:]))
+             trim=res.get('tail_trim'), takes=(res.get('takes') or {}).get('note'), warn=len((res.get('check') or {}).get('warnings') or []), said=' '.join(w[2] for w in plan['words'][-6:]))
     return m
 
 
@@ -328,7 +348,7 @@ def verdict(m):
         v = m[k]
         if v[0] is None:
             bad.append(nm + ': отметок не нашлось')
-        elif max(abs(x) for x in v) > 70 or abs(v[2] - v[1]) > 40:
+        elif max(abs(x) for x in v) > 50 or abs(v[2] - v[1]) > 20:        # вспышка в записи начинается на кадре после отметки: +17 мс в среднем
             bad.append(f'{nm} ушла от плана: середина {v[0]}, начало {v[1]}, конец {v[2]} мс')
     if m['av_ms'] and abs(m['av_ms'][0]) > 50:
         bad.append(f"звук и картинка врозь: {m['av_ms'][0]} мс")
