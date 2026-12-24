@@ -3139,6 +3139,49 @@ def cut_bounds(keep):
     return out
 
 
+def real_time(keep, gaps=()):
+    """План считает время ролика подряд в миллисекундах, а режется всё по кадрам: на каждой склейке набегает до 1/30 с. 24.12 (задача 83): на
+    68 склейках — 0,2 с, писк ложился мимо мата, тишина под «Радар» — мимо стыка тем. Возвращает (функция: время по плану → где это место на самом
+    деле, вклейки на настоящих местах). Для всего, что ложится на звук целого ролика: писк, тишина, звуки монтажа, вклейки. Видео собирается
+    кусками со своим временем от начала куска — там набегать не успевает, и готовые куски от этого не меняются."""
+    P, R, K, p, r = [], [], [], 0.0, 0.0
+    for k in keep:
+        a, b, sp = seg(k)
+        n = max(0, int(round(grid(b) * FPS)) - int(round(grid(a) * FPS)))
+        P.append(p)
+        R.append(r)
+        K.append((a, sp))
+        p += (b - a) / sp
+        r += ((n + sp - 1) // sp) / float(FPS)
+    P.append(p)
+    R.append(r)
+
+    def cut(h):       # время без вклеек
+        i = sum(1 for x in P if x <= h + 1e-6) - 1
+        if i < 0 or not K:
+            return h
+        if i >= len(K):
+            return R[-1] + (h - P[-1])
+        a, sp = K[i]
+        return min(R[i + 1], R[i] + max(0.0, (a + (h - P[i]) * sp - grid(a)) / sp))
+
+    def joint(h):     # вклейка — ровно на стык кусков, если план ставил её на стык (h округлено до кадра в gap_list)
+        i = min(range(len(P)), key=lambda q: abs(P[q] - h))
+        return R[i] if abs(P[i] - h) <= 0.018 else cut(h)
+    G = [(h, joint(h), d) for h, d in gaps]
+
+    def at(t):        # время готового ролика, с вклейками
+        acc = 0.0
+        for h, j, d in G:
+            if t < h + acc:
+                break
+            if t < h + acc + d:
+                return j + acc + (t - h - acc)
+            acc += d
+        return cut(t - acc) + acc
+    return at, [(j, d) for _, j, d in G]
+
+
 CHUNK_S = 240.0  # монтаж по кускам: секунд ролика в одном куске (edl.chunk_s = 0 — одним заходом, как раньше)
 VENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p']  # куски — одинаково, чтобы склеить без пережатия
 IN1 = ['-threads', '1']  # вход-вставка: декодер в один поток — держит в памяти пару кадров, а не десяток (вставок в выпуске 30–50)
@@ -3247,7 +3290,9 @@ def quiet_spans(ins, words, intro_s=0.0, gaps=()):
 
 
 def mute_expr(spans):
-    return (",volume=0:enable='%s'" % '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b in spans)) if spans else ''
+    """Тишина на отрезках. Громкость выключается целыми порциями звука, а после выравнивания громкости они по 0,1 с — начало мата было слышно
+    под писком, а следующее слово теряло первый слог (24.12, задача 83); поэтому сначала режем на порции по 10 мс."""
+    return (",asetnsamples=n=480:p=0,volume=0:enable='%s'" % '+'.join('between(t,%.3f,%.3f)' % (a, b) for a, b in spans)) if spans else ''
 
 
 def bleep_tone(sec):
@@ -4079,6 +4124,11 @@ def do_render(ep, edl):
     expr = sel_expr(keep)
     total = sum(seg_len(k) for k in keep)
     gaps = [g for g in gap_list(edl) if g[0] <= total + 0.5]   # 05.12: вклейки под «Радар» между темами
+    try:
+        real, gaps_a = real_time(keep, gaps)      # 24.12: время плана → настоящее время звука
+    except Exception as x:  # noqa — не посчиталось: звук по времени плана, как раньше
+        print('шкала звука: не вышло — %s' % str(x)[:200], flush=True)
+        real, gaps_a = (lambda t: t), gaps
     total += sum(d for _, d in gaps)
     speed_win, acc = [], 0.0  # где в ролике идёт ускоренное ожидание: звук глушим, в углу — «×3»
     for k in keep:
@@ -4571,8 +4621,8 @@ def do_render(ep, edl):
     def agraph(args, fl, nin, mixed):
         """Звук: куски по плану, писк на мате и на «×3», тишина под энд-карту, звуки монтажа одной дорожкой."""
         fl.append('[0:a]' + cut_audio(expr, bool(edl.get('denoise', True)), cut_bounds(keep) if edl.get('soft_cuts') else None) + '[acut]')
-        gap_audio('acut', 'agap', gaps, fl)   # вклейки под «Радар»: тишина (пусто — как раньше)
-        fl.append('[agap]anull' + mute_expr(bleeps + quiet + [w[:2] for w in speed_win]) + '[aout]')
+        gap_audio('acut', 'agap', gaps_a, fl)   # вклейки под «Радар»: тишина (пусто — как раньше)
+        fl.append('[agap]anull' + mute_expr([[real(w[0]), real(w[1])] for w in bleeps + quiet + [w[:2] for w in speed_win]]) + '[aout]')
         alast = 'aout'
         if has_bump:
             fl.append('[aout]apad=pad_dur=%.3f[afin]' % OUTRO_EXT_S)
@@ -4590,7 +4640,7 @@ def do_render(ep, edl):
     if np is not None and track:
         try:
             p_ = os.path.join(out, 'sfx.wav')
-            if write_sfx(track, vtotal, p_):
+            if write_sfx([(real(e[0]),) + tuple(e[1:]) for e in track], vtotal, p_):
                 tmp_files.append(p_)
                 sfx_p = p_
         except Exception as e:
