@@ -398,7 +398,8 @@ def _claim_schema():
 
 REPORT_TOOL = {'name': 'report', 'description': 'Месячный отчёт и стратегия по готовым числам пакета.', 'input_schema': {
     'type': 'object', 'properties': {
-        'summary': {'type': 'array', 'items': _claim_schema(), 'description': 'Итог месяца: 3–5 строк — что выросло, что упало, главный вывод'},
+        'main': {**_claim_schema(), 'description': 'Главный вывод месяца — одна фраза до 30 слов: что сильнее всего помогло или мешает'},
+        'summary': {'type': 'array', 'items': _claim_schema(), 'description': 'Что изменилось: ровно 3 строки — что выросло, что упало, чему пока нельзя верить'},
         'sections': {'type': 'array', 'items': {'type': 'object', 'properties': {
             'id': {'type': 'string', 'enum': [s for s, _ in reportcheck.SECTIONS if s != 'summary']},
             'claims': {'type': 'array', 'items': _claim_schema()}}, 'required': ['id', 'claims']}},
@@ -416,7 +417,7 @@ REPORT_TOOL = {'name': 'report', 'description': 'Месячный отчёт и 
             'rollback': {'type': 'string', 'description': 'как откатить'},
             'evidence': {'type': 'array', 'items': {'type': 'string'}}},
             'required': ['area', 'kind', 'title', 'text', 'change', 'metric_key', 'expect', 'threshold', 'days', 'rollback', 'evidence']}}},
-    'required': ['summary', 'sections', 'speech_tips', 'recs']}}
+    'required': ['main', 'summary', 'sections', 'speech_tips', 'recs']}}
 
 REMARKS_TOOL = {'name': 'remarks', 'description': 'Замечания к черновику отчёта (пусто — замечаний нет).', 'input_schema': {
     'type': 'object', 'properties': {'remarks': {'type': 'array', 'items': {'type': 'object', 'properties': {
@@ -464,10 +465,12 @@ def system_prompt(pack: dict) -> str:
 - speech — речь по неделям и за месяц.
 - production — от записи до публикации, сбои, вставки, стоимость ИИ на выпуск.
 - experiments — по каждому эксперименту журнала: «сработало / не сработало / мало данных». Нет экспериментов — так и скажи.
-summary — итог месяца в 3–5 строк: что выросло, что упало, главный вывод.
+ПЕРВАЯ СТРАНИЦА отчёта — то, что Алекс прочитает за минуту: восемь чисел поставит код, от тебя — main, summary и один эксперимент.
+main — главный вывод месяца одной фразой до 30 слов: что сильнее всего помогло или мешает. Не список и не пересказ чисел.
+summary — что изменилось: ровно 3 строки по одной мысли (что выросло, что упало, чему пока нельзя верить), без повтора main.
 
 Советы (recs) на следующий месяц: не больше 3, по одному на область: упаковка, содержание, площадки и время. Одна большая перемена в месяц:
-kind=experiment — максимум 1–2, остальные tweak. У каждого: metric_key — только из списка МЕТРИКИ (по ней код проверит совет через месяц), expect (up/down),
+первый в списке — эксперимент месяца, kind=experiment, ровно один; остальные tweak. У каждого: metric_key — только из списка МЕТРИКИ (по ней код проверит совет через месяц), expect (up/down),
 threshold (порог успеха), days (срок), change (что меняем), rollback (обычно — выключить переключатель или вернуть как было).
 Не предлагай то, от чего Алекс отказался: {'; '.join(REFUSED)}.
 
@@ -832,6 +835,17 @@ def _mini(pack: dict) -> dict:
             'errors': pack.get('errors') or {}, 'followers': pack.get('followers') or {}}
 
 
+def _first_page(did: str, month: str, ws: str = config.WORKSPACE) -> dict:
+    """(25.12, задача 85; Главный план 9.2) восемь чисел месяца для первой страницы — те же, что на экране «Месяц». Не вышло — отчёт без них."""
+    try:
+        from . import mainstats
+        x = mainstats.month(did, month, ws)
+        return {k: x.get(k) for k in ('metrics', 'say', 'best', 'worst', 'days', 'episodes')} if x.get('episodes') else {}
+    except Exception as e:   # noqa — первая страница обойдётся словами
+        log.warning('восемь чисел для отчёта %s %s: %s', did, month, e)
+        return {}
+
+
 def run(did: str, month: str = '', send: bool = False, actor: str = 'auto', ws: str = config.WORKSPACE) -> dict:
     """Весь путь: пакет → Opus → проверка кодом → Sonnet → (один повтор) → советы → HTML → PDF → Telegram."""
     ensure()
@@ -899,7 +913,7 @@ def run(did: str, month: str = '', send: bool = False, actor: str = 'auto', ws: 
         recs = save_recs(rid, did, month, chk['report']['recs'], ws)
         past = [{k: r.get(k) for k in ('id', 'month', 'area', 'title', 'status', 'metric_key', 'expect', 'threshold', 'verdict', 'episodes', 'exp_status')}
                 | {'main': (r.get('result') or {}).get('main'), 'note': (r.get('result') or {}).get('note')} for r in hist]
-        mini = _mini(pack)
+        mini = {**_mini(pack), 'first': _first_page(did, month, ws)}
         try:   # (11.12, шаг 5) лучшие против худших целиком в Gemini — свой раздел отчёта (числа в нём не наши: только слова)
             from . import video_review
             if video_review.flag_on(did, ws):
@@ -964,7 +978,11 @@ th { color: #687086; font-weight: 600; } .r { text-align: right; white-space: no
 .rec { border: 1px solid #e4e7ee; border-radius: 2mm; padding: 2.5mm 3.5mm; margin: 2.5mm 0; break-inside: avoid; }
 .rec b { font-size: 11pt; } .rec .m { color: #687086; font-size: 9pt; margin-top: 1mm; }
 .tag { font-size: 8pt; color: #fff; background: #4b5ccc; border-radius: 2mm; padding: 0 2mm; margin-right: 2mm; }
-.tag.t { background: #7a8296; } svg { display: block; margin: 2mm 0; } .ax { font-size: 7.5pt; fill: #687086; }
+.tag.t { background: #7a8296; }
+.k8 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.5mm; margin: 4mm 0 5mm; } .k8 div { border: 1px solid #e4e7ee; border-radius: 2mm; padding: 2.5mm 3mm; }
+.k8 span, .k8 small { display: block; color: #687086; font-size: 8.5pt; line-height: 1.3; } .k8 b { font-size: 15pt; line-height: 1.25; } .k8 b.t { font-size: 11pt; } .k8 i { font-style: normal; font-size: 9pt; font-weight: 600; margin-left: 1.5mm; }
+.k8 i.up { color: #1d6b3c; } .k8 i.dn { color: #b3372c; } .big { font-size: 13.5pt; line-height: 1.4; margin: 1mm 0 0; } .exp { border: 2px solid #4b5ccc; border-radius: 3mm; padding: 3.5mm 4.5mm; margin-top: 2mm; }
+.exp b { font-size: 13pt; } .exp .m { color: #687086; font-size: 9pt; margin-top: 1.5mm; } .pb { break-after: page; } .first li { margin: 1.8mm 0; } svg { display: block; margin: 2mm 0; } .ax { font-size: 7.5pt; fill: #687086; }
 """
 CONF_CLS = {'уверенно': 'c-u', 'похоже': 'c-p', 'пока непонятно': 'c-n'}
 
@@ -1019,11 +1037,70 @@ def _speech_svg(weeks: list) -> str:
     return ''.join(out)
 
 
+def main_claim(rep: dict) -> str:
+    """Главный вывод: поле main; в отчётах до 25.12 его нет — последняя живая строка итога."""
+    x = rep.get('main') or {}
+    if x.get('text') and not x.get('struck'):
+        return x['text']
+    live = [c['text'] for c in rep.get('summary') or [] if c.get('text') and not c.get('struck')]
+    t = re.sub(r'^Главный вывод:\s*', '', live[-1]) if live else ''
+    return t[:1].upper() + t[1:]
+
+
+def main_rec(recs: list) -> dict | None:
+    """Эксперимент месяца: первый живой совет-эксперимент, а нет такого — первый живой совет."""
+    live = [r for r in recs or [] if not r.get('struck') and r.get('status') != 'rejected']
+    return next((r for r in live if r.get('kind') == 'experiment'), live[0] if live else None)
+
+
+def _num(m: dict, v) -> str:
+    if v is None:
+        return '—'
+    if m['unit'] == 'text':
+        return str(v)
+    if m['unit'] == 'sec':
+        return f'{int(round(v)) // 60}:{int(round(v)) % 60:02d}'
+    return reportcheck.fmt(v, '%' if m['unit'] == 'pct' else '')
+
+
+def first_page(row: dict, recs: list) -> str:
+    """Первая страница — «что изменилось, один вывод, один эксперимент» (Главный план 9.2). Остальное — со второй."""
+    rep, mini, m = row.get('report') or {}, row.get('mini') or {}, row['month']
+    f = mini.get('first') or {}
+    nxt = MON_GEN[int(m[5:7]) % 12]
+    out = [f'<div class="first"><h1>{H.escape(month_name(m).capitalize())}: главное</h1><div class="sub">{H.escape(mini.get("name") or row["direction_id"])} · числа посчитаны кодом по '
+           f'{H.escape(_date_ru(mini.get("counted_to")))}</div>']
+    if f.get('metrics'):
+        cells = []
+        for x in f['metrics']:
+            ch = x.get('chg')
+            arrow = '' if not ch else f'<i class="{"up" if ch > 0 else "dn"}">{"▲" if ch > 0 else "▼"} {reportcheck.fmt(abs(ch))}{" п. п." if x.get("pp") else " %"}</i>'
+            v = _num(x, x.get('v'))
+            cells.append(f'<div><span>{H.escape(x["label"])}</span><b{" class=t" if x["unit"] == "text" and len(v) > 9 else ""}>{H.escape(v)}</b>{arrow}<small>{H.escape(x.get("sub") or "")}</small></div>')
+        out.append('<div class="k8">' + ''.join(cells) + '</div>')
+    mc = main_claim(rep)
+    chg = [c['text'] for c in rep.get('summary') or [] if not c.get('struck') and c.get('text') and not c['text'].lower().endswith(mc.lower() or '\n')][:3]
+    if chg:
+        out.append('<h2>Что изменилось</h2><ul>' + ''.join(f'<li>{H.escape(t)}</li>' for t in chg) + '</ul>')
+    if mc:
+        out.append(f'<h2>Вывод</h2><p class="big">{H.escape(mc)}</p>')
+    r = main_rec(recs)
+    if r:
+        lab = monthpack.METRICS.get(r.get('metric_key'), r.get('metric_key') or '')
+        out.append(f'<h2>Один эксперимент в {nxt}</h2><div class="exp"><b>{H.escape(r.get("title") or "")}</b><div>{H.escape(r.get("text") or "")}</div>'
+                   + (f'<div><i>Меняем:</i> {H.escape(r["change"])}</div>' if r.get('change') else '')
+                   + f'<div class="m">Сработало, если: {H.escape(r.get("threshold") or lab)} · {int(r.get("days") or 14)} дн.</div></div>'
+                   '<div class="note">Студия → «Месяц · отчёт» → «Принять» или «Отклонить».</div>')
+    return ''.join(out) + '</div><div class="pb"></div>'
+
+
 def render_html(row: dict, recs: list | None = None) -> str:
     rep, mini = row.get('report') or {}, row.get('mini') or {}
     m = row['month']
     secs = {s['id']: s for s in rep.get('sections') or []}
-    parts = [f'<h1>Отчёт за {H.escape(month_name(m))}</h1><div class="sub">{H.escape(mini.get("name") or row["direction_id"])} · числа посчитаны кодом по '
+    rl0 = recs if recs is not None else [r for r in rep.get('recs') or [] if not r.get('struck')]
+    parts = [first_page(row, rl0),
+             f'<h1>Отчёт за {H.escape(month_name(m))}: подробно</h1><div class="sub">{H.escape(mini.get("name") or row["direction_id"])} · числа посчитаны кодом по '
              f'{H.escape(_date_ru(mini.get("counted_to")))} · написал Claude Opus, проверили код и Claude Sonnet</div>']
     notes = list(mini.get('notes') or []) + [f'блок «{k}» не собрался: {v}' for k, v in (mini.get('errors') or {}).items()]
     if notes:
@@ -1123,8 +1200,12 @@ def send_report(rid: int, ws: str = config.WORKSPACE) -> dict:
         raise LookupError('Нет такого отчёта')
     mini, rep = r.get('mini') or {}, r.get('report') or {}
     lines = [f'📊 Отчёт за {month_name(r["month"])} — {mini.get("name") or r["direction_id"]}']
-    lines += ['• ' + c['text'] for c in (rep.get('summary') or [])[:3] if not c.get('struck')]
-    lines.append('Советы с кнопками «Принять / Отклонить» — в Студии: «Месяц · отчёт».')
+    mc, mr = main_claim(rep), main_rec(recs_list(r['direction_id'], [r['month']], ws) or rep.get('recs') or [])
+    if mc:
+        lines.append('Вывод: ' + mc)
+    if mr:
+        lines.append(f'Эксперимент в {MON_GEN[int(r["month"][5:7]) % 12]}: {mr.get("title") or ""}')
+    lines.append('Первая страница — главное, дальше подробно. «Принять» или «Отклонить» — в Студии: «Месяц · отчёт».')
     cap = '\n'.join(lines)
     err = ''
     if r.get('pdf'):

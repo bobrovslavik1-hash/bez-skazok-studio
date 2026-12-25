@@ -208,6 +208,20 @@ check(row['remarks'] == [], 'после повтора замечаний Sonnet
 h = row['html']
 check('Что советовали и что вышло' in h and 'первый автоотчёт' not in h and 'Совет про обложки' in h, 'HTML: начинается с «Что советовали и что вышло»')
 check(h.index('Что советовали') < h.index('Итог месяца') < h.index('Площадки') < h.index('Что делаем дальше'), 'HTML: порядок разделов')
+# 25.12 (задача 85): первая страница — восемь чисел, что изменилось, один вывод, один эксперимент; подробности — дальше
+p1 = h[:h.index('<div class="pb"></div>')]
+check('Вывод' in p1 and 'Один эксперимент в декабре' in p1 and 'Обложка «цитата» через день' in p1 and 'Что изменилось' in p1 and p1.count('<li>') <= 3 and 'Площадки' not in p1,
+      'первая страница: что изменилось, вывод, один эксперимент — и всё')
+F = {'metrics': [{'key': 'views', 'label': 'Просмотры', 'unit': 'n', 'v': 1472, 'chg': 21, 'pp': False, 'sub': 'YouTube'}, {'key': 'watch', 'label': 'Смотрят', 'unit': 'sec', 'v': 203, 'chg': -8, 'pp': False, 'sub': ''},
+                 {'key': 'ctr', 'label': 'Обложка', 'unit': 'pct', 'v': None, 'chg': None, 'pp': True, 'sub': 'нужен вход Google'}, {'key': 'time', 'label': 'Когда', 'unit': 'text', 'v': 'До 18:00', 'chg': None, 'pp': False, 'sub': ''}]}
+R0 = {'month': '2026-12', 'direction_id': 'x', 'mini': {'name': 'Тест', 'first': F}, 'report': {'main': {'text': 'Дневные выпуски набирают больше'}, 'summary': [
+    {'text': 'Просмотры выросли', 'confidence': 'похоже'}, {'text': 'Выросли на 37%', 'struck': True}]}}
+P1 = analyst.first_page(R0, [{'title': 'Отклонённый', 'kind': 'experiment', 'status': 'rejected'}, {'title': 'Правка', 'kind': 'tweak'}, {'title': 'Публиковать до 18', 'kind': 'experiment', 'threshold': '+15%', 'days': 14}]).replace('\u00a0', ' ').replace('\u202f', ' ')
+check('1 472' in P1 and '▲ 21 %' in P1 and '3:23' in P1 and '▼ 8 %' in P1 and '—' in P1 and 'нужен вход Google' in P1, 'восемь чисел: штуки, минуты, стрелки, прочерк с причиной')
+check('Дневные выпуски' in P1 and '37%' not in P1 and 'Один эксперимент в январе' in P1 and 'Публиковать до 18' in P1 and 'Отклонённый' not in P1 and 'Правка' not in P1, 'вычеркнутое и отклонённое на первую страницу не попадают')
+old = {'summary': [{'text': 'Просмотры выросли'}, {'text': 'Главный вывод: выпуски днём сильнее.'}]}
+check(analyst.main_claim(old) == 'Выпуски днём сильнее.' and analyst.main_claim({}) == '' and analyst.main_rec([]) is None, 'отчёт до 25.12 без поля main — вывод берётся из итога')
+check('Выпуски днём сильнее' in analyst.first_page({'month': '2026-12', 'direction_id': 'x', 'report': old}, []) and analyst.first_page({'month': '2026-12', 'direction_id': 'x', 'report': old}, []).count('<li>') == 1, 'вывод не повторяется в «Что изменилось»')
 check('<svg' in h and '3 совета по речи' in h and 'Обложка «цитата» через день' in h and 'Тестовая пометка полноты' in h, 'HTML: графики, советы по речи, советы, полнота')
 recs = analyst.recs_list(D, ['2026-11'])
 check(len(recs) == 2 and {r['status'] for r in recs} == {'proposed'} and recs[0]['metric_key'] == 'yt_d7_views', 'советы в памяти стратегии: «предложен»')

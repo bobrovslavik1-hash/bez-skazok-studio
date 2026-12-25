@@ -2730,7 +2730,7 @@
     const acts = [r && r.has_html ? `<a class="btn small" href="${fileUrl('html', 1)}" target="_blank" rel="noopener">Открыть отчёт</a>` : '',
       r && r.has_pdf ? `<a class="btn small" href="${fileUrl('pdf')}" download>${I.download}PDF</a>` : '',
       r && ['ready', 'sent'].includes(r.status) ? `<button class="btn small" id="an-send" data-id="${r.id}">Отправить в Telegram</button>` : '',
-      an.running || (r && r.status === 'running') ? '' : `<button class="btn small primary" id="an-run">${r ? 'Собрать заново' : 'Собрать отчёт сейчас'}</button>`].filter(Boolean).join('');
+      an.running || (r && r.status === 'running') ? '' : `<button class="btn small${r ? '' : ' primary'}" id="an-run">${r ? 'Собрать заново' : 'Собрать отчёт сейчас'}</button>`].filter(Boolean).join('');
     const rep = (r && r.report) || {};
     const sum = (rep.summary || []).filter(c => !c.struck);
     const sumHtml = sum.length ? `<ul class="an-sum">${sum.map(c => `<li>${esc(c.text)} <span class="yd-lb sm ${AN_CONF[c.confidence] || ''}">${esc(c.confidence)}</span></li>`).join('')}</ul>` : '';
@@ -2744,7 +2744,11 @@
         <div class="faint mp-exp-s">Метрика: ${esc(mets[x.metric_key] || x.metric_key)} (${x.expect === 'down' ? 'ждём снижение' : 'ждём рост'}) · порог: ${esc(x.threshold || '—')} · срок ${x.days} дн.${x.rollback ? ' · откат: ' + esc(x.rollback) : ''}</div>
         ${btn ? `<div class="form-row mp-acts">${btn}</div>` : ''}</div>`;
     };
-    const recHtml = recs.length ? `<h3>Советы на следующий месяц</h3>${recs.map(recRow).join('')}` : '';
+    // (25.12, задача 85) сверху — вывод и один эксперимент, остальные советы и A/B-тесты раскрываются
+    const top1 = recs.find(x => x.kind === 'experiment' && x.status !== 'rejected') || recs.find(x => x.status !== 'rejected'), others = recs.filter(x => x !== top1);
+    const mainText = rep.main && rep.main.text && !rep.main.struck ? rep.main.text : '';
+    const recHtml = top1 ? `<h3>Один эксперимент</h3>${recRow(top1)}` : '';
+    const moreHtml = others.length ? `<details class="fold"><summary>Ещё ${others.length === 1 ? 'совет' : 'советы'} <span class="faint">${others.length}</span></summary>${others.map(recRow).join('')}</details>` : '';
     const marks = r ? (r.remarks || []).filter(x => x.problem).length + (r.issues || []).filter(x => !x.hard).length : 0;
     const ab = an.ab || [], abr = an.ab_results || {};
     const abList = ab.length ? `<ul class="mp-top">${ab.map(x => `<li><span class="faint">${ydDay(x.day)}</span> ${esc(x.variants)} → <b>${esc(abr[x.result] || x.result)}</b>${x.winner ? ' «' + esc(x.winner) + '»' : ''}${x.note ? ` <small class="faint">· ${esc(x.note)}</small>` : ''}</li>`).join('')}</ul>` : '<div class="faint">За этот месяц итогов A/B-тестов нет.</div>';
@@ -2757,9 +2761,9 @@
         <input class="input" id="ab-note" placeholder="Заметка (необязательно)" style="flex:1;min-width:160px" maxlength="500">
         <button class="btn primary" id="ab-save">Записать</button></div></div></details>`;
     return `<div class="card"><div class="card-h"><h2>Отчёт за месяц</h2><span class="faint">${an.flag_on ? `сам — ${an.cfg.day}-го числа в 0${an.cfg.hour}:00, PDF в Telegram` : 'переключатель «Месячный отчёт сам» в «Направлениях» выключен — собрать можно кнопкой'}</span></div>
-      <div class="card-b">${head}${acts ? `<div class="form-row mp-acts">${acts}</div>` : ''}${sumHtml}
-      ${marks ? `<div class="faint">Пометок проверки: ${marks} — в конце отчёта.</div>` : ''}${recHtml}
-      <h3>A/B-тесты обложек</h3>${abList}${abForm}</div></div>`;
+      <div class="card-b">${head}${mainText ? `<p class="an-main">${esc(mainText)}</p>` : ''}${sumHtml}${recHtml}${acts ? `<div class="form-row mp-acts an-acts">${acts}</div>` : ''}
+      ${marks ? `<div class="faint">Пометок проверки: ${marks} — в конце отчёта.</div>` : ''}${moreHtml}
+      <details class="fold"><summary>A/B-тесты обложек <span class="faint">${ab.length || 'нет'}</span></summary>${abList}${abForm}</details></div></div>`;
   }
   function mpAutoBind(view, an, did, m, reload) {
     clearTimeout(anPoll);

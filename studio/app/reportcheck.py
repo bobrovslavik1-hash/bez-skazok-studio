@@ -173,7 +173,9 @@ def check(report: dict, keys: dict, metrics: dict) -> dict:
     rep = copy.deepcopy(report) if isinstance(report, dict) else {}
     allowed = allowed_values(keys)
     issues = []
-    out = {'summary': [], 'sections': [], 'speech_tips': [], 'recs': []}
+    out = {'main': None, 'summary': [], 'sections': [], 'speech_tips': [], 'recs': []}
+    if isinstance(rep.get('main'), dict):      # (25.12) главный вывод — первая страница
+        out['main'] = _claim(rep['main'], keys, allowed, 'main', issues)
     for i, c in enumerate(rep.get('summary') or []):
         x = _claim(c, keys, allowed, f'summary[{i}]', issues)
         if x:
@@ -240,7 +242,7 @@ def check(report: dict, keys: dict, metrics: dict) -> dict:
         issues.append({'where': 'recs', 'kind': 'no_recs', 'hard': False, 'text': 'нет ни одного совета с метрикой'})
     hard = [x for x in issues if x.get('hard')]
     return {'report': out, 'issues': issues, 'hard': len(hard),
-            'struck': sum(1 for s in [out['summary']] + [x['claims'] for x in out['sections']] + [out['speech_tips'], out['recs']] for c in s if c.get('struck'))}
+            'struck': sum(1 for s in [[out['main']] if out['main'] else [], out['summary']] + [x['claims'] for x in out['sections']] + [out['speech_tips'], out['recs']] for c in s if c.get('struck'))}
 
 
 def issues_text(issues: list) -> str:
