@@ -3,13 +3,13 @@
 const fs = require('fs'), path = require('path');
 const code = fs.readFileSync(path.join(__dirname, '..', 'К5_Превью.js'), 'utf8');
 let bad = 0; const ok = (c, t) => { console.log((c ? '✓ ' : '✗ ') + t); if (!c) bad++; };
-function run(stats, inserts = [], sc = {}) {
+function run(stats, inserts = [], sc = {}, res = {}) {
   const st = Object.assign({ total_ms: 1500000, cut_ms: 180000, inserts_placed: 40, inserts_missed: [], low_conf: [], opinion: [],
     hidden_cuts: [{ at_ms: 61000, kind: 'второй заход' }, { at_ms: 122000, kind: 'повтор слова' }], local_asr: { status: 'ok', inserted: 0, retimed: 3 } }, stats);
   const D = {
     'Эпизод': [{ episode_id: 'news-t', script_id: 's1', has_script: true }],
     'Монтажный план': [{ stats: st, edl: { inserts }, chapters_text: '' }],
-    'Рендер готов': [{ result: { final_url: 'https://x/final.mp4', shorts: [], review: { url: 'https://x/r.mp4', n: 3, duration_ms: 21000 } } }],
+    'Рендер готов': [{ result: { final_url: 'https://x/final.mp4', shorts: [], review: { url: 'https://x/r.mp4', n: 3, duration_ms: 21000 }, ...res } }],
     'Итог проверки': [{ qc_ok: true, bad: [], pre: true }],
     'Сверка со сценарием': [{ coverage: 97 }],
     'Загрузить эпизод': [{ script: { title: 'Проверка', inserts: [], segments: [], ...sc }, direction_id: 'news' }],
@@ -40,5 +40,9 @@ const f1 = run(sk, [], { yt_description: 'Финляндия сбила раке
 ok(f1.includes('⏭ <b>Не прочитан сюжет:</b> «Россия изнутри: призыв 286 тысяч на 2027 год» — без его вставок, номера сюжетов идут подряд. В описании он упомянут — поправь перед публикацией.\n'), 'пропущенный сюжет назван, описание проверено');
 ok(f1.includes('Не встали 1 из 41') && !f1.includes('№39') && !f1.includes('№109'), 'его вставки — не в списке «Не встали»');
 ok(!run(sk, [], { yt_description: 'Финляндия сбила ракету.' }).includes('В описании') && !a.includes('Не прочитан'), 'в описании нет — не пишем; прочитано всё — строки нет');
+// 25.12 (задача 86): число прозвучало не так, как в сценарии
+const m1 = run({}, [], {}, { misread: [{ at_ms: 263150, said: '436', script: '346' }] });
+ok(m1.includes('🔢 <b>Число не как в сценарии:</b> 4:23 — «436», в сценарии «346». Послушай это место.\n'), 'оговорка в числе — где, что сказал и что в сценарии');
+ok(run({}, [], {}, { misread: [] }) === a, 'оговорок нет — строки нет');
 if (bad) { console.log('ОШИБОК: ' + bad); process.exit(1); }
 console.log('Всё сходится');

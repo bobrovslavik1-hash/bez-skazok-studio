@@ -20,6 +20,7 @@ n8n/tests/replay_plan.js — отчёт по записи, а не провер�
 import argparse
 import concurrent.futures as cf
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -210,6 +211,8 @@ def run_one(item):
     env = dict(os.environ, PYTHONUNBUFFERED='1', PGHOST=PG['host'], PGPORT=PG['port'], PGUSER=PG['user'])
     slug = ''.join(ch if ch.isalnum() else '_' for ch in name.split(' ')[0])
     env['MC_TMP'] = os.environ.get('MC_TMP') or f'/tmp/ci_{slug}'
+    if not os.environ.get('MC_TMP'):      # остатки прошлого прогона, который оборвали на середине, — не наши (25.12: progress_test падал из-за готовой копии)
+        shutil.rmtree(env['MC_TMP'], ignore_errors=True)
     if any(c[-1].startswith('worker/') or (len(c) > 1 and str(c[1]).startswith('worker/')) for c in cmds):
         # сервер монтажа по умолчанию пишет в /data (как в контейнере) — в CI туда нельзя
         env.setdefault('MEDIA_DIR', f'/tmp/ci_{slug}/media')

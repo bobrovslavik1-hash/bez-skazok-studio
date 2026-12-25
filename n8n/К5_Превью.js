@@ -36,6 +36,9 @@ if (unread.length) {
   msg += '⏭ <b>Не прочитан' + (unread.length === 1 ? ' сюжет' : 'ы сюжеты') + ':</b> ' + unread.map(t => '«' + esc(t.slice(0, 60)) + '»').join(', ') + ' — без ' + (unread.length === 1 ? 'его' : 'их') + ' вставок, номера сюжетов идут подряд.'
     + (inDesc.length ? ' В описании ' + (inDesc.length === 1 ? 'он упомянут' : 'они упомянуты') + ' — поправь перед публикацией.' : '') + '\n';
 }
+// 25.12 (задача 86): число прозвучало не так, как в сценарии («насчитало 436 нарушений», в сценарии 346) — на экране то, что сказано, а здесь и в нарезке — место
+const mr = r.misread || [];
+if (mr.length) msg += '🔢 <b>Число не как в сценарии:</b> ' + mr.map(x => mm(x.at_ms) + ' — «' + esc(x.said) + '», в сценарии «' + esc(x.script) + '»').join('; ') + '. Послушай ' + (mr.length === 1 ? 'это место' : 'эти места') + '.\n';
 const missedAll = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео'), missed = missedAll.filter(x => x.why !== 'сюжет не прочитан');
 const lv = ((plan.edl || {}).inserts || []).filter(x => x.live);
 if (lv.length) msg += '🎬 Живое видео: ' + lv.length + ' ' + (lv.length % 10 === 1 && lv.length % 100 !== 11 ? 'кусок' : (lv.length % 10 >= 2 && lv.length % 10 <= 4 && (lv.length % 100 < 12 || lv.length % 100 > 14) ? 'куска' : 'кусков')) + ', всего ' + mm(lv.reduce((s, x) => s + x.dur_ms, 0)) + '\n';

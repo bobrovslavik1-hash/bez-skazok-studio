@@ -928,7 +928,7 @@ if (MAXH && HOST_CAM) try {
 // --- слова в новом времени (для субтитров) ---
 // 25.12 (задача 86, с «Субтитрами по сценарию»): слово, чей звук вырезан (дубль начинался ровно на склейке), на экране не показываем:
 // в ролике 25.12 шло «говорит: настоящее «В настоящее время». Слышно меньше пятой части слова — нет и в субтитрах
-const GHOST = FXN('fx_sub_fix'), heard = (d, w) => !GHOST || w.e - w.s < 60 || d >= 0.2 * (w.e - w.s);
+const GHOST = FXN('fx_sub_fix'), heard = (d, w) => !GHOST || (w.e - w.s < 60 ? d > 0 : d >= 0.2 * (w.e - w.s));
 const words = W.filter(w => inKeep(w.s) && heard(toOutH(w.e) - toOutH(w.s), w)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.s) + toOutH(w.e) - toOutH(w.s)) }));   // конец слова — без вклейки посередине
 const fmtSrt = (ms) => { const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; const p = (n, l = 2) => String(n).padStart(l, '0'); return p(h) + ':' + p(m) + ':' + p(s) + ',' + p(x, 3); };
 const cues = []; let buf = [];
@@ -1030,7 +1030,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   sfx: FX('fx_sfx'), bleep: FX('fx_bleep'), pip_docs: FXN('fx_pip_docs'), exit_fx: FXN('fx_exit'), zoom: FX('fx_zoom') ? 'auto' : 'off', denoise: FX('fx_denoise'), shorts_layout: FX('fx_shorts_fit') ? 'auto' : 'crop',
   pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
   pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
-  ...(FXN('fx_sub_fix') ? { say: segs.map(sg => String(sg.text || '').slice(0, 20000)) } : {}),   // 23.12 «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии
+  ...(FXN('fx_sub_fix') ? { say: segs.map(sg => ((sg.heading ? String(sg.heading) + '. ' : '') + String(sg.text || '')).slice(0, 20000)) } : {}),   // 23.12 «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии; 25.12 — и заголовки сюжетов: их читают вслух
   short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
   stinger_intro: STING,   // 05.12: заставка выпуска — «Радар» (сервер монтажа)
   gaps: GAPS.map(g => ({ at_ms: Math.round(g.h), dur_ms: GAP_MS })),   // 05.12: вклейки под «Радар» без паузы (сервер монтажа)

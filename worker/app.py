@@ -4498,7 +4498,7 @@ def zoom_filter(zs, off=0):
 def captions(edl):
     """Слова и файл субтитров для экрана. edl.say (тексты сценария, «Субтитры по сценарию», 23.12) — имена, названия и числа пишем как в
     сценарии; время слов, нарезка и писк — по расшифровке, как были. Не вышло — субтитры прежние."""
-    c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0}
+    c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0, 'misread': []}
     if not edl.get('say') or subfix is None:
         return c
     try:
@@ -4506,6 +4506,7 @@ def captions(edl):
             ws, n = subfix.fix(c['words'], edl['say'])
             if [w[2] for w in ws] != [str(w[2]) for w in c['words']]:
                 c.update(words=ws, srt=subfix.srt(ws, wide_cues) if c['srt'] else '', fixed=n)
+            c['misread'] = subfix.misread(ws, edl['say'])       # 25.12: число прозвучало не так, как в сценарии, — в сообщение с превью и в нарезку для проверки
         for s in edl.get('shorts') or []:
             ws, n = subfix.fix_short(s.get('words') or [], edl['say'])
             if ws is not s.get('words') and ws:
@@ -4513,7 +4514,7 @@ def captions(edl):
         print('субтитры по сценарию: исправлено мест %d' % c['fixed'], flush=True)
     except Exception as e:  # noqa
         print('субтитры по сценарию не вышли, ставлю прежние:', str(e)[:200], flush=True)
-        c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0}
+        c = {'words': edl.get('words'), 'srt': edl.get('srt') or '', 'shorts': {}, 'fixed': 0, 'misread': []}
     return c
 
 
@@ -5216,9 +5217,10 @@ def do_render(ep, edl):
         return r_
 
     def cut_review():
-        return make_review_reel(final, out, list(edl.get('review') or []) + [{'at_ms': a * 1000, 'why': 'мат — запикан', 'prio': 4} for a, _b in bleeps])
+        return make_review_reel(final, out, list(edl.get('review') or []) + [{'at_ms': a * 1000, 'why': 'мат — запикан', 'prio': 4} for a, _b in bleeps] +
+                                [{'at_ms': x['at_ms'], 'why': 'число: сказал «%s», в сценарии «%s»' % (x['said'], x['script']), 'prio': 1} for x in cap['misread']])
     # 25.12: готовый ролик уже есть — проверяем файл и режем места для проверки, пока собираются шортсы; не вышло рядом — после них, как раньше
-    want_fc, want_rv = bool(edl.get('file_check')) and not edl.get('only_shorts'), bool(edl.get('review_reel') and edl.get('review')) and not edl.get('only_shorts')
+    want_fc, want_rv = bool(edl.get('file_check')) and not edl.get('only_shorts'), bool(edl.get('review_reel') and (edl.get('review') or cap['misread'])) and not edl.get('only_shorts')
     post = {}
     if par and sh_all and (want_fc or want_rv):
         side_ = ThreadPoolExecutor(max_workers=2, thread_name_prefix='post')
@@ -5395,7 +5397,7 @@ def do_render(ep, edl):
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
-            'sub_fixes': cap['fixed'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
+            'sub_fixes': cap['fixed'], 'misread': cap['misread'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None, 'par': par}}
 

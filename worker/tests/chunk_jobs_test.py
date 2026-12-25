@@ -50,6 +50,8 @@ def ffmpegs():
 
 def edl(d, **kw):
     e = base.plan(KEEP, 58900, d)
+    e['words'][100][2] = '436'          # число не как в сценарии: место — в ответе и в нарезке для проверки (25.12, задача 86)
+    e['say'] = [' '.join('346' if i == 100 else w[2] for i, w in enumerate(e['words']))]
     return dict(e, chunk_s=25, audio_master=True, sfx=True, file_check=True, review_reel=True, **kw,
                 review=[{'at_ms': 9000, 'why': 'склейка', 'prio': 3}, {'at_ms': 40000, 'why': 'дубль', 'prio': 2}])
 
@@ -83,7 +85,8 @@ def main():
     assert r1['audio_master'].get('i_out') is not None and r1['timing']['par'] is False, (r1['audio_master'], r1['timing'])
     a1 = md5(f1, 'a')
     fc1, rv1 = dict(r1['file_check'], secs=0), dict(r1['review'], secs=0, url='')
-    assert fc1['info']['lufs'] and rv1['n'] == 2 and len(r1['shorts']) == 1, (fc1, rv1, r1['shorts'])
+    assert fc1['info']['lufs'] and rv1['n'] == 3 and len(r1['shorts']) == 1, (fc1, rv1, r1['shorts'])
+    assert [(x['said'], x['script']) for x in r1['misread']] == [('436', '346')], r1['misread']
 
     seen, prog0 = [], app.prog
     app.prog = lambda jid=None, bar=None, **kw: seen.append(kw)
