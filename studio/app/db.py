@@ -803,6 +803,8 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_sub_fix TEXT NOT NULL 
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_factory_py TEXT NOT NULL DEFAULT 'FALSE';
 -- 23.12 (задача 79) «Сценарий пишет Студия»: отбор, статьи и сценарий — код Студии (scriptwork.py) теми же узлами, а не процесс n8n К3. Включение — по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_script_py TEXT NOT NULL DEFAULT 'FALSE';
+-- 25.12 (задача 85) «Без повторов и воды»: К3 — одно событие в одной главе, факт один раз, объём — потолок, а не норма. Включение — по слову Алекса, после Нового года
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_no_repeat TEXT NOT NULL DEFAULT 'FALSE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

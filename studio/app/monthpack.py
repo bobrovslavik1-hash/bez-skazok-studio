@@ -552,6 +552,21 @@ def _speech(ids: list) -> dict:
     return out
 
 
+def _text(eps: list) -> dict:
+    """(25.12, задача 85) повторы и вода в сценарии — по тексту, который читал ведущий (textcheck.py): {id выпуска: txt_*}."""
+    from . import textcheck
+    sid = {e['script_id']: e['id'] for e in eps if e.get('script_id')}
+    if not sid or not db.table_exists('k_episodes'):
+        return {}
+    out = {}
+    for r in db.q('SELECT id, script FROM k_episodes WHERE id = ANY(%s)', (list(sid),)):
+        x = textcheck.measure(r.get('script') if isinstance(r.get('script'), dict) else None)
+        if x:
+            out[sid[r['id']]] = {'txt_words': x['words'], 'txt_chapters': x['chapters'], 'txt_links': x['links'], 'txt_questions': x['questions'],
+                                 'txt_theme': x['theme'], 'txt_theme_chapters': x['theme_chapters'], 'txt_said': x['said'], 'txt_opinion_same': x['opinion_same']}
+    return out
+
+
 def _costs(eps: list) -> dict:
     ids = [e['id'] for e in eps] + [e['script_id'] for e in eps if e.get('script_id')]
     if not ids or not db.table_exists('studio_costs'):
@@ -689,6 +704,9 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
     sp = _block(errors, 'speech', lambda: _speech([e['id'] for e in eps]), {}) or {}
     for e in eps:
         e.update({k: v for k, v in (sp.get(e['id']) or {}).items() if not k.startswith('_')})
+    tx = _block(errors, 'text', lambda: _text(eps), {}) or {}
+    for e in eps:
+        e.update(tx.get(e['id']) or {})
     cost = _block(errors, 'costs', lambda: _costs(eps), {}) or {}
     for e in eps:
         e['cost_usd'] = cost.get(e['id'])
@@ -873,6 +891,8 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'f_intro_s', 'f_first_insert_s', 'f_inserts_per_min', 'f_avg_shot_s', 'f_host_share', 'f_bare_n', 'f_bare_s',
             'f_story_med_s', 'f_story_max_s', 'f_wpm', 'f_pauses_s', 'f_long_pauses', 'f_mem_new', 'f_mem_dev', 'f_mem_rep',
             'drops_fillers', 'drops_stumbles', 'drops_pause_s', 'vr_top_cause',
+            # (25.12, задача 85) повторы и вода в сценарии: слов, глав, пустых связок, вопросов, самая расползшаяся тема и в скольких она главах, повторных фраз, % тезисов-пересказов
+            'txt_words', 'txt_chapters', 'txt_links', 'txt_questions', 'txt_theme', 'txt_theme_chapters', 'txt_said', 'txt_opinion_same',
             # (11.12, шаг 10) тембр и подача голоса
             'v_pitch_hz', 'v_pitch_st', 'v_label', 'v_loud_db', 'v_loud_range_db', 'v_end_st', 'v_end_db', 'v_mono_min', 'drops_v_st',
             # (11.12, шаг 6) комментарии и Facebook/Threads подробно

@@ -39,6 +39,11 @@ def check(cond, msg, extra=''):
 # ---------- файлы узлов ----------
 k3 = json.loads(next((ROOT / 'n8n' / 'живые').glob('*3EI9DdyKU9o7XyfK.json')).read_text('utf-8'))
 live = {n['name']: n for n in k3['nodes']}
+for _e in json.loads((ROOT / 'n8n' / 'К3_правки_25.12.json').read_text('utf-8'))['К3']['edits']:      # 25.12 «Без повторов»: в n8n вносится после выкладки; внесено — в снимке уже есть
+    _p, _k = live[_e['node']]['parameters'], _e['field'].split('.')[-1]
+    if _e['new'] not in _p[_k]:
+        assert _p[_k].count(_e['old']) == 1, _e['node']
+        _p[_k] = _p[_k].replace(_e['old'], _e['new'])
 JS = ['Конфиг', 'Промпт отбора', 'Проверка отбора', 'Повтор отбора', 'Статьи для чтения', 'Пакет материалов', 'Промпт сценария', 'Разбор сценария']
 repo = {n: (ROOT / 'n8n' / ('К3_' + n.replace(' ', '_') + '.js')).read_text('utf-8') for n in JS}
 SQLS = ['Материалы за сутки', 'Направления']
