@@ -160,6 +160,7 @@ LINT = [
     # 18.12: скрипты сервера — синтаксис (сломанный update.sh остановил бы автообновление)
     ('bash -n deploy', None, [['bash', '-n', 'deploy/update.sh'], ['bash', '-n', 'deploy/install.sh'], ['bash', '-n', 'deploy/restore.sh'], ['bash', '-n', 'deploy/verify.sh']]),
     ('node --check app.js', None, [['node', '--check', 'studio/web/app.js']]),
+    ('runbook_pdf_check', None, [[PY, 'ci/runbook_pdf_check.py']]),   # 25.12 задача 85: PDF инструкции не старше RUNBOOK.md, команды копируются целиком
 ]
 
 SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}

@@ -13,7 +13,7 @@
 | Чужой вход: сервер, Студия, GitHub, Google | [7](#7-чужой-вход) |
 | Где лежат копии и как их проверить | [8](#8-копии-где-лежат-и-как-проверить) |
 
-Эта страница есть на GitHub (`RUNBOOK.md` в корне `bez-skazok-studio`) и внутри каждой копии кода на Google Диске и в Backblaze B2.
+Инструкция есть на GitHub (`RUNBOOK.md`), в чате Марио (PDF) и в каждой копии кода.
 
 ---
 
@@ -37,9 +37,12 @@
 1. **Старый сервер выключи** в панели провайдера, если он ещё жив. Две студии сразу опубликуют выпуск дважды. Не удаляй: пригодится разобраться.
 2. **Закажи новый:** Ubuntu 24.04, от 4 ядер, от 8 ГБ памяти, от 80 ГБ диска. Запиши IP и пароль root.
 3. **Зайди на него.** Телефон — приложение Termius: New Host → IP, пользователь `root`, пароль. Компьютер — Терминал или PowerShell: `ssh root@IP`.
-4. **Вставь одну строку:**
+4. **Скопируй и вставь целиком:**
    ```
-   apt-get update -q; apt-get install -y -q git tmux; git clone -q https://github.com/bobrovslavik1-hash/bez-skazok-studio /root/bz; tmux new -A -s v 'bash /root/bz/deploy/restore.sh --b2; exec bash'
+   apt-get update -q; apt-get install -y -q git tmux; \
+   git clone -q \
+   https://github.com/bobrovslavik1-hash/bez-skazok-studio /root/bz; \
+   tmux new -A -s v 'bash /root/bz/deploy/restore.sh --b2; exec bash'
    ```
    Спросит keyID, applicationKey и пароль ключа копий. На экране они не видны — это нормально.
    Связь оборвалась — зайди снова и набери `tmux attach`: скрипт продолжает работать.
@@ -49,7 +52,12 @@
 
 **Нет Backblaze — файлы с Google Диска.** Скачай на компьютер три файла одного дня: `bez-skazok-backup-key_…age`, `bez-skazok-secrets_…tar.gz.age`, `bez-skazok-db_…json.gz`. В терминале компьютера, из папки с ними: `scp bez-skazok-* root@IP:/root/`. Дальше на сервере:
 ```
-apt-get update -q; apt-get install -y -q git tmux; git clone -q https://github.com/bobrovslavik1-hash/bez-skazok-studio /root/bz; tmux new -A -s v 'cd /root; bash bz/deploy/restore.sh --key bez-skazok-backup-key_*.age --secrets bez-skazok-secrets_*.age --db bez-skazok-db_*.json.gz; exec bash'
+apt-get update -q; apt-get install -y -q git tmux; \
+git clone -q \
+https://github.com/bobrovslavik1-hash/bez-skazok-studio /root/bz; \
+tmux new -A -s v 'cd /root; bash bz/deploy/restore.sh \
+--key bez-skazok-backup-key_*.age --secrets bez-skazok-secrets_*.age \
+--db bez-skazok-db_*.json.gz; exec bash'
 ```
 
 **Копии могли испортить вместе со взломом** — бери набор за день до взлома: `--b2 --day 2026-12-25`. В B2 последние 30 дней не может стереть никто.
@@ -141,6 +149,7 @@ apt-get update -q; apt-get install -y -q git tmux; git clone -q https://github.c
 | **Backblaze B2** | весь набор | 30 дней под замком, потом по неделям и месяцам до года | 30 дней — никому |
 | **Google Диск**, «Без сказок — копии сервера» | весь набор | 7 дней, 4 недели, 6 месяцев | да |
 | **Telegram**, бот «Продюсер» | база, процессы, секреты, ключ | всегда | да |
+| **Telegram**, Марио | эта инструкция, код и процессы n8n, по субботам | всегда | да |
 | **GitHub** | код и вся история | всегда | да |
 
 **Набор дня** (`bez-skazok-…_ДАТА`): `db` — база студии, `secrets` — ключи, входы и база n8n (зашифрованы), `backup-key` — ключ копий (без пароля бесполезен), `code` — код, `n8n` — процессы, `copies` — опись с контрольными суммами.
