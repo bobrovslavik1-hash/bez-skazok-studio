@@ -815,6 +815,10 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_open_event TEXT NOT NU
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
 -- 25.12 (задача 86) «Пропустил сюжет — без его вставок»: непрочитанный сюжет — без вставок, заставки и шортса, номера сюжетов подряд. Включение — по слову Алекса
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_skip_story TEXT NOT NULL DEFAULT 'FALSE';
+-- эта ветка (propusk-2512-on, задача 86) включает её у новостей один раз — вливать в main только после «да» Алекса; выключит человек — сама не вернётся
+UPDATE studio_directions SET fx_skip_story = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_skip_story_2612');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_skip_story_2612', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

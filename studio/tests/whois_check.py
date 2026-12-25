@@ -170,6 +170,15 @@ check(on == {'news': ['TRUE'] * 3, 'witest': ['FALSE'] * 3}, 'три перек�
 db.x("UPDATE studio_directions SET fx_ins_look = 'FALSE' WHERE id = 'news'")
 db.init()
 check(not whois.flag_on('news'), 'выключил человек — второй раз сами не включаются')
+# «Пропустил сюжет — без его вставок» (задача 86) — так же: у новостей, один раз
+skip = lambda: {r['id']: r['v'] for r in db.q("SELECT id, fx_skip_story AS v FROM studio_directions WHERE id IN ('news', 'witest')")}  # noqa: E731
+db.x("DELETE FROM studio_settings WHERE key = 'mig:news_skip_story_2612'")
+db.x("UPDATE studio_directions SET fx_skip_story = 'FALSE' WHERE id IN ('news', 'witest')")
+db.init()
+first = skip()
+db.x("UPDATE studio_directions SET fx_skip_story = 'FALSE' WHERE id = 'news'")
+db.init()
+check(first == {'news': 'TRUE', 'witest': 'FALSE'} and skip()['news'] == 'FALSE', '«Пропустил сюжет» включён у новостей один раз; выключил человек — сам не вернулся', (first, skip()))
 db.x("UPDATE studio_directions SET fx_ins_look = 'TRUE' WHERE workspace_id = %s AND id = 'news'", (ws,))
 check(whois.flag_on('news'), 'переключатель включён')
 db.x("DELETE FROM k_episodes WHERE id <> 'e5'")
