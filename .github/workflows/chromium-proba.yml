@@ -1,0 +1,32 @@
+# ВРЕМЕННО (25.12, задача 84): вся графика старым и новым браузером — сравнить перед выкладкой. В main не попадёт.
+name: Проба браузера
+on:
+  push:
+    branches: ['chromium-2512']
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        v: ['1.49.0', '1.66.1']
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - name: Образ
+        run: |
+          sed -i "s#playwright/python:v[0-9.]*-noble#playwright/python:v${{ matrix.v }}-noble#" worker/Dockerfile
+          sed -i "s#^playwright==.*#playwright==${{ matrix.v }}#" worker/requirements.txt
+          head -3 worker/Dockerfile; docker build -q -t w worker
+      - name: Графика
+        run: |
+          mkdir -p out && chmod 777 out
+          docker run --rm -v $PWD/worker/tests/gallery.py:/g/gallery.py:ro -v $PWD/out:/out -e WORKER_DIR=/app w python /g/gallery.py /out
+          docker run --rm w python -c "import app, vertical, gfx, plan; print('сервер монтажа загружается')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ matrix.v }}
+          path: out
+          retention-days: 3
