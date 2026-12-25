@@ -24,7 +24,7 @@ jobs:
           time docker build -q -t w worker; docker image ls w
       - name: Скрины сайтов
         run: |
-          docker run -d --name w -p 8080:8080 -m 4608m -e LOCAL_ASR_WARM=0 w
+          docker run -d --name montazh -p 8080:8080 -m 4608m -e LOCAL_ASR_WARM=0 w
           for i in $(seq 1 40); do curl -fsS localhost:8080/health >/dev/null 2>&1 && break; sleep 2; done
           curl -sS localhost:8080/health | head -c 600; echo
           pip install -q pillow numpy requests
@@ -45,7 +45,7 @@ jobs:
                   j = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
                   if r.status_code != 200 or not j.get('path'):
                       print('САЙТ', u, 'ОТКАЗ', r.status_code, str(j or r.text)[:160], '%.1f с' % (time.time() - t0)); continue
-                  raw = subprocess.run(['docker', 'exec', 'w', 'cat', j['path']], capture_output=True).stdout
+                  raw = subprocess.run(['docker', 'exec', 'montazh', 'cat', j['path']], capture_output=True).stdout
                   im = Image.open(io.BytesIO(raw)).convert('RGB'); a = np.asarray(im.resize((160, 90))).reshape(-1, 3)
                   ok += 1
                   print('САЙТ', u, 'снят', im.size, '%d КБ' % (len(raw) // 1024), 'разных цветов', len({tuple(x // 16) for x in a}), 'разброс %.0f' % a.std(), 'выделено', j.get('highlighted'), j.get('tidy'), '%.1f с' % (time.time() - t0))
@@ -53,4 +53,4 @@ jobs:
                   print('САЙТ', u, 'ОШИБКА', repr(e)[:160])
           print('ИТОГО снято', ok, 'из', len(SITES))
           PY
-          python probe.py; docker stats --no-stream w; docker logs --tail 25 w 2>&1 | cut -c1-300
+          python probe.py; docker stats --no-stream montazh; docker logs --tail 25 montazh 2>&1 | cut -c1-300
