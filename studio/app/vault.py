@@ -19,7 +19,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from . import config, db
 
 SERVICES = {'apify': 'Apify', 'meta_app_secret': 'Meta (Facebook) — секрет приложения', 'threads_app_secret': 'Threads — секрет приложения',
-            'instagram_app_secret': 'Instagram — секрет приложения', 'gemini': 'Gemini (Google AI Studio)'}
+            'instagram_app_secret': 'Instagram — секрет приложения', 'gemini': 'Gemini (Google AI Studio)', 'anthropic': 'Claude (Anthropic)'}
 
 
 def _fernet() -> Fernet:

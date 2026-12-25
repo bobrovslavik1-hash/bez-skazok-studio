@@ -23,7 +23,7 @@ from functools import lru_cache
 
 import numpy as np
 
-VERSION = 'p2'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
+VERSION = 'p3'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
 
 # ---------- мелочи языка: те же правила, что у JS (иначе план разойдётся с узлом n8n) ----------
 _WS = '\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'   # что JS считает пробелом (\s)
@@ -476,6 +476,10 @@ def align_order(words, said, skip=-1.0, extra=-0.6):
 HOLD = {'source_media': (8, 12), 'screenshot': (9, 14), 'card': (9, 14), 'quote': (9, 15), 'map': (9, 14), 'number': (6, 9), 'post': (9, 15)}
 # длина по времени чтения (03.12, fx_read_time): документ держится, пока текст на нём можно прочитать (≈2,5 слова в секунду + 2 с)
 READ_LIM = {'screenshot': (10, 16), 'post': (10, 16), 'quote': (10, 16), 'card': (9, 15), 'source_media': (8, 12), 'wikimedia': (7, 10), 'map': (9, 12), 'number': (6, 9)}
+# живое видео (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет (8–15 с, spec.live.ms) и держится целиком под голос
+# ведущего. Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт «не дольше 30 с одному в кадре»
+LIVE_MAX_MS = 15000
+UNDER_LIVE = ('source_media', 'wikimedia', 'stock')
 GAP_MS = 1700     # вклейка под «Радар» без паузы
 AHEAD = 600       # ≈ 4 минуты речи: дальше от прошлой вставки фразу не ищем (fx_anchor_order)
 STINGER = '/data/media/_brand/stinger.mp4'
@@ -1212,6 +1216,24 @@ class Plan:
         sp = file.get('spec')
         return json.loads(sp or '{}') if isinstance(sp, str) else _or(sp, {})
 
+    def card_words(self, kind, it):
+        """23.12 (задача 78, fx_short_inserts) «Вставки в шортсах»: слова цитаты, цифры и поста едут вместе со вставкой — в шортсе из них своя карточка 9:16."""
+        if not self.fxn('fx_short_inserts') or kind not in ('quote', 'number', 'post'):
+            return {}
+        v = {}
+        for k, f in (('quote', 'quote'), ('label', 'label'), ('number', 'number'), ('post_text', 'post_text'), ('channel', 'channel'), ('lang', 'lang'), ('source', 'source_name'), ('date', 'source_date')):
+            s = _cut(js_str(_or(it.get(f), '')), 600)
+            if s:
+                v[k] = s
+        return {'v': v}
+
+    @staticmethod
+    def live_ms(spec):
+        """Длина куска живого видео, мс (spec.live.ms); 0 — обычная вставка."""
+        lv = spec.get('live') if isinstance(spec, dict) else None
+        v = js_num(lv.get('ms', _MISSING)) if isinstance(lv, dict) else 0
+        return min(LIVE_MAX_MS, jround(v)) if v > 0 else 0
+
     def put(self, it, file, r, conf=None):
         spec, kind = self.spec_of(file), file.get('kind')
         badge = _or(spec.get('badge'), '')
@@ -1225,8 +1247,9 @@ class Plan:
         if conf is None:
             conf = jround((pick['sc'] / max(1, pick['len'])) * 100) / 100   # доля слов якоря, найденных в речи
         at_ms = max(0, jround(self.to_out(self.s[pick['p']])) - 200)
-        self.placed.append({'marker': _s(it, 'marker'), 'kind': kind, 'path': file.get('path'), 'at_ms': at_ms, 'dur_ms': self.hold_ms(kind, it, pick['end'], at_ms),
-                            'layout': 'full' if (kind == 'source_media' or not self.HOST_CAM) else 'full_pip', 'badge': badge, 'conf': conf})
+        live = self.live_ms(spec) if kind == 'source_media' else 0
+        self.placed.append(dict({'marker': _s(it, 'marker'), 'kind': kind, 'path': file.get('path'), 'at_ms': at_ms, 'dur_ms': live or self.hold_ms(kind, it, pick['end'], at_ms),
+                                 'layout': 'full' if (kind == 'source_media' or not self.HOST_CAM) else 'full_pip', 'badge': badge, 'conf': conf}, **({'live': True} if live else {}), **self.card_words(kind, it)))
         self.pos_of[_s(it, 'marker')] = pick['p']
 
     def miss(self, it, why):
@@ -1429,6 +1452,9 @@ class Plan:
                     hit = self.find_all(x, fr, lim)
                     if hit:
                         e = hit[-1]['end']
+                        if self.fxn('fx_short_inserts'):   # 23.12: окно поиска на два слова шире фразы — случайно совпавшее слово следующей («…именно мосты? Ну, так же») — уже мнение
+                            z = self.norm(x)[-1]
+                            e = next((k for k in range(max(hit[-1]['p'], e - 2), e) if self.WT[k] == z and _END.search(js_str(self.t[k]))), e)
                         pe = self.phrase_end(e)
                         a = (pe if pe - e <= 4 else e) + 1   # хвост фразы, сказанный чуть иначе, — ещё факты
                         break
@@ -1575,8 +1601,16 @@ class Plan:
         """Соседние вставки не наезжают друг на друга, в мнении ведущий в кадре, раскладка (окошко, на весь кадр, карточка в углу)."""
         placed, total = self.placed, self.total
         placed.sort(key=lambda p: p['at_ms'])
-        for i, p in enumerate(placed):
-            nx = placed[i + 1] if i + 1 < len(placed) else None
+        for i, p in enumerate(placed):   # живое видео: картинки, которые начались бы посреди него, — в запас
+            if not p.get('live'):
+                continue
+            for q in placed[i + 1:]:
+                if q['at_ms'] >= p['at_ms'] + p['dur_ms'] - 300 or q.get('live') or q['kind'] not in UNDER_LIVE:
+                    break
+                q.update(dur_ms=0, why='под живым видео', under=True)
+        row = [p for p in placed if not p.pop('under', False)]
+        for i, p in enumerate(row):
+            nx = row[i + 1] if i + 1 < len(row) else None
             if nx and p['at_ms'] + p['dur_ms'] > nx['at_ms'] - 300:
                 p['dur_ms'] = max(0, nx['at_ms'] - 300 - p['at_ms'])
             if p['at_ms'] + p['dur_ms'] > total:
@@ -1606,8 +1640,10 @@ class Plan:
         # 18.12 «Ведущий крупно, вставка в углу» (fx_corner, Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи (1-е, 3-е, 5-е…) —
         # маленькой карточкой справа сверху, ведущий на весь кадр (сервер монтажа: layout 'corner'; старый сервер рисует как 'full_pip').
         # Видео с места, карты и своя графика — как было: им нужен весь кадр
+        # 23.12 «Новый вид вставок» (fx_ins_look): скрин статьи в углу не прочитать — в угол только фото, скрин остаётся крупно
         if self.fxn('fx_corner') and self.HOST_CAM:
-            for n, p in enumerate([p for p in self.inserts if p['kind'] in ('screenshot', 'source_media') and not _VIDEO.search(_t(p, 'path'))]):
+            small = ('source_media',) if self.fxn('fx_ins_look') else ('screenshot', 'source_media')
+            for n, p in enumerate([p for p in self.inserts if p['kind'] in small and not _VIDEO.search(_t(p, 'path'))]):
                 if n % 2 == 0:
                     p['layout'] = 'corner'
         for p in placed:
@@ -1646,6 +1682,12 @@ class Plan:
                 add(_s(ms, 'marker'), 0)
             for p in self.inserts:
                 add(p['marker'], 1)
+            # 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного
+            for i, x in enumerate(self.script.get('spares') if self.fxn('fx_media') and isinstance(self.script.get('spares'), list) else [], 1):
+                si = x.get('seg') if isinstance(x, dict) else None
+                if isinstance(si, int) and not isinstance(si, bool) and si >= 0 and x.get('path'):
+                    pool.setdefault(si, []).append({'mk': 'ф%d' % i, 'file': {'kind': 'source_media', 'path': js_str(x['path']), 'spec': {'badge': js_str(_or(x.get('badge'), ''))}},
+                                                    'pri': .5, 'used': 0})
             free, last = [], 0
             for a, b in sorted(((p['at_ms'], p['at_ms'] + p['dur_ms']) for p in self.inserts), key=lambda x: x[0]):
                 if a - last > limit:
@@ -1663,11 +1705,11 @@ class Plan:
                     for t, k in starts:
                         if t <= at:
                             si = k
-                    c = min((x for x in pool.get(si, ()) if x['used'] < (1 if x['pri'] == 0 else 2)), key=lambda x: (x['pri'], x['used']), default=None)
+                    c = min((x for x in pool.get(si, ()) if x['used'] < (1 if x['pri'] < 1 else 2)), key=lambda x: (x['pri'], x['used']), default=None)
                     if not c:
                         break
                     c['used'] += 1
-                    fills.append({'marker': c['mk'] if c['pri'] == 0 else '%sп%d' % (c['mk'], c['used']), 'kind': c['file'].get('kind'), 'path': c['file'].get('path'),
+                    fills.append({'marker': c['mk'] if c['pri'] < 1 else '%sп%d' % (c['mk'], c['used']), 'kind': c['file'].get('kind'), 'path': c['file'].get('path'),
                                   'at_ms': jround(at), 'dur_ms': fill, 'layout': 'full_pip', 'badge': _or(self.spec_of(c['file']).get('badge'), ''), 'conf': 1, 'fill': True})
                     t0 = at + fill
         except Exception:  # noqa
@@ -1891,6 +1933,9 @@ class Plan:
                'sfx': fx('fx_sfx'), 'bleep': fx('fx_bleep'), 'pip_docs': fxn('fx_pip_docs'), 'exit_fx': fxn('fx_exit'), 'zoom': 'auto' if fx('fx_zoom') else 'off',
                'denoise': fx('fx_denoise'), 'shorts_layout': 'auto' if fx('fx_shorts_fit') else 'crop',
                'pip_mix': fxn('fx_pip_mix'),              # ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком
+               'pip_look': 2 if fxn('fx_ins_look') else 1,   # 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
+               **({'say': [_cut(js_str(_or(sg.get('text'), '')), 20000) for sg in self.segs]} if fxn('fx_sub_fix') else {}),   # 23.12 «Субтитры по сценарию»
+               'short_look': 2 if fxn('fx_short_inserts') else 1,   # 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
                'stinger_intro': self.STING,               # 05.12: заставка выпуска — «Радар»
                'gaps': [{'at_ms': jround(h), 'dur_ms': GAP_MS} for _T, h in self.GAPS],   # 05.12: вклейки под «Радар» без паузы
                'soft_cuts': fx('fx_soft_cuts'),           # мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс

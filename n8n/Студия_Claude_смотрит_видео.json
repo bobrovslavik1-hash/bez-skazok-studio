@@ -1,0 +1,134 @@
+{
+ "name": "Студия · 🎬 Claude смотрит видео",
+ "nodes": [
+  {
+   "id": "lv0",
+   "name": "Что делает",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -40,
+    -300
+   ],
+   "parameters": {
+    "color": 4,
+    "width": 620,
+    "height": 300,
+    "content": "## 🎬 Claude смотрит видео\nСтудия подбирает живое видео к сюжетам выпуска (переключатель «Живое видео по сюжетам», studio/app/livevideo.py):\n1) по текстам постов — какой ролик к какому сюжету (Haiku);\n2) по кадрам роликов — какой кусок взять и к какой фразе (Sonnet).\n3) отбор сюжетов и сценарий, если у направления включено «Сценарий пишет Студия» (purpose «script-…»).\nКлюч Anthropic — только здесь, в n8n: Студия его не видит (пока Алекс не вставит ключ в Студии — тогда она зовёт Claude сама). Модель и потолки ставит узел «Запрос», что бы ни прислали.\nВызывает Студия с ключом сервера монтажа. Запуски сохраняются: по ним Студия считает расход."
+   }
+  },
+  {
+   "id": "lv1",
+   "name": "Студия просит",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "webhookId": "studio-live-video",
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "authentication": "headerAuth",
+    "httpMethod": "POST",
+    "options": {},
+    "path": "studio-live-video",
+    "responseMode": "lastNode"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   }
+  },
+  {
+   "id": "lv2",
+   "name": "Запрос",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    240,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Что отправим в Claude. Модель, потолок токенов и размер запроса ставим здесь, а не берём из запроса:\n// даже запрос с чужого места не потратит больше одного обычного вызова.\nconst b = $input.first().json.body || {};\nconst req = b.body || {};\n// Сценарий и отбор сюжетов (purpose «script-…», studio/app/scriptwork.py, задача 79) — модели и потолки процесса К3\nconst SCRIPT = /^script-/.test(String(b.purpose || ''));\nconst ALLOWED = SCRIPT ? ['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-haiku-5-5'] : ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5'];\nconst model = ALLOWED.includes(req.model) ? req.model : 'claude-sonnet-5-6';\nconst system = String(req.system || '').slice(0, SCRIPT ? 120000 : 20000);\nconst MAX_IMG = SCRIPT ? 0 : 100, MAX_TEXT = SCRIPT ? 1200000 : 220000;   // кадров и знаков текста в одном запросе\nconst effort = req.effort || (req.output_config || {}).effort;\nlet img = 0, chars = 0;\nconst block = (x) => {\n  if (!x || typeof x !== 'object') return null;\n  if (x.type === 'text') {\n    const t = String(x.text || '').slice(0, Math.max(0, MAX_TEXT - chars));\n    chars += t.length;\n    return t ? { type: 'text', text: t } : null;\n  }\n  const s = x.source || {};\n  if (x.type === 'image' && s.type === 'base64' && /^image\\/(jpeg|png|webp)$/.test(s.media_type || '') && typeof s.data === 'string' && s.data.length < 400000 && img < MAX_IMG) {\n    img += 1;\n    return { type: 'image', source: { type: 'base64', media_type: s.media_type, data: s.data } };\n  }\n  return null;\n};\nconst content = [];\nfor (const m of (Array.isArray(req.messages) ? req.messages : []).slice(0, 1)) {\n  const c = Array.isArray(m && m.content) ? m.content : [{ type: 'text', text: String((m && m.content) || '') }];\n  for (const x of c) { const y = block(x); if (y) content.push(y); }\n}\nif ((!system && !SCRIPT) || !content.length) throw new Error('Пустой запрос: нужны system и messages');\nconst body = { model, max_tokens: SCRIPT ? Math.min(64000, Number(req.max_tokens) || 16000) : 16000, messages: [{ role: 'user', content }] };\nif (system) body.system = system;\nif (/sonnet|opus/.test(model) && ['low', 'medium', 'high'].includes(effort)) body.output_config = { effort };\nreturn [{ json: { episode_id: String(b.episode_id || '').slice(0, 120), purpose: String(b.purpose || '').slice(0, 40), images: img, body } }];\n"
+   }
+  },
+  {
+   "id": "lv3",
+   "name": "Claude",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "position": [
+    480,
+    0
+   ],
+   "retryOnFail": true,
+   "maxTries": 2,
+   "waitBetweenTries": 5000,
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "method": "POST",
+    "url": "https://api.anthropic.com/v1/messages",
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "anthropicApi",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "anthropic-version",
+       "value": "2023-06-01"
+      },
+      {
+       "name": "content-type",
+       "value": "application/json"
+      }
+     ]
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ $json.body }}",
+    "options": {
+     "timeout": 900000
+    }
+   },
+   "credentials": {
+    "anthropicApi": {
+     "id": "h8HyOj0gPyUxFIVO",
+     "name": "Anthropic — бот"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Студия просит": {
+   "main": [
+    [
+     {
+      "node": "Запрос",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Запрос": {
+   "main": [
+    [
+     {
+      "node": "Claude",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Europe/Sofia",
+  "saveManualExecutions": false,
+  "saveDataErrorExecution": "all",
+  "saveDataSuccessExecution": "all"
+ }
+}

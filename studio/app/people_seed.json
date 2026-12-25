@@ -1,0 +1,401 @@
+{
+ "version": "2026-12-23",
+ "about": "Начальный список реестра людей (people.py). Метка — только по официальному документу ЕС: ссылка у каждого. Проверено 23.12.2026 по EUR-Lex. Правится в Студии: «Медиатека» → «Люди».",
+ "people": [
+  {
+   "name": "Владимир Соловьёв",
+   "uk": "Володимир Соловйов",
+   "en": "Vladimir Solovyov",
+   "aliases": [
+    "Владимир Рудольфович Соловьёв",
+    "Vladimir Soloviev"
+   ],
+   "role": "ведущий «России-1»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/260/oj",
+   "note": "Санкционный список ЕС: 23.02.2022, 2022/260"
+  },
+  {
+   "name": "Маргарита Симоньян",
+   "uk": "Маргарита Симоньян",
+   "en": "Margarita Simonyan",
+   "aliases": [],
+   "role": "главный редактор RT",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандистка, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/260/oj",
+   "note": "Санкционный список ЕС: 23.02.2022, 2022/260"
+  },
+  {
+   "name": "Мария Захарова",
+   "uk": "Марія Захарова",
+   "en": "Maria Zakharova",
+   "aliases": [],
+   "role": "официальный представитель МИД России",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "санкции ЕС за пропаганду, с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/260/oj",
+   "note": "Санкционный список ЕС: 23.02.2022, 2022/260"
+  },
+  {
+   "name": "Дмитрий Киселёв",
+   "uk": "Дмитро Кисельов",
+   "en": "Dmitry Kiselyov",
+   "aliases": [
+    "Dmitry Kiselev"
+   ],
+   "role": "глава «России сегодня», ведущий «России-1»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2014",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2014/284/oj",
+   "note": "Санкционный список ЕС: 21.03.2014, № 284/2014"
+  },
+  {
+   "name": "Ольга Скабеева",
+   "uk": "Ольга Скабєєва",
+   "en": "Olga Skabeyeva",
+   "aliases": [
+    "Olga Skabeeva"
+   ],
+   "role": "ведущая «60 минут», «Россия-1»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандистка, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/336/oj",
+   "note": "Санкционный список ЕС: 28.02.2022, 2022/336"
+  },
+  {
+   "name": "Роман Бабаян",
+   "uk": "Роман Бабаян",
+   "en": "Roman Babayan",
+   "aliases": [],
+   "role": "журналист, ведущий НТВ",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/336/oj",
+   "note": "Санкционный список ЕС: 28.02.2022, 2022/336"
+  },
+  {
+   "name": "Захар Прилепин",
+   "uk": "Захар Прилєпін",
+   "en": "Zakhar Prilepin",
+   "aliases": [
+    "Евгений Прилепин",
+    "Yevgeny Prilepin"
+   ],
+   "role": "писатель, политик",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/336/oj",
+   "note": "Санкционный список ЕС: 28.02.2022, 2022/336"
+  },
+  {
+   "name": "Антон Красовский",
+   "uk": "Антон Красовський",
+   "en": "Anton Krasovsky",
+   "aliases": [],
+   "role": "ведущий RT",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/336/oj",
+   "note": "Санкционный список ЕС: 28.02.2022, 2022/336"
+  },
+  {
+   "name": "Аркадий Мамонтов",
+   "uk": "Аркадій Мамонтов",
+   "en": "Arkady Mamontov",
+   "aliases": [],
+   "role": "ведущий государственного телевидения",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/336/oj",
+   "note": "Санкционный список ЕС: 28.02.2022, 2022/336"
+  },
+  {
+   "name": "Дмитрий Песков",
+   "uk": "Дмитро Пєсков",
+   "en": "Dmitry Peskov",
+   "aliases": [],
+   "role": "пресс-секретарь Путина",
+   "country": "RU",
+   "label": "sanctions",
+   "label_text": "под санкциями ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/336/oj",
+   "note": "Санкционный список ЕС: 28.02.2022, 2022/336"
+  },
+  {
+   "name": "Армен Гаспарян",
+   "uk": "Армен Гаспарян",
+   "en": "Armen Gasparyan",
+   "aliases": [],
+   "role": "публицист, радиоведущий",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/427/oj",
+   "note": "Санкционный список ЕС: 15.03.2022, 2022/427"
+  },
+  {
+   "name": "Артём Шейнин",
+   "uk": "Артем Шейнін",
+   "en": "Artyom Sheynin",
+   "aliases": [
+    "Artem Sheinin"
+   ],
+   "role": "ведущий «Время покажет», Первый канал",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/427/oj",
+   "note": "Санкционный список ЕС: 15.03.2022, 2022/427"
+  },
+  {
+   "name": "Дмитрий Куликов",
+   "uk": "Дмитро Куликов",
+   "en": "Dmitry Kulikov",
+   "aliases": [],
+   "role": "теле- и радиоведущий",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/427/oj",
+   "note": "Санкционный список ЕС: 15.03.2022, 2022/427"
+  },
+  {
+   "name": "Константин Эрнст",
+   "uk": "Костянтин Ернст",
+   "en": "Konstantin Ernst",
+   "aliases": [],
+   "role": "глава Первого канала",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "санкции ЕС за пропаганду, с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/427/oj",
+   "note": "Санкционный список ЕС: 15.03.2022, 2022/427"
+  },
+  {
+   "name": "Александр Дугин",
+   "uk": "Олександр Дугін",
+   "en": "Alexander Dugin",
+   "aliases": [
+    "Aleksandr Dugin"
+   ],
+   "role": "идеолог «русского мира»",
+   "country": "RU",
+   "label": "sanctions",
+   "label_text": "под санкциями ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg/2022/1906/oj",
+   "note": "Санкционный список ЕС: 06.10.2022, 2022/1906"
+  },
+  {
+   "name": "Марина Ким",
+   "uk": "Марина Кім",
+   "en": "Marina Kim",
+   "aliases": [],
+   "role": "телеведущая, политик",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандистка, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/2476/oj",
+   "note": "Санкционный список ЕС: 16.12.2022, 2022/2476"
+  },
+  {
+   "name": "Дмитрий Пучков",
+   "uk": "Дмитро Пучков",
+   "en": "Dmitry Puchkov",
+   "aliases": [
+    "Гоблин"
+   ],
+   "role": "блогер, переводчик",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/2476/oj",
+   "note": "Санкционный список ЕС: 16.12.2022, 2022/2476"
+  },
+  {
+   "name": "Борис Корчевников",
+   "uk": "Борис Корчевніков",
+   "en": "Boris Korchevnikov",
+   "aliases": [],
+   "role": "ведущий «России-1», телеканал «Спас»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/2476/oj",
+   "note": "Санкционный список ЕС: 16.12.2022, 2022/2476"
+  },
+  {
+   "name": "Никита Михалков",
+   "uk": "Микита Михалков",
+   "en": "Nikita Mikhalkov",
+   "aliases": [],
+   "role": "режиссёр, автор «Бесогона»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "санкции ЕС за пропаганду, с 2022",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2022/2476/oj",
+   "note": "Санкционный список ЕС: 16.12.2022, 2022/2476"
+  },
+  {
+   "name": "Дмитрий Губерниев",
+   "uk": "Дмитро Губернієв",
+   "en": "Dmitry Guberniev",
+   "aliases": [],
+   "role": "спортивный комментатор, телеведущий",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/259/oj",
+   "note": "Санкционный список ЕС: 29.01.2026, 2026/259"
+  },
+  {
+   "name": "Екатерина Андреева",
+   "uk": "Катерина Андрєєва",
+   "en": "Ekaterina Andreeva",
+   "aliases": [],
+   "role": "ведущая программы «Время», Первый канал",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандистка, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/259/oj",
+   "note": "Санкционный список ЕС: 29.01.2026, 2026/259"
+  },
+  {
+   "name": "Мария Ситтель",
+   "uk": "Марія Сіттель",
+   "en": "Maria Sittel",
+   "aliases": [],
+   "role": "ведущая «Вестей», «Россия-1»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандистка, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/259/oj",
+   "note": "Санкционный список ЕС: 29.01.2026, 2026/259"
+  },
+  {
+   "name": "Павел Зарубин",
+   "uk": "Павло Зарубін",
+   "en": "Pavel Zarubin",
+   "aliases": [],
+   "role": "ведущий «Москва. Кремль. Путин», «Россия-1»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/259/oj",
+   "note": "Санкционный список ЕС: 29.01.2026, 2026/259"
+  },
+  {
+   "name": "Сергей Мардан",
+   "uk": "Сергій Мардан",
+   "en": "Sergey Mardan",
+   "aliases": [
+    "Сергей Ключенков",
+    "Sergey Klyuchenkov"
+   ],
+   "role": "радиоведущий «Комсомольской правды»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/647/oj",
+   "note": "Санкционный список ЕС: 16.03.2026, 2026/647"
+  },
+  {
+   "name": "Эрнест Мацкявичюс",
+   "uk": "Ернест Мацкявічюс",
+   "en": "Ernest Mackevicius",
+   "aliases": [
+    "Ernest Matskyavichyus"
+   ],
+   "role": "ведущий государственного телевидения",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/647/oj",
+   "note": "Санкционный список ЕС: 16.03.2026, 2026/647"
+  },
+  {
+   "name": "Юрий Подоляка",
+   "uk": "Юрій Подоляка",
+   "en": "Yuri Podolyaka",
+   "aliases": [
+    "Yurii Podoliaka"
+   ],
+   "role": "военный блогер",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/2558",
+   "note": "Санкционный список ЕС: 16.11.2026, 2026/2558"
+  },
+  {
+   "name": "Даниил Безсонов",
+   "uk": "Данило Безсонов",
+   "en": "Daniil Bezsonov",
+   "aliases": [],
+   "role": "военный блогер, бывший чиновник «ДНР»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/2558",
+   "note": "Санкционный список ЕС: 16.11.2026, 2026/2558"
+  },
+  {
+   "name": "Пётр Марченко",
+   "uk": "Петро Марченко",
+   "en": "Petr Marchenko",
+   "aliases": [],
+   "role": "ведущий РЕН ТВ",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/2558",
+   "note": "Санкционный список ЕС: 16.11.2026, 2026/2558"
+  },
+  {
+   "name": "Виталий Елисеев",
+   "uk": "Віталій Єлісеєв",
+   "en": "Vitaly Eliseev",
+   "aliases": [],
+   "role": "ведущий программы «Время», Первый канал",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/2558",
+   "note": "Санкционный список ЕС: 16.11.2026, 2026/2558"
+  },
+  {
+   "name": "Алексей Стефанов",
+   "uk": "Олексій Стефанов",
+   "en": "Aleksey Stefanov",
+   "aliases": [],
+   "role": "журналист «Спутника» и «России сегодня»",
+   "country": "RU",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/2558",
+   "note": "Санкционный список ЕС: 16.11.2026, 2026/2558"
+  },
+  {
+   "name": "Чей Боуз",
+   "uk": "Чей Боуз",
+   "en": "Chay Bowes",
+   "aliases": [],
+   "role": "корреспондент RT",
+   "country": "IE",
+   "label": "propaganda",
+   "label_text": "пропагандист, санкции ЕС с 2026",
+   "label_src": "https://eur-lex.europa.eu/eli/reg_impl/2026/2558",
+   "note": "Санкционный список ЕС: 16.11.2026, 2026/2558"
+  }
+ ]
+}

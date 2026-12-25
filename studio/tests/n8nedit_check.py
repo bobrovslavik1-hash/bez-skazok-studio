@@ -51,6 +51,17 @@ for bad_spec in ('{"node": {"name": "Новый", "type": "x"}, "before": "Да�
     except n8nedit.EditError:
         pass
 # 22.12 (задача 70): новый узел последним на свободный выход (запасной ход на выход ошибки)
+# 23.12 (задача 79): связь к узлу, который уже есть
+keep = copy.deepcopy(state['w'])
+n8nedit.edit_node('w1', 'Новый', '__link__', '{"to": "Код", "output": 1}')
+assert state['w']['connections']['Новый']['main'][1] == [{'node': 'Код', 'type': 'main', 'index': 0}], state['w']['connections']['Новый']
+for bad_link in ('{"to": "Код", "output": 1}', '{"to": "Нет такого"}', 'не json'):
+    try:
+        n8nedit.edit_node('w1', 'Новый', '__link__', bad_link)
+        raise SystemExit('ожидалась ошибка: ' + bad_link)
+    except n8nedit.EditError:
+        pass
+state['w'] = keep
 r = n8nedit.edit_node('w1', 'Дальше', '__insert__', '{"node": {"name": "Запасной", "type": "n8n-nodes-base.postgres"}, "output": 1}')
 c = state['w']['connections']
 assert r['ok'] and c['Дальше']['main'] == [[], [{'node': 'Запасной', 'type': 'main', 'index': 0}]] and [n for n in state['w']['nodes'] if n['name'] == 'Запасной'][0]['position'] == [660, 180], c
@@ -80,6 +91,7 @@ assert len(state['puts']) == puts + 1 and state['w']['nodes'][0]['parameters']['
 import json, pathlib, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 assert (n8nedit.EDITS_DIR / 'k5_2212.json').read_bytes() == (ROOT / 'n8n' / 'К5_правки_22.12.json').read_bytes(), 'файл в Студии = файл, который проверяла репетиция К5'
+assert (n8nedit.EDITS_DIR / 'k5_2312.json').read_bytes() == (ROOT / 'n8n' / 'К5_правки_23.12.json').read_bytes(), 'файл в Студии = файл, который проверен (23.12)'
 real, n8nedit.EDITS_DIR = n8nedit.EDITS_DIR, pathlib.Path(tempfile.mkdtemp())
 (n8nedit.EDITS_DIR / 'x.json').write_text(json.dumps({'К9': {'id': 'w1', 'edits': [{'node': 'Код', 'field': 'parameters.jsCode', 'old': 'a = 2', 'new': 'a = 7'}]}}), 'utf-8')
 n_put = len(state['puts'])

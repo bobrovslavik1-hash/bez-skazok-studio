@@ -56,9 +56,9 @@ def _check_host(url: str) -> None:
 
 
 def fetch(url: str, *, internal: bool = False, accept: str = FEED_ACCEPT, cookies: dict | None = None,
-          timeout: float = 20.0) -> tuple[str, bytes, str]:
+          timeout: float = 20.0, ua: str = UA) -> tuple[str, bytes, str]:
     """Скачивает страницу или ленту. Переадресации проходит сам и проверяет каждый адрес. → (итоговый адрес, тело, тип)."""
-    headers = {'User-Agent': UA, 'Accept': accept, 'Accept-Language': 'ru,en;q=0.8'}
+    headers = {'User-Agent': ua, 'Accept': accept, 'Accept-Language': 'ru,en;q=0.8'}
     try:
         with httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0), follow_redirects=False, headers=headers, cookies=cookies) as c:
             for _ in range(6):

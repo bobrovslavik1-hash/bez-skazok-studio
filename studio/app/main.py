@@ -10,12 +10,12 @@ import time
 import urllib.parse
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, b2, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, loginhealth, logs, look, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
+from . import alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -59,6 +59,8 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=stats.loop, name='stats-collect', daemon=True).start()
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
     threading.Thread(target=insfix.loop, name='insert-fix', daemon=True).start()   # ремонт вставок до записи (14.12, задача 47, fx_insert_fix)
+    threading.Thread(target=factory.loop, name='factory-short', daemon=True).start()   # вставки коротких 9:16 в коде (23.12, задача 79, fx_factory_py)
+    threading.Thread(target=livevideo.loop, name='live-video', daemon=True).start()   # живое видео по сюжетам (23.12, задача 76, fx_live_video)
     threading.Thread(target=steps.loop, name='steps', daemon=True).start()   # шаги выпуска: сверка планов монтажа (22.12, задача 70)
     threading.Thread(target=tidy.loop, name='tidy-published', daemon=True).start()   # уборка после публикации (05.12, fx_tidy)
     threading.Thread(target=memory.loop, name='memory-passports', daemon=True).start()   # паспорта выпусков для памяти (08.12, fx_memory)
@@ -355,6 +357,34 @@ async def analyst_internal(request: Request):
     v = _src_errors(analyst.view, did, month, config.WORKSPACE)
     rp = v.get('report') or {}
     return {k: rp.get(k) for k in ('id', 'status', 'stage', 'error', 'send_error', 'retried', 'keys_n', 'has_pdf', 'sent_at')} | {'recs': len(v.get('recs') or [])}
+
+
+# ---------- фабрика вставок в коде (23.12, задача 79) ----------
+@app.post('/internal/factory')
+def factory_internal(request: Request, b: dict = Body(default={})):
+    """n8n К4 (ключ сервера монтажа): сделать вставки сценария episode_id (only_markers — только эти). Ждёт до конца, до 25 минут.
+    ok: false — выключено или это делает только n8n: К4 идёт своим ходом."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    only = b.get('only_markers') if 'only_markers' in b else None
+    if isinstance(only, str):
+        only = [x for x in re.split(r'[|,]', only) if x.strip()]
+    if only is not None and not isinstance(only, list):
+        only = []
+    return factory.run(str(b.get('episode_id') or ''), only)
+
+
+# ---------- сценарий в коде (23.12, задача 79) ----------
+@app.post('/internal/script')
+def script_internal(request: Request, b: dict = Body(default={})):
+    """n8n К3 (ключ сервера монтажа): написать сценарий. start — вход К3, cfg — его «Конфиг». Ждёт до конца, обычно 3–10 минут.
+    ok: false — выключено, выпуск по теме или сбой: К3 пишет сам."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    start, cfg = b.get('start'), b.get('cfg')
+    return scriptwork.run(start if isinstance(start, dict) else {}, cfg if isinstance(cfg, dict) else {})
 
 
 # ---------- полная ночная копия базы (12.12) ----------
@@ -1973,6 +2003,7 @@ def _services(ws: str) -> dict:
     except Exception as e:   # noqa — карточка Apify не должна падать из-за Gemini
         log.warning('gemini state: %s', e)
         out['gemini'] = {**vault.info('gemini', ws), 'state': {}}
+    out['anthropic'] = vault.info('anthropic', ws)   # 23.12 (задача 79): Студия зовёт Claude сама, без n8n
     return out
 
 
@@ -1991,6 +2022,23 @@ async def services_gemini_set(request: Request, user=Depends(auth.current_user))
     except (video_review.ReviewError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {**_services(user['workspace_id'])['gemini'], 'check': chk}
+
+
+@app.post('/api/services/anthropic')
+async def services_claude_set(request: Request, user=Depends(auth.current_user)):
+    """Ключ Claude (23.12, задача 79): сначала проверяем у Anthropic одним самым дешёвым запросом, потом храним зашифрованным. Удалить — DELETE, снова через n8n."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    token = str(b.get('token') or '').strip()
+    if len(token) < 20 or not token.startswith('sk-ant-') or any(ch.isspace() for ch in token):
+        raise HTTPException(400, 'Ключ Claude начинается с sk-ant-: скопируй его целиком, без пробелов')
+    try:
+        await run_in_threadpool(claude.check_key, token)
+        await run_in_threadpool(vault.put, 'anthropic', token, user['login'], user['workspace_id'])
+    except (claude.ClaudeError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return _services(user['workspace_id'])['anthropic']
 
 
 @app.patch('/api/services/gemini/settings')
@@ -2063,7 +2111,7 @@ def services_remove(service: str, request: Request, user=Depends(auth.current_us
         vault.remove(service, user['login'], user['workspace_id'])
     except ValueError as e:
         raise HTTPException(404, str(e))
-    return _services(user['workspace_id'])[service] if service in ('apify', 'gemini') else {'ok': True}
+    return _services(user['workspace_id'])[service] if service in ('apify', 'gemini', 'anthropic') else {'ok': True}
 
 
 @app.post('/api/password')

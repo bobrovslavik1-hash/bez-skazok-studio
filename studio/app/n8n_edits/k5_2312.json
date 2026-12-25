@@ -1,0 +1,125 @@
+{
+ "about": "Правки живых процессов n8n 23.12 (задача 76, «Живое видео»): node, field, old → new. Вносит Студия одной записью: n8n_edit_batch(процесс, этот файл), сначала dry_run. Без живого видео (spec.live) план и сообщение — как были. КН2 ждёт, пока длинному подберут видео, — короткий возьмёт его же. Откат — n8n_undo.",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));\n};\n",
+    "new": "  return Math.max(lim[0] * 1000, Math.min(lim[1] * 1000, Math.max(want, base)));\n};\n// живое видео (23.12, задача 76, fx_live_video): кусок ролика вырезан заранее под этот сюжет (8–15 с, spec.live.ms) и держится целиком под голос\n// ведущего. Фото, архив и сток, которые начались бы посреди него, уходят в запас — их берёт fx_max_host\nconst LIVE_MAX_MS = 15000, UNDER_LIVE = ['source_media', 'wikimedia', 'stock'];\nconst liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };\n",
+    "why": "живое видео: длина куска и что под ним прячем"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const atMs = Math.max(0, Math.round(toOut(W[r.pick.p].s)) - 200);\n  placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf });\n",
+    "new": "  const atMs = Math.max(0, Math.round(toOut(W[r.pick.p].s)) - 200);\n  const live = file.kind === 'source_media' ? liveMs(spec) : 0;\n  placed.push({ marker: String(it.marker), kind: file.kind, path: file.path, at_ms: atMs, dur_ms: live || holdMs(file.kind, it, r.pick.end, atMs), layout: (file.kind === 'source_media' || !HOST_CAM) ? 'full' : 'full_pip', badge, conf, ...(live ? { live: true } : {}) });\n",
+    "why": "живое видео стоит целиком, а не 8–12 с"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "placed.sort((a, b) => a.at_ms - b.at_ms);\nfor (let i = 0; i < placed.length; i++) { const nx = placed[i + 1]; if (nx && placed[i].at_ms + placed[i].dur_ms > nx.at_ms - 300) placed[i].dur_ms = Math.max(0, nx.at_ms - 300 - placed[i].at_ms); if (placed[i].at_ms + placed[i].dur_ms > total) placed[i].dur_ms = Math.max(0, total - placed[i].at_ms - 200); }\n",
+    "new": "placed.sort((a, b) => a.at_ms - b.at_ms);\nconst underLive = new Set();   // живое видео: картинки, которые начались бы посреди него, — в запас\nplaced.forEach((p, i) => {\n  if (!p.live) return;\n  for (const q of placed.slice(i + 1)) {\n    if (q.at_ms >= p.at_ms + p.dur_ms - 300 || q.live || !UNDER_LIVE.includes(q.kind)) break;\n    q.dur_ms = 0; q.why = 'под живым видео'; underLive.add(q);\n  }\n});\nconst row = placed.filter(p => !underLive.has(p));\nfor (let i = 0; i < row.length; i++) { const nx = row[i + 1]; if (nx && row[i].at_ms + row[i].dur_ms > nx.at_ms - 300) row[i].dur_ms = Math.max(0, nx.at_ms - 300 - row[i].at_ms); if (row[i].at_ms + row[i].dur_ms > total) row[i].dur_ms = Math.max(0, total - row[i].at_ms - 200); }\n",
+    "why": "фото под живым видео — в запас, остальные вставки как были"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "const missed = st.inserts_missed || [];\n",
+    "new": "// 23.12 (задача 76): живое видео по сюжетам — сколько встало и на сколько секунд; фото, которые закрыло видео, — не потеря, в «Не встали» не идут\nconst missed = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео');\nconst lv = ((plan.edl || {}).inserts || []).filter(x => x.live);\nif (lv.length) msg += '🎬 Живое видео: ' + lv.length + ' ' + (lv.length % 10 === 1 && lv.length % 100 !== 11 ? 'кусок' : (lv.length % 10 >= 2 && lv.length % 10 <= 4 && (lv.length % 100 < 12 || lv.length % 100 > 14) ? 'куска' : 'кусков')) + ', всего ' + mm(lv.reduce((s, x) => s + x.dur_ms, 0)) + '\\n';\n",
+    "why": "строка «Живое видео» в сообщении с превью; фото под видео не считаются потерянными"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "...(live ? { live: true } : {}) });\n  posOf[",
+    "new": "...(live ? { live: true } : {}) });\n  posOf[",
+    "why": "слова карточки — вместе со вставкой"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "...(live ? { live: true } : {}) });\n  posOf[",
+    "new": "...(live ? { live: true } : {}) });\n  posOf[",
+    "why": "слова карточки — вместе со вставкой"
+   },
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear FROM",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(studio_directions)->>'fx_media', 'FALSE') AS fx_media, coalesce(to_jsonb(studio_directions)->>'fx_ins_look', 'FALSE') AS fx_ins_look, coalesce(to_jsonb(studio_directions)->>'fx_short_inserts', 'FALSE') AS fx_short_inserts, coalesce(to_jsonb(studio_directions)->>'fx_sub_fix', 'FALSE') AS fx_sub_fix FROM",
+    "why": "план видит новые переключатели: вид вставок, вставки в шортсах, субтитры по сценарию"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "if (FXN('fx_corner') && HOST_CAM) {\n  let n = 0;\n  for (const p of inserts) {\n    if (p.kind !== 'screenshot' && p.kind !== 'source_media') continue;\n",
+    "new": "// 23.12 «Новый вид вставок» (fx_ins_look): скрин статьи в углу не прочитать — в угол только фото, скрин остаётся крупно\nif (FXN('fx_corner') && HOST_CAM) {\n  let n = 0;\n  for (const p of inserts) {\n    if (p.kind !== 'source_media' && (p.kind !== 'screenshot' || FXN('fx_ins_look'))) continue;\n",
+    "why": "скрин статьи — всегда крупно"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n",
+    "new": "  pip_mix: FXN('fx_pip_mix'),   // ведущий в окошке 60/40 (04.12): окошко и сдвиг карточки — у всех вставок с окошком\n  pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее\n  ...(FXN('fx_sub_fix') ? { say: segs.map(sg => String(sg.text || '').slice(0, 20000)) } : {}),   // 23.12 «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии\n  short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16\n",
+    "why": "новое окошко ведущего; шортсы со вставками"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };\n",
+    "new": "const liveMs = (spec) => { const lv = spec && typeof spec === 'object' ? spec.live : null; const v = lv && typeof lv === 'object' && !Array.isArray(lv) ? Number(lv.ms) : 0; return v > 0 ? Math.min(LIVE_MAX_MS, Math.round(v)) : 0; };\n// 23.12 (задача 78, fx_short_inserts) «Вставки в шортсах»: слова цитаты, цифры и поста едут вместе со вставкой — в шортсе из них своя карточка 9:16\nconst cardWords = (kind, it) => {\n  if (!FXN('fx_short_inserts') || !['quote', 'number', 'post'].includes(kind)) return {};\n  const v = {};\n  for (const [k, f] of [['quote', 'quote'], ['label', 'label'], ['number', 'number'], ['post_text', 'post_text'], ['channel', 'channel'], ['lang', 'lang'], ['source', 'source_name'], ['date', 'source_date']]) {\n    const s = String(it[f] || '').slice(0, 600);\n    if (s) v[k] = s;\n  }\n  return { v };\n};\n",
+    "why": "слова карточки — вместе со вставкой"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "...(live ? { live: true } : {}) });\n  posOf[",
+    "new": "...(live ? { live: true } : {}), ...cardWords(file.kind, it) });\n  posOf[",
+    "why": "слова карточки — вместе со вставкой"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);\n",
+    "new": "  for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);\n  // 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного\n  if (FXN('fx_media') && Array.isArray(script.spares)) script.spares.forEach((x, i) => { const si = x && typeof x.seg === 'number' ? x.seg : -1; if (Number.isInteger(si) && si >= 0 && x.path) (pool[si] = pool[si] || []).push({ mk: 'ф' + (i + 1), file: { kind: 'source_media', path: String(x.path), spec: { badge: String(x.badge || '') } }, pri: 0.5, used: 0 }); });\n",
+    "why": "свежие фото сюжета — раньше повторов"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      const c = (pool[si] || []).filter(x => (x.pri === 0 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];\n",
+    "new": "      const c = (pool[si] || []).filter(x => (x.pri < 1 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0];\n",
+    "why": "свежее фото — один раз"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      if (hit.length) { const e = hit[hit.length - 1].end, pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break; }   // хвост фразы, сказанный чуть иначе, — ещё факты\n",
+    "new": "      if (hit.length) {\n        let e = hit[hit.length - 1].end;\n        // 23.12 (fx_short_inserts): окно поиска на два слова шире фразы — случайно совпавшее слово следующей («…именно мосты? Ну, так же») — уже мнение\n        if (FXN('fx_short_inserts')) { const z = norm(s).slice(-1)[0]; for (let k = Math.max(hit[hit.length - 1].p, e - 2); k < e; k++) if (WT[k] === z && /[.!?…]$/.test(W[k].t)) { e = k; break; } }\n        const pe = phraseEnd(e); a = (pe - e <= 4 ? pe : e) + 1; break;   // хвост фразы, сказанный чуть иначе, — ещё факты\n      }\n",
+    "why": "мнение начинается с начала фразы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      fills.push({ marker: c.pri === 0 ? c.mk : c.mk + 'п' + c.used,",
+    "new": "      fills.push({ marker: c.pri < 1 ? c.mk : c.mk + 'п' + c.used,",
+    "why": "номер свежего фото"
+   }
+  ]
+ },
+ "КН2": {
+  "id": "74cAgRYoBgtdcdnj",
+  "edits": [
+   {
+    "node": "Сценарий коротких без вставок",
+    "field": "parameters.query",
+    "old": "       AND l.status IN ('inserts_ready', 'used', 'recording', 'rendering', 'preview_ready', 'publish_requested', 'publishing', 'published', 'partial')))\n",
+    "new": "       AND l.status IN ('inserts_ready', 'used', 'recording', 'rendering', 'preview_ready', 'publish_requested', 'publishing', 'published', 'partial')\n       -- 23.12 (задача 76): длинному ещё подбирают живое видео (fx_live_video) — ждём, но не дольше 20 минут: короткий возьмёт то же видео\n       AND (l.status <> 'inserts_ready' OR l.meta ? 'live_video' OR l.updated_at < now() - interval '20 minutes'\n            OR NOT EXISTS (SELECT 1 FROM studio_directions ld WHERE ld.workspace_id = 'main' AND ld.id = l.direction_id AND upper(coalesce(to_jsonb(ld)->>'fx_live_video', 'FALSE')) = 'TRUE'))))\n",
+    "why": "короткий ждёт живое видео длинного"
+   }
+  ]
+ }
+}
