@@ -112,13 +112,18 @@ def state(**k):
     return st
 
 
+TOLD = []      # что ушло Студии
+
+
 def run(*a, **env):
     r = subprocess.run([sys.executable, '-I', ROOT + '/deploy/stack.py', '--dir', D, *a], capture_output=True, text=True, timeout=300,
                        env={**os.environ, 'PATH': BIN + ':' + os.environ['PATH'], 'STUDIO_STACK_WAIT': '6', **env})
     st = json.load(open(S))
     log, st['log'] = st['log'], []
     json.dump(st, open(S, 'w'))
-    return r.stdout + r.stderr, st, log
+    lines = (r.stdout + r.stderr).splitlines()
+    TOLD.extend(json.loads(x[6:]) for x in lines if x.startswith('STATE:'))
+    return '\n'.join(x for x in lines if not x.startswith('STATE:')), st, log
 
 
 def reset(*names):
@@ -134,6 +139,7 @@ out, st, log = run('--stamp', 'aaa')
 check(out == '' and st['run'] == OLD and open(D + '/.stack-ok').read() == 'aaa' and not any(' up ' in f' {x} ' or 'pull' in x for x in log), 'всё как написано — ничего не трогает, отметка стоит', (out, log))
 state(want=NEW, busy=1)
 out, st, log = run('--stamp', 'bbb')
+check(TOLD[-1]['wait'].startswith('идёт монтаж') and TOLD[-1]['want']['n8n'] == 'n8n:2.50.20', 'Студия знает, чего ждём', TOLD[-1:])
 check('версии ждут свободного часа' in out and 'идёт монтаж' in out and st['run'] == OLD and open(D + '/.stack-ok').read() == 'aaa', 'идёт монтаж — ждёт, отметку не ставит', out)
 out2, *_ = run('--stamp', 'bbb')
 check(out2 == '', 'и не пишет об этом в журнал каждые две минуты', out2)
@@ -143,6 +149,7 @@ state(jobs=0, broken=['n8n:2.50.20'])
 out, st, log = run('--stamp', 'bbb')
 check(st['run'] == {**NEW, 'n8n': 'n8n:latest'} and 'прежняя версия вернулась' in out, 'n8n не поднялся — вернулся прежний, остальные перешли', (out, st['run']))
 check(tables() == [] and [x for x in os.listdir(D) if x.startswith('backup-n8n-2.49.5-')], 'база n8n — та, что была до обновления; копия лежит рядом', (tables(), os.listdir(D)))
+check(TOLD[-1]['failed'] == {'n8n': 'n8n:2.50.20'}, 'Студия знает, что не вышло', TOLD[-1:])
 check('SAY:⚠️ n8n: обновление до n8n:2.50.20 не прошло' in out and open(D + '/.stack-ok').read() == 'bbb', 'сказал в Telegram', out)
 order = [x.split()[-1] for x in log if x.startswith('compose') and ' up ' in f' {x} ']
 check(order[:4] == ['rsshub', 'caddy', 'postgres', 'n8n'], 'порядок: от безобидного к главному', order)

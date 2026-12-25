@@ -459,6 +459,8 @@ if [ -f "$SRC/deploy/stack.py" ] && command -v python3 >/dev/null 2>&1; then
         case "$L" in
           LOG:*) log "${L#LOG:}" ;;
           SAY:*) notify "$(printf '%b' "${L#SAY:}")" </dev/null ;;
+          STATE:*) printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'host:stack', :'v'::jsonb, now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+            ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v v="${L#STATE:}" >/dev/null 2>>"$LOG" ) ;;
         esac
       done
   fi

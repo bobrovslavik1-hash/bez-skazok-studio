@@ -232,5 +232,6 @@ def status(ws: str = config.WORKSPACE) -> dict:
     """Для Настроек, MCP и сводки: что работает, что в main, что подписано, чего ждём."""
     h, p, w = db.get_setting(HOST, None, ws) or {}, db.get_setting(PERMIT, None, ws) or {}, db.get_setting(WANT, None, ws)
     return {'running': config.version(), 'host': h or None, 'waiting': unsigned(ws),
+            'stack': db.get_setting('host:stack', None, ws),      # закреплённые версии: что ждёт, что обновили, что не вышло (deploy/stack.py)
             'permit': {k: p.get(k) for k in ('sha', 'mode', 'at', 'by', 'note', 'ci', 'subject')} if p else None,
             'asked': {k: w.get(k) for k in ('sha', 'subject', 'by', 'asked_at', 'ci')} if w else None, 'history': db.get_setting(HIST, None, ws) or []}

@@ -788,5 +788,5 @@ async def server_inventory(section: str = '') -> dict:
     Caddy, версии n8n / Postgres / Caddy, файлы compose, входы n8n по именам и где ими пользуются, таблицы баз, внешние сервисы,
     риски. Хост пишет опись раз в 6 часов и после смены скрипта (deploy/inventory.py из update.sh). Без section — сводка и риски;
     section — один раздел: host, docker, compose, n8n, postgres, caddy, ports, schedule, security, files, logins, workflows,
-    tables, services, risks."""
+    tables, services, risks, watch (сторож), fresh (не устарели ли закреплённые версии; что и когда обновлял deploy/stack.py)."""
     return await _run(inventory.report, section)

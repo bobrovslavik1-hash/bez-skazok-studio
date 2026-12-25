@@ -14,7 +14,7 @@
 Сам Docker (движок, containerd, compose) — так же: нужная версия написана в deploy/docker-engine.txt. Установленная старее — обновляем, когда сервер
 свободен; контейнеры при этом перезапускаются (≈ 1 минута). Новее написанной не трогаем.
 
-Печатает «LOG:…» и «SAY:…» для update.sh. Состояние — /opt/n8n/.stack.json.
+Печатает «LOG:…», «SAY:…» и «STATE:…» (Студии) для update.sh. Состояние — /opt/n8n/.stack.json.
     python3 -I stack.py --dir /opt/n8n [--engine 29.10.2] [--stamp ОТМЕТКА] [--force]      --force — не ждать свободного часа (просьба Алекса, репетиция)"""
 import argparse
 import datetime as dt
@@ -345,6 +345,8 @@ def main() -> int:
         with open(sp + '.tmp', 'w', encoding='utf-8') as f:
             json.dump(st, f, ensure_ascii=False, indent=1)
         os.replace(sp + '.tmp', sp)
+        print('STATE:' + json.dumps({k: st.get(k) for k in ('wait', 'failed', 'history')} | {'want': want, 'engine': a.engine, 'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')},
+                                    ensure_ascii=False), flush=True)
     if a.stamp and 'wait' not in st:      # ждать больше нечего: update.sh не зовёт, пока не поменяется список образов (и раз в сутки — убрать старые копии)
         with open(os.path.join(a.dir, '.stack-ok'), 'w') as f:
             f.write(a.stamp)

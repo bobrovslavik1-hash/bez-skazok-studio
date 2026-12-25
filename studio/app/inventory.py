@@ -15,7 +15,7 @@ from . import config, db, n8n, n8nlint, vault
 
 log = logging.getLogger('studio.inventory')
 HOST_SECTIONS = ('host', 'docker', 'compose', 'n8n', 'postgres', 'caddy', 'ports', 'schedule', 'security', 'files')
-OWN_SECTIONS = ('logins', 'workflows', 'tables', 'services', 'risks', 'watch')   # watch — сторож сервера (18.12, задача 62)
+OWN_SECTIONS = ('logins', 'workflows', 'tables', 'services', 'risks', 'watch', 'fresh')   # watch — сторож сервера (18.12); fresh — не устарели ли закреплённые версии (25.12)
 STALE_H = 13          # опись пишется раз в 6 ч; старше 13 ч — что-то не так с update.sh
 OK_PORTS = {'80', '443'}
 # что ищем в типе или имени входа n8n / в имени переменной → внешний сервис и зачем он студии
@@ -199,7 +199,8 @@ def risks(h: dict | None) -> list:
     bad = [c['name'] for c in cons if c.get('state') != 'running' or c.get('health') in ('unhealthy',)]
     if bad:
         out.append('Контейнеры не работают или нездоровы: %s.' % ', '.join(bad))
-    latest = sorted({c.get('image') for c in cons if str(c.get('image') or '').endswith(':latest') or ':' not in str(c.get('image') or '').rsplit('/', 1)[-1]})
+    latest = sorted({c.get('image') for c in cons if c.get('service') not in ('studio', 'worker')      # эти два собираются из нашего кода
+                     and (str(c.get('image') or '').endswith(':latest') or ':' not in str(c.get('image') or '').rsplit('/', 1)[-1])})
     if latest:
         out.append('Образы без закреплённой версии (latest): %s — при восстановлении скачается другая версия, чем сейчас.' % ', '.join(latest))
     failed = (h.get('schedule') or {}).get('units_failed') or []
@@ -216,7 +217,12 @@ def risks(h: dict | None) -> list:
     if not hk.get('set'):
         out.append('Копия секретов (studio.env, worker.env, входы n8n, ключ шифрования) не делается: ключ копий не создан — '
                    'Студия → Настройки → «🔐 Ключ копий» (4.2).')
-    out.append('Восстановление на чистой машине ни разу не проверялось — пункт 4.4.')
+    try:   # 25.12 (задача 84): копия, которую не сотрёт и взломщик
+        from . import b2
+        if not b2.status().get('set'):
+            out.append('Копии, которую нельзя стереть, нет: Backblaze B2 не подключён — Студия → Настройки → «🧊 Копия, которую нельзя удалить».')
+    except Exception:   # noqa — без базы (тест)
+        pass
     return out
 
 
@@ -308,6 +314,10 @@ def report(section: str = '') -> dict:
         w = db.get_setting('host:security_watch', None) or {}
         return {'section': section, 'at': w.get('at'), 'data': w or None,
                 'studio_logins': db.get_setting('sec:login_seen', None), 'note': '' if w else 'сторож ещё не запускался (update.sh раз в 5 минут)'}
+    if section == 'fresh':   # 25.12 (задача 84): что вышло нового и есть ли дыры в закреплённых библиотеках; проверка раз в неделю
+        from . import freshness
+        f = db.get_setting(freshness.STATE, None) or {}
+        return {'section': section, 'at': f.get('at'), 'data': f or None, 'stack': db.get_setting('host:stack', None), 'note': '' if f else 'проверки ещё не было (понедельник после 11:00)'}
     if section:
         return {'error': 'нет раздела «%s»' % section, 'sections': list(HOST_SECTIONS + OWN_SECTIONS)}
     out = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'host': summary(h), 'risks': risks(h),

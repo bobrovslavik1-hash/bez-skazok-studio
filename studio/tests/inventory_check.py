@@ -75,7 +75,7 @@ CLEAN = {
     'host': {'disks': [{'mount': '/', 'free_gb': 80}]},
 }
 rc = inventory.risks(CLEAN)
-check('чистая опись: только два постоянных риска (копии 4.2, восстановление 4.4)', len(rc) == 2 and '4.2' in rc[0] and '4.4' in rc[1], rc)
+check('чистая опись: только копии — ключа нет (без базы про Backblaze молчит)', 1 <= len(rc) <= 2 and '4.2' in rc[0] and all('Копи' in x for x in rc), rc)
 check('нет описи — понятная строка', 'ещё нет' in inventory.risks(None)[0])
 check('ошибка описи — одной строкой', inventory.risks({'error': 'на сервере нет python3'}) == ['Опись хоста не собралась: на сервере нет python3'])
 check('старая опись', any('старая' in x for x in inventory.risks(dict(CLEAN, at='2000-01-01T00:00:00Z'))))

@@ -71,6 +71,7 @@ STUDIO = [
     ('release_check', 'pg', [[PY, T + 'release_check.py']]),   # 25.12 задача 84: подпись выкладки — Студия, deploy/signed.py и настоящий update.sh
     ('ssh_keys_check', None, [[PY, T + 'ssh_keys_check.py']]),   # 25.12 задача 84: SSH только по ключу, без риска остаться без доступа
     ('loginhealth_check', 'pg', [[PY, T + 'loginhealth_check.py']]),   # 25.12 задача 84: входы Google, Meta, Telegram — когда кончатся
+    ('freshness_check', 'pg', [[PY, T + 'freshness_check.py']]),   # 25.12 задача 84: закреплённые версии не устарели незаметно
     ('stack_check', None, [[PY, T + 'stack_check.py']]),   # 25.12 задача 84: закреплённые версии — по одному, с копией базы n8n и откатом
     ('n8nedit_check', None, [[PY, T + 'n8nedit_check.py']]),
     ('n8nlint_check', None, [[PY, T + 'n8nlint_check.py']]),   # 14.12 задача 47: надёжность процессов n8n
