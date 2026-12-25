@@ -231,17 +231,31 @@ if [ -f "$SEC2" ] && [ ! -f "$FW" ] && command -v ufw >/dev/null 2>&1; then
     ufw allow 22/tcp comment 'SSH' >>"$LOG" 2>&1; ufw allow 80/tcp comment 'web' >>"$LOG" 2>&1; ufw allow 443/tcp comment 'web' >>"$LOG" 2>&1
     ufw --force enable >>"$LOG" 2>&1; sleep 5
     FWOK=1; FWWHY=""
-    ( cd "$DIR" && docker compose exec -T studio python -c "import urllib.request;urllib.request.urlopen('https://api.github.com',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не выходит в интернет;"; }
-    ( cd "$DIR" && docker compose exec -T studio python -c "import urllib.request;urllib.request.urlopen('http://n8n:5678/healthz',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не видит n8n;"; }
-    ( cd "$DIR" && docker compose exec -T worker python -c "import urllib.request;urllib.request.urlopen('https://www.googleapis.com/discovery/v1/apis',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY сервер монтажа не выходит в интернет;"; }
+    # связь есть, если ответили хоть чем-то: у GitHub свой лимит запросов, и отказ 403 — тоже ответ (репетиция 25.12). Три попытки
+    net() { ( cd "$DIR" && docker compose exec -T "$1" python -c '
+import sys, urllib.error, urllib.request
+for n in range(3):
+    try:
+        urllib.request.urlopen(sys.argv[1], timeout=15)
+    except urllib.error.HTTPError:
+        pass
+    except OSError:
+        continue
+    sys.exit(0)
+sys.exit(1)' "$2" ) </dev/null >/dev/null 2>&1; }
+    net studio https://api.github.com || { FWOK=0; FWWHY="$FWWHY Студия не выходит в интернет;"; }
+    net studio http://n8n:5678/healthz || { FWOK=0; FWWHY="$FWWHY Студия не видит n8n;"; }
+    net worker https://www.googleapis.com/discovery/v1/apis || { FWOK=0; FWWHY="$FWWHY сервер монтажа не выходит в интернет;"; }
     [ -n "$FWHOST" ] && { curl -fsS -m 20 "https://studio.$FWHOST/api/health" >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не открывается снаружи;"; }; }
     ss -H -ltn 2>/dev/null | grep ':22 ' >/dev/null || { FWOK=0; FWWHY="$FWWHY SSH не слушает;"; }
     if [ "$FWOK" = 1 ]; then
       rm -f "$DIR/.host-inventory-at"; log "файервол ufw включён: снаружи только 22, 80, 443; самопроверка прошла"
     else
-      ufw --force disable >>"$LOG" 2>&1; touch "$FW.failed"
-      log "файервол: самопроверка не прошла ($FWWHY) — выключил, всё как было"
-      notify "⚠️ Файервол на сервере включился, но самопроверка не прошла ($FWWHY) — сразу выключил, всё работает как раньше. Claude посмотрит."
+      ufw --force disable >>"$LOG" 2>&1
+      FWN=$(( $(cat "$FW.failed" 2>/dev/null || echo 0) + 1 )); echo "$FWN" > "$FW.failed"
+      log "файервол: самопроверка не прошла ($FWWHY) — выключил, всё как было (попытка $FWN из 3)"
+      [ "$FWN" -lt 3 ] && rm -f "$FW"   # сеть могла моргнуть — попробуем ещё
+      [ "$FWN" -ge 3 ] && notify "⚠️ Файервол на сервере включился, но самопроверка не прошла ($FWWHY) — сразу выключил, всё работает как раньше. Claude посмотрит."
     fi
   fi
 fi
