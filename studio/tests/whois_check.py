@@ -159,7 +159,17 @@ check(r['cards'] == [] and 'изменить' in r.get('why', '') and db.q1("SEL
 fresh('e5')
 r = whois.run('e5', lambda *a: (_ for _ in ()).throw(RuntimeError('нет связи')), worker, None)
 check(r['state'] == 'error' and r['tries'] == 1 and db.q1("SELECT script = %s AS s FROM k_episodes WHERE id = 'e5'", (Jsonb(SCRIPT),))['s'], 'ошибка — выпуск как был, есть ещё попытка', r)
-check(not whois.flag_on('news'), 'переключатель выключен — не запускается')
+# 25.12: «Новый вид вставок», «Вставки в шортсах» и «Субтитры по сценарию» у новостей включаются один раз; выключил человек — сами не вернутся
+db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'news', 'Без сказок — новости'), ('main', 'witest', 'Проба') ON CONFLICT DO NOTHING")
+db.x("DELETE FROM studio_settings WHERE key = 'mig:news_ins_look_2512'")
+LOOK = ('fx_ins_look', 'fx_short_inserts', 'fx_sub_fix')
+db.x("UPDATE studio_directions SET fx_ins_look = 'FALSE', fx_short_inserts = 'FALSE', fx_sub_fix = 'FALSE' WHERE id IN ('news', 'witest')")
+db.init()
+on = {r['id']: [r[k] for k in LOOK] for r in db.q("SELECT id, fx_ins_look, fx_short_inserts, fx_sub_fix FROM studio_directions WHERE id IN ('news', 'witest')")}
+check(on == {'news': ['TRUE'] * 3, 'witest': ['FALSE'] * 3}, 'три переключателя включены у новостей, у остальных — нет', on)
+db.x("UPDATE studio_directions SET fx_ins_look = 'FALSE' WHERE id = 'news'")
+db.init()
+check(not whois.flag_on('news'), 'выключил человек — второй раз сами не включаются')
 db.x("UPDATE studio_directions SET fx_ins_look = 'TRUE' WHERE workspace_id = %s AND id = 'news'", (ws,))
 check(whois.flag_on('news'), 'переключатель включён')
 db.x("DELETE FROM k_episodes WHERE id <> 'e5'")
