@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, b2, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
+from . import alerts, analyst, apify, auth, b2, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, loginhealth, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -74,6 +74,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
     threading.Thread(target=b2.loop, name='b2-copy', daemon=True).start()   # копия под замком в Backblaze B2 раз в сутки (25.12, задача 84)
     threading.Thread(target=release.loop, name='release', daemon=True).start()   # подпись выкладки: ждёт зелёных тестов (25.12, задача 84)
+    threading.Thread(target=loginhealth.loop, name='login-health', daemon=True).start()   # входы сервисов: когда кончатся, раз в сутки (25.12, задача 84)
     try:   # движок процессов (23.12, задача 80): свои процессы вместо n8n, каждый — со своим переключателем
         flow.start()
     except Exception:  # noqa — без движка Студия работает как раньше, процессы ведёт n8n

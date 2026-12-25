@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, loginhealth, logs, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -125,6 +125,15 @@ async def deploy_tool(action: str = 'status', sha: str = '', note: str = '', for
         return await _run(release.status)
     except release.ReleaseError as e:
         return {'error': str(e)}
+
+
+@mcp.tool()
+async def logins_health(refresh: bool = False) -> dict:
+    """Входы сервисов: живы ли и когда кончатся (25.12, задача 84) — Google (YouTube, отчёты, Таблицы), Facebook, Threads, Instagram, Telegram-канал.
+    У каждого: state (ok, dead, idle, young, unknown), text, until, days_left. problems — что пора переподключить (о них Студия сама пишет Алексу раз в сутки).
+    refresh=True — спросить сервисы сейчас, иначе утренняя проверка. Ключей в ответе нет."""
+    st = None if refresh else await _run(db.get_setting, loginhealth.STATE)
+    return {k: v for k, v in (st or await _run(loginhealth.check)).items() if k != 'said'}
 
 
 @mcp.tool()
