@@ -294,7 +294,8 @@ def report(section: str = '') -> dict:
     if section in HOST_SECTIONS:
         if not h:
             return {'section': section, 'missing': True, 'note': summary(None)['note']}
-        return {'section': section, 'at': h.get('at'), 'data': h.get(section), 'error': (h.get('errors') or {}).get(section)}
+        more = {'prune': db.get_setting('n8n:prune', None)} if section == 'n8n' else {}      # уборка пустых запусков (n8nprune.py, 25.12)
+        return {'section': section, 'at': h.get('at'), 'data': h.get(section), 'error': (h.get('errors') or {}).get(section), **more}
     if section in ('logins', 'workflows', 'services'):
         try:
             wf = n8n.workflows(True)

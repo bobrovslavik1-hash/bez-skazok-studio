@@ -195,6 +195,16 @@ def executions(limit: int = 50, status: str | None = None, workflow_id: str | No
     return {'data': sorted(data + mine, key=_start, reverse=True), 'nextCursor': nxt}
 
 
+def delete_execution(eid) -> None:
+    """Убрать запуск из истории n8n (только для n8nprune: пустые проверки)."""
+    try:
+        r = httpx.delete(f'{config.N8N_API_URL}/executions/{int(eid)}', timeout=30, headers={'X-N8N-API-KEY': config.N8N_API_KEY, 'accept': 'application/json'})
+    except httpx.HTTPError as e:
+        raise N8nError('n8n не отвечает: ' + str(e)[:200])
+    if r.status_code >= 400:
+        raise N8nError(f'n8n ответил {r.status_code}: {r.text[:200]}')
+
+
 def execution(eid, with_data: bool = True) -> dict:
     if _own().is_mine(eid):
         return _own().execution(eid, with_data)
