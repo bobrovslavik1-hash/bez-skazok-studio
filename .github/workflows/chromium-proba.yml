@@ -22,8 +22,10 @@ jobs:
           head -3 worker/Dockerfile; docker build -q -t w worker
       - name: Графика
         run: |
-          mkdir -p out && chmod 777 out
-          docker run --rm -v $PWD/worker/tests/gallery.py:/g/gallery.py:ro -v $PWD/out:/out -e WORKER_DIR=/app w python /g/gallery.py /out
+          for i in 1 2; do
+            mkdir -p out/$i && chmod 777 out/$i
+            docker run --rm -v $PWD/worker/tests/gallery.py:/g/gallery.py:ro -v $PWD/out/$i:/out -e WORKER_DIR=/app w python /g/gallery.py /out движение
+          done
           docker run --rm w python -c "import app, vertical, gfx, plan; print('сервер монтажа загружается')"
       - uses: actions/upload-artifact@v4
         with:
@@ -40,30 +42,33 @@ jobs:
       - run: |
           pip install -q pillow numpy
           cat > cmp.py <<'PY'
-          import os, numpy as np
+          import json, os, numpy as np
           from PIL import Image
-          a, b = 'shots/shots-1.49.0', 'shots/shots-1.66.1'
-          fa, fb = set(os.listdir(a)), set(os.listdir(b))
-          print('только в одном наборе:', sorted(fa ^ fb)); print(open(a + '/info.json').read(), open(b + '/info.json').read())
-          rows = []
-          for f in sorted(fa & fb):
-              if not f.endswith('.png'):
-                  continue
-              ia, ib = Image.open(f'{a}/{f}').convert('RGB'), Image.open(f'{b}/{f}').convert('RGB')
-              if ia.size != ib.size:
-                  rows.append((999, f, ia.size, ib.size)); continue
-              x, y = np.asarray(ia).astype(int), np.asarray(ib).astype(int)
-              d = np.abs(x - y).max(axis=2)
-              w, h = ia.size
-              sx, sy = (np.asarray(i.resize((w // 12, h // 12), Image.BOX)).astype(int) for i in (ia, ib))      # на глаз: мелкие отличия сглаживания пропадают
-              e = np.abs(sx - sy).max(axis=2)
-              ys, xs = np.where(e > 16)
-              box = (int(xs.min()) * 12, int(ys.min()) * 12, int(xs.max()) * 12 + 12, int(ys.max()) * 12 + 12) if len(xs) else '-'
-              # сдвиг текста: какой сдвиг второй картинки лучше всего совмещает её с первой
-              g1, g2 = x.mean(axis=2)[::2, ::2], y.mean(axis=2)[::2, ::2]
-              best = min(((np.abs(g1[8:-8, 8:-8] - np.roll(np.roll(g2, dy, 0), dx, 1)[8:-8, 8:-8]).mean(), dx * 2, dy * 2) for dx in range(-4, 5) for dy in range(-4, 5)))
-              rows.append((round(float((e > 16).mean() * 100), 2), f, 'пикселей другого цвета %.2f%%' % float((d > 24).mean() * 100), 'макс %d' % int(e.max()), 'где', box, 'сдвиг', best[1:], 'остаток %.2f' % best[0]))
-          for r in sorted(rows, reverse=True, key=lambda r: r[0]):
-              print('СРАВНЕНИЕ', *r)
+          S = {'старый-1': 'shots/shots-1.49.0/1', 'старый-2': 'shots/shots-1.49.0/2', 'новый-1': 'shots/shots-1.66.1/1', 'новый-2': 'shots/shots-1.66.1/2'}
+          for k, p in S.items():
+              i = json.load(open(p + '/info.json')); t = i['took']
+              print('НАБОР', k, i['browser'], 'картинок', len([f for f in os.listdir(p) if f.endswith('.png')]), 'кадров снято', sum(v[0] for v in t.values()), 'за', round(sum(v[1] for v in t.values())), 'с')
+          T = {k: json.load(open(p + '/info.json'))['took'] for k, p in S.items()}
+          print('ЧИСЛО КАДРОВ одинаковое:', all(T['старый-1'][n][0] == T[k][n][0] for k in T for n in T['старый-1']))
+
+          def cmp(p, q):
+              fa, fb = ({f for f in os.listdir(S[x]) if f.endswith('.png')} for x in (p, q))
+              rows = []
+              for f in sorted(fa & fb):
+                  ia, ib = (Image.open(f'{S[x]}/{f}').convert('RGBA') for x in (p, q))
+                  if ia.size != ib.size:
+                      rows.append((999, f, ia.size, ib.size)); continue
+                  w, h = ia.size
+                  sx, sy = (np.asarray(i.resize((w // 12, h // 12), Image.BOX)).astype(int) for i in (ia, ib))
+                  e = np.abs(sx - sy).max(axis=2)
+                  part = float((e > 16).mean() * 100)
+                  ys, xs = np.where(e > 16)
+                  box = (int(xs.min()) * 12, int(ys.min()) * 12, int(xs.max()) * 12 + 12, int(ys.max()) * 12 + 12) if len(xs) else '-'
+                  rows.append((round(part, 2), f, 'макс %d' % int(e.max()), 'где', box, 'средний цвет', [int(v) for v in sx.mean(axis=(0, 1))], [int(v) for v in sy.mean(axis=(0, 1))]))
+              bad = sorted((r for r in rows if r[0] > 0.05), reverse=True, key=lambda r: r[0])
+              print('СРАВНЕНИЕ', p, '↔', q, 'всего', len(rows), 'разных', len(bad), 'только в одном', len(fa ^ fb))
+              for r in bad[:25]:
+                  print('   РАЗНОЕ', *r)
+          cmp('старый-1', 'старый-2'); cmp('новый-1', 'новый-2'); cmp('старый-1', 'новый-1'); cmp('старый-2', 'новый-2')
           PY
           python cmp.py

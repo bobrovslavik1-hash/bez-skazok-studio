@@ -1,11 +1,14 @@
 """Вся графика одним набором картинок (25.12, задача 84): карточки, карты, плашки, заставки, обложки — в конечном виде.
 Нужна, когда меняется браузер или шрифты: снять до и после и сравнить глазами и по пикселям.
-    python3 worker/tests/gallery.py ПАПКА      — внутри образа сервера монтажа (там браузер и шрифты те же, что в работе)"""
+    python3 worker/tests/gallery.py ПАПКА             — внутри образа сервера монтажа (там браузер и шрифты те же, что в работе)
+    python3 worker/tests/gallery.py ПАПКА движение    — ещё и кадры анимации тем же путём, каким их снимает монтаж (app.shoot)"""
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.environ.get('WORKER_DIR') or os.path.dirname(HERE))
@@ -20,8 +23,8 @@ CARDS = {
     'number_pct': {'number': '37%', 'label': 'рост цен на газ за год', 'source': 'Eurostat'},
     'quote': {'quote': 'Мы не будем обсуждать это без наших партнёров — ни сегодня, ни через месяц', 'label': 'Президент', 'source': 'Reuters'},
     'post': {'channel': 'Мэр Харькова', 'post_text': 'Ночью город снова атаковали. Есть попадания в жилой дом. Спасатели работают, количество пострадавших уточняется.', 'date': '24 декабря, 07:15'},
-    'steps': {'label': 'Что решили в Брюсселе', 'diagram': 'Продлить санкции до июля; Дать кредит на 90 млрд; Ускорить поставки ПВО'},
-    'bars': {'label': 'Поддержка по странам, млрд €', 'diagram': 'Германия: 28; Британия: 21; Франция: 9; Польша: 7'},
+    'steps': {'label': 'Что решили в Брюсселе', 'diagram': ['Продлить санкции до июля', 'Дать кредит на 90 млрд', 'Ускорить поставки ПВО']},
+    'bars': {'label': 'Поддержка по странам, млрд €', 'diagram': ['Германия: 28', 'Британия: 21', 'Франция: 9', 'Польша: 7']},
     'icon': {'icon': 'zap', 'label': 'Свет дают по графику', 'sub': 'по 4 часа через 4'},
     'card': {'title': 'Отсрочка для студентов старше 25', 'text': 'Рада проголосовала во втором чтении. Закон ждёт подписи.', 'source': 'Рада', 'eyebrow': 'Главное'},
 }
@@ -29,7 +32,10 @@ COVER = {'lines': ['Краматорск', 'без света', 'в переми
          'post_text': 'Город без света третьи сутки', 'channel': 'Мэр'}
 
 
-async def main(out):
+MOTION = (0, 4, 8, 12, 16, 20, 26, 32, 45, 60, 90, 120)     # какие кадры анимации сравнивать
+
+
+async def main(out, motion=False):
     os.makedirs(out, exist_ok=True)
     pages = {}
     for theme in ('dark', 'light'):
@@ -54,11 +60,22 @@ async def main(out):
             print('пропуск карты', st, repr(e)[:160])
     for name, html in pages.items():
         await app.shoot_png(html, os.path.join(out, name + '.png'))
+    took = {}
+    if motion:
+        for name, html in pages.items():
+            if name.startswith('cover_'):
+                continue
+            tmp, t0 = tempfile.mkdtemp(), time.time()
+            n = await app.shoot(html, 8.0, tmp, transparent=name in ('lower', 'callout') or name.startswith('chapter'))
+            took[name] = [n, round(time.time() - t0, 1)]
+            for i in sorted({k for k in MOTION if k < n} | {n - 1}):
+                shutil.copyfile(os.path.join(tmp, 'f_%04d.png' % i), os.path.join(out, 'кадр_%s_%03d.png' % (name, i)))
+            shutil.rmtree(tmp, ignore_errors=True)
     b = await app.browser()
-    json.dump({'browser': b.version, 'n': len(pages)}, open(os.path.join(out, 'info.json'), 'w'))
+    json.dump({'browser': b.version, 'n': len(pages), 'took': took}, open(os.path.join(out, 'info.json'), 'w'))
     print('картинок', len(pages), 'браузер', b.version)
     await b.close()
 
 
 if __name__ == '__main__':
-    asyncio.run(main(sys.argv[1]))
+    asyncio.run(main(sys.argv[1], len(sys.argv) > 2))
