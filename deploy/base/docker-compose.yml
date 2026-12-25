@@ -1,0 +1,42 @@
+# Основа сервера студии (25.12, задача 84): n8n, Postgres, Caddy — то же, что стоит в /opt/n8n с 24.11.2026. Остальные сервисы (Студия, сервер монтажа,
+# RSSHub, лимиты, закреплённые версии) добавляет deploy/docker-compose.override.tmpl. При восстановлении этот файл приходит из копии секретов;
+# здесь он — на случай, если копии секретов нет вообще (RUNBOOK.md, «Копии секретов нет»), и для репетиции (deploy/tests/rehearsal.py).
+# Значения ${…} — из .env рядом: DOMAIN, POSTGRES_PASSWORD, N8N_ENCRYPTION_KEY.
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=bot
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=bot_memory
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    environment:
+      - N8N_HOST=${DOMAIN}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=https
+      - WEBHOOK_URL=https://${DOMAIN}/
+      - GENERIC_TIMEZONE=Europe/Sofia
+      - TZ=Europe/Sofia
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+    volumes:
+      - n8n_data:/home/node/.n8n
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  pg_data:
+  n8n_data:
+  caddy_data:
+  caddy_config:

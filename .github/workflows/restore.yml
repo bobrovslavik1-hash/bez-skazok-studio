@@ -1,0 +1,38 @@
+# Репетиция аварии (25.12, задача 84): сервер умер → восстановление из копий на чистой машине GitHub, с Docker, Caddy, HTTPS и systemd.
+# Раз в неделю сама и руками: вкладка Actions → «Репетиция восстановления» → Run workflow. Ключи внутри выдуманные, наружу ничего не уходит.
+# Не прошла — письмо от GitHub и красный крестик; что именно — в сводке запуска. Как это делается по-настоящему — RUNBOOK.md.
+name: Репетиция восстановления
+
+on:
+  workflow_dispatch:
+    inputs:
+      stand:
+        description: 'Пробный стенд (процессы выключены)'
+        type: boolean
+        default: false
+  push:
+    branches: ['repeticiya**']   # проверить изменения в deploy/ до выкладки: git push origin HEAD:repeticiya-ДАТА
+  schedule:
+    - cron: '23 3 * * 1'   # понедельник, 05:23 по Софии зимой
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    name: Репетиция восстановления
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Место на диске
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h / | tail -1
+      - name: Старый сервер → копии → авария → восстановление → проверка
+        run: sudo -E REHEARSAL=1 python3 deploy/tests/rehearsal.py ${{ inputs.stand && '--stand' || '' }}
+      - name: Журналы, если не прошло
+        if: failure()
+        run: |
+          cd /opt/n8n 2>/dev/null && sudo docker compose ps -a; sudo docker compose logs --tail 60 n8n studio caddy worker 2>&1 | tail -200
+          sudo tail -60 /opt/n8n/studio-update.log 2>/dev/null || true

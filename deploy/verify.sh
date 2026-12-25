@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Студия «Без сказок»: проверка сервера после восстановления (Главный план 4.3, версия 1 от 18.12.2026; проверка на чистой машине — 4.4).
+# Студия «Без сказок»: проверка сервера после восстановления (Главный план 4.3, версия 2 от 25.12.2026, задача 84).
 # Только читает: ничего не публикует, не запускает процессы n8n, не пишет в Telegram.
-#   bash /opt/n8n/studio-src/deploy/verify.sh [--dir /opt/n8n] [--manifest manifest.json] [--workflows workflows.json] [--db база.json.gz]
+#   bash /opt/n8n/studio-src/deploy/verify.sh [--dir /opt/n8n] [--manifest manifest.json] [--workflows workflows.json] [--db база.json.gz] [--stand] [--tls internal|staging]
 # С файлами копий сверяет числа (процессы, входы, выпуски) с тем, что было на старом сервере. Без них — только «живо ли».
 # Код выхода: 0 — всё ✅, 1 — есть ❌.
 set -uo pipefail
-DIR=/opt/n8n MAN="" WF="" DBF=""
+DIR=/opt/n8n MAN="" WF="" DBF="" STAND=0 TLS=""
 while [ $# -gt 0 ]; do
-  case "$1" in --dir) DIR=$2; shift 2 ;; --manifest) MAN=$2; shift 2 ;; --workflows) WF=$2; shift 2 ;; --db) DBF=$2; shift 2 ;; *) shift ;; esac
+  case "$1" in --dir) DIR=$2; shift 2 ;; --manifest) MAN=$2; shift 2 ;; --workflows) WF=$2; shift 2 ;; --db) DBF=$2; shift 2 ;;
+    --stand) STAND=1; shift ;; --tls) TLS=$2; shift 2 ;; *) shift ;; esac
 done
 cd "$DIR" || { echo "❌ нет $DIR"; exit 1; }
 # shellcheck source=/dev/null
@@ -36,7 +37,7 @@ import os,urllib.request
 k=os.environ.get('N8N_API_KEY','')
 r=urllib.request.Request(os.environ.get('N8N_API_URL','http://n8n:5678/api/v1')+'/workflows?limit=1',headers={'X-N8N-API-KEY':k})
 urllib.request.urlopen(r,timeout=10)" >/dev/null 2>&1 \
-  && ok "Студия видит n8n (ключ n8n API подходит)" || no "Студия не видит n8n: нужен новый ключ n8n API в studio.env (после восстановления — всегда)"
+  && ok "Студия видит n8n (ключ n8n API подходит)" || no "Студия не видит n8n: нужен новый ключ n8n API в studio.env (RUNBOOK.md, «Если база n8n не встала целиком»)"
 
 # 3. база
 EP=$(sql "SELECT count(*) FROM k_episodes;")
@@ -56,6 +57,11 @@ NW=$(docker compose exec -T n8n n8n list:workflow 2>/dev/null | grep -c '|')
 if [ -n "$WF" ] && [ -f "$WF" ]; then
   WANT=$(python3 -I -c "import json,sys;print(len(json.load(open(sys.argv[1]))))" "$WF")
   [ "$NW" -ge "$WANT" ] 2>/dev/null && ok "n8n: процессов $NW (в копии $WANT)" || no "n8n: процессов $NW, а в копии $WANT"
+  # 25.12: включены ли те, что были включены. На стенде — наоборот, ни одного
+  ON=$(docker compose exec -T n8n n8n list:workflow --active=true --onlyId </dev/null 2>/dev/null | grep -cE '^[A-Za-z0-9]{16}$')
+  WANT=$(python3 -I -c "import json,sys;print(sum(1 for w in json.load(open(sys.argv[1])) if w.get('active')))" "$WF")
+  if [ "$STAND" = 1 ]; then [ "$ON" = 0 ] && ok "стенд: все процессы n8n выключены" || no "стенд: включено процессов $ON — должно быть 0"
+  else [ "$ON" -ge "$WANT" ] 2>/dev/null && ok "n8n: включено процессов $ON (в копии $WANT)" || no "n8n: включено процессов $ON, а в копии $WANT"; fi
 else
   [ "$NW" -gt 0 ] 2>/dev/null && ok "n8n: процессов $NW" || no "n8n: процессов нет"
 fi
@@ -70,14 +76,22 @@ else
   [ "${NC:-0}" -gt 0 ] 2>/dev/null && ok "n8n: входов $NC" || no "n8n: входов нет"
 fi
 # входы расшифровываются тем же ключом (иначе ключ шифрования n8n не тот)
-docker compose exec -T n8n sh -c 'n8n export:credentials --all --decrypted --output=/tmp/vd.json >/dev/null 2>&1; s=$?; rm -f /tmp/vd.json; exit $s' >/dev/null 2>&1 \
+docker compose exec -T n8n sh -c 'umask 077; n8n export:credentials --all --decrypted --output=/dev/shm/vd.json >/dev/null 2>&1; s=$?; [ -s /dev/shm/vd.json ] || s=1; rm -f /dev/shm/vd.json; exit $s' </dev/null >/dev/null 2>&1 \
   && ok "n8n: входы открываются ключом шифрования из копии" || no "n8n: входы не расшифровываются — ключ шифрования n8n не тот"
 
-# 5. снаружи (HTTPS, сертификат Caddy может появиться через 1–2 минуты)
+# 5. снаружи: HTTPS через Caddy. Сертификат может появиться через 1–2 минуты — ждём
 HOST=$(grep -oE '[a-z0-9.-]+\.sslip\.io' "$DIR/Caddyfile" 2>/dev/null | grep -vE '^(media|studio)\.' | head -1)
+CA=(); [ "$TLS" = staging ] && CA=(-k)
+if [ "$TLS" = internal ]; then R=$(mktemp); docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt </dev/null > "$R" 2>/dev/null; CA=(--cacert "$R"); fi
+code() { curl -sS "${CA[@]}" -m 20 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null; }
 if [ -n "$HOST" ]; then
-  curl -fsS -m 20 "https://studio.$HOST/api/health" >/dev/null 2>&1 && ok "снаружи: https://studio.$HOST" || no "снаружи не открывается https://studio.$HOST (подожди 2 минуты и запусти проверку ещё раз)"
-  curl -fsS -m 20 -o /dev/null "https://$HOST/healthz" 2>/dev/null && ok "снаружи: https://$HOST (n8n)" || no "снаружи не открывается https://$HOST"
+  for _ in $(seq 1 24); do [ "$(code "https://studio.$HOST/api/health")" = 200 ] && break; sleep 5; done
+  [ "$(code "https://studio.$HOST/api/health")" = 200 ] && ok "снаружи: https://studio.$HOST" || no "снаружи не открывается https://studio.$HOST (порты 80 и 443 открыты у провайдера?)"
+  [ "$(code "https://$HOST/healthz")" = 200 ] && ok "снаружи: https://$HOST (n8n)" || no "снаружи не открывается https://$HOST"
+  [ "$(code "https://media.$HOST/")" = 404 ] && ok "снаружи: https://media.$HOST (чужим — 404)" || no "медиа: ждали 404, а ответ $(code "https://media.$HOST/")"
+  SETUP=$(curl -sS "${CA[@]}" -m 20 "https://$HOST/rest/settings" 2>/dev/null)
+  grep -q '"showSetupOnFirstLoad":false' <<<"$SETUP" && ok "n8n: владелец на месте, чужой первым не зайдёт" ||
+    no "n8n ждёт, кто первым создаст вход владельца, — зайди на https://$HOST сейчас же"
 fi
 echo
 [ "$BAD" = 0 ] && echo "ИТОГ: всё ✅" || echo "ИТОГ: есть ❌ — пришли Claude этот вывод"

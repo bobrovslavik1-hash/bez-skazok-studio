@@ -7,7 +7,8 @@
      файлы забирает `docker compose cp` во временную папку (права 700), в контейнере сразу стирает.
   2. Процессы — gzip → Студия (`python -m app.hostbackup put workflows`): хранится 3 дня, ночью уходит в Telegram.
   3. Архив секретов: .env, docker-compose.yml, override, Caddyfile, studio.env, .studio-state, install_konveyer.sh,
-     konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n, ключи и входы самой Студии (23.12: Facebook,
+     konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n, база n8n целиком без истории запусков (25.12: владелец и его
+     пароль, ключ API, включённые процессы — на новом сервере встаёт как есть, без ручного входа), ключи и входы самой Студии (23.12: Facebook,
      Threads, Telegram-канал, Apify, входы процессов — в копии базы их нет; Студия отдаёт их зашифрованными, открывает STUDIO_SECRET
      из studio.env этого же архива), сертификаты Caddy (25.12: на том же адресе новые не нужны) + manifest.json (размер и sha256 каждого
      файла, версия n8n, коммит, образы контейнеров с отпечатками, имя сервера) → проверка, что архив читается → Студия (`put secrets`)
@@ -29,6 +30,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -69,6 +71,61 @@ def n8n_export(d: str, tmp: str, what: str) -> bytes:
         return body
     finally:
         sh(['docker', 'compose', 'exec', '-T', 'n8n', 'rm', '-f', inside], d, timeout=60)
+
+
+# что в копию базы n8n не берём: история запусков и расписание ближайших минут (n8n сам составит его заново, когда поднимется)
+N8N_SKIP = ('execution_', 'scheduled_', 'binary_data', 'test_case_execution', 'insights_raw')
+
+
+def n8n_db(src: str, tmp: str) -> tuple:
+    """База n8n без истории запусков → (gzip SQLite, сводка). src — папка .n8n на хосте. Рабочую базу только читаем, одним снимком.
+    Экспорта процессов и входов мало: в нём нет владельца, ключа API и списка «что включено», а с n8n 2.5x — и ключей, которыми зашифрованы входы."""
+    big, small = os.path.join(tmp, 'n8n-full.sqlite'), os.path.join(tmp, 'n8n-lite.sqlite')
+    try:
+        ro = sqlite3.connect('file:%s?mode=ro' % os.path.join(src, 'database.sqlite'), uri=True, timeout=30)
+        con = sqlite3.connect(big, isolation_level=None)
+        con.execute('PRAGMA journal_mode = OFF')
+        con.execute('PRAGMA synchronous = OFF')
+        ro.backup(con)
+        ro.close()
+        con.execute('PRAGMA foreign_keys = OFF')
+        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        for t in names:
+            if t.startswith(N8N_SKIP):
+                con.execute(f'DELETE FROM "{t}"')
+        if {'workflow_history', 'workflow_published_version'} <= set(names):   # старые версии процессов: нужны только текущая и включённая
+            con.execute('DELETE FROM workflow_history WHERE versionId NOT IN (SELECT versionId FROM workflow_entity WHERE versionId IS NOT NULL UNION '
+                        'SELECT activeVersionId FROM workflow_entity WHERE activeVersionId IS NOT NULL UNION '
+                        'SELECT publishedVersionId FROM workflow_published_version WHERE publishedVersionId IS NOT NULL)')
+        for t, rowid, *_ in con.execute('PRAGMA foreign_key_check').fetchall():   # строки, которые ссылались на убранное
+            if rowid is not None:
+                con.execute(f'DELETE FROM "{t}" WHERE rowid = ?', (rowid,))
+        con.execute('VACUUM INTO ?', (small,))
+        con.close()
+        con = sqlite3.connect(small)
+        if con.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+            raise RuntimeError('копия базы n8n повреждена')
+        n = {k: con.execute(q).fetchone()[0] for k, q in (('workflows', 'SELECT count(*) FROM workflow_entity'), ('active', 'SELECT count(*) FROM workflow_entity WHERE active'),
+                                                          ('credentials', 'SELECT count(*) FROM credentials_entity'), ('users', 'SELECT count(*) FROM user WHERE email IS NOT NULL'))}
+        con.close()
+        if not n['workflows']:
+            raise RuntimeError('в копии базы n8n нет процессов')
+        with open(small, 'rb') as f:
+            return gzip.compress(f.read(), 6), n
+    finally:
+        for p in (big, small):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def n8n_dir(d: str) -> str:
+    """Папка .n8n на хосте (том контейнера n8n)."""
+    cid = sh(['docker', 'compose', 'ps', '-a', '-q', 'n8n'], d, timeout=30).stdout.decode().split()
+    r = sh(['docker', 'inspect', '-f', '{{range .Mounts}}{{if eq .Destination "/home/node/.n8n"}}{{.Source}}{{end}}{{end}}', *cid[:1]], d, timeout=30)
+    p = r.stdout.decode().strip()
+    if not p or not os.path.isfile(os.path.join(p, 'database.sqlite')):
+        raise RuntimeError('база n8n не нашлась (том .n8n)')
+    return p
 
 
 def studio_keys(d: str) -> tuple:
@@ -184,6 +241,10 @@ def run(d: str, manual: bool = False) -> dict:
         r = sh(['git', '-C', os.path.join(d, 'studio-src'), 'rev-parse', 'HEAD'], d, timeout=30)
         meta['repo_head'] = r.stdout.decode().strip() or None      # целиком: restore.sh ставит ровно этот код, а не то, что сейчас в main
         try:
+            meta['timezone'] = os.path.realpath('/etc/localtime').split('/zoneinfo/')[1]
+        except (OSError, IndexError):
+            meta['timezone'] = None
+        try:
             meta['images'] = images(d)
         except Exception:   # noqa — справка для восстановления, копия важнее
             meta['images'] = {}
@@ -199,6 +260,10 @@ def run(d: str, manual: bool = False) -> dict:
             extra['n8n/credentials.json'] = n8n_export(d, tmp, 'credentials')
         except Exception as e:   # noqa
             rep['steps']['credentials'] = {'error': str(e)[:300]}
+        try:
+            extra['n8n/database.sqlite.gz'], rep['steps']['n8n_db'] = n8n_db(n8n_dir(d), tmp)
+        except Exception as e:   # noqa — есть ещё export процессов и входов: restore.sh умеет и из них
+            rep['steps']['n8n_db'] = {'error': str(e)[:300]}
         try:   # папку host/ restore.sh на диск не кладёт, прежний — тоже
             extra['host/studio-keys.json'], n = studio_keys(d)
             rep['steps']['keys'] = {'keys': n}

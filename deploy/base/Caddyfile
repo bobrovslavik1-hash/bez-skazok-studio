@@ -1,0 +1,17 @@
+__DOMAIN__ {
+	reverse_proxy n8n:5678
+}
+
+media.__DOMAIN__ {
+	handle_path /m/__MEDIA_TOKEN__/* {
+		root * /data/media
+		file_server
+	}
+	respond 404
+}
+
+# konveyer-studio: панель «Студия»
+studio.__DOMAIN__ {
+	encode gzip
+	reverse_proxy studio:8000
+}

@@ -113,8 +113,10 @@ def _rows() -> list:
 
 
 def dump() -> dict:
-    """Все ключи и входы Студии для копии секретов — как лежат в базе, зашифрованными. probe — чтобы при возврате сразу узнать свой STUDIO_SECRET."""
-    return {'format': FORMAT, 'v': 1, 'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'probe': seal('ok'), 'rows': _rows()}
+    """Все ключи и входы Студии для копии секретов — как лежат в базе, зашифрованными. probe — чтобы при возврате сразу узнать свой STUDIO_SECRET.
+    users (25.12) — кто входит в Студию: отпечаток пароля (scrypt), не сам пароль. После восстановления вход прежний."""
+    return {'format': FORMAT, 'v': 1, 'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'probe': seal('ok'), 'rows': _rows(),
+            'users': db.q('SELECT workspace_id, login, name, pass_hash, role FROM studio_users ORDER BY id')}
 
 
 def load(d: dict, dry: bool = False) -> dict:
@@ -129,9 +131,14 @@ def load(d: dict, dry: bool = False) -> dict:
         n = 0 if dry else db.x('INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES (%s, %s, %s, now()) ON CONFLICT DO NOTHING',
                                (r['workspace_id'], r['key'], db.Jsonb(r['value'])))
         (done if n else kept).append(_title(r['key'], r['value']))
+    users = [u for u in d.get('users') or [] if u.get('login') and str(u.get('pass_hash') or '').startswith('scrypt$')]
+    if not dry:
+        for u in users:
+            db.x('INSERT INTO studio_users (workspace_id, login, name, pass_hash, role) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (login) DO NOTHING',
+                 (u['workspace_id'], u['login'], u.get('name'), u['pass_hash'], u.get('role') or 'owner'))
     if done:
-        db.audit('восстановление', 'keys_restored', {'keys': len(done)})
-    return {'total': len(rows), 'added': done, 'kept': [] if dry else kept, 'dead': _dead(rows)}
+        db.audit('восстановление', 'keys_restored', {'keys': len(done), 'users': len(users)})
+    return {'total': len(rows), 'added': done, 'kept': [] if dry else kept, 'dead': _dead(rows), 'users': [u['login'] for u in users]}
 
 
 def main(argv: list) -> int:
@@ -156,7 +163,8 @@ def main(argv: list) -> int:
                 print(f'ключи и входы Студии не вернулись: {e if e.__class__ is ValueError else "файл не читается"}')
                 return 1
             print(f"ключи и входы Студии: в копии {r['total']}" + (', открываются' if dry and not r['dead'] else '' if dry else f", вернулись {len(r['added'])}" + (f" ({', '.join(r['added'])})" if r['added'] else ''))
-                  + (f", уже были {len(r['kept'])}" if r['kept'] else '') + (f", НЕ открываются: {', '.join(r['dead'])}" if r['dead'] else ''))
+                  + (f", уже были {len(r['kept'])}" if r['kept'] else '') + (f", НЕ открываются: {', '.join(r['dead'])}" if r['dead'] else '')
+                  + (f"\nвход в Студию прежний: {', '.join(r['users'])} — тот же пароль" if r['users'] and not dry else ''))
             return 1 if r['dead'] else 0
     finally:
         db.close()

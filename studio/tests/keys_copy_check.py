@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -70,6 +71,8 @@ for f in MINE:
     store.set_state(f, True, 'тест')
 PW = 'три слова и ещё одно'
 hb.create_key(PW, 'тест')
+from app import auth  # noqa: E402
+auth.set_password('alex', 'пароль студии 2026')
 old = {k: v for k, v in rows_of().items() if k[1] != 'key:tgsession_pending'}
 check(len(old) == 5 + len(need), f'на старом сервере ключей и входов: {len(old)}')
 
@@ -89,7 +92,7 @@ open(out, 'w', encoding='utf-8').write({json.dumps(creds, ensure_ascii=False)!r}
 ''')
 script('bin/docker', f'''#!/bin/bash
 [ "$1" = compose ] && shift
-case "$1" in cp) cp "${{2#*:}}" "${{3#*:}}"; exit;; exec) shift;; *) exit 0;; esac
+case "$1" in cp) cp "${{2#*:}}" "${{3#*:}}"; exit;; exec) shift;; ps) echo c1; exit;; inspect) case "$3" in *Mounts*) echo {T}/n8nhome;; esac; exit;; *) exit 0;; esac
 [ "$1" = -T ] && shift
 s=$1; shift
 echo "$s $1 $2 $3 $4" | head -c 90 | tr '\\n' ' ' >> {T}/calls; echo >> {T}/calls
@@ -99,6 +102,30 @@ case "$s" in
   postgres) while [ "${{1:0:1}}" != - ]; do shift; done; exec psql "$(cat {T}/dsn)" "$1";;
 esac
 ''')
+os.makedirs(T + '/n8nhome')
+con = sqlite3.connect(T + '/n8nhome/database.sqlite')
+con.executescript('''PRAGMA journal_mode = WAL;
+CREATE TABLE workflow_history (versionId TEXT PRIMARY KEY, workflowId TEXT, nodes TEXT);
+CREATE TABLE workflow_entity (id TEXT PRIMARY KEY, name TEXT, active INT, versionId TEXT REFERENCES workflow_history(versionId), activeVersionId TEXT REFERENCES workflow_history(versionId));
+CREATE TABLE workflow_published_version (workflowId TEXT, publishedVersionId TEXT REFERENCES workflow_history(versionId));
+CREATE TABLE workflow_publish_history (id INTEGER PRIMARY KEY, versionId TEXT REFERENCES workflow_history(versionId));
+CREATE TABLE credentials_entity (id TEXT, data TEXT);
+CREATE TABLE user (id TEXT, email TEXT, password TEXT);
+CREATE TABLE deployment_key (id TEXT, type TEXT, value TEXT);
+CREATE TABLE execution_entity (id INTEGER PRIMARY KEY, workflowId TEXT);
+CREATE TABLE execution_data (executionId INT REFERENCES execution_entity(id), data TEXT);
+CREATE TABLE scheduled_task (id INTEGER PRIMARY KEY);
+INSERT INTO workflow_history VALUES ('старая', 'a', 'x'), ('включённая', 'a', 'x'), ('черновик', 'a', 'x');
+INSERT INTO workflow_entity VALUES ('a', 'К5', 1, 'черновик', 'включённая');
+INSERT INTO workflow_published_version VALUES ('a', 'включённая');
+INSERT INTO workflow_publish_history VALUES (1, 'старая'), (2, 'включённая');
+INSERT INTO credentials_entity VALUES ('c', 'U2FsdGVk');
+INSERT INTO user VALUES ('u', 'alex@example.com', '$2a$10$x');
+INSERT INTO deployment_key VALUES ('k', 'data_encryption', 'z');
+INSERT INTO execution_entity VALUES (1, 'a');
+INSERT INTO scheduled_task VALUES (1);''')
+con.execute('INSERT INTO execution_data VALUES (1, ?)', ('история' * 100000,))
+con.commit()          # соединение не закрываем: как у живого n8n, свежие строки лежат в журнале WAL
 env = dict(os.environ, PATH=T + '/bin:' + os.environ['PATH'])
 
 
@@ -122,6 +149,18 @@ check(cap and f'ключи и входы Студии ({len(old)})' in cap[0], '
 arch = hb.decrypt(bytes(db.q1("SELECT data FROM studio_host_backups WHERE kind = 'secrets' ORDER BY id DESC LIMIT 1")['data']), hb.open_identity(db.get_setting(hb.KEY), PW))
 with tarfile.open(fileobj=io.BytesIO(arch), mode='r:gz') as tf:
     keys = tf.extractfile('host/studio-keys.json').read()
+    lite = tf.extractfile('n8n/database.sqlite.gz').read()
+with open(T + '/lite.sqlite', 'wb') as f:
+    f.write(gzip.decompress(lite))
+lc = sqlite3.connect(T + '/lite.sqlite')
+n = lambda q: lc.execute(q).fetchone()[0]  # noqa: E731
+check(run['steps']['n8n_db'] == {'workflows': 1, 'active': 1, 'credentials': 1, 'users': 1} and n('SELECT count(*) FROM deployment_key') == 1
+      and n('SELECT password FROM user') == '$2a$10$x', 'база n8n целиком в архиве: процессы, владелец, входы и ключи шифрования', run['steps'].get('n8n_db'))
+check(n('SELECT count(*) FROM execution_entity') + n('SELECT count(*) FROM execution_data') + n('SELECT count(*) FROM scheduled_task') == 0 and len(lite) < 20000,
+      f'истории запусков в ней нет ({len(lite)} байт)')
+check({r[0] for r in lc.execute('SELECT versionId FROM workflow_history')} == {'включённая', 'черновик'} and not lc.execute('PRAGMA foreign_key_check').fetchall(),
+      'из версий процессов — только черновик и включённая, ссылки целы')
+check(con.execute('SELECT count(*) FROM execution_data').fetchone()[0] == 1 and not [f for f in os.listdir('/tmp') if f.startswith('studio-hostbackup-')], 'рабочая база n8n не тронута, временных файлов не осталось')
 check(S.encode() not in keys and SECRET.encode() not in keys and b'tgsession_pending' not in keys, 'в файле ключей — только зашифрованное, недоделанного входа нет')
 check(hb.check_password(PW)['copy'].get('studio_keys') == len(old), '«Проверить пароль и копию» показывает ключи Студии')
 gz, _ = backup.export_gz()
@@ -155,7 +194,7 @@ def restore(name, stand='', secret=SECRET, with_keys=True):
     config.DB_DSN, config.SECRET = dsn(name), secret
     db.init()
     out = {'out': r.stdout + r.stderr, 'rows': rows_of(), 'on': {x['flow_id'] for x in db.q('SELECT flow_id FROM studio_flow_state WHERE on_studio')}, 'calls': open(T + '/calls').read(),
-           'episodes': db.table_exists('k_episodes')}
+           'episodes': db.table_exists('k_episodes'), 'users': db.q('SELECT login, role, pass_hash FROM studio_users')}
     if secret == SECRET and with_keys and not stand:
         out['opens'] = vault.get('apify') == S + '-apify-0001' and logins.get(next(iter(need)), '')['clientSecret'] == S and logins.status()['missing'] == 0
     db.close()
@@ -166,11 +205,13 @@ if a and b and v:
     n = restore('ci_keys_new')
     check(n['rows'] == old, 'новый сервер: все ключи и входы на месте, значения те же', (len(n['rows']), n['out']))
     check(n.get('opens') and f'вернулись {len(old)}' in n['out'] and 'Facebook' in n['out'] and 'Threads (avto)' in n['out'], 'Студия их открывает, в выводе — имена', n['out'])
+    check([u['login'] for u in n['users']] == ['alex'] and auth.check_password('пароль студии 2026', n['users'][0]['pass_hash']) and 'вход в Студию прежний: alex' in n['out'],
+          'вход в Студию — прежний логин и пароль', (len(n['users']), n['out']))
     check(n['on'] == MINE and '\nn8n ' not in n['calls'], 'свои процессы Студия снова ведёт сама, n8n про входы не спрашивали', (n['on'], n['calls'], n['out']))
     check(f'+ ключи и входы Студии: {len(old)} шт., все открываются' in n['out'], 'verify.sh: ключи открываются', n['out'])
     check(S not in n['out'], 'значений в выводе нет')
     n = restore('ci_keys_stand', stand='1')
-    check(not n['rows'] and 'открываются' in n['out'] and 'вернулись' not in n['out'] and not n['on'], 'пробный стенд: ключи проверены, но не положены, процессы выключены', (n['rows'].keys(), n['on'], n['out']))
+    check(not n['rows'] and not n['users'] and 'открываются' in n['out'] and 'вернулись' not in n['out'] and not n['on'], 'пробный стенд: ключи проверены, но не положены, процессы выключены', (n['rows'].keys(), n['on'], n['out']))
     n = restore('ci_keys_wrong', secret='другой-секрет')
     check(not n['rows'].get(('main', 'key:apify')) and 'STUDIO_SECRET' in n['out'] and 'подключить заново' in n['out'], 'другой STUDIO_SECRET: понятный отказ, в базу ничего не легло', (list(n['rows'])[:3], n['out']))
     n = restore('ci_keys_old', with_keys=False)
