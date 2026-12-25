@@ -140,7 +140,8 @@ def episode_directions() -> list:
     names, colors = _dir_names(), _dir_colors()
     cnt = {r['d']: r['n'] for r in db.q('SELECT direction_id AS d, count(*)::int AS n FROM k_episodes GROUP BY 1')}
     ids = list(names) + [d for d in cnt if d not in names and d]
-    return [{'id': d, 'name': names.get(d) or d, 'n': cnt.get(d, 0), 'color': colors.get(d) or ''} for d in ids if cnt.get(d)]
+    fmts = dir_formats()
+    return [{'id': d, 'name': names.get(d) or d, 'n': cnt.get(d, 0), 'color': colors.get(d) or '', 'format': fmts.get(d) or 'horizontal'} for d in ids if cnt.get(d)]
 
 
 # ---------- счётчики для меню: где ждут тебя ----------
@@ -195,13 +196,17 @@ def nav_counts() -> dict:
 # «Линия» на «Обзоре» и кот по-прежнему считают всё, что ждёт на станции.
 NAV_SEEN_KEY = 'nav_seen:'
 NAV_SEEN_STAGES = {k: sts for k, _, sts in STAGES if k in ('review', 'script')}
+NAV_SEEN_STAGES['review_short'] = NAV_SEEN_STAGES['review']     # 25.12: короткие на проверке — своя цифра у «Коротких новостей»
 
 
 def _stage_ids(stage: str) -> list:
     if not _k_ready() or stage not in NAV_SEEN_STAGES:
         return []
-    return [r['id'] for r in db.q('SELECT id FROM k_episodes WHERE status = ANY(%s) ORDER BY updated_at DESC LIMIT 300',
-                                  (list(NAV_SEEN_STAGES[stage]),))]
+    rows = db.q('SELECT id, direction_id FROM k_episodes WHERE status = ANY(%s) ORDER BY updated_at DESC LIMIT 300', (list(NAV_SEEN_STAGES[stage]),))
+    if stage != 'script':      # превью: длинные — в «Длинных новостях», короткие — в «Коротких»; суфлёр общий
+        fmts = dir_formats()
+        rows = [r for r in rows if (fmts.get(r['direction_id']) == 'vertical') == (stage == 'review_short')]
+    return [r['id'] for r in rows]
 
 
 def nav_new(login: str) -> dict:
