@@ -1,0 +1,134 @@
+{
+ "about": "К5 «Монтаж» 25.12 (задача 86): «Пропустил сюжет — без его вставок» (fx_skip_story, выкл.) — непрочитанный сюжет без вставок, заставки и шортса, номера сюжетов подряд, строка в сообщении с превью; с «Субтитрами по сценарию» слово с вырезанным звуком на экран не идёт. Вносит Студия: n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_render_par', 'TRUE') AS fx_render_par",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_render_par', 'TRUE') AS fx_render_par, coalesce(to_jsonb(studio_directions)->>'fx_skip_story', 'FALSE') AS fx_skip_story",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  return { sw, mAt, at, ok, n };\n})();\n",
+    "new": "  return { sw, mAt, at, ok, n };\n})();\n// 25.12 ПРОПУСТИЛ СЮЖЕТ (fx_skip_story «Пропустил сюжет — без его вставок», задача 86). 24 и 25.12 Алекс пропустил по сюжету целиком\n// («Зимние 1000 гривен», «призыв 286 тысяч»), а их фото и цифры встали поверх чужих слов: выравнивание находит в любой речи отдельные «в»,\n// «и», «на». Прочитанным считаем только плотный кусок: рядом (±6 слов сценария) не меньше четырёх совпавших слов, и в записи они тоже рядом.\n// У прочитанных сюжетов так остаётся всё (80–99 % слов), у пропущенных — ноль. Пропущенный сюжет — без вставок, заставки и шортса.\nconst SKIP = FXN('fx_skip_story') && !!AL;\nconst UNREAD = new Set(), segOfMark = {}, segFirst = [];   // segFirst — слово записи, с которого сюжет начали читать (−1 — не читали)\nif (SKIP) {\n  const was = AL.at, at = Int32Array.from(was);\n  for (let i = 0; i < AL.n; i++) {\n    if (was[i] < 0) continue;\n    let c = 0;\n    for (let j = Math.max(0, i - 6); j <= Math.min(AL.n - 1, i + 6); j++) if (was[j] >= 0 && Math.abs(was[j] - was[i]) <= 3 * Math.abs(j - i) + 3) c++;\n    if (c < 4) at[i] = -1;\n  }\n  AL.at = at;\n  const tri = new Set(); for (let p = 0; p + 2 < WT.length; p++) tri.add(WS[p] + ' ' + WS[p + 1] + ' ' + WS[p + 2]);\n  let k = 0;\n  segs.forEach((sg, si) => {\n    const own = [];\n    for (const part of String(sg.text || '').split(/(\\[\\d+\\])/)) { const mm = part.match(/^\\[(\\d+)\\]$/); if (mm) segOfMark[mm[1]] = si; else for (const w of norm(part)) own.push(stem(w)); }\n    let read = 0, first = -1; for (let i = k; i < k + own.length; i++) if (at[i] >= 0) { read++; if (first < 0) first = at[i]; }\n    k += own.length; segFirst.push(first);\n    if (own.length < 30 || read >= 0.06 * own.length) return;\n    let same3 = 0; for (let i = 0; i + 2 < own.length; i++) if (tri.has(own[i] + ' ' + own[i + 1] + ' ' + own[i + 2])) same3++;\n    if (same3 < Math.max(4, 0.06 * own.length)) UNREAD.add(si);   // иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше\n  });\n}\n// рядом с меткой (≈40 слов сценария) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.\n// «Коротко» — несколько новостей в одном сюжете: там рядом — это 10 слов\nconst nearRead = (mk) => { const k = AL.mAt[mk]; if (k === undefined) return true; const r = /^\\s*коротко/i.test(String((segs[segOfMark[mk]] || {}).heading || '')) ? 10 : 40;\n  for (let i = Math.max(0, k - r); i < Math.min(AL.n, k + r); i++) if (AL.at[i] >= 0) return true; return false; };\n// запасной поиск фразы — только внутри своего сюжета: дальше начинается чужой\nconst inStory = (mk, p) => { const si = segOfMark[mk]; if (si === undefined || segFirst[si] < 0) return true; const next = segFirst.slice(si + 1).filter(x => x >= 0); return p >= segFirst[si] && (!next.length || p < Math.min(...next)); };\nconst NOT_READ = ['сюжет не прочитан', 'кусок не прочитан'];\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  if (!file) { missed.push({ marker: it.marker, why: 'нет файла вставки' }); continue; }\n",
+    "new": "  if (!file) { missed.push({ marker: it.marker, why: 'нет файла вставки' }); continue; }\n  if (SKIP && UNREAD.has(segOfMark[String(it.marker)])) { missed.push({ marker: it.marker, why: NOT_READ[0] }); continue; }\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  if (ra && inKeep(W[ra.pick.p].s)) { cur = Math.max(cur, ra.pick.end + 1); lastMk = String(it.marker); put(it, file, ra, Math.round(Math.min(1, ra.conf) * 100) / 100); continue; }\n",
+    "new": "  if (ra && inKeep(W[ra.pick.p].s)) { cur = Math.max(cur, ra.pick.end + 1); lastMk = String(it.marker); put(it, file, ra, Math.round(Math.min(1, ra.conf) * 100) / 100); continue; }\n  if (SKIP && AL.mAt[String(it.marker)] !== undefined && !nearRead(String(it.marker))) { missed.push({ marker: it.marker, why: NOT_READ[1] }); continue; }\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  if (!r || !inKeep(W[r.pick.p].s)) { missed.push({ marker: it.marker, why: 'фраза не найдена в записи' }); continue; }\n",
+    "new": "  if (!r || !inKeep(W[r.pick.p].s) || (SKIP && !inStory(String(it.marker), r.pick.p))) { missed.push({ marker: it.marker, why: 'фраза не найдена в записи' }); continue; }\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "    const until = from + 1500, si = segIdxOf(a);\n",
+    "new": "    const until = from + 1500, si = segIdxOf(a);\n    if (SKIP && UNREAD.has(si)) continue;\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); const r = findOne(anchor, 0, 80); if (!r) return -1;\n",
+    "new": "const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); if (SKIP && UNREAD.has(segIdxOf(anchor))) return -1; const r = findOne(anchor, 0, 80); if (!r) return -1;\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const OPS = segs.map((sg, i) => (sg && Array.isArray(sg.opinion) && sg.opinion.length ? i : -1)).filter(i => i >= 0);\n",
+    "new": "const OPS = segs.map((sg, i) => (sg && Array.isArray(sg.opinion) && sg.opinion.length && !UNREAD.has(i) ? i : -1)).filter(i => i >= 0);\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "// заставки глав: на начало каждой главы (кроме самого начала ролика); обычные вставки с них сдвигаем\n",
+    "new": "// заставки глав: на начало каждой главы (кроме самого начала ролика); обычные вставки с них сдвигаем\nlet skipCh = 0;   // сколько сюжетов до этой главы пропущено: номер на заставке — подряд (после «Сюжет 8» шёл «Сюжет 10»)\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "for (const it of plan.filter(x => String(x.kind) === 'chapter')) {\n  const file = byMarker[String(it.marker)];\n",
+    "new": "for (const it of plan.filter(x => String(x.kind) === 'chapter')) {\n  const file = byMarker[String(it.marker)];\n  if (SKIP && UNREAD.has(segIdxOf(String(it.anchor || '')))) { skipCh++; missed.push({ marker: it.marker, why: NOT_READ[0] }); continue; }\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const ch = { marker: String(it.marker), kind: 'chapter', path: file.path, at_ms: at, dur_ms: 3000, layout: 'full', badge: '', conf: 1 };\n",
+    "new": "  const ch = { marker: String(it.marker), kind: 'chapter', path: file.path, at_ms: at, dur_ms: 3000, layout: 'full', badge: '', conf: 1 };\n  if (skipCh && Number(it.chapter_no) > skipCh) ch.redo = { label: String(it.label || ''), kicker: String(it.kicker || ''), chapter_no: Number(it.chapter_no) - skipCh };   // сервер монтажа перерисует заставку\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  for (const ms of missed) addC(ms.marker, byMarker[String(ms.marker)], 0);\n",
+    "new": "  for (const ms of missed) if (!NOT_READ.includes(ms.why)) addC(ms.marker, byMarker[String(ms.marker)], 0);   // о непрочитанном картинок не ставим\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.s) + toOutH(w.e) - toOutH(w.s)) }));   // конец слова — без вклейки посередине\n",
+    "new": "// 25.12 (задача 86, с «Субтитрами по сценарию»): слово, чей звук вырезан (дубль начинался ровно на склейке), на экране не показываем:\n// в ролике 25.12 шло «говорит: настоящее «В настоящее время». Слышно меньше пятой части слова — нет и в субтитрах\nconst GHOST = FXN('fx_sub_fix'), heard = (d, w) => !GHOST || w.e - w.s < 60 || d >= 0.2 * (w.e - w.s);\nconst words = W.filter(w => inKeep(w.s) && heard(toOutH(w.e) - toOutH(w.s), w)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.s) + toOutH(w.e) - toOutH(w.s)) }));   // конец слова — без вклейки посередине\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const ok = Number(sh.opinion_of) >= 1 ? Math.round(Number(sh.opinion_of)) : 0;\n",
+    "new": "  const ok = Number(sh.opinion_of) >= 1 ? Math.round(Number(sh.opinion_of)) : 0;\n  if (SKIP && UNREAD.has(ok ? ok - 1 : segOfPhrase(sh.start_anchor || ''))) return;   // шортс из пропущенного сюжета\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));\n",
+    "new": "  const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y) && heard(loc(w.e) - loc(w.s), w)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "if (EAR) stats.ear = EAR.stats || null;   // 22.12: сколько склеек чистых, что вырезано и возвращено по звуку\n",
+    "new": "if (EAR) stats.ear = EAR.stats || null;   // 22.12: сколько склеек чистых, что вырезано и возвращено по звуку\nif (SKIP) stats.skipped = [...UNREAD].sort((a, b) => a - b).map(i => ({ n: i + 1, title: String(segs[i].heading || '').slice(0, 120) }));   // 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "const missed = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео');\n",
+    "new": "// 25.12 (задача 86, fx_skip_story): сюжет, которого нет в записи, — одной строкой, а не списком «не встали». В описании остался — скажем\nconst unread = (st.skipped || []).map(x => String(x.title || ''));\nif (unread.length) {\n  const ds = String(script.yt_description || '').toLowerCase();\n  const inDesc = unread.filter(t => (t.toLowerCase().match(/[\\p{L}\\d]{4,}/gu) || []).filter(w => ds.includes(w.slice(0, Math.max(4, w.length - 2)))).length >= 2);\n  msg += '⏭ <b>Не прочитан' + (unread.length === 1 ? ' сюжет' : 'ы сюжеты') + ':</b> ' + unread.map(t => '«' + esc(t.slice(0, 60)) + '»').join(', ') + ' — без ' + (unread.length === 1 ? 'его' : 'их') + ' вставок, номера сюжетов идут подряд.'\n    + (inDesc.length ? ' В описании ' + (inDesc.length === 1 ? 'он упомянут' : 'они упомянуты') + ' — поправь перед публикацией.' : '') + '\\n';\n}\nconst missedAll = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео'), missed = missedAll.filter(x => x.why !== 'сюжет не прочитан');\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "const missWhy = {}; missed.forEach(x => { missWhy[String(x.marker)] = whyOf(x); });\n",
+    "new": "const missWhy = {}; missedAll.forEach(x => { missWhy[String(x.marker)] = whyOf(x); });\n",
+    "why": "«Пропустил сюжет — без его вставок»"
+   }
+  ]
+ }
+}

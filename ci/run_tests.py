@@ -112,6 +112,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('corner_check', None, [['node', N + 'corner_check.js', K5, N + 'data_2026-12-10.json.gz']]),
     ('script_align_check', None, [['node', N + 'script_align_check.js', K5, N + 'data_2026-11-30.json.gz', N + 'data_2026-12-01.json.gz', N + 'data_2026-12-10.json.gz']]),   # 18.12 Главный план 5: дубли по сценарию, главы по выравниванию   # 18.12 задача 57: вставка в углу (layout 'corner')
     ('plan_py_check', None, [['node', N + 'plan_py_check.js', K5, N + 'data_2026-12-10.json.gz']]),   # 22.12 задача 70: план на Python — сверка и переключатель в узле
+    ('skip_story_test', None, [[PY, W + 'skip_story_test.py']]),   # 25.12 задача 86: пропустил сюжет — без его вставок, номера подряд, JS = Python
     ('plan_parity_test', None, [[PY, W + 'plan_parity_test.py', '--n', '60']]),   # 22.12 задача 70: worker/plan.py = узел «Монтажный план» до миллисекунды
     ('live_video_check', None, [['node', N + 'live_video_check.js']]),   # 23.12 задача 76: процесс «Claude смотрит видео» — потолки и граф
     ('snapshot_check', None, [[PY, N + 'snapshot_check.py']]),   # 22.12 задача 74: снимок процессов без адресов триггеров, сборка с новыми

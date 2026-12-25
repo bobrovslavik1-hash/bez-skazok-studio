@@ -23,7 +23,7 @@ from functools import lru_cache
 
 import numpy as np
 
-VERSION = 'p3'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
+VERSION = 'p4'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
 
 # ---------- мелочи языка: те же правила, что у JS (иначе план разойдётся с узлом n8n) ----------
 _WS = '\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'   # что JS считает пробелом (\s)
@@ -41,8 +41,10 @@ _ENDQ = re.compile(r'[.!?…][»"]?\Z')
 _BREAK = re.compile(r'[.?!…,:;»"]\Z')
 _COMMA = re.compile(r'[,;:—–-]\Z')
 _VIDEO = re.compile(r'\.(mp4|mov|webm|mkv|m4v)\Z', re.I)
+_BRIEF = re.compile(r'[%s]*коротко' % _WS, re.I)
 _TG = re.compile(r'https?://(www\.)?t\.me/', re.I)
 _MISSING = object()
+NOT_READ = ('сюжет не прочитан', 'кусок не прочитан')   # 25.12 (fx_skip_story): почему вставка не встала
 
 
 def jround(x):
@@ -1313,6 +1315,58 @@ class Plan:
         at, ok = align_order(sw, [self.WT[p] for p in ti])
         return {'m_at': m_at, 'at': [ti[j] if j >= 0 else -1 for j in at], 'ok': ok, 'n': len(sw)}
 
+    # 25.12 ПРОПУСТИЛ СЮЖЕТ (fx_skip_story «Пропустил сюжет — без его вставок», задача 86). 24 и 25.12 Алекс пропустил по сюжету целиком
+    # («Зимние 1000 гривен», «призыв 286 тысяч»), а их фото и цифры встали поверх чужих слов: выравнивание находит в любой речи отдельные «в»,
+    # «и», «на». Прочитанным считаем только плотный кусок: рядом (±6 слов сценария) не меньше четырёх совпавших слов, и в записи они тоже рядом.
+    # У прочитанных сюжетов так остаётся всё (80–99 % слов), у пропущенных — ноль. Пропущенный сюжет — без вставок, заставки и шортса.
+    def find_unread(self):
+        self.SKIP = self.fxn('fx_skip_story') and self.AL is not None
+        self.UNREAD, self.seg_of_mark, self.seg_first = set(), {}, []   # seg_first — слово записи, с которого сюжет начали читать (−1 — не читали)
+        if not self.SKIP:
+            return
+        AL, WS = self.AL, self.WS
+        was, n = AL['at'], AL['n']
+        at = list(was)
+        for i in range(n):
+            if was[i] >= 0 and sum(1 for j in range(max(0, i - 6), min(n, i + 7)) if was[j] >= 0 and abs(was[j] - was[i]) <= 3 * abs(j - i) + 3) < 4:
+                at[i] = -1
+        AL['at'] = at
+        tri = {(WS[p], WS[p + 1], WS[p + 2]) for p in range(self.n - 2)}
+        k = 0
+        for si, sg in enumerate(self.segs):
+            own = []
+            for part in _MARK_SPLIT.split(_t(sg, 'text')):
+                mm = _MARK_NUM.fullmatch(part)
+                if mm:
+                    self.seg_of_mark[mm.group(1)] = si
+                else:
+                    own += [stem(w) for w in self.norm(part)]
+            hit = [at[i] for i in range(k, k + len(own)) if at[i] >= 0]
+            k += len(own)
+            self.seg_first.append(hit[0] if hit else -1)
+            if len(own) < 30 or len(hit) >= 0.06 * len(own):
+                continue
+            if sum(1 for i in range(len(own) - 2) if (own[i], own[i + 1], own[i + 2]) in tri) < max(4, 0.06 * len(own)):
+                self.UNREAD.add(si)   # иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
+
+    def near_read(self, mk):
+        """Рядом с меткой (≈40 слов сценария) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
+        «Коротко» — несколько новостей в одном сюжете: там рядом — это 10 слов."""
+        k, si = self.AL['m_at'].get(mk), self.seg_of_mark.get(mk)
+        r = 10 if si is not None and _BRIEF.match(_t(self.segs[si], 'heading')) else 40
+        return k is None or any(self.AL['at'][i] >= 0 for i in range(max(0, k - r), min(self.AL['n'], k + r)))
+
+    def in_story(self, mk, p):
+        """Запасной поиск фразы — только внутри своего сюжета: дальше начинается чужой."""
+        si = self.seg_of_mark.get(mk)
+        if si is None or self.seg_first[si] < 0:
+            return True
+        after = [x for x in self.seg_first[si + 1:] if x >= 0]
+        return p >= self.seg_first[si] and (not after or p < min(after))
+
+    def unread(self, si):
+        return self.SKIP and si in self.UNREAD
+
     def align_find(self, it):
         AL = self.AL
         k = AL['m_at'].get(_s(it, 'marker')) if AL else None
@@ -1344,6 +1398,7 @@ class Plan:
         self.per_w = self.n / script_w   # слов записи на слово сценария (с мнением своими словами)
         self.last_mk = None
         self.AL = self.align()
+        self.find_unread()
         self.cur = 0
         for it in self.plan:
             if _s(it, 'kind') == 'chapter':
@@ -1352,17 +1407,24 @@ class Plan:
             if not file:
                 self.miss(it, 'нет файла вставки')
                 continue
+            mk = _s(it, 'marker')
+            if self.SKIP and self.seg_of_mark.get(mk) in self.UNREAD:
+                self.miss(it, NOT_READ[0])
+                continue
             ra = self.align_find(it)
             if ra and self.in_keep(self.s[ra['pick']['p']]):
                 self.cur, self.last_mk = max(self.cur, ra['pick']['end'] + 1), _s(it, 'marker')
                 self.put(it, file, ra, jround(min(1, ra['conf']) * 100) / 100)
+                continue
+            if self.SKIP and mk in self.AL['m_at'] and not self.near_read(mk):
+                self.miss(it, NOT_READ[1])
                 continue
             anchor = _or(it.get('anchor'), '')
             r = self.find_near(it) if order else self.find_one(anchor, self.cur, 80)
             if not r:
                 f = self.find_fuzzy(anchor, self.cur, False, self.cur + 600)   # запасной: нечётко и недалеко вперёд
                 r = {'first': f, 'pick': f} if f else None
-            if not r or not self.in_keep(self.s[r['pick']['p']]):
+            if not r or not self.in_keep(self.s[r['pick']['p']]) or (self.SKIP and not self.in_story(mk, r['pick']['p'])):
                 self.miss(it, 'фраза не найдена в записи')
                 continue
             self.cur, self.last_mk = r['pick']['end'] + 1, _s(it, 'marker')
@@ -1385,6 +1447,8 @@ class Plan:
             if not a:
                 continue
             until, si = fr + 1500, self.seg_idx(a)
+            if self.unread(si):
+                continue
             exp = jround(sum(seg_words[:si]) * self.word_ratio) if si >= 0 else fr
             cand = []   # (слово, бонус)
             r = self.find_one(a, fr, 80)
@@ -1411,6 +1475,8 @@ class Plan:
     def chap_at(self, anchor):
         if anchor in self.chap_pos:
             return self.chap_pos[anchor]
+        if self.SKIP and self.unread(self.seg_idx(anchor)):
+            return -1
         r = self.find_one(anchor, 0, 80)
         if not r:
             return -1
@@ -1432,7 +1498,7 @@ class Plan:
     # до начала следующего. Там вставок нет (ведущий в кадре), шортс из мнения режется по этим границам. Без мнения в сценарии — всё как раньше
     def find_opinion(self):
         segs, N = self.segs, self.n
-        self.OPS = [i for i, sg in enumerate(segs) if _or(sg, None) is not None and isinstance(sg.get('opinion'), list) and sg['opinion']]
+        self.OPS = [i for i, sg in enumerate(segs) if _or(sg, None) is not None and isinstance(sg.get('opinion'), list) and sg['opinion'] and i not in self.UNREAD]
         self.OPR = []   # seg, a, b, a_ms, b_ms: слова a..b-1 расшифровки; время — в готовом ролике
         if not self.OPS:
             return
@@ -1484,9 +1550,13 @@ class Plan:
 
     # заставки глав: на начало каждой главы (кроме самого начала ролика); обычные вставки с них сдвигаем
     def place_chapters(self):
-        placed = self.placed
+        placed, skip_ch = self.placed, 0   # skip_ch — сколько сюжетов до этой главы пропущено: номер на заставке — подряд (после «Сюжет 8» шёл «Сюжет 10»)
         for it in [x for x in self.plan if _s(x, 'kind') == 'chapter']:
             file = self.by_marker.get(_s(it, 'marker'))
+            if self.SKIP and self.unread(self.seg_idx(_t(it, 'anchor'))):
+                skip_ch += 1
+                self.miss(it, NOT_READ[0])
+                continue
             if not file:
                 self.miss(it, 'нет заставки главы')
                 continue
@@ -1508,7 +1578,10 @@ class Plan:
                     else:
                         p['at_ms'] = end + 300
                         p['dur_ms'] = max(0, pe - p['at_ms'])
-            placed.append({'marker': _s(it, 'marker'), 'kind': 'chapter', 'path': file.get('path'), 'at_ms': at, 'dur_ms': 3000, 'layout': 'full', 'badge': '', 'conf': 1})
+            ch = {'marker': _s(it, 'marker'), 'kind': 'chapter', 'path': file.get('path'), 'at_ms': at, 'dur_ms': 3000, 'layout': 'full', 'badge': '', 'conf': 1}
+            if skip_ch and js_num(it.get('chapter_no')) > skip_ch:   # сервер монтажа перерисует заставку
+                ch['redo'] = {'label': _t(it, 'label'), 'kicker': _t(it, 'kicker'), 'chapter_no': js_num(it.get('chapter_no')) - skip_ch}
+            placed.append(ch)
 
     # запасной ход (01.12): ведущий сказал своими словами, и фразы-якоря в записи нет. Надпись (крупное слово, цифра, имя, место)
     # ставим туда, где ведущий произносит её слова: в том же сюжете, до следующей найденной вставки, не поверх другой вставки,
@@ -1679,7 +1752,8 @@ class Plan:
                     return
                 pool.setdefault(si, []).append({'mk': mk, 'file': file, 'pri': pri, 'used': 0})
             for ms in self.missed:
-                add(_s(ms, 'marker'), 0)
+                if ms.get('why') not in NOT_READ:   # о непрочитанном картинок не ставим
+                    add(_s(ms, 'marker'), 0)
             for p in self.inserts:
                 add(p['marker'], 1)
             # 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного
@@ -1720,10 +1794,16 @@ class Plan:
         self.missed[:] = [x for x in self.missed if _s(x, 'marker') not in used]
 
     # ================= субтитры =================
+    def heard(self, d, i):
+        return not self.GHOST or self.e[i] - self.s[i] < 60 or d >= 0.2 * (self.e[i] - self.s[i])
+
     def subtitles(self):
+        # 25.12 (задача 86, с «Субтитрами по сценарию»): слово, чей звук вырезан (дубль начинался ровно на склейке), на экране не показываем:
+        # в ролике 25.12 шло «говорит: настоящее «В настоящее время». Слышно меньше пятой части слова — нет и в субтитрах
+        self.GHOST = self.fxn('fx_sub_fix')
         # слова в новом времени; конец слова — без вклейки посередине
         self.words = [{'w': self.t[i], 's': jround(self.to_out(s)), 'e': jround(self.to_out(s) + self.to_out_h(self.e[i]) - self.to_out_h(s))}
-                      for i, s in enumerate(self.s) if self.in_keep(s)]
+                      for i, s in enumerate(self.s) if self.in_keep(s) and self.heard(self.to_out_h(self.e[i]) - self.to_out_h(s), i)]
 
         def fmt(ms):
             return '%02d:%02d:%02d,%03d' % (ms // 3600000, ms % 3600000 // 60000, ms % 60000 // 1000, ms % 1000)
@@ -1801,6 +1881,10 @@ class Plan:
             # хвост-связку к следующему сюжету отрезаем по концу фразы; длиннее ~3 мин — тоже по концу фразы
             of = js_num(sh.get('opinion_of', _MISSING))
             ok = jround(of) if of >= 1 else 0
+            if self.SKIP:   # шортс из пропущенного сюжета
+                a0 = ' '.join(norm(_or(sh.get('start_anchor'), '')))
+                if (ok - 1 if ok else next((k for k, x in enumerate(self.seg_plain) if a0 in x), -1) if a0 else -1) in self.UNREAD:
+                    continue
             opr = next((x for x in self.OPR if x['seg'] == ok - 1), None) if ok else None
             if ok and not opr:
                 continue
@@ -1848,7 +1932,7 @@ class Plan:
                         return acc + (tt - x)
                     acc += y - x
                 return acc
-            sw = [{'w': t[k], 's': jround(loc(s[k])), 'e': jround(loc(e[k]))} for k in range(N) if s[k] >= s0 and e[k] <= s1 and any(x <= s[k] <= y for x, y in rng)]
+            sw = [{'w': t[k], 's': jround(loc(s[k])), 'e': jround(loc(e[k]))} for k in range(N) if s[k] >= s0 and e[k] <= s1 and any(x <= s[k] <= y for x, y in rng) and self.heard(loc(e[k]) - loc(s[k]), k)]
             name = 'short_%d' % (i + 1)
             if opr:
                 self.op_shorts.add(name)
@@ -1965,6 +2049,8 @@ class Plan:
         stats['local_asr'] = self.local_asr_note()
         if self.EAR:
             stats['ear'] = _or(self.EAR.get('stats'), None)   # 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
+        if self.SKIP:   # 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков
+            stats['skipped'] = [{'n': i + 1, 'title': _cut(_t(self.segs[i], 'heading'), 120)} for i in sorted(self.UNREAD)]
         stats['host_fills'] = len(self.fills)   # 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
         stats['stingers'] = sum(1 for p in inserts if p['kind'] == 'stinger')   # 05.12: сколько «Радаров» встало между темами
         stats['stinger_gaps'] = len(self.GAPS)

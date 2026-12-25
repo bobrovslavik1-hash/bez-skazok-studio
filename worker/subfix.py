@@ -95,6 +95,20 @@ def _spread(new, a, b):
     return out
 
 
+# обрывок: ведущий начал слово и начал заново — «Ф… Финляндия», «П… Президент», «спе… спецподразделения» (25.12, задача 86: 5–10 мест на выпуск)
+CONS = set('бгджзлмнпртфхцчшщ')       # «в», «к», «с» и гласные — ещё и обычные слова: их убираем, только если в сценарии на этом месте их нет
+SHORT = set('без бы был вам вас все всё вы где год да для до его ее её ей если еще ещё ею же за из или им их как кто ли лет мне мой мы на над нам нас не нет ни но ну об '
+            'он она они от ото по под при про раз сам со так там то тут ты уж уже чем что эта это эту'.split())
+
+
+def torn(a, b):
+    """Насколько похоже на обрывок следующего слова: 2 — точно (одинокая согласная, не слово), 1 — может быть и обычным словом, 0 — нет."""
+    x, y = norm(a), norm(b)
+    if not 1 <= len(x) <= 3 or re.search(r'\d', x + y) or len(y) < len(x) + 2 or not y.startswith(x):
+        return 0
+    return 2 if x in CONS or (len(x) > 1 and x not in SHORT) else 1
+
+
 PAIRS = re.compile(r'(нов\w* год|бел\w* дом|красн\w* площад|северн\w* поток|(ч[её]рн|азовск|балтийск|каспийск|средиземн)\w* мор)', re.I)   # с заглавной только первое слово
 
 
@@ -140,13 +154,28 @@ def fix(words, say, max_run=4):
     if len(ws) < 6 or len(b) < 6:
         return ws, n
     ops = difflib.SequenceMatcher(None, [norm(w[2]) for w in ws], [norm(w) for w in b], autojunk=False).get_opcodes()
-    out = []
+    out, early = [], {}
+
+    def scrap(run, q, i2, left, right):
+        """Обрывок следующего слова — на экран не идёт, а само слово показываем с первой попытки его сказать. Обычное короткое слово («и», «по», «с»)
+        — обрывок, только если дальше читает по сценарию, а в нём этого слова здесь нет: посреди чтения или в начале фразы («Итог. И… Итак, что…»)."""
+        x, nxt = run[q], run[q + 1] if q + 1 < len(run) else ws[i2] if i2 < len(ws) else None
+        t = torn(x[2], nxt[2]) if nxt else 0
+        if t == 1:
+            fresh = not out or bool(re.search(r'[.!?…]\W*$', out[-1][2]))
+            t = 2 if q == len(run) - 1 and (len(run) == 1 and left >= 2 and right >= 2 or fresh and right >= 3) else 0
+        if t and nxt[0] - x[0] <= 1500:
+            early[id(nxt)] = x[0]
+        return bool(t)
     for k, (tag, i1, i2, j1, j2) in enumerate(ops):
         run = ws[i1:i2]
         left = ops[k - 1][2] - ops[k - 1][1] if k and ops[k - 1][0] == 'equal' else 0            # сколько слов рядом совпало: слева и справа
         right = ops[k + 1][2] - ops[k + 1][1] if k + 1 < len(ops) and ops[k + 1][0] == 'equal' else 0
         if tag == 'delete':
-            for x in run:
+            for q, x in enumerate(run):
+                if scrap(run, q, i2, left, right):
+                    n += 1
+                    continue
                 near = ([out[-1][2]] if out else []) + ([ws[i2][2]] if i2 < len(ws) else [])
                 if out and left + right >= 2 and any(twin(x[2], y) for y in near):     # цифра-двойник: её время — соседнему слову
                     n += 1
@@ -154,10 +183,10 @@ def fix(words, say, max_run=4):
                     if re.search(r'[.!?…]$', x[2]) and not re.search(r'[.!?…,:;]$', out[-1][2]):
                         out[-1][2] += x[2][-1]
                 else:
-                    out.append(x)
+                    out.append([early.get(id(x), x[0]), x[1], x[2]])
             continue
         if tag != 'replace':
-            out += run
+            out += [[early.get(id(x), x[0]), x[1], x[2]] for x in run]
             continue
         old, new = [w[2] for w in run], [re.sub(r' —$', '', w) if j == j2 - 1 else w for j, w in zip(range(j1, j2), b[j1:j2])]
         said_num = all(NUM.match(re.sub(r'^\W+', '', w)) for w in old) and any(re.search(r'\d', w) for w in new)      # «семь» вместо «7» — и так верно
@@ -165,10 +194,14 @@ def fix(words, say, max_run=4):
         name = latin or bool(re.search(r'\d|[А-ЯЁІЇЄҐ]', ' '.join(new)))      # имя, название, число — или обычные слова, но тогда рядом с обеих сторон должно совпасть по два слова
         if (not said_num and left + right >= 2 and (name or min(left, right) >= 2) and len(old) <= max_run and len(new) <= max_run + 1 and
                 run[-1][1] - run[0][0] < 6000 and alike(old, new) >= (0.45 if latin else 0.6) and covered(new, old, .5) and covered(old, new, .4)):
-            out += _spread(new, run[0][0], run[-1][1])
+            out += _spread(new, early.get(id(run[0]), run[0][0]), run[-1][1])
             n += 1
         else:
-            out += run
+            for q, x in enumerate(run):
+                if scrap(run, q, i2, left, right):
+                    n += 1
+                else:
+                    out.append([early.get(id(x), x[0]), x[1], x[2]])
     return polish(out, say), n
 
 

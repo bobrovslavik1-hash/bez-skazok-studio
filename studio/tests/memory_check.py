@@ -62,6 +62,13 @@ ex = next(x for t, x in st.items() if 'Обмен пленными' in t)
 check(any('до конца недели' in pr for pr in ex['promises']), 'обещание «до конца недели» записано')
 itog = [x for x in p7['stories'] if x['title'].lower().startswith('итог')]
 check(all(x['rank'] == 0 for x in itog), 'итог выпуска — не сюжет (rank 0)')
+# 25.12 (задача 86): сюжет не прочитан — в паспорте его нет, завтра он снова новый; начало выпуска — первый прочитанный
+row = db.q1('SELECT id, direction_id, script, created_at FROM k_episodes WHERE id = %s', (P + 'news-20261207-1548-b81',))
+rec = db.q1('SELECT id, meta FROM k_episodes WHERE id = %s', (P + 'news-20261207-1632-rq4d',))
+whole = memory.build(row['script'], rec, row)['stories']
+rec['meta']['stats'] = dict(rec['meta'].get('stats') or {}, skipped=[{'n': whole[0]['n'], 'title': whole[0]['title']}, {'n': whole[3]['n'], 'title': ''}, 'мусор', {'n': 'x'}])
+part = memory.build(row['script'], rec, row)['stories']
+check([x['n'] for x in part] == [x['n'] for i, x in enumerate(whole) if i not in (0, 3)] and part[0]['opening'] and part[0]['rank'] == 1, 'непрочитанных сюжетов в памяти выпусков нет: %s' % [x['n'] for x in part])
 # отменили запись — паспорт «dead», в К3 не попадает
 db.x("UPDATE k_episodes SET status = 'cancelled', updated_at = now() WHERE id = %s", (P + 'news-20261208-1532-r0uk',))
 memory.run_once()

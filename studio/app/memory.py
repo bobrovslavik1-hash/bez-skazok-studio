@@ -280,7 +280,12 @@ def build(script: dict, rec: dict | None, script_row: dict) -> dict:
     cover_lines = [str(x) for x in (cv2.get('lines') or cover.get('lines') or []) if str(x or '').strip()][:2]
     secs = chapter_secs(meta.get('chapters_text'), [c.get('heading') for c in chapters] or [r['head'] for r in raw],
                         (meta.get('stats') or {}).get('total_ms') if isinstance(meta.get('stats'), dict) else None)
+    # 25.12 (задача 86, fx_skip_story): сюжет, который ведущий не прочитал, зритель не слышал — завтра он снова новый, а не «как мы рассказывали»
+    stats = meta.get('stats') if isinstance(meta.get('stats'), dict) else {}
+    unread = {int(x['n']) - 1 for x in stats.get('skipped') or [] if isinstance(x, dict) and str(x.get('n', '')).isdigit()}
     for r in raw:
+        if r['i'] in unread:
+            continue
         tf = docs[r['i']]
         # названия изданий («как писала The Wall Street Journal») — не тема сюжета: в ключи не берём
         score = {w: c * math.log((n_docs + 1) / (df[w] + 0.5)) for w, c in tf.items() if w not in outlet_st}

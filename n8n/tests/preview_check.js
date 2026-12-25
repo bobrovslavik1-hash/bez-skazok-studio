@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path');
 const code = fs.readFileSync(path.join(__dirname, '..', 'К5_Превью.js'), 'utf8');
 let bad = 0; const ok = (c, t) => { console.log((c ? '✓ ' : '✗ ') + t); if (!c) bad++; };
-function run(stats, inserts = []) {
+function run(stats, inserts = [], sc = {}) {
   const st = Object.assign({ total_ms: 1500000, cut_ms: 180000, inserts_placed: 40, inserts_missed: [], low_conf: [], opinion: [],
     hidden_cuts: [{ at_ms: 61000, kind: 'второй заход' }, { at_ms: 122000, kind: 'повтор слова' }], local_asr: { status: 'ok', inserted: 0, retimed: 3 } }, stats);
   const D = {
@@ -12,7 +12,7 @@ function run(stats, inserts = []) {
     'Рендер готов': [{ result: { final_url: 'https://x/final.mp4', shorts: [], review: { url: 'https://x/r.mp4', n: 3, duration_ms: 21000 } } }],
     'Итог проверки': [{ qc_ok: true, bad: [], pre: true }],
     'Сверка со сценарием': [{ coverage: 97 }],
-    'Загрузить эпизод': [{ script: { title: 'Проверка', inserts: [], segments: [] }, direction_id: 'news' }],
+    'Загрузить эпизод': [{ script: { title: 'Проверка', inserts: [], segments: [], ...sc }, direction_id: 'news' }],
     'Вставки эпизода': [], 'Направления': [{ id: 'news', fx_doubts: 'TRUE' }],
   };
   const $ = (n) => { if (!(n in D)) throw new Error('нет узла ' + n); const it = D[n].map(json => ({ json })); return { first: () => it[0], last: () => it[it.length - 1], all: () => it }; };
@@ -34,5 +34,11 @@ const e1 = run({ inserts_missed: [{ marker: '2', why: 'под живым вид�
 ok(e1.includes('🎬 Живое видео: 2 куска, всего 0:32\n'), 'живое видео — сколько кусков и секунд');
 ok(e1.includes('Не встали 1 из 41') && !e1.includes('№2 '), 'фото под живым видео — не в списке «Не встали»');
 ok(!a.includes('Живое видео'), 'без живого видео — строки нет');
+// 25.12 (задача 86): сюжет не прочитан — одной строкой, его вставки — не в списке «Не встали»
+const sk = { skipped: [{ n: 9, title: 'Россия изнутри: призыв 286 тысяч на 2027 год' }], inserts_missed: [{ marker: '39', why: 'сюжет не прочитан' }, { marker: '109', why: 'сюжет не прочитан' }, { marker: '9', why: 'фраза не найдена' }] };
+const f1 = run(sk, [], { yt_description: 'Финляндия сбила ракету. Также: Путин подписал призыв, 286 тысяч человек.' });
+ok(f1.includes('⏭ <b>Не прочитан сюжет:</b> «Россия изнутри: призыв 286 тысяч на 2027 год» — без его вставок, номера сюжетов идут подряд. В описании он упомянут — поправь перед публикацией.\n'), 'пропущенный сюжет назван, описание проверено');
+ok(f1.includes('Не встали 1 из 41') && !f1.includes('№39') && !f1.includes('№109'), 'его вставки — не в списке «Не встали»');
+ok(!run(sk, [], { yt_description: 'Финляндия сбила ракету.' }).includes('В описании') && !a.includes('Не прочитан'), 'в описании нет — не пишем; прочитано всё — строки нет');
 if (bad) { console.log('ОШИБОК: ' + bad); process.exit(1); }
 console.log('Всё сходится');

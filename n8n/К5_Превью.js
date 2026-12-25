@@ -28,7 +28,15 @@ const sIns = {}; (script.inserts || []).forEach(x => { sIns[String(x.marker)] = 
 const segOf = {}; (script.segments || []).forEach((sg, i) => { for (const m of String(sg.text || '').matchAll(/\[(\d+)\]/g)) segOf[m[1]] = i; });
 const what = (m) => { const x = sIns[String(m)] || {}; const t = String(x.label || x.quote || x.number || x.place || x.person || x.query || x.anchor || '').replace(/\s+/g, ' ').trim(); return (KIND[x.kind] || x.kind || 'вставка') + (t ? ' «' + (t.length > 40 ? t.slice(0, 40) + '…' : t) + '»' : ''); };
 // 23.12 (задача 76): живое видео по сюжетам — сколько встало и на сколько секунд; фото, которые закрыло видео, — не потеря, в «Не встали» не идут
-const missed = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео');
+// 25.12 (задача 86, fx_skip_story): сюжет, которого нет в записи, — одной строкой, а не списком «не встали». В описании остался — скажем
+const unread = (st.skipped || []).map(x => String(x.title || ''));
+if (unread.length) {
+  const ds = String(script.yt_description || '').toLowerCase();
+  const inDesc = unread.filter(t => (t.toLowerCase().match(/[\p{L}\d]{4,}/gu) || []).filter(w => ds.includes(w.slice(0, Math.max(4, w.length - 2)))).length >= 2);
+  msg += '⏭ <b>Не прочитан' + (unread.length === 1 ? ' сюжет' : 'ы сюжеты') + ':</b> ' + unread.map(t => '«' + esc(t.slice(0, 60)) + '»').join(', ') + ' — без ' + (unread.length === 1 ? 'его' : 'их') + ' вставок, номера сюжетов идут подряд.'
+    + (inDesc.length ? ' В описании ' + (inDesc.length === 1 ? 'он упомянут' : 'они упомянуты') + ' — поправь перед публикацией.' : '') + '\n';
+}
+const missedAll = (st.inserts_missed || []).filter(x => x.why !== 'под живым видео'), missed = missedAll.filter(x => x.why !== 'сюжет не прочитан');
 const lv = ((plan.edl || {}).inserts || []).filter(x => x.live);
 if (lv.length) msg += '🎬 Живое видео: ' + lv.length + ' ' + (lv.length % 10 === 1 && lv.length % 100 !== 11 ? 'кусок' : (lv.length % 10 >= 2 && lv.length % 10 <= 4 && (lv.length % 100 < 12 || lv.length % 100 > 14) ? 'куска' : 'кусков')) + ', всего ' + mm(lv.reduce((s, x) => s + x.dur_ms, 0)) + '\n';
 const missBySeg = {}; missed.forEach(x => { const g = segOf[String(x.marker)]; if (g !== undefined) missBySeg[g] = (missBySeg[g] || 0) + 1; });
@@ -85,7 +93,7 @@ if (plan.chapters_text) msg += '\n<b>Главы:</b>\n' + esc(plan.chapters_text
 const removedSet = new Set(((qc0 && qc0.fix) ? (qc0.bad || []) : []).map(b => String(b.marker)));
 const placed = {}; ((plan.edl || {}).inserts || []).forEach(x => { placed[String(x.marker)] = x; });
 const lowSet = new Set((st.low_conf || []).map(x => String(x.marker)));
-const missWhy = {}; missed.forEach(x => { missWhy[String(x.marker)] = whyOf(x); });
+const missWhy = {}; missedAll.forEach(x => { missWhy[String(x.marker)] = whyOf(x); });
 const items = (script.inserts || []).filter(x => x && x.marker != null).map(x => {
   const m = String(x.marker), p = placed[m];
   const row = { m, k: x.kind || '' };

@@ -4600,6 +4600,17 @@ def do_render(ep, edl):
             print('оформление не собралось, монтирую без него:', e, flush=True)
             warn('Оформление (заставка, энд-карта, плашка подписки) не собралось — монтирую без него')
             ov = {}
+    # 25.12 (задача 86): сюжет пропущен при записи — номера на заставках следующих сюжетов идут подряд (план даёт redo с новым номером)
+    redo = [i for i in ins if str(i.get('kind') or '') == 'chapter' and isinstance(i.get('redo'), dict) and str(i['redo'].get('label') or '').strip()]
+    if redo and not edl.get('only_shorts'):
+        try:
+            movs = (render_frames_cached if cuts else render_frames)([(gfx.chapter(i['redo'], brand, 3.0), 3.0, os.path.join(out, 'chap_' + clean(str(i.get('marker') or n)))) for n, i in enumerate(redo)])
+            for i, m in zip(redo, movs):
+                i['path'] = m
+            print('номера сюжетов на заставках поправлены: %s' % ', '.join('%s → %s' % (i.get('marker'), i['redo'].get('chapter_no')) for i in redo), flush=True)
+        except Exception as e:  # noqa — остались прежние заставки, выпуск важнее
+            print('номера сюжетов не поправились, оставляю прежние заставки:', e, flush=True)
+            warn('Номера сюжетов на заставках не поправились — остались прежние')
     # 05.12: заставка выпуска — «Радар» с названием выпуска вместо HTML-заставки (edl.stinger_intro, переключатель fx_stinger)
     radar_intro = False
     if 'intro' in ov and edl.get('stinger_intro') and stinger is not None:
@@ -7064,7 +7075,7 @@ async def vertical_preset():
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'skip_story', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \

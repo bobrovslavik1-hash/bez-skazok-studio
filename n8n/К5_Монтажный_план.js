@@ -619,6 +619,40 @@ const AL = (() => {
   }
   return { sw, mAt, at, ok, n };
 })();
+// 25.12 ПРОПУСТИЛ СЮЖЕТ (fx_skip_story «Пропустил сюжет — без его вставок», задача 86). 24 и 25.12 Алекс пропустил по сюжету целиком
+// («Зимние 1000 гривен», «призыв 286 тысяч»), а их фото и цифры встали поверх чужих слов: выравнивание находит в любой речи отдельные «в»,
+// «и», «на». Прочитанным считаем только плотный кусок: рядом (±6 слов сценария) не меньше четырёх совпавших слов, и в записи они тоже рядом.
+// У прочитанных сюжетов так остаётся всё (80–99 % слов), у пропущенных — ноль. Пропущенный сюжет — без вставок, заставки и шортса.
+const SKIP = FXN('fx_skip_story') && !!AL;
+const UNREAD = new Set(), segOfMark = {}, segFirst = [];   // segFirst — слово записи, с которого сюжет начали читать (−1 — не читали)
+if (SKIP) {
+  const was = AL.at, at = Int32Array.from(was);
+  for (let i = 0; i < AL.n; i++) {
+    if (was[i] < 0) continue;
+    let c = 0;
+    for (let j = Math.max(0, i - 6); j <= Math.min(AL.n - 1, i + 6); j++) if (was[j] >= 0 && Math.abs(was[j] - was[i]) <= 3 * Math.abs(j - i) + 3) c++;
+    if (c < 4) at[i] = -1;
+  }
+  AL.at = at;
+  const tri = new Set(); for (let p = 0; p + 2 < WT.length; p++) tri.add(WS[p] + ' ' + WS[p + 1] + ' ' + WS[p + 2]);
+  let k = 0;
+  segs.forEach((sg, si) => {
+    const own = [];
+    for (const part of String(sg.text || '').split(/(\[\d+\])/)) { const mm = part.match(/^\[(\d+)\]$/); if (mm) segOfMark[mm[1]] = si; else for (const w of norm(part)) own.push(stem(w)); }
+    let read = 0, first = -1; for (let i = k; i < k + own.length; i++) if (at[i] >= 0) { read++; if (first < 0) first = at[i]; }
+    k += own.length; segFirst.push(first);
+    if (own.length < 30 || read >= 0.06 * own.length) return;
+    let same3 = 0; for (let i = 0; i + 2 < own.length; i++) if (tri.has(own[i] + ' ' + own[i + 1] + ' ' + own[i + 2])) same3++;
+    if (same3 < Math.max(4, 0.06 * own.length)) UNREAD.add(si);   // иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
+  });
+}
+// рядом с меткой (≈40 слов сценария) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
+// «Коротко» — несколько новостей в одном сюжете: там рядом — это 10 слов
+const nearRead = (mk) => { const k = AL.mAt[mk]; if (k === undefined) return true; const r = /^\s*коротко/i.test(String((segs[segOfMark[mk]] || {}).heading || '')) ? 10 : 40;
+  for (let i = Math.max(0, k - r); i < Math.min(AL.n, k + r); i++) if (AL.at[i] >= 0) return true; return false; };
+// запасной поиск фразы — только внутри своего сюжета: дальше начинается чужой
+const inStory = (mk, p) => { const si = segOfMark[mk]; if (si === undefined || segFirst[si] < 0) return true; const next = segFirst.slice(si + 1).filter(x => x >= 0); return p >= segFirst[si] && (!next.length || p < Math.min(...next)); };
+const NOT_READ = ['сюжет не прочитан', 'кусок не прочитан'];
 const alignFind = (it) => {
   if (!AL) return null;
   const k = AL.mAt[String(it.marker)]; if (k === undefined) return null;
@@ -642,11 +676,13 @@ for (const it of plan) {
   if (String(it.kind) === 'chapter') continue;   // заставки глав ставим отдельно, ниже
   const file = byMarker[String(it.marker)];
   if (!file) { missed.push({ marker: it.marker, why: 'нет файла вставки' }); continue; }
+  if (SKIP && UNREAD.has(segOfMark[String(it.marker)])) { missed.push({ marker: it.marker, why: NOT_READ[0] }); continue; }
   const ra = alignFind(it);
   if (ra && inKeep(W[ra.pick.p].s)) { cur = Math.max(cur, ra.pick.end + 1); lastMk = String(it.marker); put(it, file, ra, Math.round(Math.min(1, ra.conf) * 100) / 100); continue; }
+  if (SKIP && AL.mAt[String(it.marker)] !== undefined && !nearRead(String(it.marker))) { missed.push({ marker: it.marker, why: NOT_READ[1] }); continue; }
   let r = ORDER ? findNear(it) : findOne(it.anchor || '', cur, 80);
   if (!r) { const f = findFuzzy(it.anchor || '', cur, false, cur + 600); if (f) r = { first: f, pick: f }; }   // запасной: нечётко и недалеко вперёд
-  if (!r || !inKeep(W[r.pick.p].s)) { missed.push({ marker: it.marker, why: 'фраза не найдена в записи' }); continue; }
+  if (!r || !inKeep(W[r.pick.p].s) || (SKIP && !inStory(String(it.marker), r.pick.p))) { missed.push({ marker: it.marker, why: 'фраза не найдена в записи' }); continue; }
   cur = r.pick.end + 1; lastMk = String(it.marker);
   put(it, file, r);
 }
@@ -663,6 +699,7 @@ const chapPos = new Map(), chapHow = new Map();
   for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) {
     const a = String(ch.anchor || ''); if (!a) continue;
     const until = from + 1500, si = segIdxOf(a);
+    if (SKIP && UNREAD.has(si)) continue;
     const exp = si >= 0 ? Math.round(segWords.slice(0, si).reduce((x, y) => x + y, 0) * wordRatio) : from;
     const cand = [];
     const r = findOne(a, from, 80); if (r && r.pick.p < until) cand.push({ p: r.pick.p, how: 'якорь', bonus: 40 });
@@ -680,12 +717,12 @@ const chapPos = new Map(), chapHow = new Map();
     if (ok.length) { chapPos.set(a, ok[0].p); chapHow.set(a, ok[0].how); from = ok[0].p + 1; }
   }
 }
-const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); const r = findOne(anchor, 0, 80); if (!r) return -1;
+const chapAt = (anchor) => { if (chapPos.has(anchor)) return chapPos.get(anchor); if (SKIP && UNREAD.has(segIdxOf(anchor))) return -1; const r = findOne(anchor, 0, 80); if (!r) return -1;
   if (inKeep(W[r.pick.p].s)) return r.pick.p;   // 14.12: взятый заход вырезан — ближайший оставленный после него (перезапись)
   const k = findAll(anchor, r.pick.p + 1, Math.min(WT.length, r.pick.p + 300)).find(m => inKeep(W[m.p].s)); return k ? k.p : r.pick.p; };
 // мнение своими словами (03.12, план 10г; segments[].opinion — тезисы): ведущий говорит без текста — от конца фактов сюжета
 // до начала следующего. Там вставок нет (ведущий в кадре), шортс из мнения режется по этим границам. Без мнения в сценарии — всё как раньше
-const OPS = segs.map((sg, i) => (sg && Array.isArray(sg.opinion) && sg.opinion.length ? i : -1)).filter(i => i >= 0);
+const OPS = segs.map((sg, i) => (sg && Array.isArray(sg.opinion) && sg.opinion.length && !UNREAD.has(i) ? i : -1)).filter(i => i >= 0);
 const OPR = [];   // {seg, a, b, a_ms, b_ms}: слова a..b-1 расшифровки; время — в готовом ролике
 if (OPS.length) try {
   const sStart = new Map();   // сюжет → слово, где он начался (по найденным главам)
@@ -721,14 +758,17 @@ if (OPS.length) try {
   }
 } catch (e) { OPR.length = 0; }   // не разобрались — монтаж как без мнения
 // заставки глав: на начало каждой главы (кроме самого начала ролика); обычные вставки с них сдвигаем
+let skipCh = 0;   // сколько сюжетов до этой главы пропущено: номер на заставке — подряд (после «Сюжет 8» шёл «Сюжет 10»)
 for (const it of plan.filter(x => String(x.kind) === 'chapter')) {
   const file = byMarker[String(it.marker)];
+  if (SKIP && UNREAD.has(segIdxOf(String(it.anchor || '')))) { skipCh++; missed.push({ marker: it.marker, why: NOT_READ[0] }); continue; }
   if (!file) { missed.push({ marker: it.marker, why: 'нет заставки главы' }); continue; }
   const cp = chapAt(String(it.anchor || ''));
   if (cp < 0 || !inKeep(W[cp].s)) { missed.push({ marker: it.marker, why: 'начало главы не найдено в записи' }); continue; }
   const at = Math.max(0, Math.round(toOut(W[cp].s)) - 300);
   if (at < 6000 || at > total - 4000 || placed.some(p => p.kind === 'chapter' && Math.abs(p.at_ms - at) < 3500)) continue;
   const ch = { marker: String(it.marker), kind: 'chapter', path: file.path, at_ms: at, dur_ms: 3000, layout: 'full', badge: '', conf: 1 };
+  if (skipCh && Number(it.chapter_no) > skipCh) ch.redo = { label: String(it.label || ''), kicker: String(it.kicker || ''), chapter_no: Number(it.chapter_no) - skipCh };   // сервер монтажа перерисует заставку
   for (const p of placed) {   // обычная вставка не должна попадать на заставку
     if (p.kind === 'chapter') continue;
     const pe = p.at_ms + p.dur_ms;
@@ -851,7 +891,7 @@ if (MAXH && HOST_CAM) try {
   const segAtT = (tt) => { let si = starts.length ? starts[0].si : 0; for (const s of starts) if (s.t <= tt) si = s.si; return si; };
   const pool = {};
   const addC = (mk, file, pri) => { const si = segOfMk[String(mk)]; if (si === undefined || !file || !PICT.includes(String(file.kind)) || (pool[si] || []).some(x => x.mk === String(mk))) return; (pool[si] = pool[si] || []).push({ mk: String(mk), file, pri, used: 0 }); };
-  for (const ms of missed) addC(ms.marker, byMarker[String(ms.marker)], 0);
+  for (const ms of missed) if (!NOT_READ.includes(ms.why)) addC(ms.marker, byMarker[String(ms.marker)], 0);   // о непрочитанном картинок не ставим
   for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);
   // 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного
   if (FXN('fx_media') && Array.isArray(script.spares)) script.spares.forEach((x, i) => { const si = x && typeof x.seg === 'number' ? x.seg : -1; if (Number.isInteger(si) && si >= 0 && x.path) (pool[si] = pool[si] || []).push({ mk: 'ф' + (i + 1), file: { kind: 'source_media', path: String(x.path), spec: { badge: String(x.badge || '') } }, pri: 0.5, used: 0 }); });
@@ -879,7 +919,10 @@ if (MAXH && HOST_CAM) try {
   for (let q = missed.length - 1; q >= 0; q--) if (usedMk.has(String(missed[q].marker))) missed.splice(q, 1);
 } catch (e) { for (const f of fills) { const i = inserts.indexOf(f); if (i >= 0) inserts.splice(i, 1); } fills.length = 0; }
 // --- слова в новом времени (для субтитров) ---
-const words = W.filter(w => inKeep(w.s)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.s) + toOutH(w.e) - toOutH(w.s)) }));   // конец слова — без вклейки посередине
+// 25.12 (задача 86, с «Субтитрами по сценарию»): слово, чей звук вырезан (дубль начинался ровно на склейке), на экране не показываем:
+// в ролике 25.12 шло «говорит: настоящее «В настоящее время». Слышно меньше пятой части слова — нет и в субтитрах
+const GHOST = FXN('fx_sub_fix'), heard = (d, w) => !GHOST || w.e - w.s < 60 || d >= 0.2 * (w.e - w.s);
+const words = W.filter(w => inKeep(w.s) && heard(toOutH(w.e) - toOutH(w.s), w)).map(w => ({ w: w.t, s: Math.round(toOut(w.s)), e: Math.round(toOut(w.s) + toOutH(w.e) - toOutH(w.s)) }));   // конец слова — без вклейки посередине
 const fmtSrt = (ms) => { const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; const p = (n, l = 2) => String(n).padStart(l, '0'); return p(h) + ':' + p(m) + ':' + p(s) + ',' + p(x, 3); };
 const cues = []; let buf = [];
 for (const w of words) { buf.push(w); const txt = buf.map(b => b.w).join(' '); if (txt.length > 38 || buf.length >= 7 || /[.!?…]$/.test(w.w) || (w.e - buf[0].s) > 3500) { cues.push(buf); buf = []; } }
@@ -927,6 +970,7 @@ const opShorts = new Set();   // шортсы из мнения: в мета —
   // шортс из мнения (opinion_of — номер сюжета): весь блок мнения, от конца фактов до начала следующего сюжета;
   // хвост-связку к следующему сюжету отрезаем по концу фразы; длиннее ~3 мин — тоже по концу фразы
   const ok = Number(sh.opinion_of) >= 1 ? Math.round(Number(sh.opinion_of)) : 0;
+  if (SKIP && UNREAD.has(ok ? ok - 1 : segOfPhrase(sh.start_anchor || ''))) return;   // шортс из пропущенного сюжета
   const opr = ok ? OPR.find(x => x.seg === ok - 1) : null;
   if (ok && !opr) return;
   let opEnd = -1;
@@ -949,7 +993,7 @@ const opShorts = new Set();   // шортсы из мнения: в мета —
   const dur = ranges.reduce((s, [x, y]) => s + (y - x), 0);
   if (dur < 8000 || dur > 180000) return;
   const loc = (t) => { let acc = 0; for (const [x, y] of ranges) { if (t < x) return acc; if (t <= y) return acc + (t - x); acc += y - x; } return acc; };
-  const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));
+  const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y) && heard(loc(w.e) - loc(w.s), w)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));
   if (opr) opShorts.add('short_' + (i + 1));
   shorts.push({ name: 'short_' + (i + 1), title: sh.title || ('Шортс ' + (i + 1)), ranges: ranges.map(([x, y]) => ({ in_ms: Math.round(x), out_ms: Math.round(y) })), words: sw, dur_ms: dur });
 });
@@ -1001,6 +1045,7 @@ if (SALIGN) stats.script_align = SA ? { jumps: SA.jumps, found: saFound.length, 
 // 15.12 (задача 50): точные слова — сверка AssemblyAI с GigaAM на сервере монтажа («Точные слова (GigaAM)» перед «Расшифровка готова»)
 stats.local_asr = (() => { try { const l = tr.local_asr; if (!l) return null; return { status: l.status, model: l.model, asr_s: l.asr_s, waited_s: l.waited_s, speed_x: l.speed_x, retimed: l.retimed_n, inserted: l.inserted_n, suspect: l.suspect || null, error: l.error ? String(l.error).slice(0, 200) : null, inserted_at: (l.inserted || []).slice(0, 20).map(x => ({ at_ms: Math.round(toOut(x.at)), text: x.text, why: x.why })) }; } catch (e) { return null; } })();
 if (EAR) stats.ear = EAR.stats || null;   // 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
+if (SKIP) stats.skipped = [...UNREAD].sort((a, b) => a - b).map(i => ({ n: i + 1, title: String(segs[i].heading || '').slice(0, 120) }));   // 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
 stats.stingers = inserts.filter(p => p.kind === 'stinger').length; stats.stinger_gaps = GAPS.length;   // 05.12: сколько «Радаров» встало между темами
 stats.repeats = repeats.map(r => ({ at_ms: Math.round(toOut(r.at)), kind: r.kind, text: r.text.slice(0, 100) }));   // повторы вне сценария (04.12)   // дубли (перечитанные фразы) — для разбора речи

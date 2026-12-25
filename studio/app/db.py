@@ -813,6 +813,8 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_no_repeat TEXT NOT NUL
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_open_event TEXT NOT NULL DEFAULT 'FALSE';
 -- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
+-- 25.12 (задача 86) «Пропустил сюжет — без его вставок»: непрочитанный сюжет — без вставок, заставки и шортса, номера сюжетов подряд. Включение — по слову Алекса
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_skip_story TEXT NOT NULL DEFAULT 'FALSE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """
