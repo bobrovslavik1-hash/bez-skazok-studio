@@ -1,49 +1,33 @@
-# Автопроверка сервера монтажа (ffmpeg, кадры, куски, мультикамера, обложки): только когда правился worker/,
-# потому что настоящий монтаж в тестах идёт 5–8 минут. Можно запустить и вручную: Actions → «Тесты сервера монтажа» → Run workflow.
-# Локально то же самое: python3 ci/run_tests.py worker
+# ВРЕМЕННО (ветка zamer-2512): замер скорости сборки на четырёх ядрах в образе сервера монтажа. В main не вливать.
 name: Тесты сервера монтажа
 
 on:
-  push:
-    branches: [main]
-    paths: ['worker/**', 'ci/**', '.github/workflows/worker.yml']
-  pull_request:
-    paths: ['worker/**']
   workflow_dispatch:
     inputs:
       only:
-        description: 'Только эти тесты через запятую (пусто — все)'
+        description: 'минуты записи'
         required: false
-        default: ''
-
-concurrency:
-  group: worker-${{ github.ref }}
-  cancel-in-progress: true
+        default: '12'
 
 permissions:
   contents: read
 
 jobs:
-  worker:
-    name: Сервер монтажа
+  bench:
+    name: Замер скорости сборки
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: worker/requirements.lock
-      - name: ffmpeg, tesseract, шрифты
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core fonts-noto-core
-      - name: Зависимости сервера монтажа
-        run: |
-          pip install -q --require-hashes -r worker/requirements.lock && pip install -q pyflakes scikit-image   # scikit-image — только образцы фото для cover_templates_test
-          python -m playwright install --with-deps chromium
-      - name: Тесты
+      - name: Железо
+        run: lscpu | grep -E "Model name|^CPU\(s\)|MHz" ; free -m
+      - name: Образ сервера монтажа
+        run: docker build -q -t w worker
+      - name: Замер
         env:
-          ONLY: ${{ inputs.only }}
-        run: python ci/run_tests.py worker --jobs 3 ${ONLY:+--only "$ONLY"}
+          MIN: ${{ inputs.only }}
+        run: |
+          mkdir -p /tmp/bench
+          docker run --rm --memory 4600m -v "$PWD":/repo:ro -v /tmp/bench:/bench -e PYTHONDONTWRITEBYTECODE=1 \
+            -e BENCH_FULL=1 -e BENCH_PAR=1,2,3 -e BENCH_NOISE=1 w python /repo/worker/tests/speed_bench.py /bench "${MIN:-12}" 2>&1 | tee /tmp/bench.log
+          { echo '```'; grep -E "запись|---|всего_с|способ" /tmp/bench.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
