@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
+from . import alerts, analyst, apify, auth, b2, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, hostwatch, live, logs, look, memory, meta, montage, monthpack, n8n, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -72,6 +72,8 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=words.loop, name='words', daemon=True).start()   # слова и упаковка: метки раз в час, эмоция Haiku раз в сутки (11.12, Аналитик шаг 9, fx_words)
     threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
+    threading.Thread(target=b2.loop, name='b2-copy', daemon=True).start()   # копия под замком в Backblaze B2 раз в сутки (25.12, задача 84)
+    threading.Thread(target=release.loop, name='release', daemon=True).start()   # подпись выкладки: ждёт зелёных тестов (25.12, задача 84)
     try:   # движок процессов (23.12, задача 80): свои процессы вместо n8n, каждый — со своим переключателем
         flow.start()
     except Exception:  # noqa — без движка Студия работает как раньше, процессы ведёт n8n
@@ -497,6 +499,52 @@ async def copies_check(request: Request, user=Depends(auth.current_user)):
         raise HTTPException(400, str(e))
     db.audit(user['login'], 'Ключ копий: пароль проверен', {'copy_ok': (res.get('copy') or {}).get('ok')}, user['workspace_id'])
     return res
+
+
+@app.post('/api/copies/now')
+async def copies_now(request: Request, user=Depends(auth.current_user)):
+    """(25.12, задача 84) «Сделать копию сейчас»: сервер увидит просьбу за 2 минуты."""
+    auth.require_write(request)
+    _owner(user)
+    return await run_in_threadpool(hostbackup.want, user['login'], user['workspace_id'])
+
+
+@app.post('/api/copies/b2')
+async def copies_b2(request: Request, user=Depends(auth.current_user)):
+    """(25.12, задача 84) Ключ Backblaze B2: принимаем, только если замок в корзине по-настоящему держит. Пустой remove=true — забыть ключ."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    if b.get('remove'):
+        return await run_in_threadpool(b2.disconnect, user['login'], user['workspace_id'])
+    try:
+        return await run_in_threadpool(b2.connect, str(b.get('key_id') or ''), str(b.get('app_key') or ''), user['login'], user['workspace_id'])
+    except b2.B2Error as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------- подпись выкладки (25.12, задача 84) ----------
+@app.get('/api/release')
+def release_status(user=Depends(auth.current_user)):
+    return release.status(user['workspace_id'])
+
+
+@app.post('/api/release/{action}')
+async def release_action(action: str, request: Request, user=Depends(auth.current_user)):
+    """Кнопки владельца: sign — подписать то, что в main (дождавшись тестов), rollback — вернуть прошлый код, cancel — снять просьбу."""
+    auth.require_write(request)
+    _owner(user)
+    b = await _body(request)
+    fn = {'sign': lambda: release.ask(str(b.get('sha') or 'main'), user['login'], str(b.get('note') or ''), False, user['workspace_id']),
+          'rollback': lambda: release.rollback(str(b.get('sha') or ''), user['login'], str(b.get('note') or ''), user['workspace_id']),
+          'cancel': lambda: release.cancel(user['login'], user['workspace_id'])}.get(action)
+    if not fn:
+        raise HTTPException(404, 'Нет такого действия')
+    try:
+        res = await run_in_threadpool(fn)
+    except release.ReleaseError as e:
+        raise HTTPException(400, str(e))
+    return {'result': res, **release.status(user['workspace_id'])}
 
 
 @app.get('/api/copies/key-file')

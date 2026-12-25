@@ -92,7 +92,7 @@ check(True, 'file(): у каждого файла байты, размер и и
 dbname, dbbody = gd.file(p['items'][0]['id'])
 check(dbname == 'bez-skazok-db_2026-12-18.json.gz' and json.loads(gzip.decompress(dbbody))['format'] == 'bez-skazok-backup', 'копия базы — настоящая (.json.gz, формат копии)')
 man = json.loads(gd.file('manifest')[1])
-check(man['day'] == '2026-12-18' and len(man['files']) == 4 and 'АВАРИЯ' in man['how_to'], 'опись: день, 4 файла с суммами, как восстановить')
+check(man['day'] == '2026-12-18' and len(man['files']) == 4 and 'RUNBOOK' in man['how_to'], 'опись: день, 4 файла с суммами, как восстановить')
 try:
     gd.file('999999')
     check(False, 'чужой номер должен быть отказом')

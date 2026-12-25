@@ -22,6 +22,9 @@ export GIT_TERMINAL_PROMPT=0
 FETCH_FAILS=$DIR/.studio-fetch-fails
 RB=$DIR/.reboot-pending   # отметка «перезагружаю после обновлений» (время в секундах)
 
+# 25.12 (задача 84): в .env — ключ шифрования n8n и пароль базы, читать их должен только root (docker compose и так работает от root)
+[ -f "$DIR/.env" ] && [ "$(stat -c %a "$DIR/.env")" != 600 ] && chmod 600 "$DIR/.env" && log ".env: права 600"
+
 # в подоболочке: не меняет текущую папку вызывающего кода
 notify() (
   cd "$DIR" && printf "INSERT INTO studio_outbox (text, kind) VALUES (:'t', 'deploy');\n" |
@@ -116,14 +119,21 @@ if [ -f "$SRC/deploy/hostbackup.py" ] && command -v python3 >/dev/null 2>&1; the
   HBDUE=""
   [ "$HBS" != "$(cat "$HB" 2>/dev/null)" ] && HBDUE=1
   [ "$(date +%H)" = 03 ] && [ $(( $(date +%s) - $(stat -c %Y "$HB" 2>/dev/null || echo 0) )) -ge 72000 ] && HBDUE=1
+  # 25.12 (задача 84): «сделать копию сейчас» — Студия, когда создан ключ копий, и кнопка. Просьбу снимаем в начале: не вышло — не повторяем по кругу
+  HBMAN=""
+  HBW=$(printf "SELECT count(*) FROM studio_settings WHERE key = 'backup:want';\n" |
+    ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
+  [ -n "$HBW" ] && [ "$HBW" != 0 ] && HBDUE=1 && HBMAN=--manual
   if [ -n "$HBDUE" ]; then
     HBBUSY=$(printf "SELECT count(*) FROM k_episodes WHERE status IN ('recording', 'rendering', 'publishing') AND updated_at > now() - interval '2 hours';\n" |
       ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) | tr -d '[:space:]')
     # Студия ещё старая (без app.hostbackup) — ждём, отметку не ставим
     if [ "${HBBUSY:-1}" = 0 ] && ( cd "$DIR" && docker compose exec -T studio python -c "import app.hostbackup, pyrage; from app.vault import dump" >/dev/null 2>&1 ); then
       echo "$HBS" > "$HB"
+      [ -n "$HBMAN" ] && printf "DELETE FROM studio_settings WHERE key = 'backup:want';\n" |
+        ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" >/dev/null 2>>"$LOG" )
       cp "$SRC/deploy/hostbackup.py" /tmp/studio-hostbackup.py &&
-        ( cd "$DIR" && timeout 600 python3 -I /tmp/studio-hostbackup.py --dir "$DIR" >>"$LOG" 2>&1 9>&- ) || log "копии хоста: не получились (код $?)"
+        ( cd "$DIR" && timeout 600 python3 -I /tmp/studio-hostbackup.py --dir "$DIR" $HBMAN >>"$LOG" 2>&1 9>&- ) || log "копии хоста: не получились (код $?)"
     fi
   fi
 fi
@@ -234,6 +244,26 @@ if [ -f "$SEC2" ] && [ ! -f "$FW" ] && command -v ufw >/dev/null 2>&1; then
     fi
   fi
 fi
+# ---------- SSH только по ключу (25.12, задача 84, «да» Алекса) ----------
+# deploy/ssh_keys.py: открытые ключи из deploy/ssh/authorized_keys → root; пароль выключается сам, но только после первого удачного входа
+# ключом — остаться без доступа нельзя. Нет ключей в файле — ничего не делает. Раз в 5 минут и сразу, когда файл ключей поменялся.
+SK=$DIR/.ssh-keys-at; KF=$SRC/deploy/ssh/authorized_keys
+if [ -f "$SRC/deploy/ssh_keys.py" ] && [ -f "$KF" ] && command -v python3 >/dev/null 2>&1; then
+  SKS=$(cat "$SRC/deploy/ssh_keys.py" "$KF" | sha256sum | cut -c1-16)
+  if [ "$SKS" != "$(cat "$SK" 2>/dev/null)" ] || [ $(( $(date +%s) - $(stat -c %Y "$SK" 2>/dev/null || echo 0) )) -ge 290 ]; then
+    echo "$SKS" > "$SK"
+    cp "$SRC/deploy/ssh_keys.py" /tmp/studio-ssh-keys.py &&
+      timeout 180 python3 -I /tmp/studio-ssh-keys.py --dir "$DIR" --keys "$KF" 2>>"$LOG" 9>&- |
+      while IFS= read -r L; do
+        case "$L" in
+          LOG:*) log "${L#LOG:}" ;;
+          SAY:*) notify "$(printf '%b' "${L#SAY:}")" </dev/null ;;
+          STATE:*) printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'host:ssh', :'v'::jsonb, now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+            ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v v="${L#STATE:}" >/dev/null 2>>"$LOG" ) ;;
+        esac
+      done
+  fi
+fi
 # ---------- сторож сервера (18.12, задача 62): раз в 5 минут, только чтение; в Telegram — только важное ----------
 SW=$DIR/.security-watch-at
 if [ -f "$SRC/deploy/security_watch.py" ] && command -v python3 >/dev/null 2>&1; then
@@ -274,8 +304,45 @@ if [ -f "$FETCH_FAILS" ]; then
   [ "$(cat "$FETCH_FAILS" 2>/dev/null || echo 0)" -ge 15 ] && notify "✅ Студия: связь с GitHub восстановлена, обновления снова приходят."
   rm -f "$FETCH_FAILS"
 fi
-if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
-  git reset -q --hard origin/main && log "код обновлён до $(git rev-parse --short HEAD)"
+# ---------- подпись (25.12, задача 84, «да» Алекса): сервер берёт с GitHub только подписанный код ----------
+# Подпись ставит Студия (studio/app/release.py) на номер коммита, когда его тесты зелёные; проверяет deploy/signed.py — из кода, который уже
+# работает, а не из нового. Папки studio, worker и deploy те же до байта (правка документов) — подпись не нужна: запускать в них нечего.
+# Подписан не последний коммит — берём подписанный. Подписан откат — стоим на нём, пока не подпишут новый код. Студия лежит, а выложить надо —
+# полный номер коммита в /opt/n8n/.deploy-allow (от root): он главнее подписи, которая была до него.
+DW=$DIR/.deploy-waiting
+NOW_C=$(git rev-parse HEAD); MAIN_C=$(git rev-parse origin/main); TARGET=""; HOW=""
+same_code() { local t; for t in studio worker deploy; do [ "$(git rev-parse -q --verify "$1:$t")" = "$(git rev-parse -q --verify "HEAD:$t")" ] || return 1; done; }
+in_main() { [ -n "$1" ] && git merge-base --is-ancestor "$1" origin/main 2>/dev/null; }
+SIGNED=$(printf "SELECT value FROM studio_settings WHERE workspace_id = 'main' AND key = 'deploy:permit';\n" |
+  ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) |
+  python3 -I "$SRC/deploy/signed.py" check --env "$DIR/studio.env" 2>/dev/null)
+[ -n "$SIGNED" ] && [ "$SIGNED" = "$(cat "$DIR/.deploy-skip" 2>/dev/null)" ] && SIGNED=""
+P=""; MODE=""; read -r P MODE _ <<<"$SIGNED"
+if [ "$MODE" = rollback ] && in_main "$P"; then
+  [ "$P" != "$NOW_C" ] && TARGET=$P && HOW="откат, подписан"
+elif [ "$NOW_C" != "$MAIN_C" ]; then
+  if git merge-base --is-ancestor HEAD origin/main && same_code origin/main; then TARGET=$MAIN_C; HOW="только документы"
+  elif [ "$P" != "$NOW_C" ] && in_main "$P" && git merge-base --is-ancestor HEAD "$P"; then TARGET=$P; HOW="подписан"; fi
+fi
+A=$(tr -d '[:space:]' < "$DIR/.deploy-allow" 2>/dev/null)
+if [ -n "$A" ]; then
+  if in_main "$A"; then TARGET=$A; HOW="разрешён на сервере (.deploy-allow)"; echo "$SIGNED" > "$DIR/.deploy-skip"
+  else log ".deploy-allow: коммита «${A:0:12}» нет в main — не взял"; fi
+  rm -f "$DIR/.deploy-allow"
+fi
+if [ -n "$TARGET" ] && [ "$TARGET" != "$NOW_C" ]; then
+  git reset -q --hard "$TARGET" && log "код обновлён до $(git rev-parse --short HEAD) ($HOW)"
+fi
+# что ждёт подписи — Студии (Настройки → «🚀 Выкладка», MCP): только когда поменялось
+WAITS=0; [ "$(git rev-parse HEAD)" != "$MAIN_C" ] && WAITS=1
+DR="$(git rev-parse HEAD) $MAIN_C $WAITS"
+if [ "$DR" != "$(cat "$DW" 2>/dev/null)" ]; then
+  echo "$DR" > "$DW"
+  [ "$WAITS" = 1 ] && log "работает $(git rev-parse --short HEAD), в main — $(git rev-parse --short origin/main): $([ "$MODE" = rollback ] && echo "откат" || echo "жду подписи")"
+  DJ=$(python3 -I -c 'import json, sys; k = ("head", "main", "waiting", "since", "subject", "author", "committed_at"); v = sys.argv[1:]; v[2] = v[2] == "1"; print(json.dumps(dict(zip(k, v)), ensure_ascii=False))' \
+    "$(git rev-parse HEAD)" "$MAIN_C" "$WAITS" "$(date -u +%FT%T+00:00)" "$(git log -1 --pretty=%s origin/main | cut -c1-200)" "$(git log -1 --pretty=%an origin/main | cut -c1-80)" "$(git log -1 --pretty=%cI origin/main)")
+  printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'deploy:host', :'v'::jsonb, now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+    ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v v="$DJ" >/dev/null 2>>"$LOG" ) || rm -f "$DW"
 fi
 # обрезка по байтам может разрезать русскую букву — iconv убирает обломок (и при этом сам завершается с ошибкой)
 SUBJ=$(git log -1 --pretty=%s | head -c 200 | { iconv -f UTF-8 -t UTF-8 -c 2>/dev/null || true; })

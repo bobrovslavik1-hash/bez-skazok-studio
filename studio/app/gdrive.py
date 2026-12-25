@@ -27,7 +27,10 @@
 своих файлов (appProperties bsk=copy) и не больше MAX_DELETE за раз.
 
 Честно о защите: Google Диск не умеет «нельзя удалить». Вход n8n может удалить файлы, которые сам создал. Поэтому уборка
-кладёт в корзину (30 дней), а не стирает. Защиту от удаления даёт только отдельное хранилище с блокировкой (Backblaze B2).
+кладёт в корзину (30 дней), а не стирает. Защиту от удаления даёт третье место — Backblaze B2 с замком (b2.py, 25.12): набор тот же.
+
+25.12 (задача 84): набор дня собирается заново, если секретов в нём не было, а потом они появились (ключ копий создали днём), или копию
+попросили сделать сейчас, — late().
 """
 import datetime as dt
 import hashlib
@@ -59,8 +62,11 @@ def _now(now: dt.datetime | None = None) -> dt.datetime:
     return now or dt.datetime.now(dt.timezone.utc)
 
 
-def _day(now: dt.datetime) -> str:
+def day_of(now: dt.datetime) -> str:
     return now.astimezone(TZ).strftime('%Y-%m-%d')
+
+
+_day = day_of
 
 
 def _hash(b: bytes) -> tuple:
@@ -109,13 +115,30 @@ def _db_copy(now: dt.datetime, ws: str) -> tuple:
     return r, gz
 
 
-def _manifest(day: str, items: list, notes: list, now: dt.datetime) -> bytes:
+def manifest(day: str, items: list, notes: list, now: dt.datetime, folder: str = FOLDER_NAME) -> bytes:
     body = {'format': 'bez-skazok-copies', 'version': 1, 'day': day, 'made_at': now.isoformat(timespec='seconds'),
-            'folder': FOLDER_NAME, 'files': [{k: i[k] for k in ('item', 'name', 'bytes', 'sha256', 'made_at')} for i in items],
+            'folder': folder, 'files': [{k: i[k] for k in ('item', 'name', 'bytes', 'sha256', 'made_at')} for i in items],
             'notes': notes,
-            'how_to': 'Как открыть и восстановить — docs/АВАРИЯ.md (в репозитории bez-skazok-studio и внутри архива bez-skazok-code_ДАТА.tar.gz), раздел «Копии на Google Диске». '
+            'how_to': 'Как открыть и восстановить — RUNBOOK.md (в репозитории bez-skazok-studio и внутри архива bez-skazok-code_ДАТА.tar.gz). '
                       'Секреты (.tar.gz.age) открываются только паролем ключа копий: age -d -i bez-skazok-backup-key_ДАТА.age файл.age'}
     return json.dumps(body, ensure_ascii=False, indent=1).encode('utf-8')
+
+
+def manifest_item(day: str, man: bytes, now: dt.datetime) -> dict:
+    sha, md5 = _hash(man)
+    return {'id': 'manifest', 'item': 'manifest', 'name': MANIFEST.format(d=day), 'bytes': len(man), 'sha256': sha, 'md5': md5,
+            'made_at': now.isoformat(timespec='seconds'), 'app': {'bsk': 'copy', 'day': day, 'item': 'manifest'}}
+
+
+def late(last: dict, ws: str = config.WORKSPACE) -> dt.datetime | None:
+    """Набор дня уже сверен, но после него появилась копия секретов — и в наборе её не было либо копию попросили сделать сейчас.
+    → когда она появилась; None — набор в порядке."""
+    hostbackup.ensure()
+    r = db.q1("SELECT max(created_at) AS at FROM studio_host_backups WHERE workspace_id = %s AND kind = 'secrets'", (ws,))
+    if not r or not r['at'] or not last.get('at') or r['at'] <= dt.datetime.fromisoformat(last['at']):
+        return None
+    had = any(f.get('item') == 'secrets' for f in last.get('files') or [])
+    return r['at'] if not had or (db.get_setting(hostbackup.RUN, None, ws) or {}).get('manual') else None
 
 
 def state(ws: str = config.WORKSPACE) -> dict:
@@ -127,18 +150,20 @@ def plan(now: dt.datetime | None = None, ws: str = config.WORKSPACE) -> dict:
     now = _now(now)
     day, st = _day(now), state(ws)
     last = st.get('last') or {}
-    if last.get('day') == day and last.get('ok'):
+    fresh = late(last, ws) if last.get('day') == day and last.get('ok') else None
+    if last.get('day') == day and last.get('ok') and not fresh:
         return {'todo': False, 'day': day, 'why': 'набор этого дня уже на Диске и сверен'}
     if now.astimezone(TZ).hour < START_H:
         return {'todo': False, 'day': day, 'why': f'ждём ночные копии — после {START_H:02d}:00 по Софии'}
     pend = db.get_setting(PENDING, None, ws) or {}
-    if pend.get('day') != day:
+    if pend.get('day') != day or (fresh and dt.datetime.fromisoformat(pend['created_at']) < fresh):
         pend = _build(day, now, ws)
     return {'todo': True, 'day': day, 'folder_name': FOLDER_NAME, 'folder_id': st.get('folder_id'), 'notes': pend.get('notes') or [],
             'items': [{k: i[k] for k in ('id', 'item', 'name', 'bytes', 'sha256', 'app')} for i in pend['items']]}
 
 
-def _build(day: str, now: dt.datetime, ws: str) -> dict:
+def items_for(day: str, now: dt.datetime, ws: str = config.WORKSPACE) -> tuple:
+    """Набор дня: (файлы, заметки) — один и тот же для Google Диска и для B2. Опись — отдельно (manifest)."""
     items, notes = [], []
     r, data = _db_copy(now, ws)
     items.append(_item('db', r, data, day))
@@ -158,13 +183,31 @@ def _build(day: str, now: dt.datetime, ws: str) -> dict:
         items.append({'id': 'key', 'item': 'key', 'name': KEY_NAME.format(d=day), 'bytes': len(kb), 'sha256': sha, 'md5': md5,
                       'made_at': (db.get_setting(hostbackup.KEY, None, ws) or {}).get('created_at') or '',
                       'app': {'bsk': 'copy', 'day': day, 'item': 'key'}})
-    man = _manifest(day, items, notes, now)
-    sha, md5 = _hash(man)
-    items.append({'id': 'manifest', 'item': 'manifest', 'name': MANIFEST.format(d=day), 'bytes': len(man), 'sha256': sha, 'md5': md5,
-                  'made_at': now.isoformat(timespec='seconds'), 'app': {'bsk': 'copy', 'day': day, 'item': 'manifest'}})
+    return items, notes
+
+
+def _build(day: str, now: dt.datetime, ws: str) -> dict:
+    items, notes = items_for(day, now, ws)
+    man = manifest(day, items, notes, now)
+    items.append(manifest_item(day, man, now))
     pend = {'day': day, 'items': items, 'notes': notes, 'manifest': man.decode('utf-8'), 'created_at': now.isoformat(timespec='seconds')}
     db.set_setting(PENDING, pend, ws)
     return pend
+
+
+def item_bytes(it: dict, ws: str = config.WORKSPACE) -> bytes:
+    """Байты файла набора (кроме описи) — те самые, что были при сборке: SHA-256 сходится."""
+    if it['id'] == 'key':
+        data = hostbackup.key_file(ws)
+    else:
+        hostbackup.ensure()
+        r = db.q1('SELECT data FROM studio_host_backups WHERE workspace_id = %s AND id = %s', (ws, int(it['id'])))
+        if not r:
+            raise DriveError('копии уже нет в базе')
+        data = bytes(r['data'])
+    if _hash(data)[0] != it['sha256']:
+        raise DriveError('файл изменился после плана — набор соберётся заново')
+    return data
 
 
 def file(item_id: str, ws: str = config.WORKSPACE) -> tuple:
@@ -173,19 +216,7 @@ def file(item_id: str, ws: str = config.WORKSPACE) -> tuple:
     it = next((i for i in pend.get('items') or [] if i['id'] == item_id), None)
     if not it:
         raise DriveError('такого файла в наборе дня нет')
-    if item_id == 'manifest':
-        data = pend['manifest'].encode('utf-8')
-    elif item_id == 'key':
-        data = hostbackup.key_file(ws)
-    else:
-        hostbackup.ensure()
-        r = db.q1('SELECT data FROM studio_host_backups WHERE workspace_id = %s AND id = %s', (ws, int(item_id)))
-        if not r:
-            raise DriveError('копии уже нет в базе')
-        data = bytes(r['data'])
-    if _hash(data)[0] != it['sha256']:
-        raise DriveError('файл изменился после плана — набор соберётся заново')
-    return it['name'], data
+    return it['name'], pend['manifest'].encode('utf-8') if item_id == 'manifest' else item_bytes(it, ws)
 
 
 def _ok_file(it: dict, f: dict | None) -> str:

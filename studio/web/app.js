@@ -5900,6 +5900,7 @@
           <div class="card" id="svc-apify"></div>
           <div class="card" id="svc-gemini"></div>
           <div class="card" id="copies-key"></div>
+          <div class="card" id="copies-b2"></div>
           <div class="card"><div class="card-h"><h2>Сменить пароль</h2></div><div class="card-b">
             <div class="form-row" style="margin-bottom:8px"><input class="input" type="password" id="pw0" placeholder="Текущий пароль" autocomplete="current-password" style="flex:1"></div>
             <div class="form-row"><input class="input" type="password" id="pw1" placeholder="Новый, от 10 символов" autocomplete="new-password" style="flex:1"><button class="btn primary" id="pwsave">Сменить</button></div>
@@ -5909,9 +5910,10 @@
           <div class="card"><div class="card-h"><h2>Версия</h2></div><div class="card-b"><dl class="kv">
             <dt>Код</dt><dd class="mono">${esc(v.commit || 'dev')}</dd><dt>Обновлено</dt><dd>${esc(v.at || '—')}</dd>
             <dt>Ключ n8n API</dt><dd>${d.n8n_key ? badge('есть', 'ok') : badge('нет — журнал недоступен', 'err')}</dd></dl>
-            <p class="muted" style="margin-bottom:0">Студия обновляется сама: сервер раз в 2 минуты забирает новую версию из GitHub.</p>
+            <p class="muted" style="margin-bottom:0">Студия обновляется сама: сервер раз в 2 минуты смотрит GitHub и берёт только подписанный код.</p>
             <div class="actions" style="margin-top:12px">${d.links.n8n ? `<a class="btn small" href="${esc(d.links.n8n)}" target="_blank" rel="noopener">${I.ext}n8n</a>` : ''}
               ${d.links.settings_sheet ? `<a class="btn small" href="${esc(d.links.settings_sheet)}" target="_blank" rel="noopener">${I.ext}Таблица настроек</a>` : ''}</div></div></div>
+          <div class="card" id="release"></div>
           <div class="card"><div class="card-h"><h2>Пользователи</h2></div><div class="card-b flush"><ul class="rows">${(d.users || []).map(u => `<li><div class="grow"><div class="title">${esc(u.name || u.login)}</div>
             <div class="meta"><span>${esc(u.login)}</span><span>${esc(u.role)}</span><span>вход ${when(u.last_login)}</span></div></div></li>`).join('')}</ul></div></div>
           <div class="card"><div class="card-h"><h2>Последние действия</h2></div><div class="card-b flush"><ul class="rows">${(d.audit || []).map(a => `<li><div class="grow"><div class="title">${esc(a.action)}</div>
@@ -5921,6 +5923,7 @@
     drawApify($('#svc-apify'), (d.services || {}).apify || {}, d.role === 'owner');
     drawGemini($('#svc-gemini'), (d.services || {}).gemini || {}, d.role === 'owner');
     drawCopies($('#copies-key'), d.role === 'owner');
+    drawRelease($('#release'), d.role === 'owner');
     view.querySelector('[data-look-s]').addEventListener('click', openLook);
     $('#pwsave').addEventListener('click', async () => {
       try { await api('/api/password', { body: { current: $('#pw0').value, new: $('#pw1').value } }); toast('Пароль изменён'); $('#pw0').value = $('#pw1').value = ''; }
@@ -5935,6 +5938,7 @@
     let c;
     try { c = await api('/api/copies'); } catch (e) { box.innerHTML = `<div class="card-h"><h2>🔐 Ключ копий</h2></div><div class="card-b">${esc(e.message)}</div>`; return; }
     const k = c.key || {}, L = c.last || {}, run = c.host_run || {};
+    drawB2($('#copies-b2'), c.third_place || {}, owner);
     const kb = n => n == null ? '—' : n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' МБ' : Math.max(1, Math.round(n / 1024)) + ' КБ';
     const row = (t, x, extra) => x ? `<dt>${t}</dt><dd>${dt(x.at)} · ${kb(x.bytes)}${extra}${x.sent_at ? ' · ушла в Telegram' : ' · <span class="muted">ещё не в Telegram</span>'}</dd>` : `<dt>${t}</dt><dd class="muted">ещё не было</dd>`;
     box.innerHTML = `<div class="card-h"><h2>🔐 Ключ копий</h2>${k.set ? badge('создан', 'ok') : badge('не создан', 'warn')}</div><div class="card-b">
@@ -5947,7 +5951,8 @@
       ${!owner ? '<p class="muted" style="margin-bottom:0">Ключ создаёт только владелец кабинета.</p>' : k.set ? `
         <form class="form-row" id="cpcheck" autocomplete="off" style="margin-top:12px"><input class="input" type="password" id="cppw" placeholder="Пароль ключа копий" autocomplete="off" style="flex:1;min-width:200px">
           <button class="btn small" type="submit">Проверить пароль и копию</button></form>
-        <div class="actions" style="margin-top:10px"><a class="btn small" href="/api/copies/key-file">${I.ext}Скачать файл ключа</a></div>` : `
+        <div class="actions" style="margin-top:10px"><button class="btn small" id="cpnow" ${c.asked ? 'disabled' : ''}>${c.asked ? 'Копия делается…' : 'Сделать копию сейчас'}</button>
+          <a class="btn small" href="/api/copies/key-file">${I.ext}Скачать файл ключа</a></div>` : `
         <ol class="steps"><li>Придумай пароль от 12 знаков — например, 3–4 слова через пробел.</li>
           <li>Запиши его в менеджер паролей и на бумагу. Потеряешь — копии секретов не открыть, восстановить пароль нельзя.</li>
           <li>Введи два раза и нажми «Создать ключ». Файл ключа придёт в Telegram — закрепи это сообщение.</li></ol>
@@ -5959,8 +5964,14 @@
       const btn = form.querySelector('button'), p1 = $('#cp1', box), p2 = $('#cp2', box);
       if (p1.value !== p2.value) { toast('Пароли не совпадают', true); return; }
       btn.disabled = true; btn.textContent = 'Создаю…';
-      try { await api('/api/copies/key', { body: { password: p1.value, password2: p2.value } }); p1.value = p2.value = ''; toast('Ключ копий создан. Первая копия секретов — этой ночью'); drawCopies(box, owner); }
+      try { await api('/api/copies/key', { body: { password: p1.value, password2: p2.value } }); p1.value = p2.value = ''; toast('Ключ копий создан. Первая копия секретов — через пару минут'); drawCopies(box, owner); }
       catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Создать ключ'; }
+    });
+    const now = $('#cpnow', box);
+    if (now) now.addEventListener('click', async () => {
+      now.disabled = true;
+      try { await api('/api/copies/now', { body: {} }); toast('Сервер сделает копию за пару минут (во время монтажа — сразу после него)'); drawCopies(box, owner); }
+      catch (e) { toast(e.message, true); now.disabled = false; }
     });
     const chk = $('#cpcheck', box);
     if (chk) chk.addEventListener('submit', async ev => {
@@ -5971,10 +5982,67 @@
         const r = await api('/api/copies/check', { body: { password: inp.value } });
         inp.value = '';
         const cp = r.copy;
-        toast(!cp ? 'Пароль подходит. Копии секретов ещё не было — проверь завтра' : cp.ok ? `Пароль подходит, копия открывается: файлов ${cp.files}, входов n8n ${cp.credentials ?? '—'}, ключей Студии ${cp.studio_keys ?? '—'}` : 'Пароль подходит, но копия не открылась: ' + cp.error, cp && !cp.ok);
+        toast(!cp ? 'Пароль подходит. Копии секретов ещё не было — проверь через несколько минут' : cp.ok ? `Пароль подходит, копия открывается: файлов ${cp.files}, входов n8n ${cp.credentials ?? '—'}, ключей Студии ${cp.studio_keys ?? '—'}` : 'Пароль подходит, но копия не открылась: ' + cp.error, cp && !cp.ok);
       } catch (e) { toast(e.message, true); }
       btn.disabled = false;
     });
+  }
+
+  // Копия, которую нельзя удалить (25.12, задача 84): Backblaze B2 с замком Object Lock. Ключ вводит Алекс; Студия проверяет замок делом.
+  function drawB2(box, b, owner) {
+    if (!box) return;
+    const last = b.last || {}, okd = b.last_ok, mb = n => (n / 1048576).toFixed(1).replace('.', ',') + ' МБ';
+    const state = !b.set ? badge('не подключена', 'warn') : last.at && !last.ok ? badge('не вышло', 'err') : okd ? badge('под замком', 'ok') : badge('первая копия идёт', 'info');
+    box.innerHTML = `<div class="card-h"><h2>🧊 Копия, которую нельзя удалить</h2>${state}</div><div class="card-b">
+      <p style="margin-top:0">Telegram и Google Диск можно стереть: доступ к ним лежит на этом же сервере. В Backblaze B2 каждый файл ложится под замок на ${b.lock_days || 30} дней:
+        до срока его не удалит никто — ни взломщик, ни мы сами. В нашем объёме бесплатно.</p>
+      ${b.set ? `<dl class="kv"><dt>Корзина</dt><dd class="mono">${esc(b.bucket || '—')} · ключ …${esc(b.last4 || '')}</dd>
+        ${okd ? `<dt>Последняя копия</dt><dd>${dt(okd.at)} · файлов ${okd.files} · ${mb(okd.bytes)}<br><span class="muted">замок до ${dt(okd.locked_until)}</span></dd>` : ''}
+        ${last.at && !last.ok ? `<dt>Не вышло</dt><dd><span class="errtxt">${esc((last.errors || []).join('; ') || '?')}</span><br><span class="muted">${when(last.at)}, повторю через час</span></dd>` : ''}
+        ${b.proof ? `<dt>Проверка замка</dt><dd>${b.proof.ok ? '✅ ' : '❌ '}${esc(b.proof.text)} · ${when(b.proof.at)}</dd>` : ''}</dl>
+        ${owner ? '<div class="actions" style="margin-top:10px"><button class="btn small" id="b2off">Отключить ключ</button></div>' : ''}` : !owner ? '<p class="muted" style="margin-bottom:0">Подключает только владелец кабинета.</p>' : `
+      <ol class="steps"><li><a href="https://www.backblaze.com/b2/sign-up.html" target="_blank" rel="noopener">Зарегистрируйся в Backblaze</a>: почта и пароль, карта не нужна. Регион — EU Central. Пароль запиши в менеджер паролей.</li>
+        <li>Buckets → Create a Bucket: любое имя, Private, <b>Object Lock — Enable</b>.</li>
+        <li>Application Keys → Add a New Application Key: любое имя, в «Allow access to Bucket(s)» — эта корзина, «Type of Access» — Read and Write → Create New Key.</li>
+        <li>Скопируй сюда keyID и applicationKey. Второй показывают один раз. В чат их не присылай.</li></ol>
+      <form id="b2form" autocomplete="off"><div class="form-row" style="margin-bottom:8px"><input class="input" id="b2id" placeholder="keyID" autocomplete="off" style="flex:1"></div>
+        <div class="form-row"><input class="input" type="password" id="b2key" placeholder="applicationKey" autocomplete="off" style="flex:1"><button class="btn primary" type="submit">Подключить и проверить</button></div></form>`}</div>`;
+    const form = $('#b2form', box), off = $('#b2off', box);
+    if (form) form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const btn = form.querySelector('button'), i = $('#b2id', box), k = $('#b2key', box);
+      btn.disabled = true; btn.textContent = 'Проверяю замок…';
+      try { const r = await api('/api/copies/b2', { body: { key_id: i.value, app_key: k.value } }); i.value = k.value = ''; toast('Подключено, замок держит. Первая копия — в течение 5 минут'); drawB2(box, r, owner); }
+      catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Подключить и проверить'; }
+    });
+    if (off) off.addEventListener('click', async () => {
+      if (!confirm('Отключить ключ B2?\n\nНовые копии туда перестанут ложиться. Старые останутся: они под замком.')) return;
+      try { drawB2(box, await api('/api/copies/b2', { body: { remove: true } }), owner); } catch (e) { toast(e.message, true); }
+    });
+  }
+
+  // Подпись выкладки (25.12, задача 84): сервер берёт с GitHub только подписанный код; отсюда же — вернуть прошлый.
+  async function drawRelease(box, owner, ready) {
+    if (!box) return;
+    let r = ready;
+    if (!r) { try { r = await api('/api/release'); } catch (e) { box.innerHTML = `<div class="card-h"><h2>🚀 Выкладка</h2></div><div class="card-b">${esc(e.message)}</div>`; return; } }
+    const h = r.host || {}, p = r.permit, a = r.asked, prev = (r.history || []).find(x => p && x.sha !== p.sha);
+    const state = a ? badge('ждём тесты', 'info') : r.waiting ? badge('ждёт подписи', 'warn') : badge('всё подписано', 'ok');
+    box.innerHTML = `<div class="card-h"><h2>🚀 Выкладка</h2>${state}</div><div class="card-b">
+      <p style="margin-top:0">Сервер берёт с GitHub только подписанный код. Подпись Студия ставит сама, когда тесты зелёные. Чужой, вошедший в GitHub, подписать не сможет.</p>
+      <dl class="kv">${p ? `<dt>Подписан</dt><dd><span class="mono">${esc(p.sha.slice(0, 7))}</span> ${esc(p.subject || '')}<br><span class="muted">${when(p.at)} · ${p.mode === 'rollback' ? 'откат' : 'тесты: ' + esc(p.ci || '—')}</span></dd>` : '<dt>Подпись</dt><dd class="muted">ещё не было</dd>'}
+        ${a ? `<dt>На очереди</dt><dd><span class="mono">${esc(a.sha.slice(0, 7))}</span> ${esc(a.subject || '')}<br><span class="muted">тесты ${esc(a.ci || '')}</span></dd>`
+    : r.waiting ? `<dt>Без подписи</dt><dd><span class="mono">${esc((h.main || '').slice(0, 7))}</span> ${esc(h.subject || '')}<br><span class="muted">${esc(h.author || '')} · ${when(h.committed_at)}</span></dd>` : ''}</dl>
+      ${owner ? `<div class="actions" style="margin-top:12px">${r.waiting && !a ? '<button class="btn small primary" data-rel="sign">Подписать и выложить</button>' : ''}${a ? '<button class="btn small" data-rel="cancel">Не выкладывать</button>' : ''}
+        ${prev ? '<button class="btn small" data-rel="rollback">Вернуть прошлый код</button>' : ''}</div>` : ''}</div>`;
+    box.querySelectorAll('[data-rel]').forEach(b => b.addEventListener('click', async () => {
+      const act = b.dataset.rel;
+      if (act === 'rollback' && !confirm(`Вернуть прошлый код?\n\n${prev.sha.slice(0, 7)} «${prev.subject || ''}»\n\nСтудия и монтаж перейдут на него за 2–5 минут. База, выпуски и процессы n8n не меняются.`)) return;
+      if (act === 'sign' && !confirm(`Выложить на сервер?\n\n${(h.main || '').slice(0, 7)} «${h.subject || ''}»\n\nНажимай, только если это выкладывал Claude.`)) return;
+      b.disabled = true;
+      try { const x = await api('/api/release/' + act, { body: { sha: act === 'rollback' ? prev.sha : act === 'sign' ? h.main : '' } }); toast((x.result || {}).text || 'Готово'); drawRelease(box, owner, x); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
   }
 
   // Apify — посредник для расшифровок YouTube. Ключ вводит сам человек; Студия показывает только последние 4 знака.

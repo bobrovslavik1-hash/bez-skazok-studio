@@ -704,6 +704,11 @@ def overview() -> dict:
     out['costs'] = {k: c[k] for k in ('today', 'd7', 'd30', 'total')}
     out['balance'] = c['balance']
     out['links'] = {'n8n': config.N8N_PUBLIC_URL or None, 'settings_sheet': config.SETTINGS_SHEET_URL or None}
+    from . import release   # 25.12 (задача 84): в main новый код, а подписи нет — сервер его не берёт
+    st = release.status()
+    if st['waiting'] or st['asked']:
+        out['version']['unsigned'] = {'main': (st['host'] or {}).get('main', '')[:7], 'subject': (st['host'] or {}).get('subject'), 'asked': st['asked'],
+                                      'how': "сервер берёт только подписанный код: deploy_tool(action='sign')"}
     return out
 
 

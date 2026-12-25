@@ -43,6 +43,7 @@ log = logging.getLogger('studio.hostbackup')
 TZ = ZoneInfo('Europe/Sofia')
 KEY = 'backup:key'            # {recipient, identity_age_b64, created_at, created_by, sent_at, previous: [...]}
 RUN = 'host:backup_run'       # отчёт хоста о последнем запуске (deploy/hostbackup.py)
+WANT = 'backup:want'          # «сделай копию сейчас» (25.12): ставят create_key и want(), снимает update.sh, когда начинает
 KINDS = ('workflows', 'secrets')   # уходят в Telegram и на Google Диск
 DRIVE_KINDS = KINDS + ('code',)    # на Google Диск — ещё и код (22.12)
 KEEP_CODE = 2                      # кода в базе — две последние копии (по 12 МБ), остальное — на Диске
@@ -170,6 +171,7 @@ def check_secrets(raw: bytes) -> dict:
             counts['studio_keys'] = len(json.loads(tf.extractfile(members['host/studio-keys.json']).read())['rows'])
         except (ValueError, KeyError, TypeError) as e:
             raise CopyError('host/studio-keys.json не разбирается') from e
+    counts['caddy'] = 'host/caddy-data.tar' in members   # 25.12: сертификаты
     return {'files': len(files), 'paths': [f['path'] for f in files], 'missing': man.get('missing') or [],
             'n8n_version': man.get('n8n_version'), 'host': man.get('host'), 'created_at': man.get('created_at'), **counts}
 
@@ -229,7 +231,16 @@ def create_key(password: str, actor: str = 'owner', replace: bool = False, ws: s
           if old.get('recipient') else []}
     db.set_setting(KEY, k, ws)
     db.audit(actor, 'Ключ копий: ' + ('заменён' if old.get('recipient') else 'создан'), {'recipient_tail': k['recipient'][-8:]}, ws)
+    want(actor, ws)      # первая копия секретов — сразу, а не ночью
     return key_status(ws)
+
+
+def want(actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
+    """Попросить сервер сделать копии сейчас: update.sh увидит просьбу за 2 минуты (во время монтажа — после него). Дальше сами: Telegram — в :15,
+    Google Диск — в :50, B2 — в течение 5 минут."""
+    db.set_setting(WANT, {'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'by': actor}, ws)
+    db.audit(actor, 'Копии: сделать сейчас', {}, ws)
+    return {'ok': True, 'wait_min': 2}
 
 
 def key_file(ws: str = config.WORKSPACE) -> bytes:
@@ -348,9 +359,9 @@ def status(ws: str = config.WORKSPACE) -> dict:
         last[r['kind']] = {'name': r['name'], 'at': r['created_at'].isoformat(), 'bytes': r['bytes'], 'sha256_tail': r['sha256'][-8:],
                            'encrypted': r['encrypted'], 'sent_at': r['sent_at'].isoformat() if r['sent_at'] else None,
                            **{x: m.get(x) for x in ('workflows', 'active', 'credentials', 'studio_keys', 'files', 'missing', 'n8n_version', 'commit') if x in m}}
-    from . import gdrive   # второе место (Б2, 18.12): Google Диск
-    return {'key': key_status(ws), 'last': last, 'host_run': db.get_setting(RUN, None, ws),
-            'kept_days': KEEP_DAYS, 'second_place': gdrive.status(ws)}
+    from . import b2, gdrive   # второе место (Б2, 18.12): Google Диск; третье (25.12) — Backblaze B2 под замком
+    return {'key': key_status(ws), 'last': last, 'host_run': db.get_setting(RUN, None, ws), 'asked': db.get_setting(WANT, None, ws),
+            'kept_days': KEEP_DAYS, 'second_place': gdrive.status(ws), 'third_place': b2.status(ws)}
 
 
 # ---------- командная строка (хост и восстановление) ----------

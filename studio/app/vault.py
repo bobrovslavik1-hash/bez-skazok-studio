@@ -81,7 +81,8 @@ def remove(service: str, actor: str = '?', ws: str = config.WORKSPACE) -> dict:
 # ---------- ключи и входы в копию секретов и обратно (23.12, задача 80) ----------
 FORMAT = 'bez-skazok-studio-keys'
 SKIP = ('key:tgsession_pending',)      # недоделанный вход в Telegram: код из сообщения живёт минуты
-NAMES = {'meta_fb': 'Facebook', 'meta_threads': 'Threads', 'meta_instagram': 'Instagram', 'telegram': 'Telegram-канал', 'tgsession': 'статистика Telegram-канала', **SERVICES}
+NAMES = {'meta_fb': 'Facebook', 'meta_threads': 'Threads', 'meta_instagram': 'Instagram', 'telegram': 'Telegram-канал', 'tgsession': 'статистика Telegram-канала', 'b2': 'Backblaze B2 (копия под замком)',
+         **SERVICES}
 
 
 def _title(key: str, value) -> str:

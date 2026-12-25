@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, logs, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -84,13 +84,47 @@ async def backup_check() -> dict:
     (транзакция откатывается — база не меняется), сверить строки 1:1 и повторную заливку (без дублей). Размер, влезает ли
     в Telegram, таблицы вне копии (unknown — новые, дописать в backup.TABLES или EXCLUDED). host_copies (18.12, Главный план 4.2) —
     копии секретов и процессов n8n с сервера: есть ли ключ копий, последние копии (когда, размер, ушли ли в Telegram),
-    последний запуск deploy/hostbackup.py и его ошибки. Только чтение."""
+    последний запуск deploy/hostbackup.py и его ошибки; second_place — Google Диск, third_place (25.12) — Backblaze B2 под замком. Только чтение."""
     res = await _run(backup.check)
     try:
         res['host_copies'] = await _run(hostbackup.status)
     except Exception as e:   # noqa — проверка копии базы не должна падать из-за копий хоста
         res['host_copies'] = {'error': str(e)[:200]}
     return res
+
+
+@mcp.tool()
+async def copies_tool(action: str = 'status') -> dict:
+    """Копии сервера (25.12, задача 84). status — ключ копий, последние копии, Google Диск, Backblaze B2 под замком. now — сделать копии сейчас:
+    сервер увидит просьбу за 2 минуты (не во время монтажа), потом Telegram в :15, Google Диск в :50, B2 — в течение 5 минут. b2 — прямо сейчас
+    положить набор дня в B2 (ключ вписывает Алекс в Настройках). Пароля ключа копий у Claude нет и быть не должно."""
+    try:
+        if action == 'now':
+            return await _run(hostbackup.want, 'claude-mcp')
+        if action == 'b2':
+            return await _run(b2.run)
+        return await _run(hostbackup.status)
+    except (hostbackup.CopyError, b2.B2Error) as e:
+        return {'error': str(e)}
+
+
+@mcp.tool()
+async def deploy_tool(action: str = 'status', sha: str = '', note: str = '', force: bool = False) -> dict:
+    """Выкладка кода на сервер (25.12, задача 84): сервер берёт из main ТОЛЬКО подписанный коммит. Порядок: push в main → deploy_tool(action='sign', note='что внутри').
+    status — что работает, что в main, что подписано, чего ждём. sign — подписать main (или sha из main): тесты зелёные — сразу, идут — Студия подпишет
+    сама, когда позеленеют; красные — отказ. force=True — не ждать тестов: только если GitHub Actions лежит, об этом уйдёт сообщение Алексу.
+    rollback — вернуть прошлый подписанный код (sha из history или пусто — предыдущий), за 2–5 минут. cancel — снять просьбу.
+    Подписывать только свой код и только по задаче Алекса; чужой незнакомый коммит в main — не подписывать, сказать Алексу. Одни документы подписи не требуют."""
+    try:
+        if action == 'sign':
+            return await _run(release.ask, sha or 'main', 'claude-mcp', note, force)
+        if action == 'rollback':
+            return await _run(release.rollback, sha, 'claude-mcp', note)
+        if action == 'cancel':
+            return await _run(release.cancel, 'claude-mcp')
+        return await _run(release.status)
+    except release.ReleaseError as e:
+        return {'error': str(e)}
 
 
 @mcp.tool()

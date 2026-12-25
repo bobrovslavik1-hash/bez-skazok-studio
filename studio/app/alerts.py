@@ -522,6 +522,14 @@ def rule_copies(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
             why = '; '.join(((gd.get('last') or {}).get('errors') or []))[:300]
             n += fire('copies', 'stale:gdrive', f'⚠️ Копии на Google Диск не было больше {int(stale)} ч'
                       + (f'. Последняя попытка: {why}' if why else '') + '.\nСкажи Claude «посмотри копии на Диске».', now=now, ws=ws) == 'sent'
+    # 25.12 (задача 84): копия под замком в Backblaze B2 — так же: молчит, пока ключ не подключён и ни одна не легла
+    b = st.get('third_place') or {}
+    if b.get('set') and b.get('first_ok_at'):
+        at = _ts((b.get('last_ok') or {}).get('at'))
+        if not at or at < now - dt.timedelta(hours=stale):
+            why = '; '.join(((b.get('last') or {}).get('errors') or []))[:300]
+            n += fire('copies', 'stale:b2', f'⚠️ Копии в Backblaze B2 (та, что под замком) не было больше {int(stale)} ч'
+                      + (f'. Последняя попытка: {why}' if why else '') + '.\nСкажи Claude «посмотри копии в B2».', now=now, ws=ws) == 'sent'
     return n
 
 

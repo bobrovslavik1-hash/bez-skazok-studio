@@ -9,9 +9,9 @@
   3. Архив секретов: .env, docker-compose.yml, override, Caddyfile, studio.env, .studio-state, install_konveyer.sh,
      konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n, ключи и входы самой Студии (23.12: Facebook,
      Threads, Telegram-канал, Apify, входы процессов — в копии базы их нет; Студия отдаёт их зашифрованными, открывает STUDIO_SECRET
-     из studio.env этого же архива) + manifest.json (размер и sha256 каждого
-     файла, версия n8n, коммит, имя сервера) → проверка, что архив читается → Студия (`put secrets`) шифрует ключом копий.
-     Ключа копий ещё нет — Студия отвечает «ключ не создан», это не сбой.
+     из studio.env этого же архива), сертификаты Caddy (25.12: на том же адресе новые не нужны) + manifest.json (размер и sha256 каждого
+     файла, версия n8n, коммит, образы контейнеров с отпечатками, имя сервера) → проверка, что архив читается → Студия (`put secrets`)
+     шифрует ключом копий. Ключа копий ещё нет — Студия отвечает «ключ не создан», это не сбой.
   4. Код студии целиком — `git archive` папки studio-src (секретов в репозитории нет) → Студия (`put code`) → ночью на Google Диск
      вместе с базой и процессами (22.12, задача 74, «да» Алекса). Не сделался — остальные копии от этого не зависят.
   5. Отчёт о запуске → Студия (`python -m app.hostbackup report`): MCP backup_check, Настройки, правило алертов 16.
@@ -81,6 +81,33 @@ def studio_keys(d: str) -> tuple:
         raise RuntimeError(f'Студия не отдала свои ключи (код {r.returncode})')
 
 
+def caddy_data(d: str) -> bytes:
+    """Сертификаты и учётка Let's Encrypt из тома Caddy (≈ 20 КБ). Сервер подняли на том же адресе — сайты открываются сразу, без новых
+    сертификатов (у sslip.io на всех один недельный лимит). Адрес другой — не нужны, Caddy получит свои."""
+    r = sh(['docker', 'compose', 'exec', '-T', 'caddy', 'tar', '-C', '/data', '-cf', '-', 'caddy'], d, timeout=60)
+    if r.returncode or not r.stdout:
+        raise RuntimeError(f'сертификаты Caddy: код {r.returncode} {r.stderr.decode("utf-8", "replace").strip()[-120:]}')
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tf:
+        if not any(m.name.endswith('.crt') for m in tf.getmembers()):
+            raise RuntimeError('сертификаты Caddy: в томе нет ни одного сертификата')
+    return r.stdout
+
+
+def images(d: str) -> dict:
+    """Какие образы работают сейчас: сервис → имя и отпечаток (sha256). По отпечатку restore.sh скачает ровно тот же образ."""
+    out = {}
+    r = sh(['docker', 'compose', 'ps', '-a', '-q'], d, timeout=60)
+    for cid in r.stdout.decode().split():
+        i = sh(['docker', 'inspect', '-f', '{{index .Config.Labels "com.docker.compose.service"}}|{{.Config.Image}}|{{.Image}}', cid], d, timeout=30)
+        svc, _, rest = i.stdout.decode().strip().partition('|')
+        name, _, img = rest.partition('|')
+        if not svc or not img:
+            continue
+        g = sh(['docker', 'image', 'inspect', '-f', '{{range .RepoDigests}}{{.}} {{end}}', img], d, timeout=30)
+        out[svc] = {'image': name, 'digest': (g.stdout.decode().split() or [None])[0]}
+    return out
+
+
 def code_archive(src: str) -> bytes:
     """Код как на GitHub: tar.gz всех файлов последнего коммита (без .git), номер коммита — в заголовке архива."""
     r = sh(['git', '-C', src, 'archive', '--format=tar.gz', '-9', 'HEAD'], src, timeout=300)
@@ -143,9 +170,9 @@ def put(d: str, kind: str, raw: bytes, meta: dict) -> dict:
         return {'error': f'Студия не приняла копию (код {r.returncode}): {r.stderr.decode("utf-8", "replace")[-200:]}'}
 
 
-def run(d: str) -> dict:
+def run(d: str, manual: bool = False) -> dict:
     t0 = time.time()
-    rep = {'started_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'host': socket.gethostname(), 'steps': {}}
+    rep = {'started_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'host': socket.gethostname(), 'manual': manual, 'steps': {}}
     tmp = tempfile.mkdtemp(prefix='studio-hostbackup-')
     os.chmod(tmp, 0o700)
     try:
@@ -154,6 +181,12 @@ def run(d: str) -> dict:
         meta['n8n_version'] = r.stdout.decode().strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else None
         r = sh(['git', '-C', os.path.join(d, 'studio-src'), 'rev-parse', '--short', 'HEAD'], d, timeout=30)
         meta['repo_commit'] = r.stdout.decode().strip() or None
+        r = sh(['git', '-C', os.path.join(d, 'studio-src'), 'rev-parse', 'HEAD'], d, timeout=30)
+        meta['repo_head'] = r.stdout.decode().strip() or None      # целиком: restore.sh ставит ровно этот код, а не то, что сейчас в main
+        try:
+            meta['images'] = images(d)
+        except Exception:   # noqa — справка для восстановления, копия важнее
+            meta['images'] = {}
         extra = {}
         try:
             wf = n8n_export(d, tmp, 'workflow')
@@ -171,6 +204,11 @@ def run(d: str) -> dict:
             rep['steps']['keys'] = {'keys': n}
         except Exception as e:   # noqa
             rep['steps']['keys'] = {'error': str(e)[:300]}
+        try:
+            extra['host/caddy-data.tar'] = caddy_data(d)
+            rep['steps']['caddy'] = {'bytes': len(extra['host/caddy-data.tar'])}
+        except Exception as e:   # noqa — без сертификатов восстановление работает, Caddy получит новые: не ошибка копии, а заметка
+            rep['steps']['caddy'] = {'note': str(e)[:300]}
         try:
             r = sh(['crontab', '-l'], d, timeout=30)
             if r.returncode == 0:
@@ -231,11 +269,12 @@ def selftest() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--dir', default='/opt/n8n')
+    ap.add_argument('--manual', action='store_true', help='копию попросили сделать сейчас (Студия, «Сделать копию сейчас»)')
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
     if a.selftest:
         return selftest()
-    rep = run(a.dir)
+    rep = run(a.dir, a.manual)
     w, s, c = rep['steps'].get('workflows') or {}, rep['steps'].get('secrets') or {}, rep['steps'].get('code') or {}
     print(f"{dt.datetime.now():%F %T} копии хоста: процессы — {'ошибка: ' + w['error'] if w.get('error') else str(w.get('workflows')) + ' шт.'}; "
           f"секреты — {'нет ключа копий' if rep['no_key'] else ('ошибка: ' + s['error']) if s.get('error') else str(s.get('files')) + ' файлов'}; "

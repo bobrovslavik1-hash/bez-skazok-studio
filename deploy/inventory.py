@@ -71,7 +71,8 @@ _SUBS = [
     (re.compile(r'\b(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,})'), HIDE),
     (re.compile(r'\b\d{8,10}:[A-Za-z0-9_-]{30,}\b'), HIDE),
     # любой длинный «случайный» кусок: 32+ знаков из букв и цифр вместе (hex-ключи, base64) — без «/», чтобы пути не трогать
-    (re.compile(r'(?<![A-Za-z0-9_+/=-])(?=[A-Za-z0-9_+=-]*\d)(?=[A-Za-z0-9_+=-]*[A-Za-z])[A-Za-z0-9_+=-]{32,}(?![A-Za-z0-9_+/=-])'), HIDE),
+    # (отпечаток образа sha256:… — не секрет: по нему восстановление берёт тот же образ, 25.12)
+    (re.compile(r'(?<!sha256:)(?<![A-Za-z0-9_+/=-])(?=[A-Za-z0-9_+=-]*\d)(?=[A-Za-z0-9_+=-]*[A-Za-z])[A-Za-z0-9_+=-]{32,}(?![A-Za-z0-9_+/=-])'), HIDE),
 ]
 
 
@@ -337,6 +338,9 @@ def sec_docker(a, ctx):
             'compose_files': labels.get('com.docker.compose.project.config_files'),
             'compose_dir': labels.get('com.docker.compose.project.working_dir'),
         })
+    for x in cons:   # 25.12: отпечаток образа — закрепить версию и поднять ровно ту же
+        rc, g = run(['docker', 'image', 'inspect', '-f', '{{range .RepoDigests}}{{.}} {{end}}', x['image']], 20) if x['image'] else (1, '')
+        x['image_digest'] = (g.split() or [None])[0] if rc == 0 else None
     out['containers'] = sorted(cons, key=lambda x: x['name'])
     rc, im = run(['docker', 'images', '--format', '{{json .}}'], 30)
     imgs = [{'repo': i.get('Repository'), 'tag': i.get('Tag'), 'id': _short(i.get('ID')), 'created': i.get('CreatedAt'), 'size': i.get('Size')}
@@ -472,6 +476,53 @@ def _psql(a, sql, db=None, timeout=60):
     return rc, [ln.split('\t') for ln in (out or '').splitlines() if ln.strip()]
 
 
+def n8n_usage(src, budget=45):
+    """Чем занята база n8n (25.12, задача 84): только чтение файлов с хоста. Содержимое запусков не читаем — длины, счётчики и имена процессов."""
+    import sqlite3
+    p, t1 = os.path.join(src, 'database.sqlite'), time.time() + budget
+    con = sqlite3.connect('file:%s?mode=ro' % p.replace('?', '%3f').replace('#', '%23'), uri=True, timeout=5)
+    con.set_progress_handler(lambda: 1 if time.time() > t1 else 0, 200000)   # не дольше budget секунд
+    q = lambda sql: con.execute(sql).fetchall()
+    out = {}
+    try:
+        page = q('PRAGMA page_size')[0][0]
+        out['file_mb'] = round(q('PRAGMA page_count')[0][0] * page / 1048576.0, 1)
+        out['free_mb'] = round(q('PRAGMA freelist_count')[0][0] * page / 1048576.0, 1)      # пустое место внутри файла: вернёт VACUUM
+        wal = p + '-wal'
+        out['wal_mb'] = round(os.path.getsize(wal) / 1048576.0, 1) if os.path.exists(wal) else 0
+        size = 'octet_length(d.data)' if sqlite3.sqlite_version_info >= (3, 43) else 'length(CAST(d.data AS BLOB))'
+        rows = q("SELECT e.workflowId, max(w.name), count(*), sum(e.status = 'success'), sum(e.deletedAt IS NOT NULL), sum(%s), min(e.startedAt), max(e.startedAt) "
+                 'FROM execution_entity e LEFT JOIN execution_data d ON d.executionId = e.id LEFT JOIN workflow_entity w ON w.id = e.workflowId '
+                 'GROUP BY e.workflowId ORDER BY 6 DESC' % size)
+        out['executions'] = {'total': sum(r[2] for r in rows), 'data_mb': round(sum(r[5] or 0 for r in rows) / 1048576.0, 1), 'marked_deleted': sum(r[4] or 0 for r in rows),
+                             'oldest': min((str(r[6]) for r in rows if r[6]), default=None), 'newest': max((str(r[7]) for r in rows if r[7]), default=None)}
+        out['by_workflow'] = [{'id': r[0], 'name': r[1], 'runs': r[2], 'ok': r[3], 'mb': round((r[5] or 0) / 1048576.0, 1), 'oldest': str(r[6])[:16]} for r in rows[:45]]
+        try:
+            out['tables_mb'] = {n: round(b / 1048576.0, 1) for n, b in q('SELECT name, sum(pgsize) FROM dbstat GROUP BY name ORDER BY 2 DESC LIMIT 14')}
+        except sqlite3.Error as e:
+            out['tables_note'] = str(e)[:80]
+    except sqlite3.Error as e:
+        out['error'] = str(e)[:160]
+    finally:
+        con.close()
+    files = {}
+    for root, _dirs, names in os.walk(os.path.join(src, 'storage')):
+        rel = os.path.relpath(root, os.path.join(src, 'storage')).split(os.sep)
+        k = '/'.join(rel[:2])
+        for n in names:
+            try:
+                b = os.path.getsize(os.path.join(root, n))
+            except OSError:
+                continue
+            x = files.setdefault(k, [0, 0])
+            x[0] += 1
+            x[1] += b
+        if time.time() > t1 + 15:
+            break
+    out['storage'] = [{'path': k, 'files': v[0], 'mb': round(v[1] / 1048576.0, 1)} for k, v in sorted(files.items(), key=lambda i: -i[1][1])[:25]]
+    return out
+
+
 def sec_n8n(a, ctx):
     c = _container(ctx, 'n8n')
     if not c:
@@ -518,6 +569,12 @@ def sec_n8n(a, ctx):
         rc, s = _cexec(c, 'ls -l %s/database.sqlite 2>/dev/null' % home, 20)
         p = s.split()
         out['db'] = {'file': home + '/database.sqlite', 'mb': round(int(p[4]) / 1048576.0, 1) if len(p) > 4 and p[4].isdigit() else None}
+        src = next((m.get('Source') for m in c.get('Mounts') or [] if str(m.get('Destination') or '').rstrip('/') == home), None)
+        if src and os.path.isfile(os.path.join(src, 'database.sqlite')):
+            try:
+                out['usage'] = n8n_usage(src)
+            except Exception as e:   # noqa — подробности о месте не должны ронять опись
+                out['usage'] = {'error': str(e)[:160]}
     return out
 
 
@@ -942,7 +999,7 @@ def selftest():
     }
     for s, secret in samples.items():
         ok('scrub: ' + s[:30], secret not in scrub(s) and HIDE in scrub(s))
-    for keep in ('/var/lib/docker/volumes/konveyer_media/_data', 'docker-compose.override.yml', 'reverse_proxy studio:8000',
+    for keep in ('diygod/rsshub@sha256:' + 'a3f9' * 16, '/var/lib/docker/volumes/konveyer_media/_data', 'docker-compose.override.yml', 'reverse_proxy studio:8000',
                  '*/2 * * * * /usr/local/bin/studio-update', 'AZq1S2T4y61hvIFi', 'backup-studio-20261205-101010'):
         ok('scrub keeps: ' + keep, scrub(keep) == keep)
     e = env_pairs(['N8N_ENCRYPTION_KEY=' + hexkey, 'DB_TYPE=postgresdb', 'DB_POSTGRESDB_PASSWORD=pw', 'GENERIC_TIMEZONE=Europe/Sofia'])
