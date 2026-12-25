@@ -309,7 +309,9 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "c9d24b60-85f7-4b61-ba55-5d8496c2fee9",
@@ -1421,7 +1423,9 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "76942dd7-5856-4ee9-8fe0-9ed420df147d",
@@ -1654,7 +1658,10 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "804e7582-00d6-45e0-bbff-716fc9cc1925",
@@ -1732,7 +1739,10 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "b7e3c1a2-4f5d-4e6a-9c8b-1a2b3c4d5e6f",

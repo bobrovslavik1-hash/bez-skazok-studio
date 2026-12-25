@@ -1,0 +1,431 @@
+{
+ "about": "26.12 (задача 87): сообщения бота не теряются. 23.12 «Вставки готовы» не дошло: связь с Telegram оборвалась, а повтора у узла не было. Теперь у каждой отправки три попытки; «Лист фактов» режется целыми пунктами. Вносит Студия: n8n_edit_batch по каждому процессу, сначала dry_run. Откат — n8n_undo.",
+ "Бэкап": {
+  "id": "0aWz0CSfFBY6NWZ7",
+  "edits": [
+   {
+    "node": "Файл в Telegram",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Копия базы в Telegram",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Полная копия в Telegram",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Инструкция в Марио",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Код в Марио",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ },
+ "К2": {
+  "id": "Cg95IoXRHtX0gl9w",
+  "edits": [
+   {
+    "node": "Кнопка нажата",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Уже не превью",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Кнопка: пересобрать",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить: пересборка",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Кнопка: отменить",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить: отменено",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Ответ: статус",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Ответ",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Голос: скачать",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Голос: ответ",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Статистика: ответ",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 2000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ },
+ "К3": {
+  "id": "3EI9DdyKU9o7XyfK",
+  "edits": [
+   {
+    "node": "Разбор сценария",
+    "field": "parameters.jsCode",
+    "old": "  if (risky.length > 25) facts += '\\n…и ещё ' + (risky.length - 25);\n}\n",
+    "new": "  if (risky.length > 25) facts += '\\n…и ещё ' + (risky.length - 25);\n}\n// 26.12 (задача 87): Telegram берёт до 4096 видимых знаков; обрыв посередине ссылки — и «Лист фактов» не приходит совсем. Длинный режем целыми пунктами\nconst factsFit = (max) => {\n  const seen = (t) => t.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot);/g, '.').length;\n  if (seen(facts) <= max) return facts;\n  const [head, ...items] = facts.split(/\\n(?=🟡 |🔴 )/), keep = [];\n  for (const x of items) { if (seen([head, ...keep, x].join('\\n')) > max - 20) break; keep.push(x); }\n  return [head, ...keep].join('\\n') + '\\n…и ещё ' + (risky.length - keep.length);\n};\n",
+    "why": "«Лист фактов»: длинный — целыми пунктами, оборванную ссылку Telegram не принимает"
+   },
+   {
+    "node": "Разбор сценария",
+    "field": "parameters.jsCode",
+    "old": "    title: s.title || '', words, facts_text: memNote ? facts.slice(0, 4000 - memNote.length) + memNote : facts.slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,\n",
+    "new": "    title: s.title || '', words, facts_text: factsFit(4000 - memNote.length) + memNote, claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,\n",
+    "why": "«Лист фактов»: длинный — целыми пунктами, оборванную ссылку Telegram не принимает"
+   },
+   {
+    "node": "Пишу сценарий",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить: пусто",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Файл для суфлёра",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Вставки готовы",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Лист фактов",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить: сценарий не сохранился",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Память: лог в бот",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ },
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Принял запись",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Превью с кнопками",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить: не тот сценарий",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить: пересборка",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ },
+ "К6-А": {
+  "id": "84jjGV8HeP78q1di",
+  "edits": [
+   {
+    "node": "Начинаю публикацию",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить итог",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ },
+ "К6": {
+  "id": "C8kXFSVvCkAlO0lt",
+  "edits": [
+   {
+    "node": "Начинаю публикацию",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить итог",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ },
+ "К7": {
+  "id": "kp9CvIgXSqh4ADTH",
+  "edits": [
+   {
+    "node": "Предупредить",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ },
+ "КН1": {
+  "id": "Y0CwZKivyJHb7Q3m",
+  "edits": [
+   {
+    "node": "Сообщить: готово",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   },
+   {
+    "node": "Сообщить: не вышло",
+    "field": "__merge__",
+    "old": "",
+    "new": {
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+    },
+    "why": "связь с Telegram моргнула — ещё две попытки"
+   }
+  ]
+ }
+}

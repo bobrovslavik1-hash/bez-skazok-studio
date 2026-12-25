@@ -91,7 +91,10 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "780ed73b-3734-47d2-aee7-55366cbe353e",
@@ -296,7 +299,10 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "f5d1ba34-408d-4775-958e-ac2020c9de90",

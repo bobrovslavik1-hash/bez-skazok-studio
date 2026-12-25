@@ -235,7 +235,7 @@ db.x("DELETE FROM studio_settings WHERE key LIKE 'key:login:%%' OR key LIKE 'flo
 
 # ---------- 1. графы = живые процессы, всё в них движок знает ----------
 DIFF = {'kp9CvIgXSqh4ADTH': 'ветка со старой Google-таблицей убрана: о молчащих источниках сообщает Студия (alerts.py)'}
-EDITS = ['k4_2312.json', 'k3_2312.json', 'k5_2612.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12
+EDITS = ['k4_2312.json', 'k3_2312.json', 'k5_2612.json', 'tg_2612.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12
 live = {}
 for p in glob.glob(os.path.join(ROOT, 'n8n', 'живые', '*.json')):
     g = json.loads(open(p, encoding='utf-8').read().replace(runs.OLD_HOME, config.PUBLIC_URL))      # 25.12: Студия сама ставит нынешний адрес вместо записанного в узлах
@@ -252,7 +252,7 @@ bad = [f.name for k, f in mine.items() if k not in DIFF and runs._norm(f.raw) !=
 check(not bad, 'графы в коде = снимок живых процессов n8n/живые + правки файлом', bad)
 txt = json.dumps([f.raw for f in mine.values()], ensure_ascii=False)
 check(runs.OLD_HOME not in txt and txt.count(config.PUBLIC_URL) >= 3, 'переехали на другой адрес — ссылки на Студию в сообщениях бота новые')
-a, b = runs._norm(mine['kp9CvIgXSqh4ADTH'].raw), runs._norm(live['kp9CvIgXSqh4ADTH'])
+a, b = runs._norm(mine['kp9CvIgXSqh4ADTH'].raw), runs._norm(want['kp9CvIgXSqh4ADTH'])
 check(all(a['nodes'][x] == b['nodes'][x] for x in a['nodes']) and set(b['nodes']) - set(a['nodes']) == {'Направления', 'Источники', 'Последние материалы', 'Молчащие ленты', 'Есть молчащие?', 'Сообщить: ленты'}, 'Уборка: убрана только ветка с Google-таблицей')
 check(runs.origin() == {k: runs.print_of(live[k]) for k in mine}, 'origin.json: отпечатки — от снимка n8n/живые (python3 n8n/tools/to_flow.py --origin)', [k for k in mine if runs.origin().get(k) != runs.print_of(live[k])])
 check(set(plan.META) | set(plan.SUBS) == set(mine) and not set(plan.META) & set(plan.SUBS), 'в списке для людей — каждый процесс, ровно один раз', set(mine) ^ (set(plan.META) | set(plan.SUBS)))

@@ -90,7 +90,10 @@
      "id": "L5XmeoU5G8ZdnqWf",
      "name": "Telegram — Секретарь Mario"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "b0c0c0b0-0000-4000-8000-000000000011",
@@ -157,7 +160,10 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "20f38d2c-21bb-4594-853c-a6d30c3975a2",
@@ -243,7 +249,10 @@
      "id": "j7YQP7bgNiiz4GXs",
      "name": "Telegram — Продюсер (бот конвейера)"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "b0c0c0b0-0000-4000-8000-000000000031",
@@ -298,7 +307,10 @@
      "id": "L5XmeoU5G8ZdnqWf",
      "name": "Telegram — Секретарь Mario"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   },
   {
    "id": "b0c0c0b0-0000-4000-8000-000000000033",
@@ -353,7 +365,10 @@
      "id": "L5XmeoU5G8ZdnqWf",
      "name": "Telegram — Секретарь Mario"
     }
-   }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
   }
  ],
  "connections": {

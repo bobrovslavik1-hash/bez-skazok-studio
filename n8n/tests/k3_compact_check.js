@@ -52,5 +52,13 @@ const rest = x => { const o = Object.assign({}, x); delete o.inserts; delete o.c
 ok(rest(A) === rest(B), 'остальной сценарий (текст, шортсы, главы, источники) — тот же');
 const a = JSON.stringify(pick(full, clFull)).length, b = JSON.stringify(pick(compact, clShort)).length;
 ok(b < a * 0.8, 'ответ короче на ' + Math.round((1 - b / a) * 100) + ' % (' + a + ' → ' + b + ' знаков)');
+// ---------- «Лист фактов» в Telegram (26.12, задача 87): длинный режем целыми пунктами — оборванную ссылку Telegram не принимает ----------
+const longSrc = { A1: { url: 'https://site.example/' + 'новость-'.repeat(20), source_name: 'Сайт', title: 't' } };
+const factsOf = (n, len, code) => runSrc(code || cur('К3_Разбор_сценария.js'), { 'Конфиг': [conf], 'Промпт сценария': [{ sources: Object.assign({}, sources, longSrc) }], 'Промпт отбора': [{}], 'Статьи для чтения': [{}] },
+  [{ content: [{ type: 'text', text: JSON.stringify(Object.assign(pick(full, []), { claims: Array.from({ length: n }, (_, i) => ({ id: 'C' + (i + 1), text: 'Факт номер ' + (i + 1) + ' ' + 'слово '.repeat(len), sources: ['A1'], status: i % 3 ? 'single' : 'confirmed', note: i % 3 ? 'подтверждает только один сайт' : '' })) })) }], stop_reason: 'end_turn' }])[0].facts_text;
+const see = t => t.replace(/<[^>]+>/g, '').length, closed = t => (t.match(/<[abi][ >]/g) || []).length === (t.match(/<\/[abi]>/g) || []).length && !/<[^>]*$/.test(t);
+const f1 = factsOf(12, 5), f2 = factsOf(40, 30), shown = (f2.match(/^[🟡🔴]/gmu) || []).length;
+ok(see(f1) < 4000 && closed(f1) && !/и ещё/.test(f1) && (f1.match(/^[🟡🔴]/gmu) || []).length === 12, 'лист фактов: короткий — все пункты');
+ok(f2.length > 4000 && see(f2) <= 4000 && closed(f2) && shown > 10 && f2.endsWith('\n…и ещё ' + (40 - shown)), 'лист фактов: длинный — целыми пунктами, ссылки закрыты, сказано, сколько ещё', [f2.length, see(f2), shown, f2.slice(-40)]);
 console.log(fails ? `\nОШИБОК: ${fails}` : '\nВсё ОК');
 process.exit(fails ? 1 : 0);
