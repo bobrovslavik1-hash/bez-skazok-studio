@@ -1,0 +1,45 @@
+{
+ "direction": "short_day",
+ "vertical": true,
+ "from": "2026-11-26",
+ "to": "2026-12-25",
+ "days": 30,
+ "age": "d7",
+ "episodes": 0,
+ "before": 0,
+ "metrics": [],
+ "say": [],
+ "all": [],
+ "best": [],
+ "worst": [],
+ "next": {
+  "id": "short_day-20261225-1359-s1",
+  "title": "Главное за 25 декабря: перемирие, газ и новые тарифы",
+  "at": "2026-12-25T13:59:00+02:00"
+ },
+ "dirs": [
+  {
+   "id": "news",
+   "name": "Без сказок — новости",
+   "vertical": false,
+   "n": 17
+  },
+  {
+   "id": "short_day",
+   "name": "Короткие новости",
+   "vertical": true,
+   "n": 0
+  },
+  {
+   "id": "automation",
+   "name": "Автоматизация",
+   "vertical": false,
+   "n": 2
+  }
+ ],
+ "window": 30,
+ "windows": [
+  7,
+  30
+ ]
+}

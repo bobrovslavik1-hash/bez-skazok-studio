@@ -538,7 +538,8 @@
       if (n && state.counts) { Object.assign(state.counts, n); markNav(true); }
     }).catch(() => {});
   }
-  const TABS = ['#/', '#/episodes', '#/prompter', '#/stats'];  // на телефоне четыре вкладки, настройки — в «Ещё»
+  const TABS = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats'];  // на телефоне пять вкладок (25.12: и «Короткие»), настройки — в «Ещё»
+  const TAB_T = { '#/shorts': 'Короткие' };   // в узкой вкладке — коротко
   const navItem = h => {
     const [, t, ic] = h === '#/hub' ? ['#/hub', 'Настройки', I.gear] : NAV.find(n => n[0] === h);
     if (h === '#/hub') return `<a href="#/directions" data-nav="#/hub">${ic}<span>${t}</span><i class="count hidden" data-cnt="errors" data-errcount title="${NAV_CNT_T.errors}"></i></a>`;
@@ -549,7 +550,7 @@
   const CLK = 'studio.clock.big';
   function shell() {
     const nav = MAIN.map(navItem).join('');
-    const tabs = TABS.map(navItem).join('') + `<button type="button" class="tab-more" data-more>${I.more}<span>Ещё</span></button>`;
+    const tabs = TABS.map(h => TAB_T[h] ? navItem(h).replace(/<span>[^<]*<\/span>/, `<span>${TAB_T[h]}</span>`) : navItem(h)).join('') + `<button type="button" class="tab-more" data-more>${I.more}<span>Ещё</span></button>`;
     const v = state.version || {};
     $('#root').innerHTML = `
       <div class="app">
@@ -1966,7 +1967,8 @@
         <div class="dbt-go" hidden><span class="faint" data-dbt-gotxt></span><button class="btn primary" data-dbt-go>Пересобрать с правками</button></div></div>`
       : dbt ? '<div class="note okn" style="margin:10px 0">✅ Сомнительных вставок нет — проверка мест и кадров замечаний не оставила.</div>' : '';
     const pubShortHTML = `<div class="section-t">Публикация</div><div class="note">${['published', 'partial'].includes(e.status) ? '' : 'Кнопка «Опубликовать» выше отправит ролик на YouTube Shorts, в Facebook и в Telegram. '}
-      Тексты под площадки уже написаны: <a href="#/shorts">«Короткие новости» → «📋 Тексты»</a>. На YouTube ролик загружается закрытым — открой его в Творческой студии, как длинный.</div>`;
+      На YouTube ролик загружается закрытым — открой его в Творческой студии, как длинный.</div>
+      <div class="actions" style="margin:10px 0"><button class="btn" data-tx="${esc(e.id)}" aria-expanded="false">Тексты под площадки</button></div><div class="sh-tx" data-txbox="${esc(e.id)}" hidden></div>`;
     const body = `
       <div data-live-for="${esc(e.id)}"></div>
       ${stepperHTML(e)}
@@ -2035,6 +2037,7 @@
       vid.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
     bindPub(box, e, id);
+    if (short9) bindShActs(box);
     const mt = bindMontage(box, id, vid);
     box.querySelectorAll('[data-mt-fixm]').forEach(b => { if (!b.closest('.dbt-row')) b.addEventListener('click', () => mt && mt.focus(b.dataset.mtFixm, Number(b.dataset.ms))); });
     const dbtList = box.querySelector('#ep-doubts') && box.querySelector('#ep-doubts').nextElementSibling.nextElementSibling;
@@ -2273,9 +2276,51 @@
 
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
   // (09.12) третья половина — «YouTube подробно»: CTR обложки, удержание, откуда пришли зрители (этап 3 плана)
-  const statModes = (cur, did) => `<nav class="seg-tabs st-mode">${[['plat', '#/stats' + (did ? '?dir=' + encodeURIComponent(did) : ''), 'Площадки'], ['yt', '#/stats?yt=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📈 YouTube подробно'], ['speech', '#/stats?speech=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🎙 Моя речь'], ['tg', '#/stats?tg=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '📣 Telegram и воронка'], ['comp', '#/stats?comp=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🥊 Конкуренты'], ['month', '#/stats?month=1' + (did ? '&dir=' + encodeURIComponent(did) : ''), '🗓 Месяц'], ['cmp', '#/stats?cmp=1', '⚖️ Длинные и короткие']].map(([k, h, t]) =>
-    `<a href="${h}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
+  // (25.12, задача 85) «Главное» — первая: восемь чисел; на телефоне вкладки — одной строкой, листаются вбок
+  const STAT_TABS = [['main', '', 'Главное'], ['plat', 'plat=1', 'По выпускам'], ['yt', 'yt=1', 'YouTube подробно'], ['cmp', 'cmp=1', 'Длинные и короткие'], ['month', 'month=1', 'Месяц'],
+    ['speech', 'speech=1', 'Моя речь'], ['tg', 'tg=1', 'Telegram'], ['comp', 'comp=1', 'Конкуренты']];
+  const statModes = (cur, did) => `<nav class="seg-tabs st-mode" aria-label="Разделы статистики">${STAT_TABS.map(([k, key, t]) => {
+    const h = [key, did && k !== 'cmp' ? 'dir=' + encodeURIComponent(did) : ''].filter(Boolean).join('&');
+    return `<a href="#/stats${h ? '?' + h : ''}" class="${k === cur ? 'on' : ''}"${k === cur ? ' aria-current="page"' : ''}>${t}</a>`; }).join('')}</nav>`;
+  // открытая вкладка видна сразу, даже если она в конце строки
+  const showTab = () => document.querySelectorAll('.st-mode, .sh-tabs').forEach(n => { const a = n.querySelector('a.on'); if (a) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2; });
   // статистика (дизайн v2, 03.12): сразу числа — итоги направления и таблица «выпуск × площадка»; направления — вкладками
+  // ---------- «Главное» (25.12, задача 85; Главный план 9.3): восемь чисел, выводы, лучшие и худшие — одинаково для длинных и коротких ----------
+  const ruN = n => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' млн' : n >= 1e4 ? Math.round(n / 1e3) + ' тыс.' : Math.round(n).toLocaleString('ru-RU');
+  const ru1 = n => String(Math.round(n * 10) / 10).replace('.', ',');
+  const msVal = m => m.v == null ? '—' : m.unit === 'text' ? esc(m.v) : m.unit === 'sec' ? mmss(m.v) : m.unit === 'pct' ? `${m.v < 10 ? ru1(m.v) : Math.round(m.v)} %` : m.unit === 'x1000' ? ru1(m.v) : ruN(m.v);
+  const msChg = m => m.chg == null ? '' : !m.chg ? '<span class="ms-chg">как было</span>'
+    : `<span class="ms-chg ${m.chg > 0 ? 'up' : 'dn'}" title="было ${esc(msVal({ ...m, v: m.was }))}">${m.chg > 0 ? '▲' : '▼'} ${ru1(Math.abs(m.chg))}${m.pp ? ' п. п.' : ' %'}</span>`;
+  const msGrid = ms => `<div class="ms-grid">${ms.map(m => `<div class="card ms-m${m.unit === 'text' && String(m.v || '').length > 9 ? ' tx' : ''}" data-m="${m.key}"><span class="ms-l">${esc(m.label)}</span>
+      <div class="ms-v"><b class="num">${msVal(m)}</b>${msChg(m)}</div>${m.sub ? `<small class="faint">${esc(m.sub)}</small>` : ''}</div>`).join('')}</div>`;
+  const msDay = iso => String(iso || '').split('-').reverse().slice(0, 2).join('.');
+  const msList = (xs, cls = '') => `<ol class="ms-list ${cls}">${xs.map(x => `<li><a ${x.deleted ? '' : `href="#/episodes?id=${encodeURIComponent(x.id)}"`}><span class="ms-t">${esc(x.title)}</span>
+      <span class="faint">${msDay(x.day)}</span></a><b class="num">${ruN(x.v)}</b></li>`).join('')}</ol>`;
+  const msTop = d => (d.best || []).length ? `<div class="ms-two"><section class="card"><div class="card-h"><h2>Лучшие</h2></div><div class="card-b">${msList(d.best, 'best')}</div></section>
+      <section class="card"><div class="card-h"><h2>Слабые</h2></div><div class="card-b">${msList(d.worst, 'worst')}</div></section></div>`
+    : (d.all || []).length ? `<section class="card"><div class="card-h"><h2>Выпуски</h2></div><div class="card-b">${msList(d.all)}</div></section>` : '';
+  const dirShort = x => x.id === 'news' ? 'Длинные' : x.id === 'short_day' ? 'Короткие' : x.name;
+  async function pageStatsMain(view, params) {
+    const did = params.get('dir') || 'news', days = params.get('d') === '7' ? 7 : 30, q = encodeURIComponent;
+    const url = (x, n) => `#/stats?dir=${q(x)}${n === 7 ? '&d=7' : ''}`;
+    view.innerHTML = head('Статистика', '', statModes('main', did)) + loading();
+    let d;
+    try { d = await api(`/api/mainstats?direction=${q(did)}&days=${days}`); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const pick = `<div class="ms-pick"><nav class="seg-tabs ms-dirs" aria-label="Какие выпуски">${(d.dirs || []).map(x => `<a href="${url(x.id, days)}" class="${x.id === did ? 'on' : ''}">${esc(dirShort(x))}</a>`).join('')}</nav>
+      <nav class="seg-tabs ms-win" aria-label="За сколько дней">${[7, 30].map(n => `<a href="${url(did, n)}" class="${n === days ? 'on' : ''}">${n} дней</a>`).join('')}</nav></div>`;
+    if (!d.episodes) {
+      const nx = d.next;
+      view.lastElementChild.outerHTML = pick + `<div class="card"><div class="empty"><b>${d.vertical ? 'Короткие ещё не выходили' : `За ${days} дней выпусков не было`}</b>${d.vertical
+        ? (nx ? `Сегодняшний готов: «${esc(nx.title)}». Сними вертикально, около трёх минут — числа появятся здесь.` : 'Сценарий короткого приходит сам через 5–10 минут после длинного.')
+        : 'Как выйдет новый — числа появятся здесь.'}<div class="actions ms-act">${nx ? `<a class="btn primary" href="#/prompter/view?s=${q(nx.id)}">${I.prompter}Записать короткий</a>` : ''}${d.vertical ? '<a class="btn" href="#/shorts">Короткие новости</a>' : ''}</div></div></div>`;
+      return;
+    }
+    const cmp = d.metrics.some(m => m.chg != null);
+    view.lastElementChild.outerHTML = pick + `<p class="ms-cap faint">${msDay(d.from)} – ${msDay(d.to)}, выпусков: ${d.episodes}${cmp ? `. Стрелки — против ${days} дней до этого` : ''}</p>` + msGrid(d.metrics)
+      + ((d.say || []).length ? `<section class="card ms-say"><div class="card-h"><h2>Что видно</h2></div><div class="card-b"><ul>${d.say.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></section>` : '')
+      + msTop(d) + `<div class="actions ms-more"><a class="btn" href="#/stats?plat=1&dir=${q(did)}">Все выпуски по площадкам</a>${d.vertical ? '<a class="btn" href="#/stats?cmp=1">Сравнить с длинными</a>' : `<a class="btn" href="#/stats?month=1&dir=${q(did)}">Отчёт за месяц</a>`}</div>`;
+  }
+
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
     if (params.get('yt') != null) return pageYtDeep(view, params);
@@ -2283,7 +2328,8 @@
     if (params.get('tg') != null) return pageTgFunnel(view, params);   // (11.12, Аналитик шаг 7) Telegram-канал подробно и воронка
     if (params.get('comp') != null) return pageComp(view, params);   // (11.12, Аналитик шаг 8) чужие каналы
     if (params.get('cmp') != null) return pageStatsCmp(view);   // (19.12) новости: длинный и короткий выпуск того же дня рядом
-    view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat') + refreshBtn) + loading();
+    if (params.get('plat') == null && params.get('fol') == null) return pageStatsMain(view, params);   // (25.12) «Главное»; таблица «выпуск × площадка» — вкладка «По выпускам»
+    view.innerHTML = head('Статистика', 'Куда ушли выпуски и сколько набрали', statModes('plat', params.get('dir')) + refreshBtn) + loading();
     let d;
     let spP = null;  // разбор речи — строкой у каждого выпуска (если есть), по направлению вкладки
     try { d = await api('/api/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
@@ -2297,14 +2343,14 @@
     const did = params.get('dir') && dirs.some(g => g.id === params.get('dir')) ? params.get('dir') : dirs[0].id;
     spP = api('/api/speech?direction=' + encodeURIComponent(did)).catch(() => null);
     const g = dirs.find(x => x.id === did);
-    const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(x => `<a href="#/stats?dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}"
+    const tabs = `<div class="st-bar"><nav class="seg-tabs">${dirs.map(x => `<a href="#/stats?plat=1&dir=${encodeURIComponent(x.id)}" class="${x.id === did ? 'on' : ''}"
         style="--dc:${esc(x.color || 'var(--faint)')}"><i class="sd-dot"></i>${esc(dname(x))}</a>`).join('')}</nav>
 </div>`;
     const kpi = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v == null ? '—' : fmtN(v)}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
     view.lastElementChild.outerHTML = tabs + `<div class="st-kpis">${kpi('Выпусков', g.episodes_n, g.last ? 'последний ' + dt(g.last) : '')}
         ${g.has_counts && g.views_threads ? `<div class="card st-kpi"><span class="faint">Просмотры</span><b class="num">${fmtN(viewsOther(g))}</b><span class="v-split"><i class="v-bar">|</i>Threads ${fmtN(g.views_threads)}</span><small class="faint">слева — все площадки, кроме Threads</small></div>`
           : kpi('Просмотры', g.has_counts ? g.views : null, 'все площадки')}${kpi('Лайки', g.has_counts ? g.likes : null)}${kpi('Комментарии', g.has_counts ? g.comments : null)}${kpi('Репосты', g.has_counts ? (g.shares || 0) : null)}
-        <a class="card st-kpi st-kpi-link${params.get('fol') != null ? ' on' : ''}" id="st-fol-kpi" href="#/stats?dir=${encodeURIComponent(did)}${params.get('fol') != null ? '' : '&fol=1'}"
+        <a class="card st-kpi st-kpi-link${params.get('fol') != null ? ' on' : ''}" id="st-fol-kpi" href="#/stats?plat=1&dir=${encodeURIComponent(did)}${params.get('fol') != null ? '' : '&fol=1'}"
           title="${params.get('fol') != null ? 'Назад к выпускам' : 'Подписчики по дням'}"><span class="faint">Подписчики</span><b class="num">—</b><small class="faint"></small></a></div>
       <div id="st-eps">${loading()}</div>
       <div class="note" style="margin-top:14px">В ячейке площадки: большое число — просмотры, ниже ♥ лайки · 💬 комментарии · ↻ репосты. Числа обновляются сами: YouTube — каждый час, Facebook, Threads и Telegram — Студия: свежие выпуски каждый час, остальные раз в 6 часов. «—» — площадка ещё не отдала числа.</div>`;
@@ -2761,13 +2807,13 @@
 
   async function pageMonth(view, params) {
     const did = params.get('dir') || 'news', q = encodeURIComponent;
-    view.innerHTML = head('Статистика', 'Месяц: все цифры месяца одним пакетом — для месячного разбора с Claude — и журнал экспериментов. Считает код, без Claude',
-      statModes('month', did)) + loading();
-    let d, ex, st, an;
+    view.innerHTML = head('Статистика', '', statModes('month', did)) + loading();
+    let d, ex, st, an, ms;
     try {
       [d, ex, st, an] = await Promise.all([api(`/api/monthpack?direction=${q(did)}&month=${q(params.get('m') || '')}`), api('/api/experiments?direction=' + q(did)),
         api('/api/stats').catch(() => null), api(`/api/analyst?direction=${q(did)}&month=${q(params.get('m') || '')}`).catch(() => null)]);
     } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    ms = await api(`/api/mainstats?direction=${q(did)}&month=${q(d.month || '')}`).catch(() => null);   // (25.12) восемь чисел месяца; не посчитались — страница как раньше
     const m = d.month || '', cp = d.completeness || {}, cov = cp.coverage || {}, mets = ex.metrics || {};
     const root = location.hash.startsWith('#/month') ? '#/month?' : '#/stats?month=1&';   // отдельный пункт меню или вкладка «Статистики»
     const base = `${root}dir=${q(did)}`;
@@ -2775,8 +2821,8 @@
     const dirPick = dirs.length > 1 ? `<div class="sp-dirs">${dirs.map(x => `<a class="chip${x.id === did ? ' on' : ''}" href="${root}dir=${q(x.id)}&m=${q(m)}">${esc(x.name)}</a>`).join('')}</div>` : '';
     const dl = f => `/api/monthpack?direction=${q(did)}&month=${q(m)}&fmt=${f}`;
     const bar = `<div class="mp-bar"><a class="btn small icon" href="${base}&m=${mpShift(m, -1)}" title="Прошлый месяц" aria-label="Прошлый месяц">‹</a><b class="mp-mon">${esc(mpName(m))}</b>
-      <a class="btn small icon" href="${base}&m=${mpShift(m, 1)}" title="Следующий месяц" aria-label="Следующий месяц">›</a><span class="mp-sp"></span>
-      <a class="btn small" href="${dl('json')}" download title="Весь пакет: выпуски, итоги, группы, эксперименты — для Claude или архива">${I.download}Пакет JSON</a>
+      <a class="btn small icon" href="${base}&m=${mpShift(m, 1)}" title="Следующий месяц" aria-label="Следующий месяц">›</a></div>`;
+    const files = `<div class="actions mp-files"><a class="btn small" href="${dl('json')}" download title="Весь пакет: выпуски, итоги, группы, эксперименты — для Claude или архива">${I.download}Пакет JSON</a>
       <a class="btn small" href="${dl('csv')}" download title="Таблица выпусков для Excel или Google Таблиц">${I.download}Таблица CSV</a></div>`;
     const kv = (lbl, v, sub) => `<div class="card st-kpi"><span class="faint">${lbl}</span><b class="num">${v}</b>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
     const part = k => { const c = cov[k] || {}; return c.of ? `${c.have} из ${c.of}` : '—'; };
@@ -2831,8 +2877,9 @@
       <div class="faint">Переключатель эксперимента включается отдельно — в «Направлениях». Правило: одна большая перемена в месяц; вывод — когда в варианте и в базе по 5 выпусков.</div></div></details>`;
     const wdCard = mpWordsCard(d.words, did);
     const xs = ex.experiments || [];
-    const expCard = `<div class="card"><div class="card-h"><h2>Журнал экспериментов</h2><span class="faint">${ex.flag_on ? 'что меняли, с какого числа и чем кончилось' : 'у направления выключена «Месячная статистика»: журнал работает, фон дня не снимается'}</span></div>
-      <div class="card-b">${xs.length ? xs.map(expRow).join('') : '<div class="faint mp-empty">Пока пусто. Эксперименты появятся после первого месячного разбора — или запиши свой.</div>'}${form}</div></div>`;
+    const expSub = ex.flag_on ? 'что меняли, с какого числа и чем кончилось' : 'у направления выключена «Месячная статистика»: журнал работает, фон дня не снимается';
+    const expBody = `${xs.length ? xs.map(expRow).join('') : '<div class="faint mp-empty">Пока пусто. Эксперименты появятся после первого месячного разбора — или запиши свой.</div>'}${form}`;
+    const expCard = `<div class="card"><div class="card-h"><h2>Журнал экспериментов</h2><span class="faint">${expSub}</span></div><div class="card-b">${expBody}</div></div>`;
     const sw = d.speech_weeks || [];
     const spCard = sw.length ? `<div class="card"><div class="card-h"><h2>Речь по неделям</h2><span class="faint">медианы; паразиты — цель не больше 3 в минуту</span></div><div class="card-b scroll-x"><table class="table"><thead><tr><th>Неделя</th><th class="r">Записей</th><th class="r">Паразиты в мин</th><th class="r">Темп, слов в мин</th><th class="r">Запинки в мин</th><th class="r">Точность фактов</th><th class="r">Свои слова в мнении</th></tr></thead><tbody>${sw.map(w =>
         `<tr><td>${esc(String(w.week).replace(/^(\d+)-W0?(\d+)$/, '$2-я неделя'))}</td><td class="r num">${w.n}</td><td class="r num">${w.fillers_per_min != null ? String(w.fillers_per_min).replace('.', ',') : '—'}</td><td class="r num">${w.wpm ?? '—'}</td><td class="r num">${w.stumbles_per_min != null ? String(w.stumbles_per_min).replace('.', ',') : '—'}</td>
@@ -2844,7 +2891,14 @@
       <span>вставок встало: <b>${pr.inserts_placed_share_median != null ? ydPct(pr.inserts_placed_share_median) : '—'}</b></span></div></div>`;
     const how = `<div class="note">Отчёт за месяц пишется сам (карточка «Отчёт за месяц» вверху), если включён «Месячный отчёт сам». Вручную: новый чат Claude (Opus): «Проведи месячный разбор за ${esc(mpName(mpShift(m, 0)).toLowerCase())}: Без сказок и Автоматизация». Claude возьмёт этот же пакет через коннектор Студии, прочитает прошлый отчёт и журнал, напишет отчёт и стратегию в <code>docs/отчёты/</code> и предложит 1–2 эксперимента. Без твоего «да» эксперименты не начинаются.</div>`;
     const auto = an ? mpAutoCard(an, did, m) : '';
-    view.lastElementChild.outerHTML = dirPick + bar + auto + kpis + noteBox + platCard + topCard + wdCard + expCard + spCard + prCard + how;
+    // (25.12, задача 85) сверху — то, что читают: восемь чисел месяца, выводы, лучшие и слабые, отчёт; остальное — под «Подробно» и «Журнал экспериментов»
+    const okMs = ms && ms.episodes, main = okMs ? msGrid(ms.metrics) + ((ms.say || []).length ? `<section class="card ms-say"><div class="card-h"><h2>Что видно</h2></div><div class="card-b"><ul>${ms.say.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></section>` : '')
+      + `<div class="mp-best">${msTop(ms)}</div>` : '';
+    const run = xs.filter(x => x.status === 'running').length;
+    const fold = (t, sub, inner, open) => `<details class="card fold mp-fold"${open ? ' open' : ''}><summary>${t}${sub ? ` <span class="faint">${sub}</span>` : ''}</summary><div class="mp-in">${inner}</div></details>`;
+    view.lastElementChild.outerHTML = okMs ? dirPick + bar + main + auto + fold('Журнал экспериментов', run ? `идёт ${run}` : xs.length ? `записей ${xs.length}` : 'пока пусто', `<div class="mp-exps">${ex.flag_on ? '' : `<p class="faint">${expSub}</p>`}${expBody}</div>`, run > 0)
+      + fold('Подробно', 'площадки, слова в заголовках, речь по неделям, производство, полнота данных', kpis + noteBox + platCard + topCard + wdCard + spCard + prCard + files + how)
+      : dirPick + bar + auto + kpis + noteBox + platCard + topCard + wdCard + expCard + spCard + prCard + files + how;
     if (an) mpAutoBind(view, an, did, m, () => pageMonth(view, params));
     view.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
       const id = Number(b.dataset.x), act = b.dataset.act;
@@ -3530,10 +3584,10 @@
   // Свой раздел: вертикальные направления (format = vertical), их переключатели КН1–КН4, пресет кадра с версиями
   // и схемами шести шаблонов, шаги плана. Длинные новости здесь не видны и не меняются.
   const SH_FLAGS = [
-    ['fx_v_script', 'Сценарий сам (КН1)', 'после сценария длинных Claude пишет сценарий коротких 2:50 из тех же сюжетов → суфлёр и файл в бот. Процесс появится в шаге 6'],
+    ['fx_v_script', 'Сценарий сам (КН1)', 'после сценария длинных Claude пишет сценарий коротких 2:50 из тех же сюжетов → суфлёр и файл в бот'],
     ['fx_v_inserts', 'Вставки 9:16 (КН2)', 'до записи: файлы вставок длинных, карточки 9:16 и карта-локатор сразу 9:16 → в бот, сколько готово и что не встало. Выключено — монтаж делает то же сам (карта — от длинных). Нужен и процесс КН2 в n8n'],
-    ['fx_v_montage', 'Монтаж из папки (КН3)', 'кинул запись в папку → расшифровка → дубли → монтажный план → рендер → превью в бот и сюда. Шаг 7'],
-    ['fx_v_publish', 'Публикация одной кнопкой (КН4)', 'YouTube Shorts, Facebook (загрузка видео страницы), Instagram Reels, Telegram — один файл. Шаг 8'],
+    ['fx_v_montage', 'Монтаж из папки (КН3)', 'кинул запись в папку → расшифровка → дубли → монтажный план → рендер → превью в бот и сюда'],
+    ['fx_v_publish', 'Публикация одной кнопкой (КН4)', 'YouTube Shorts, Facebook (загрузка видео страницы), Instagram Reels, Telegram — один файл'],
     ['fx_script_align', 'Дубли по сценарию', 'речь сверяется со сценарием: перечитанное вырезается до последней попытки, то, что повторяется в самом сценарии, остаётся; имена в субтитрах — как в сценарии. Выключено — прежнее правило: любые три слова, повторённые рядом, — дубль'],
     ['fx_ear', 'Слух: склейки и оговорки по звуку', 'до сборки сервер прослушивает каждую склейку и сверяет со сценарием: обрывки вырезает, потерянные слова возвращает'],
     ['fx_v_route', 'Перепутал папку — разберётся сама', 'вертикальная запись до 15 минут идёт в короткие, горизонтальная от 10 минут — в длинные, в какую бы из двух папок ты её ни положил; выключи — решает только папка'],
@@ -3545,6 +3599,7 @@
     ['fx_v_intro', 'Заставка в начале', 'стиль — в пресете (intro.style): cover — обложка 1 с как у длинных (фото сюжета, крючок на красной ленте, «БЕЗ СКАЗОК | дата»; строки пишет КН1); overlay — «плашка дня» поверх крючка; stamp — «штамп дня» 0,8 с'],
     ['fx_v_go', 'Считать переходы в длинный', 'ссылка «Полный выпуск» в подписи Facebook и Telegram идёт через Студию (/go/…) — видно, сколько людей перешло. Зритель увидит адрес Студии вместо youtu.be'],
   ];
+  const SH_PROC = ['fx_v_script', 'fx_v_inserts', 'fx_v_montage', 'fx_v_publish'];   // процессы — на виду, вид ролика — под «Как собирать ролик»
   const SH_ST = { done: ['сделано', 'ok'], wait: ['ждёт тебя', 'warn'], todo: ['впереди', ''], work: ['в работе', 'info'] };
   // схема шаблона из пресета: холст 1080×1920 в масштабе, ведущий, вставка, окно, субтитры и опасные зоны площадок
   function shSchema(key, p) {
@@ -3572,15 +3627,86 @@
         : `<rect x="${1080 - (s.right || 150)}" y="${low - 420}" width="${s.right || 150}" height="420" fill="#E53935" fill-opacity=".12"/>`}
       <rect x="${1050 - (s.side ? s.side - 30 : 0) - 270}" y="${s.top + 12}" width="270" height="58" rx="29" fill="#111" fill-opacity=".85"/><circle cx="${1050 - (s.side ? s.side - 30 : 0) - 235}" cy="${s.top + 41}" r="12" fill="#E53935"/></svg>`;
   }
-  // (19.12) вкладки раздела: обзор (направления, пресет, шаги, выпуски) · статистика коротких (шаг 9) · монтажный стол коротких
-  const shTabs = cur => `<nav class="seg-tabs sh-tabs">${[['', 'Обзор'], ['stats', '📊 Статистика'], ['desk', '🎛 Монтажный стол'], ['looks', '🎨 Вид']].map(([k, t]) =>
-    `<a href="#/shorts${k ? '?tab=' + k : ''}" class="${k === cur ? 'on' : ''}">${t}</a>`).join('')}</nav>`;
+  // вкладки раздела (25.12): «Сегодня» — короткий дня и его кнопки; настройки, шаблоны, пресет и план — в конце, в «Настройках»
+  const shTabs = cur => `<nav class="seg-tabs sh-tabs" aria-label="Короткие новости">${[['', 'Сегодня'], ['stats', 'Статистика'], ['desk', 'Монтажный стол'], ['looks', 'Вид'], ['set', 'Настройки']].map(([k, t]) =>
+    `<a href="#/shorts${k ? '?tab=' + k : ''}" class="${k === cur ? 'on' : ''}"${k === cur ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+  const SH_EST = { script_ready: 'сценарий готов', inserts_ready: 'сценарий готов', used: 'сценарий записан', recording: 'запись получена, монтирую',
+    rendering: 'монтируется', preview_ready: 'превью готово', partial: 'опубликовано частично', v_publish: 'в очереди на публикацию',
+    publishing: 'публикуется', published: 'опубликовано', error: 'ошибка', redo: 'пересборка', cancelled: 'отменён' };
+  const SH_BUSY = ['recording', 'rendering', 'redo', 'v_publish', 'publishing'];
+  // что из коротких сейчас требует действия: готовое превью и ошибка (3 дня) → идущий монтаж → сценарий на сегодня → вышедшее сегодня
+  function shNow(eps) {
+    const h = e => (Date.now() - new Date(e.created_at)) / 36e5, live = eps.filter(e => !e.rehearsal && e.status !== 'cancelled');
+    const rec = live.filter(e => e.mode === 'vrec'), act = rec.filter(e => ['preview_ready', 'partial', 'error', ...SH_BUSY].includes(e.status) && h(e) < 72);
+    const scr = live.find(e => e.mode !== 'vrec' && ['script_ready', 'inserts_ready'].includes(e.status) && h(e) < 36);
+    const out = [...act.slice(0, 2), ...(scr ? [scr] : [])];
+    return out.length ? out : rec.filter(e => e.status === 'published' && h(e) < 20).slice(0, 1);
+  }
+  function shNowCard(e, x) {
+    const v = e.v || {}, id = encodeURIComponent(e.id), rec = e.mode === 'vrec', busy = SH_BUSY.includes(e.status);
+    const tx = `<button class="btn" data-tx="${esc(e.id)}" aria-expanded="false">Тексты</button>`, more = `<button class="btn" data-open="${esc(e.id)}">Подробнее</button>`;
+    const long = v.duration ? mmss(v.duration) : '', warn = v.len_ok === false ? `Ролик ${long} — не попал в нужную длину, посмотри перед публикацией.` : '';
+    const [st, tone, text, acts] = !rec
+      ? ['Можно записывать', 'warn', `Сними вертикально, около трёх минут. Файл положи в папку — ролик соберётся сам.`,
+        `<a class="btn primary" href="#/prompter/view?s=${id}">${I.prompter}Открыть суфлёр</a>${x.folder_url ? `<a class="btn" href="${esc(x.folder_url)}" target="_blank" rel="noopener">${I.folder}Папка</a>` : ''}${tx}`]
+      : busy ? [SH_EST[e.status], 'info', e.status === 'v_publish' || e.status === 'publishing' ? 'Уходит на площадки, итог придёт в Telegram.' : 'Обычно 6–15 минут. Превью придёт в бот и сюда.', more]
+        : e.status === 'error' ? ['Не собрался', 'err', 'Открой — там видно, на чём остановилось.', `<button class="btn primary" data-open="${esc(e.id)}">Что случилось</button>`]
+          : e.status === 'published' ? ['Опубликовано', 'ok', e.views ? `Уже ${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}.` : 'Числа появятся через час-два.',
+            `${e.youtube_id ? `<a class="btn" href="https://youtu.be/${esc(e.youtube_id)}" target="_blank" rel="noopener">${I.yt}YouTube</a>` : ''}<a class="btn" href="#/stats?dir=${encodeURIComponent(e.direction_id)}">Числа</a>${tx}`]
+            : [e.status === 'partial' ? 'Вышло не везде' : 'Готов к проверке', 'warn', warn || (e.status === 'partial' ? 'Что-то не опубликовалось — нажми ещё раз, вышедшее второй раз не уйдёт.' : `${long ? 'Длина ' + long + '. ' : ''}Посмотри и опубликуй.`),
+              `<button class="btn primary" data-pub="${esc(e.id)}">Опубликовать</button>${e.preview_url ? `<a class="btn" href="${esc(e.preview_url)}" target="_blank" rel="noopener">Смотреть</a>` : ''}
+              ${v.plan ? `<a class="btn" href="#/shorts?tab=desk&ep=${id}">Поправить</a>` : ''}${tx}`];
+    return `<section class="card sh-now" data-st="${esc(e.status)}"><div class="card-b"><div class="sh-now-h">${badge(st, tone)}<span class="faint">${esc(dt(e.created_at))}</span></div>
+      <h2>${esc(e.title || 'Короткий без названия')}</h2><p>${esc(text)}</p>${busy ? `<div data-live-for="${esc(e.id)}"></div>` : ''}
+      <div class="actions sh-now-a">${acts}</div>${!rec ? `<div class="fold-b" data-fold="${esc(x.id)}">${folderHTML(x, null)}</div>` : ''}
+      <div class="sh-tx" data-txbox="${esc(e.id)}" hidden></div></div></section>`;
+  }
+  async function pageShortsToday(view, quiet) {
+    if (!quiet) view.innerHTML = head('Короткие новости', 'Вертикальный выпуск «главное за день», около трёх минут', shTabs('')) + loading();
+    let d;
+    try { d = await api('/api/shorts'); } catch (e) { if (!quiet) view.lastElementChild.outerHTML = failBox(e.message); return; }
+    const eps = (d.episodes || []).filter(e => !e.rehearsal), now = shNow(eps), dirOf = e => (d.directions || []).find(x => x.id === e.direction_id) || (d.directions || [])[0] || {};
+    const rest = eps.filter(e => !now.includes(e) && e.status !== 'used').slice(0, 10);
+    const row = e => { const rec = e.mode === 'vrec', nums = [e.views != null ? `${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}` : '', e.pct != null ? `досмотр ${Math.round(e.pct)} %` : ''].filter(Boolean).join(' · ');
+      return `<li><button type="button" data-open="${esc(e.id)}"><span class="ms-t">${esc(e.title || e.id)}</span><span class="faint">${esc(dt(e.created_at))} · ${esc(rec ? SH_EST[e.status] || e.status : 'не записан')}</span></button>${nums ? `<span class="sh-r-n">${nums}</span>` : ''}</li>`; };
+    const did = ((d.directions || [])[0] || {}).id || 'short_day';
+    const html = `<div class="sh-today">${now.map(e => shNowCard(e, dirOf(e))).join('') || `<div class="card"><div class="empty"><b>Сегодня короткого ещё нет</b>Сценарий приходит сам через 5–10 минут после длинного.
+        <div class="actions ms-act"><a class="btn" href="#/episodes">Выпуски</a></div></div></div>`}
+      ${rest.length ? `<section class="card"><div class="card-h"><h2>Прошлые</h2></div><div class="card-b"><ul class="ms-list sh-rest">${rest.map(row).join('')}</ul></div></section>` : ''}
+      <div class="actions ms-more"><a class="btn" href="#/stats?dir=${encodeURIComponent(did)}">Статистика коротких</a><a class="btn" href="#/stats?cmp=1">Сравнить с длинными</a></div></div>`;
+    if (!view.lastElementChild) return;
+    view.lastElementChild.outerHTML = html;
+    liveMount(view);
+    view.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => openEpisode(b.dataset.open)));
+    bindShActs(view);
+    const x = now.length && now.some(e => e.mode !== 'vrec') ? dirOf(now.find(e => e.mode !== 'vrec')) : null, box = x && x.folder_url && view.querySelector(`[data-fold="${CSS.escape(x.id)}"]`);
+    if (box) api('/api/directions/' + encodeURIComponent(x.id) + '/folder').then(f => { box.innerHTML = folderHTML(x, f); }).catch(() => { box.innerHTML = ''; });
+    if (!quiet && now.some(e => SH_BUSY.includes(e.status))) {   // идёт монтаж — раз в минуту смотрим, не готово ли; открытые тексты и карточку не трогаем
+      state.timer = setInterval(() => { if (!document.hidden && !document.querySelector('.drawer') && !view.querySelector('.sh-tx:not([hidden])')) pageShortsToday(view, true); }, 60000);
+    }
+  }
+  // «Тексты» и «Опубликовать» у короткого
+  function bindShActs(view) {
+    // (22.12, задача 69) «Тексты»: заголовок, описание, Facebook, Telegram, закреп — посмотреть, поправить, скопировать
+    view.querySelectorAll('[data-tx]').forEach(b => b.addEventListener('click', () => {
+      const box = view.querySelector(`[data-txbox="${CSS.escape(b.dataset.tx)}"]`), open = box.hidden;
+      box.hidden = !open; b.setAttribute('aria-expanded', String(open));
+      if (open) shTexts(box, b.dataset.tx);
+    }));
+    view.querySelectorAll('[data-pub]').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('Опубликовать короткий на YouTube Shorts, в Facebook и в Telegram?\n\nВ Facebook и Telegram он выйдет сразу, для всех. На YouTube загрузится закрытым.')) return;
+      b.disabled = true;
+      try { await api('/api/shorts/episodes/' + encodeURIComponent(b.dataset.pub) + '/publish', { body: {} }); toast('В очереди на публикацию'); route(); }
+      catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+  }
   async function pageShorts(view, params) {
     const tab = params.get('tab') || '';
     if (tab === 'stats') return pageShortsStats(view);
     if (tab === 'desk') return pageShortsDesk(view, params);
     if (tab === 'looks') return pageShortsLooks(view);
-    view.innerHTML = head('Короткие новости', 'Вертикальный выпуск «главное за день», 2:50 ± 5 с: своя запись, свой монтаж, свои процессы КН1–КН4. Длинные новости этот раздел не трогает', shTabs('')) + loading();
+    if (tab !== 'set') return pageShortsToday(view);
+    view.innerHTML = head('Короткие новости', 'Папка, переключатели и вид кадра. Длинные новости эти настройки не трогают', shTabs('set')) + loading();
     let d, pr;
     try { d = await api('/api/shorts'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const name = ((d.directions || [])[0] || {}).v_preset || 'news916';
@@ -3596,10 +3722,12 @@
           ${x.folder_url ? `<a class="btn small primary" href="${esc(x.folder_url)}" target="_blank" rel="noopener">${I.ext}Открыть папку</a>
           <button class="btn small icon" data-fcheck="${esc(x.id)}" title="Проверить папку" aria-label="Проверить папку">${I.refresh}</button>` : ''}</div>
           <div class="fold-b" data-fold="${esc(x.id)}">${folderHTML(x, null)}</div>
-          <div class="faint" style="margin-top:6px">Монтаж длинных эту папку не смотрит. Пока «Монтаж из папки (КН3)» выключен — записи здесь просто ждут.</div></div>
+          <div class="faint" style="margin-top:6px">Монтаж длинных эту папку не смотрит.${x.fx_v_montage === true ? '' : ' «Монтаж из папки (КН3)» выключен — записи здесь просто ждут.'}</div></div>
         ${row('Длина ролика', `<input class="input df-num" type="number" data-k="v_seconds" value="${x.v_seconds || 170}" min="15" max="600"> с <span class="faint">(${mmss(x.v_seconds || 170)} ± 5 с)</span>`,
           'один файл на все площадки: YouTube Shorts до 3:00, Reels рекомендуют до 3:00')}
-        ${SH_FLAGS.map(([k, t, h]) => row(t, sw(k, x[k] === true), h)).join('')}
+        ${SH_FLAGS.filter(([k]) => SH_PROC.includes(k)).map(([k, t, h]) => row(t, sw(k, x[k] === true), h)).join('')}
+        <details class="fold"><summary>Как собирать ролик <span class="faint">дубли, субтитры, плашки, переходы, заставка</span></summary>
+          ${SH_FLAGS.filter(([k]) => !SH_PROC.includes(k)).map(([k, t, h]) => row(t, sw(k, x[k] === true), h)).join('')}</details>
         <div class="foot"><button class="btn primary" data-save="${esc(x.id)}">Сохранить</button>
           <span class="faint">Пресет кадра: <b>${esc(x.v_preset || 'news916')}</b> · код ${esc(x.id)}</span></div>
       </div></div>`;
@@ -3608,44 +3736,26 @@
     const vers = (pinfo.versions || []).map(v => `<div class="sh-ver${v.active ? ' on' : ''}"><b>v${v.version}</b>${v.active ? badge('действующая', 'ok') : `<button class="btn small" data-act="${v.version}">Вернуть</button>`}
       <span class="faint">${esc(dt(v.created_at))} · ${esc(v.created_by || '')}${v.note ? ' — ' + esc(v.note) : ''}</span></div>`).join('');
     const steps = (d.steps || []).map(s => `<tr><td>${s.n}</td><td><b>${esc(s.title)}</b><div class="faint">${esc(s.what)}</div></td><td>${badge((SH_ST[s.status] || [s.status])[0], (SH_ST[s.status] || [])[1] || '')}</td></tr>`).join('');
-    const SH_EST = { script_ready: 'сценарий готов', inserts_ready: 'сценарий готов', used: 'сценарий записан', recording: 'запись получена, монтирую',
-      rendering: 'монтируется', preview_ready: 'превью готово', partial: 'опубликовано частично', v_publish: 'в очереди на публикацию',
-      publishing: 'публикуется', published: 'опубликовано', error: 'ошибка', redo: 'пересборка', cancelled: 'отменён' };
-    const mmss2 = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
-    const eps = (d.episodes || []).map(e => { const v = e.v || {}, rec = e.mode === 'vrec';
-      const k2 = e.kn2 || null;   // (19.12) КН2: вставки 9:16 до записи
-      const info = rec && v.duration ? `${mmss2(v.duration)}${v.len_ok === false ? ' ⚠️ длина' : ''} · вырезано ${mmss2(v.cut_s || 0)}${v.retakes ? ' · дублей ' + v.retakes : ''}` : (rec ? '' : 'сценарий' + (k2 ? ` · вставки 9:16: ${k2.ready_n} из ${k2.total}${k2.maps ? ' (карт ' + k2.maps + ')' : ''}` : ''));
-      const soc = Object.entries(e.social || {}).map(([k, r]) => `${{ facebook: '📘', telegram: '✈️' }[k] || k}${r.ok ? '✓' : '✗'}`).join(' ');
-      return `<div class="sh-ep"><div><a href="#/episodes?id=${encodeURIComponent(e.id)}">${esc(e.title || e.id)}</a>
-        <div class="faint">${esc(dt(e.created_at))} · ${esc(SH_EST[e.status] || e.status || '')}${info ? ' · ' + esc(info) : ''}${e.youtube_id ? ' · ▶️ YouTube' : ''}${soc ? ' · ' + soc : ''}</div></div>
-        <div class="sh-ep-a">${e.preview_url ? `<a class="btn small" href="${esc(e.preview_url)}" target="_blank" rel="noopener">${I.ext}Смотреть</a>` : ''}
-        ${rec && e.v && e.v.plan ? `<a class="btn small" href="#/shorts?tab=desk&ep=${encodeURIComponent(e.id)}">🎛 Стол</a>` : ''}
-        <button class="btn small" data-tx="${esc(e.id)}" aria-expanded="false">📋 Тексты</button>
-        ${rec && ['preview_ready', 'partial'].includes(e.status) ? `<button class="btn small primary" data-pub="${esc(e.id)}">Опубликовать</button>` : ''}</div></div>
-        <div class="sh-tx" data-txbox="${esc(e.id)}" hidden></div>`; }).join('');
+    const fold = (t, sub, inner) => `<details class="card fold"><summary>${t}${sub ? ` <span class="faint">${sub}</span>` : ''}</summary><div class="card-b">${inner}</div></details>`;
     view.lastElementChild.outerHTML = `
-      <div class="card"><div class="card-h"><h2>Как идёт день</h2></div><div class="card-b"><ol class="sh-flow">
+      ${(d.directions || []).length ? (d.directions || []).map(dirCard).join('') : '<div class="card"><div class="empty"><b>Вертикальных направлений нет</b>Создай направление и поставь ему формат «вертикаль» — или попроси Claude</div></div>'}
+      ${fold('Как идёт день', 'от сценария до публикации', `<ol class="sh-flow">
         <li><b>≈ 14:00</b> сценарий длинных → сразу за ним КН1 пишет сценарий коротких из тех же сюжетов → суфлёр и файл в бот</li>
         <li><b>до записи</b> КН2 готовит вставки 9:16</li>
         <li><b>запись</b> длинные, потом короткие — 3 минуты вертикально, 4K 30 к/с → файл в папку коротких</li>
         <li><b>6–15 мин</b> КН3: расшифровка → дубли → монтажный план → рендер → превью в бот и сюда</li>
         <li><b>проверил</b> → «Опубликовать» → КН4: YouTube Shorts, Facebook, Instagram Reels, Telegram</li></ol>
-        <div class="faint">Процессы КН1–КН4 включены 19.12 (переключатели ниже). Публикация — только по кнопке «Опубликовать»; на YouTube ролик загружается закрытым — открываешь руками, как длинные. Длинные новости этот раздел не трогает.</div></div></div>
-      ${(d.directions || []).length ? (d.directions || []).map(dirCard).join('') : '<div class="card"><div class="empty"><b>Вертикальных направлений нет</b>Создай направление и поставь ему формат «вертикаль» — или попроси Claude</div></div>'}
-      <div class="card"><div class="card-h"><h2>Шаблоны кадра</h2><span class="faint">пресет ${esc(name)} · v${esc(pr ? pr.version : '?')}</span></div><div class="card-b">
-        <div class="sh-lays">${layouts}</div>
-        <div class="faint" style="margin-top:8px">Красным — зоны, которые закрывает интерфейс площадок (верх 0–288, низ ниже 1248, кнопки справа). Субтитры и вставки туда не заходят — это проверяет Студия при сохранении пресета.</div></div></div>
-      <div class="card"><div class="card-h"><h2>Пресет раскладок: версии</h2></div><div class="card-b">
-        <div class="sh-vers">${vers || '<span class="faint">версий нет</span>'}</div>
+        <div class="faint">Публикация — только по кнопке «Опубликовать»; на YouTube ролик загружается закрытым — открываешь руками, как длинные.</div>`)}
+      ${fold('Шаблоны кадра', `пресет ${esc(name)}, v${esc(pr ? pr.version : '?')}`, `<div class="sh-lays">${layouts}</div>
+        <div class="faint" style="margin-top:8px">Красным — зоны, которые закрывает интерфейс площадок (верх 0–288, низ ниже 1248, кнопки справа). Субтитры и вставки туда не заходят — это проверяет Студия при сохранении пресета.</div>`)}
+      ${fold('Пресет раскладок', 'версии и правка', `<div class="sh-vers">${vers || '<span class="faint">версий нет</span>'}</div>
         <details class="sh-json"><summary>Изменить пресет (JSON)</summary>
           <textarea class="input area" rows="18" data-json spellcheck="false">${esc(JSON.stringify(p, null, 2))}</textarea>
           <div class="foot"><input class="input" data-note placeholder="что поменял (для журнала версий)" style="flex:1">
             <button class="btn" data-check>Проверить</button><button class="btn primary" data-psave>Сохранить новой версией</button></div>
-          <div class="sh-errs" data-errs></div></details></div></div>
-      <div class="card"><div class="card-h"><h2>Шаги плана</h2><span class="faint">docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md, раздел 5</span></div><div class="card-b">
-        <table class="tbl sh-steps"><tbody>${steps}</tbody></table>
-        <div class="faint" style="margin-top:8px">Писать Claude: «Короткие новости, шаг N» — следующий шаг; «Короткие новости: …» — поправить; «Короткие новости, восстановление» — если что-то сломалось.</div></div></div>
-      ${eps ? `<div class="card"><div class="card-h"><h2>Выпуски коротких</h2></div><div class="card-b">${eps}</div></div>` : ''}`;
+          <div class="sh-errs" data-errs></div></details>`)}
+      ${fold('Шаги плана', '', `<div class="tbl-wrap"><table class="tbl sh-steps"><tbody>${steps}</tbody></table></div>
+        <div class="faint" style="margin-top:8px">Писать Claude: «Короткие новости, шаг N» — следующий шаг; «Короткие новости: …» — поправить; «Короткие новости, восстановление» — если что-то сломалось.</div>`)}`;
     const check = async (id, fresh) => {
       const box = view.querySelector(`[data-fold="${CSS.escape(id)}"]`), x = (d.directions || []).find(r => r.id === id);
       if (!box || !x || !x.folder_url) return;
@@ -3674,18 +3784,6 @@
         toast(r.same ? 'Без изменений — версия та же' : 'Сохранено: v' + r.version); route(); }
       catch (e) { errs.innerHTML = `<div class="note warnnote">${esc(e.message)}</div>`; }
     });
-    // (22.12, задача 69) «📋 Тексты»: заголовок, описание, Facebook, Telegram, закреп — посмотреть, поправить, скопировать
-    view.querySelectorAll('[data-tx]').forEach(b => b.addEventListener('click', () => {
-      const box = view.querySelector(`[data-txbox="${CSS.escape(b.dataset.tx)}"]`), open = box.hidden;
-      box.hidden = !open; b.setAttribute('aria-expanded', String(open));
-      if (open) shTexts(box, b.dataset.tx);
-    }));
-    view.querySelectorAll('[data-pub]').forEach(b => b.addEventListener('click', async () => {
-      if (!confirm('Опубликовать короткие? YouTube (Shorts), Facebook и Telegram — как включено у направления. Threads — нет.')) return;
-      b.disabled = true;
-      try { await api('/api/shorts/episodes/' + encodeURIComponent(b.dataset.pub) + '/publish', { body: {} }); toast('В очереди на публикацию'); route(); }
-      catch (e) { toast(e.message, true); b.disabled = false; }
-    }));
     view.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
       if (!confirm(`Вернуть пресет v${b.dataset.act}? Он станет действующим, текущий останется в списке.`)) return;
       try { await api('/api/shorts/presets/' + encodeURIComponent(name) + '/activate', { body: { version: Number(b.dataset.act) } }); toast('Вернул v' + b.dataset.act); route(); }
@@ -3760,7 +3858,7 @@
   // ранние просмотры против нарезок из длинных, «ссылки из шортсов» у длинных выпусков, заготовки экспериментов ----------
   // ---------- (19.12) вид коротких: плашки и заставка по дням (тест) и превью на фото последнего длинного выпуска ----------
   async function pageShortsLooks(view) {
-    view.innerHTML = head('Короткие новости · вид', 'Какие плашки и заставка будут в какой день и как они выглядят на настоящем фото выпуска', shTabs('looks')) + loading();
+    view.innerHTML = head('Короткие новости', 'Какие плашки и заставка будут в какой день и как они выглядят на настоящем фото выпуска', shTabs('looks')) + loading();
     let d;
     try { d = await api('/api/shorts/looks'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const wd = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
@@ -3788,7 +3886,7 @@
   }
 
   async function pageShortsStats(view) {
-    view.innerHTML = head('Короткие новости · статистика', 'Сколько набирают короткие и ведут ли они в длинный выпуск', shTabs('stats')) + loading();
+    view.innerHTML = head('Короткие новости', 'Сколько набирают короткие и ведут ли они в длинный выпуск', shTabs('stats')) + loading();
     let d;
     try { d = await api('/api/shorts/stats'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const nf = n => n == null ? '—' : Number(n).toLocaleString('ru-RU');
@@ -3848,7 +3946,7 @@
   const SH_LC = { host: '#6B7280', close: '#A3A9B3', split: '#3B6EA8', window: '#5B7F4A', voice: '#8A5A3B', card: '#E53935' };
   async function pageShortsDesk(view, params) {
     const eid = params.get('ep') || '';
-    view.innerHTML = head('Короткие новости · монтажный стол', 'Поправить готовый ролик без пересъёмки: шаблон кадра, вставки, плашки, слово в субтитрах', shTabs('desk')) + loading();
+    view.innerHTML = head('Короткие новости', 'Поправить готовый ролик без пересъёмки: шаблон кадра, вставки, плашки, слово в субтитрах', shTabs('desk')) + loading();
     if (!eid) {
       let d;
       try { d = await api('/api/shorts'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
@@ -3978,7 +4076,7 @@
         ? '<ul class="dir-does"><li>свой монтаж 9:16 (процессы КН1–КН4), длина ' + (x.v_seconds || 170) + ' с ± 5</li><li>шесть шаблонов кадра, субтитры не на лице, плашки сюжетов</li><li>монтаж длинных эту папку не смотрит</li></ul>'
         : doesHTML(x, d)}</div>
       <div class="dir-sec"><div class="dir-sec-t">Куда выйдет</div>${pubIcons(x, d)}</div>
-      <div class="foot"><a class="btn small" href="${x.format === 'vertical' ? '#/shorts' : '#/directions/edit?id=' + encodeURIComponent(x.id)}">${I.pencil}Изменить</a>
+      <div class="foot"><a class="btn small" href="${x.format === 'vertical' ? '#/shorts?tab=set' : '#/directions/edit?id=' + encodeURIComponent(x.id)}">${I.pencil}Изменить</a>
         ${x.episodes_30d ? `<a class="faint dir-n" href="#/episodes?dir=${encodeURIComponent(x.id)}">выпусков за 30 дней: ${x.episodes_30d}</a>` : ''}</div></div>`).join('');
     view.lastElementChild.outerHTML = (list.length ? `<div class="grid dirs">${cards}</div>`
       : `<div class="card"><div class="empty"><b>Направлений пока нет</b>Нажми «Новое направление» — выбери шаблон, и останется только название и папка</div></div>`) +
@@ -4044,7 +4142,7 @@
     }
     let x = isNew ? null : all.find(r => r.id === params.get('id'));
     if (!isNew && !x) { view.lastElementChild.outerHTML = failBox('Нет такого направления'); return; }
-    if (x && x.format === 'vertical') { location.hash = '#/shorts'; return; }   // короткие новости настраиваются в своём разделе (18.12)
+    if (x && x.format === 'vertical') { location.hash = '#/shorts?tab=set'; return; }   // короткие новости настраиваются в своём разделе (18.12)
     const blank = { id: '', name: '', enabled: true, mode: 'free', language: 'ru', minutes: 15, words_per_min: 130, shorts: 3, sources_on: false,
       style_prompt: '', delivery: 'opinion', inserts: ['card', 'quote', 'number', 'map', 'stock', 'wikimedia'], stock_sources: [], cut_pauses: true, pause_cut_ms: 700,
       pause_keep_ms: 150, cut_retakes: true, host_on_camera: true, fx_sfx: true, fx_bleep: true, fx_zoom: true, fx_denoise: true,
@@ -6726,6 +6824,7 @@
     if (page !== pageHome && !path.startsWith('/prompter') && !path.startsWith('/remote')) view.classList.add(wasDesk ? 'slide-in' : 'fade-in');
     view.addEventListener('animationend', () => view.classList.remove('slide-in', 'fade-in'), { once: true });
     page(view, new URLSearchParams(qs || ''));
+    showTab();
     if (page === pageOverview || page === pagePult) {
       state.timer = setInterval(() => { if (!document.hidden && !document.querySelector('.drawer')) page(view); }, 60000);
     }

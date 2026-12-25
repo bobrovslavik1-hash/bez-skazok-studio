@@ -168,56 +168,113 @@
  ],
  "episodes": [
   {
-   "id": "short_day-20261219-1900-vd",
+   "id": "short_day-20261225-1359-s1",
+   "direction_id": "short_day",
+   "mode": "sources",
+   "status": "script_ready",
+   "title": "Главное за 25 декабря: перемирие, газ и новые тарифы",
+   "created_at": "__AGO_1__",
+   "preview_url": null,
+   "youtube_id": null,
+   "v": {},
+   "social": {},
+   "kn2": {
+    "ready_n": 6,
+    "total": 7,
+    "maps": 1
+   },
+   "rehearsal": false,
+   "views": null,
+   "pct": null
+  },
+  {
+   "id": "short_day-20261224-1900-vd",
    "direction_id": "short_day",
    "mode": "vrec",
    "status": "preview_ready",
-   "title": "",
-   "created_at": "2026-12-19T11:29:33.424481+02:00",
+   "title": "Перемирие на 72 часа: что в нём и чего там нет",
+   "created_at": "__AGO_20__",
    "preview_url": "https://m/x.mp4",
    "youtube_id": null,
    "v": {
-    "check": {
-     "stats": {
-      "host_share": 0.55
-     },
-     "warnings": [
-      "w2"
-     ]
-    },
+    "duration": 151.2,
     "len_ok": false,
-    "duration": 13.1,
+    "plan": "p",
     "segments": 4
    },
-   "social": {}
+   "social": {},
+   "kn2": null,
+   "rehearsal": false,
+   "views": null,
+   "pct": null
   },
   {
-   "id": "short_day-20261218-1900-vb",
+   "id": "short_day-20261223-1200-s0",
+   "direction_id": "short_day",
+   "mode": "sources",
+   "status": "used",
+   "title": "Главное за 23 декабря",
+   "created_at": "__AGO_50__",
+   "preview_url": null,
+   "youtube_id": null,
+   "v": {},
+   "social": {},
+   "kn2": null,
+   "rehearsal": false,
+   "views": null,
+   "pct": null
+  },
+  {
+   "id": "short_day-20261223-1900-vb",
    "direction_id": "short_day",
    "mode": "vrec",
    "status": "published",
-   "title": "",
-   "created_at": "2026-12-18T09:29:33.353681+02:00",
+   "title": "Газ дорожает на границе: три цифры, которые стоит знать",
+   "created_at": "__AGO_49__",
    "preview_url": null,
    "youtube_id": "ShortB",
    "v": {
     "duration": 168.0
    },
-   "social": {}
+   "social": {},
+   "kn2": null,
+   "rehearsal": false,
+   "views": 1840,
+   "pct": 61.2
   },
   {
-   "id": "short_day-20261210-1900-va",
+   "id": "short_day-20261222-1900-va",
    "direction_id": "short_day",
    "mode": "vrec",
    "status": "published",
-   "title": "",
-   "created_at": "2026-12-11T11:29:33.353681+02:00",
+   "title": "Что решили в Брюсселе за одну ночь",
+   "created_at": "__AGO_74__",
    "preview_url": null,
    "youtube_id": "ShortA",
    "v": {
     "duration": 170.0
    },
-   "social": {}
+   "social": {},
+   "kn2": null,
+   "rehearsal": false,
+   "views": 940,
+   "pct": 48.7
+  },
+  {
+   "id": "short_day-20261221-1400-s9",
+   "direction_id": "short_day",
+   "mode": "sources",
+   "status": "script_ready",
+   "title": "Главное за 21 декабря",
+   "created_at": "__AGO_98__",
+   "preview_url": null,
+   "youtube_id": null,
+   "v": {},
+   "social": {},
+   "kn2": null,
+   "rehearsal": false,
+   "views": null,
+   "pct": null
   }
  ],
  "steps": [

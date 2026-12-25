@@ -1,0 +1,182 @@
+{
+ "direction": "short_day",
+ "vertical": true,
+ "from": "2026-12-26",
+ "to": "2027-01-24",
+ "days": 30,
+ "age": "d7",
+ "episodes": 12,
+ "before": 0,
+ "metrics": [
+  {
+   "key": "views",
+   "label": "Просмотры за первую неделю",
+   "unit": "n",
+   "v": 1840,
+   "was": null,
+   "chg": null,
+   "pp": false,
+   "n": 9,
+   "sub": "YouTube 920 · Facebook 610 · Instagram 240"
+  },
+  {
+   "key": "pct",
+   "label": "Досматривают",
+   "unit": "pct",
+   "v": 58.2,
+   "was": null,
+   "chg": null,
+   "pp": true,
+   "n": 9,
+   "sub": "YouTube · Facebook 41 %"
+  },
+  {
+   "key": "react",
+   "label": "Реакций на 1000 просмотров",
+   "unit": "x1000",
+   "v": 34.1,
+   "was": null,
+   "chg": null,
+   "pp": false,
+   "n": 12,
+   "sub": "у длинных 21,3"
+  },
+  {
+   "key": "coms",
+   "label": "Комментариев на 1000",
+   "unit": "x1000",
+   "v": 6.4,
+   "was": null,
+   "chg": null,
+   "pp": false,
+   "n": 12,
+   "sub": "у длинных 9,8"
+  },
+  {
+   "key": "subs",
+   "label": "Подписались с роликов",
+   "unit": "n",
+   "v": 26,
+   "was": null,
+   "chg": null,
+   "pp": false,
+   "n": 9,
+   "sub": "1,2 на 1000 просмотров"
+  },
+  {
+   "key": "clicks",
+   "label": "Перешли в длинный",
+   "unit": "n",
+   "v": 63,
+   "was": null,
+   "chg": null,
+   "pp": false,
+   "n": 1,
+   "sub": "2,9 на 1000 просмотров"
+  },
+  {
+   "key": "d1",
+   "label": "Просмотры за первые сутки",
+   "unit": "n",
+   "v": 1210,
+   "was": null,
+   "chg": null,
+   "pp": false,
+   "n": 12,
+   "sub": "все площадки, кроме Threads"
+  },
+  {
+   "key": "days",
+   "label": "Дни с коротким",
+   "unit": "text",
+   "v": "12 из 30",
+   "was": null,
+   "chg": null,
+   "pp": false,
+   "n": 17,
+   "sub": "пропущено 18"
+  }
+ ],
+ "say": [
+  "Досматривают 58 %: в норме.",
+  "Без короткого 18 дней из 30."
+ ],
+ "all": [],
+ "best": [
+  {
+   "id": "news-a",
+   "title": "Перемирие на пороге: что подписали в Женеве и что осталось за скобками",
+   "day": "2026-12-09",
+   "v": 2140,
+   "x": 4.5,
+   "deleted": false
+  },
+  {
+   "id": "news-b",
+   "title": "Курс, пенсии и газ: что изменится с января",
+   "day": "2026-12-03",
+   "v": 1630,
+   "x": 3.5,
+   "deleted": false
+  },
+  {
+   "id": "news-c",
+   "title": "Почему Европа спорит о замороженных активах",
+   "day": "2026-12-14",
+   "v": 961,
+   "x": 2.0,
+   "deleted": false
+  }
+ ],
+ "worst": [
+  {
+   "id": "news-d",
+   "title": "Итоги недели: коротко о главном",
+   "day": "2026-12-21",
+   "v": 122,
+   "x": 0.3,
+   "deleted": false
+  },
+  {
+   "id": "news-e",
+   "title": "Удар по порту и ответ Киева",
+   "day": "2026-12-18",
+   "v": 187,
+   "x": 0.4,
+   "deleted": false
+  },
+  {
+   "id": "news-f",
+   "title": "Что не так с бюджетом на 2027 год",
+   "day": "2026-12-11",
+   "v": 240,
+   "x": 0.5,
+   "deleted": false
+  }
+ ],
+ "dirs": [
+  {
+   "id": "news",
+   "name": "Без сказок — новости",
+   "vertical": false,
+   "n": 17
+  },
+  {
+   "id": "short_day",
+   "name": "Короткие новости",
+   "vertical": true,
+   "n": 12
+  },
+  {
+   "id": "automation",
+   "name": "Автоматизация",
+   "vertical": false,
+   "n": 2
+  }
+ ],
+ "window": 30,
+ "windows": [
+  7,
+  30
+ ]
+}

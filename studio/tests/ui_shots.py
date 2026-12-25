@@ -2,7 +2,7 @@
 # Ответы API — из studio/tests/fixtures/ui/<путь>.json (снятые с настоящей Студии), иначе пустые.
 # Скрины — в /tmp/ui_shots; ошибки страницы (pageerror) — в выводе, код выхода 1, если они есть.
 #   python3 studio/tests/ui_shots.py [страница …]
-import json, os, sys
+import datetime, json, os, re, sys
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -13,12 +13,17 @@ PAGES = ['/', '/episodes', '/prompter', '/stats', '/directions', '/sources', '/c
 ONLY = sys.argv[1:] or PAGES
 
 
-def fixture(path):
+def fixture(path, query=''):
     name = path.strip('/').replace('/', '_') or 'root'
     f = os.path.join(FIX, name + '.json')
+    m = re.search(r'(?:^|&)direction=([\w-]+)', query)      # разные ответы на разные направления: <путь>__<направление>.json (FX_<направление>=имя — подменить)
+    if m:
+        g = os.path.join(FIX, f"{name}__{os.environ.get('FX_' + m.group(1), m.group(1))}.json")
+        f = g if os.path.exists(g) else f
     if os.path.exists(f):
         with open(f, encoding='utf-8') as fh:
-            return json.load(fh)
+            now = datetime.datetime.now(datetime.timezone.utc)      # "__AGO_20__" в фикстуре — «20 часов назад» от сейчас
+            return json.loads(re.sub(r'__AGO_(\d+)__', lambda m: (now - datetime.timedelta(hours=int(m.group(1)))).isoformat(), fh.read()))
     return None
 
 
@@ -39,7 +44,7 @@ def route(r):
             return r.fulfill(path=os.environ['WALL_PHOTO'])
         if path == '/api/me':
             return r.fulfill(json=fixture(path) or {'user': {'name': 'alex', 'login': 'alex', 'role': 'owner'}, 'version': {'commit': 'test'}})
-        data = fixture(path)
+        data = fixture(path, u.partition('?')[2])
         return r.fulfill(json=data if data is not None else {})
     return r.fulfill(status=404)
 
@@ -53,12 +58,12 @@ with sync_playwright() as p:
         pg.on('pageerror', lambda e, vw=vw: errs.append(f'{vw}: {e}'))
         th = os.environ.get('THEME')
         if th:
-            pg.add_init_script("localStorage.setItem('studio-theme', '%s')" % th)
+            pg.add_init_script("localStorage.setItem('studio-theme-v2', '1'); localStorage.setItem('studio-theme', '%s')" % th)   # libris-day — светлая
         pg.route('http://studio.test/**', route)
         for path in ONLY:
             pg.goto('http://studio.test/#' + path)
             pg.wait_for_timeout(900)
-            name = (path.strip('/') or 'overview').replace('/', '_')
+            name = re.sub(r'[^\w-]+', '_', path.strip('/') or 'overview')
             pg.screenshot(path=f'{OUT}/{vw}_{name}.png', full_page=bool(os.environ.get('FULL')))  # FULL=1 — страница целиком
         pg.close()
     b.close()
