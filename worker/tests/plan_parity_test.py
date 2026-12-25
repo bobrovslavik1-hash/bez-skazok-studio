@@ -30,7 +30,7 @@ NEWS = dict(id='news', name='Без сказок — новости', brand_colo
             cut_pauses='TRUE', cut_retakes='TRUE', host_on_camera='TRUE', fx_zoom='FALSE', fx_multicam='FALSE', fx_keyguard='FALSE', fx_ins_look='FALSE', fx_short_inserts='FALSE', fx_sub_fix='FALSE', fx_media='FALSE',
             **{k: 'TRUE' for k in ('fx_sfx fx_bleep fx_denoise fx_speedup fx_shorts_fit fx_long_inserts fx_smart_anchors fx_clean_shots fx_pip_docs fx_exit fx_read_time '
                                    'fx_file_check fx_anchor_order fx_fast_redo fx_pip_mix fx_soft_cuts fx_align fx_max_host fx_stinger fx_stinger_gap fx_retake_window '
-                                   'fx_chunk_by_cuts fx_hidden_pauses fx_stinger_quiet fx_review_reel fx_short_chunks fx_corner fx_script_align fx_audio_master').split()})
+                                   'fx_chunk_by_cuts fx_hidden_pauses fx_stinger_quiet fx_review_reel fx_short_chunks fx_corner fx_script_align fx_audio_master fx_render_par').split()})
 FLAGS = [k for k, v in NEWS.items() if v in ('TRUE', 'FALSE')]
 
 

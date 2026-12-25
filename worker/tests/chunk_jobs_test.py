@@ -1,9 +1,10 @@
 """Сборка длинного выпуска быстрее (25.12, задача 85): два куска сразу и звук рядом с картинкой — ролик тот же до бита.
 Настоящий монтаж (do_render) на синтетике: 110 с записи (счётчик кадров + тон), 8 склеек, вставки, «Радар», громкость −14 LUFS; кусок = 25 с.
-1) по одному, звук после картинки (как было) → по два, звук рядом: картинка и звук в файле одинаковые до бита;
+1) по очереди (как было, edl.par = 0) → по два куска, звук рядом с картинкой, проверка файла и нарезка мест рядом с шортсом:
+   картинка и звук в файле одинаковые до бита, ответ тот же;
 2) ход выпуска: проценты только растут, подпись «готово 1 из 3 кусков, по 2 сразу»;
 3) кусок рядом с другим не собрался (не хватило памяти) — дальше по одному, ролик тот же;
-4) звук рядом не собрался — сводим после картинки, ролик тот же;
+4) звук или проверка файла рядом не вышли — делаем после, ролик и ответ те же;
 5) сборка упала совсем — ни одного FFmpeg в фоне не остаётся;
 6) chunk_jobs: ядер меньше четырёх или мало памяти — по одному; CHUNK_JOBS=1 — как раньше.
 Запуск: python3 worker/tests/chunk_jobs_test.py (нужны ffmpeg, Pillow, numpy; сервер монтажа и браузер не нужны)."""
@@ -34,10 +35,10 @@ def ffmpegs():
     return [ln for ln in p.stdout.splitlines() if 'ffmpeg' in ln]
 
 
-def edl(d):
+def edl(d, **kw):
     e = base.plan(KEEP, 58900, d)
-    e['shorts'] = []
-    return dict(e, chunk_s=25, audio_master=True, sfx=True)
+    return dict(e, chunk_s=25, audio_master=True, sfx=True, file_check=True, review_reel=True, **kw,
+                review=[{'at_ms': 9000, 'why': 'склейка', 'prio': 3}, {'at_ms': 40000, 'why': 'дубль', 'prio': 2}])
 
 
 def main():
@@ -56,9 +57,9 @@ def main():
         eps.append(ep)
         shutil.rmtree(app.epdir(ep), ignore_errors=True)
         os.link(src, os.path.join(app.epdir(ep), 'raw.mp4'))
-        os.environ['CHUNK_JOBS'], app.AUDIO_PAR = str(jobs), par
+        os.environ['CHUNK_JOBS'] = str(jobs)
         t = time.time()
-        r = app.do_render(ep, edl(d))
+        r = app.do_render(ep, edl(d, **({} if par else {'par': 0})))
         return r, os.path.join(app.epdir(ep, 'out'), 'final.mp4'), time.time() - t
 
     # 1) как было и по-новому
@@ -66,8 +67,10 @@ def main():
     c1 = r1['chunks']
     n = c1['chunks']
     assert c1['mode'] == 'cuts' and n >= 3 and c1['reused'] == 0 and 'jobs' not in c1, c1
-    assert r1['audio_master'].get('i_out') is not None, r1['audio_master']
+    assert r1['audio_master'].get('i_out') is not None and r1['timing']['par'] is False, (r1['audio_master'], r1['timing'])
     v1, a1 = md5(f1, 'v'), md5(f1, 'a')
+    fc1, rv1 = dict(r1['file_check'], secs=0), dict(r1['review'], secs=0, url='')
+    assert fc1['info']['lufs'] and rv1['n'] == 2 and len(r1['shorts']) == 1, (fc1, rv1, r1['shorts'])
 
     seen, prog0 = [], app.prog
     app.prog = lambda jid=None, bar=None, **kw: seen.append(kw)
@@ -84,7 +87,23 @@ def main():
     assert c2['redo'] == c1['redo'], (c1['redo'], c2['redo'])
     assert md5(f2, 'v') == v1, 'картинка другая'
     assert md5(f2, 'a') == a1, 'звук другой'
+    # проверка файла и нарезка мест шли рядом с шортсом — ответ тот же
+    assert dict(r2['file_check'], secs=0) == fc1 and dict(r2['review'], secs=0, url='') == rv1 and r2['timing']['par'] is True, (r2['file_check'], fc1, r2['review'], rv1)
+    sh_ = [os.path.join(os.path.dirname(f), 'short_1.mp4') for f in (f1, f2)]
+    assert md5(sh_[0], 'v') == md5(sh_[1], 'v')
     print('1) по одному %.0f с → по два и звук рядом %.0f с; картинка и звук те же до бита' % (t1, t2))
+
+    # кадры для проверки: по несколько сразу — в том же порядке и те же
+    ask = [{'marker': str(i), 't_ms': 3000 + i * 7000} for i in range(12)] + [{'marker': 'за концом', 't_ms': 999000}]
+    cpu0 = os.cpu_count
+    try:
+        os.cpu_count = lambda: 1
+        fr1 = app.do_frames(eps[-1], ask, 320)['frames']
+        os.cpu_count = lambda: 4
+        fr4 = app.do_frames(eps[-1], ask, 320)['frames']
+    finally:
+        os.cpu_count = cpu0
+    assert [x['marker'] for x in fr1] == [str(i) for i in range(12)] and fr1 == fr4, ([x['marker'] for x in fr1], [x['marker'] for x in fr4])
 
     # 2) ход
     pcts = [k['pct'] for k in seen if k.get('pct') is not None and k['pct'] <= 86]
@@ -121,14 +140,22 @@ def main():
             fails.append(1)
             raise RuntimeError('ffmpeg: проба — звук')
         return sh0(cmd, timeout, track)
-    app.sh = sh_snd
+    fc0, bad = app.file_check, []
+
+    def fc_bad(*a, **k):
+        if not bad:
+            bad.append(1)
+            raise RuntimeError('проба — проверка рядом упала')
+        return fc0(*a, **k)
+    app.sh, app.file_check = sh_snd, fc_bad
     try:
         r4, f4, _ = go('snd', 2, True)
     finally:
-        app.sh = sh0
+        app.sh, app.file_check = sh0, fc0
     assert fails and r4['chunks']['sound'] == 'после', r4['chunks']
     assert md5(f4, 'v') == v1 and md5(f4, 'a') == a1
-    print('4) звук рядом не собрался — свели после картинки, ролик тот же')
+    assert bad and dict(r4['file_check'], secs=0) == fc1, r4['file_check']
+    print('4) звук и проверка файла рядом не вышли — сделали после, ролик и ответ те же')
 
     # 5) упало всё: и по кускам, и одним заходом — в фоне ничего не работает
     def sh_all(cmd, timeout=None, track=None):

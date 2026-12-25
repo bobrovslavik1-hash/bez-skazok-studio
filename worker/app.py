@@ -5937,7 +5937,8 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                 def tick(f_, sp_, _t):
                     got[i] = (sl * (f_ or 0), sp_ or 0)
                     n_ = sum(1 for x in fut.values() if x.done())
-                    prog(jid, label='Собираю видео: готово %d из %s, по %d сразу' % (n_, pieces(len(todo)).replace('кусок', 'куска'), jobs), chunk=[min(len(todo), n_ + 1), len(todo)],
+                    prog(jid, label='Собираю видео: готово %d из %d %s, по %d сразу' % (n_, len(todo), 'куска' if len(todo) % 10 == 1 and len(todo) % 100 != 11 else 'кусков', jobs),
+                         chunk=[min(len(todo), n_ + 1), len(todo)],
                          pct=round(p0 + (pv - p0) * min(1.0, sum(x[0] for x in list(got.values())) / need_s), 1),
                          speed_x=round(sum(x[1] for k, x in list(got.items()) if k in fut and not fut[k].done()), 2) or None)
                 sh(b_['args'] + ['-filter_complex_script', b_['script'], '-map', '[vc]', '-an'] + VENC + [b_['part'] + '.tmp.mp4'], timeout=3 * 3600, track=(sl, tick))
@@ -6020,7 +6021,8 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
             print('картинка и голос разошлись: %+d кадров к %s' % (lag, _mmss(lag_at)), flush=True)
         tv, ta = time.time() - tv, time.time()
         pa = pv + (p1 - pv) * 0.7
-        prog(jid, label='Свожу звук: голос, звуки монтажа, писк' + (' — на весь ролик' if edit else ''), pct=round(pv, 1), chunk=None)
+        if not (side and snd['fut'].done()):      # звук, собранный рядом с картинкой, уже готов — показывать нечего
+            prog(jid, label='Свожу звук: голос, звуки монтажа, писк' + (' — на весь ролик' if edit else ''), pct=round(pv, 1), chunk=None)
         ok_ = False
         if side:
             try:
@@ -6154,13 +6156,17 @@ async def render(req: Request):
 def do_frames(ep, items, width, file=''):
     name = file if re.fullmatch(r'short_\d+\.mp4', str(file or '')) else 'final.mp4'  # кадры из шортса — по имени файла
     final = os.path.join(epdir(ep, 'out'), name)
-    res = []
-    for it in (items or [])[:120]:
+
+    def grab(it):
         t = max(0.0, float(it.get('t_ms', 0)) / 1000)
         p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.3f' % t, '-i', final, '-frames:v', '1', '-vf', 'scale=%d:-2' % width,
                             '-q:v', '5', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'], capture_output=True, timeout=60)
         if p.returncode == 0 and p.stdout:
-            res.append({'marker': str(it.get('marker')), 't_ms': int(t * 1000), 'b64': base64.b64encode(p.stdout).decode()})
+            return {'marker': str(it.get('marker')), 't_ms': int(t * 1000), 'b64': base64.b64encode(p.stdout).decode()}
+        return None
+    # 25.12: кадр — это распаковка нескольких секунд ролика до него; по одному 60 кадров шли 40 с, по четыре — в разы быстрее. Порядок прежний
+    with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1)), thread_name_prefix='frame') as ex:
+        res = [x for x in ex.map(grab, (items or [])[:120]) if x]
     return {'frames': res}
 
 
