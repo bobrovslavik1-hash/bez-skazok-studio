@@ -135,6 +135,13 @@
     "old": "const missWhy = {}; missed.forEach(x => { missWhy[String(x.marker)] = whyOf(x); });\n",
     "new": "const missWhy = {}; missedAll.forEach(x => { missWhy[String(x.marker)] = whyOf(x); });\n",
     "why": "«Пропустил сюжет — без его вставок»"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "return [{ json: { text: msg.slice(0, 4000), episode_id: e.episode_id, insert_log } }];\n",
+    "new": "// 25.12 (задача 86): Telegram берёт до 4096 видимых знаков (без тегов и адресов ссылок). Обрыв посередине тега — и сообщение с кнопками не приходит совсем.\n// Слишком длинное укорачиваем целыми строками с конца (главы, описание, списки); ссылки, заголовок и «файл с ошибкой» остаются\nconst seen = (t) => t.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot);/g, '.').length;\nconst fit = (t, max) => {\n  const L = t.split('\\n'), must = (x) => /Готово превью|Файл с ошибкой|По расписанию этот выпуск|Не прочитан|Число не как|Смотреть выпуск|Нарезка мест|Шортс \\d|Заголовок:/.test(x);\n  for (let i = L.length - 1; i > 0 && seen(L.join('\\n')) > max; i--) if (!must(L[i])) L.splice(i, 1);\n  return L.join('\\n');\n};\nreturn [{ json: { text: fit(msg, 4000), episode_id: e.episode_id, insert_log } }];\n",
+    "why": "«Пропустил сюжет — без его вставок»"
    }
   ]
  }

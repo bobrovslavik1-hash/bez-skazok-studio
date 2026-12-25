@@ -112,4 +112,12 @@ const items = (script.inserts || []).filter(x => x && x.marker != null).map(x =>
 const cnt = (v) => items.filter(r => r.st === v).length;
 const insert_log = { v: 1, at: new Date().toISOString(), total: items.length, placed: cnt('встала') + cnt('проверь место'), missed: cnt('не встала'), no_file: cnt('нет файла'),
   removed_by_check: cnt('убрана проверкой'), removed_before_rec: cnt('убрана до записи'), prechecked: !!(qc0 && qc0.pre), low_conf: cnt('проверь место'), rebuilt: !!(qc0 && qc0.fix), qc_ok: qcOk, items };
-return [{ json: { text: msg.slice(0, 4000), episode_id: e.episode_id, insert_log } }];
+// 25.12 (задача 86): Telegram берёт до 4096 видимых знаков (без тегов и адресов ссылок). Обрыв посередине тега — и сообщение с кнопками не приходит совсем.
+// Слишком длинное укорачиваем целыми строками с конца (главы, описание, списки); ссылки, заголовок и «файл с ошибкой» остаются
+const seen = (t) => t.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot);/g, '.').length;
+const fit = (t, max) => {
+  const L = t.split('\n'), must = (x) => /Готово превью|Файл с ошибкой|По расписанию этот выпуск|Не прочитан|Число не как|Смотреть выпуск|Нарезка мест|Шортс \d|Заголовок:/.test(x);
+  for (let i = L.length - 1; i > 0 && seen(L.join('\n')) > max; i--) if (!must(L[i])) L.splice(i, 1);
+  return L.join('\n');
+};
+return [{ json: { text: fit(msg, 4000), episode_id: e.episode_id, insert_log } }];
