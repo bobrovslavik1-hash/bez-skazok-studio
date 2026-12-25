@@ -171,7 +171,7 @@ for svc, x in have.items():
 PY
 while read -r NOW NAME DIGEST; do
   if [ "$NOW" != "$NAME" ]; then
-    sed -i "s|image: *$(sed 's/[.[\*^$|]/\\&/g' <<<"$NOW") *$|image: $NAME|" docker-compose.yml docker-compose.override.yml && echo "   $NAME — работала она, в настройках была $NOW"
+    sed -i "s|image: *$(sed 's/[.[\*^$|]/\\&/g' <<<"$NOW") *\(#.*\)\?$|image: $NAME|" docker-compose.yml docker-compose.override.yml && echo "   $NAME — работала она, в настройках была $NOW"
   fi
   case "$NAME $DIGEST" in *@*" "*|*" -") ;; *) docker pull -q "$DIGEST" </dev/null >/dev/null 2>&1 && docker tag "$DIGEST" "$NAME" && echo "   $NAME — по отпечатку" ;; esac
 done < "$W/images"
