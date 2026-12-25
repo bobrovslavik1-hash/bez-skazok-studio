@@ -40,6 +40,18 @@ const f1 = run(sk, [], { yt_description: 'Финляндия сбила раке
 ok(f1.includes('⏭ <b>Не прочитан сюжет:</b> «Россия изнутри: призыв 286 тысяч на 2027 год» — без его вставок, номера сюжетов идут подряд. В описании он упомянут — поправь перед публикацией.\n'), 'пропущенный сюжет назван, описание проверено');
 ok(f1.includes('Не встали 1 из 41') && !f1.includes('№39') && !f1.includes('№109'), 'его вставки — не в списке «Не встали»');
 ok(!run(sk, [], { yt_description: 'Финляндия сбила ракету.' }).includes('В описании') && !a.includes('Не прочитан'), 'в описании нет — не пишем; прочитано всё — строки нет');
+// 25.12 (задача 86): длинное сообщение укорачиваем целыми строками — иначе Telegram не примет оборванный тег и превью с кнопками не придёт
+const many = { inserts_missed: Array.from({ length: 30 }, (_, i) => ({ marker: String(i + 1), why: 'длинная причина, почему вставка номер ' + i + ' не встала на своё место в этом выпуске' })), low_conf: Array.from({ length: 90 }, (_, i) => ({ marker: String(i), at_ms: i * 30000 })) };
+const longSc = { yt_title: 'Заголовок выпуска', yt_description: 'Описание. '.repeat(60) }, link = 'https://media.example/' + 'x'.repeat(260);
+const g1 = run(many, [], longSc, { shorts: [1, 2, 3].map(i => ({ url: link + i })), srt_url: link + 's', final_url: link + 'f', review: { url: link + 'r', n: 9, duration_ms: 60000 }, file_check: { stop: ['чёрные кадры 12 с у 3:10'], warn: [] } });
+const tags = (t) => [...t.matchAll(/<(\/?)([a-z]+)[^<>]*>/g)].every((m, i, a) => m[1] ? a.slice(0, i).filter(x => x[2] === m[2] && !x[1]).length >= a.slice(0, i + 1).filter(x => x[2] === m[2] && x[1]).length : true)
+  && (t.match(/<[a-z]/g) || []).length === (t.match(/<\//g) || []).length && !/<[^>]*$/.test(t);
+const vis = (t) => t.replace(/<[^>]+>/g, '').length;
+const g2 = run({ ...many, low_conf: Array.from({ length: 500 }, (_, i) => ({ marker: String(i), at_ms: i * 3000 })) }, [], longSc, { shorts: [1, 2, 3].map(i => ({ url: link + i })), final_url: link + 'f', review: { url: link + 'r', n: 9, duration_ms: 60000 }, file_check: { stop: ['чёрные кадры 12 с у 3:10'], warn: [] } });
+ok(g1.length > 4000 && vis(g1) <= 4000 && tags(g1), 'длинное из-за ссылок: ничего не пропало, теги закрыты (' + g1.length + ', видимых ' + vis(g1) + ')');
+ok(vis(g2) <= 4000 && tags(g2) && !g2.includes('Проверь место вставок') && g2.includes('Не встали 30'), 'длиннее 4000 видимых: ушли целые строки, теги закрыты (' + vis(g2) + ')');
+ok(['Файл с ошибкой', 'Смотреть выпуск', 'Нарезка мест для проверки', 'Шортс 3', '<b>Заголовок:</b>'].every(x => g1.includes(x) && g2.includes(x)), 'длинное: ссылки, заголовок и «файл с ошибкой» на месте');
+ok([a, b, f1].every(tags), 'обычное: теги закрыты, строки не тронуты');
 // 25.12 (задача 86): число прозвучало не так, как в сценарии
 const m1 = run({}, [], {}, { misread: [{ at_ms: 263150, said: '436', script: '346' }] });
 ok(m1.includes('🔢 <b>Число не как в сценарии:</b> 4:23 — «436», в сценарии «346». Послушай это место.\n'), 'оговорка в числе — где, что сказал и что в сценарии');
