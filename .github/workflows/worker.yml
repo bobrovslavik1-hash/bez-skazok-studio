@@ -28,6 +28,8 @@ jobs:
           MIN: ${{ inputs.only }}
         run: |
           mkdir -p /tmp/bench
-          docker run --rm --memory 4600m -v "$PWD":/repo:ro -v /tmp/bench:/bench -e PYTHONDONTWRITEBYTECODE=1 \
-            -e BENCH_FULL=1 -e BENCH_PAR=1,2,3 -e BENCH_NOISE=1 w python /repo/worker/tests/speed_bench.py /bench "${MIN:-12}" 2>&1 | tee /tmp/bench.log
-          { echo '```'; grep -E "запись|---|всего_с|способ" /tmp/bench.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          case "$MIN" in
+            light*) docker run --rm --memory 4600m -v "$PWD":/repo:ro -v /tmp/bench:/bench -e PYTHONDONTWRITEBYTECODE=1 w python /repo/worker/tests/light_bench.py /bench 40 2>&1 | tee /tmp/bench.log ;;
+            *) docker run --rm --memory 4600m -v "$PWD":/repo:ro -v /tmp/bench:/bench -e PYTHONDONTWRITEBYTECODE=1 \
+                 -e BENCH_FULL=1 -e BENCH_PAR=1,2,3 -e BENCH_NOISE=1 w python /repo/worker/tests/speed_bench.py /bench "${MIN:-12}" 2>&1 | tee /tmp/bench.log ;;
+          esac
