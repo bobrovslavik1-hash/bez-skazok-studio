@@ -171,7 +171,7 @@ shift; [ "$1" = -f ] && exit 0
 case "$1" in
   ps) echo c1 ;;
   exec) shift; [ "$1" = -T ] && shift
-    if [ "$1" = postgres ]; then shift 2; a=(); while [ $# -gt 0 ]; do case "$1" in -U|-d) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec {PSQL} "${{a[@]}}"; fi
+    if [ "$1" = postgres ]; then [ -f {W}/nodb ] && exit 1; shift 2; a=(); while [ $# -gt 0 ]; do case "$1" in -U|-d) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec {PSQL} "${{a[@]}}"; fi
     echo 0 ;;
 esac
 exit 0
@@ -234,9 +234,23 @@ def sign(sha, mode='forward', secret=None, tamper=None):
 
 
 if os.geteuid() == 0:
+    db.x('DELETE FROM studio_settings WHERE key = %s', (release.PERMIT,))
+    MARK = os.path.join(DIR, '.deploy-signed')
     r, now = update()
     check(r.returncode == 0 and now == first, 'обычный запуск без новостей' + ('' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-500:]))
     check(oct(os.stat(os.path.join(DIR, '.env')).st_mode & 0o777) == '0o600', 'права .env исправлены: читает только root')
+    zero = push({'studio/app/main.py': 'v1а'}, 'до первой подписи')
+    open(W + '/nodb', 'w').close()
+    check(update()[1] == first, 'база не ответила — неподписанное не берём даже до первой подписи')
+    os.remove(W + '/nodb')
+    check(update()[1] == zero and not os.path.exists(MARK), 'подпись ещё ни разу не ставили — сервер берёт main, как раньше: первая выкладка не запрёт дверь')
+    sign(zero, secret='другой-секрет-1234567890123456')
+    update()
+    check(not os.path.exists(MARK), 'чужая подпись её не включает')
+    sign(zero)
+    update()
+    check(os.path.exists(MARK), 'первая настоящая подпись — и дальше только подписанное')
+    db.x('DELETE FROM studio_settings WHERE key = %s', (release.PERMIT,))
     docs = push({'docs/a.md': 'два', 'README.md': 'текст'}, 'только документы')
     _, now = update()
     check(now == docs, 'документы пришли без подписи')
@@ -281,6 +295,11 @@ if os.geteuid() == 0:
     check(update()[1] == c2, 'на откате документы вперёд не тянут')
     sign(d3)
     check(update()[1] == d3, 'подписали новый код — откат кончился')
+    # сервер подняли из копии кода (restore.sh --code, GitHub лежал): своего коммита в main нет
+    git(SRC, 'checkout', '-q', '--orphan', 'из-копии')
+    git(SRC, 'commit', '-q', '-m', 'Код из копии')
+    git(SRC, 'branch', '-q', '-M', 'main')
+    check(update()[1] == d3, 'код был из копии, GitHub ожил — сервер вернулся на последний подписанный коммит')
     # чужой переписал историю main (force push)
     git(DEV, 'checkout', '-q', '--orphan', 'другая')
     git(DEV, 'commit', '-q', '-m', 'переписал историю')

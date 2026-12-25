@@ -192,7 +192,7 @@ if [ -f "$SEC" ] && [ ! -f "$SEC2" ]; then
   printf '/etc/ssh/sshd_config.d/\n' >> "$DIR/.security-expected"
   SSHD_DROP=/etc/ssh/sshd_config.d/00-studio-hardening.conf
   printf '# Студия «Без сказок» (18.12, задача 62): защита входа по SSH. Пароль и root не трогаем (SSH-ключа у Алекса пока нет).\nMaxAuthTries 3\nLoginGraceTime 30\nMaxStartups 10:30:60\nX11Forwarding no\nPermitEmptyPasswords no\nClientAliveInterval 300\nClientAliveCountMax 2\n' > "$SSHD_DROP"
-  mkdir -p -m 755 /run/sshd   # Ubuntu 24.04 создаёт её, только когда кто-то подключён; без неё sshd -t падает (репетиция 25.12)
+  mkdir -p /run/sshd   # Ubuntu 24.04 создаёт её, только когда кто-то подключён; без неё sshd -t падает (репетиция 25.12)
   if sshd -t >>"$LOG" 2>&1; then
     systemctl reload ssh >>"$LOG" 2>&1 || systemctl reload sshd >>"$LOG" 2>&1 || true
     log "SSH: 3 попытки на соединение, 30 с на вход, без X11 (00-studio-hardening.conf)"
@@ -310,20 +310,23 @@ fi
 # работает, а не из нового. Папки studio, worker и deploy те же до байта (правка документов) — подпись не нужна: запускать в них нечего.
 # Подписан не последний коммит — берём подписанный. Подписан откат — стоим на нём, пока не подпишут новый код. Студия лежит, а выложить надо —
 # полный номер коммита в /opt/n8n/.deploy-allow (от root): он главнее подписи, которая была до него.
-DW=$DIR/.deploy-waiting
+# Включается сама с первой настоящей подписи (.deploy-signed): до неё сервер берёт main, как раньше, — иначе неудачная первая выкладка заперла бы дверь.
+DW=$DIR/.deploy-waiting; SG=$DIR/.deploy-signed
 NOW_C=$(git rev-parse HEAD); MAIN_C=$(git rev-parse origin/main); TARGET=""; HOW=""
 same_code() { local t; for t in studio worker deploy; do [ "$(git rev-parse -q --verify "$1:$t")" = "$(git rev-parse -q --verify "HEAD:$t")" ] || return 1; done; }
 in_main() { [ -n "$1" ] && git merge-base --is-ancestor "$1" origin/main 2>/dev/null; }
-SIGNED=$(printf "SELECT value FROM studio_settings WHERE workspace_id = 'main' AND key = 'deploy:permit';\n" |
-  ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ) |
-  python3 -I "$SRC/deploy/signed.py" check --env "$DIR/studio.env" 2>/dev/null)
+PMT=$(printf "SELECT coalesce((SELECT value::text FROM studio_settings WHERE workspace_id = 'main' AND key = 'deploy:permit'), '-');\n" |
+  ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -tA -U "$PG_USER" -d "$PG_DB" 2>/dev/null ))
+SIGNED=$(python3 -I "$SRC/deploy/signed.py" check --env "$DIR/studio.env" 2>/dev/null <<<"$PMT")
+[ -n "$SIGNED" ] && [ ! -f "$SG" ] && touch "$SG" && log "подпись работает — дальше сервер берёт с GitHub только подписанный код"
 [ -n "$SIGNED" ] && [ "$SIGNED" = "$(cat "$DIR/.deploy-skip" 2>/dev/null)" ] && SIGNED=""
 P=""; MODE=""; read -r P MODE _ <<<"$SIGNED"
 if [ "$MODE" = rollback ] && in_main "$P"; then
   [ "$P" != "$NOW_C" ] && TARGET=$P && HOW="откат, подписан"
 elif [ "$NOW_C" != "$MAIN_C" ]; then
   if git merge-base --is-ancestor HEAD origin/main && same_code origin/main; then TARGET=$MAIN_C; HOW="только документы"
-  elif [ "$P" != "$NOW_C" ] && in_main "$P" && git merge-base --is-ancestor HEAD "$P"; then TARGET=$P; HOW="подписан"; fi
+  elif [ "$P" != "$NOW_C" ] && in_main "$P" && { git merge-base --is-ancestor HEAD "$P" || ! in_main "$NOW_C"; }; then TARGET=$P; HOW="подписан"   # второе — код был из копии
+  elif [ "$PMT" = - ] && [ ! -f "$SG" ]; then TARGET=$MAIN_C; HOW="подпись ещё ни разу не ставили"; fi   # база не ответила — это не «-»
 fi
 A=$(tr -d '[:space:]' < "$DIR/.deploy-allow" 2>/dev/null)
 if [ -n "$A" ]; then
