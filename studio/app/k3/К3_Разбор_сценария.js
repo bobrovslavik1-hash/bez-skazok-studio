@@ -68,6 +68,14 @@ else {
   }
   if (risky.length > 25) facts += '\n…и ещё ' + (risky.length - 25);
 }
+// 26.12 (задача 87): Telegram берёт до 4096 видимых знаков; обрыв посередине ссылки — и «Лист фактов» не приходит совсем. Длинный режем целыми пунктами
+const factsFit = (max) => {
+  const seen = (t) => t.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot);/g, '.').length;
+  if (seen(facts) <= max) return facts;
+  const [head, ...items] = facts.split(/\n(?=🟡 |🔴 )/), keep = [];
+  for (const x of items) { if (seen([head, ...keep, x].join('\n')) > max - 20) break; keep.push(x); }
+  return [head, ...keep].join('\n') + '\n…и ещё ' + (risky.length - keep.length);
+};
 // --- шортсы: начало и конец должны дословно стоять в тексте, иначе монтаж их не найдёт ---
 // Выбор модели не трогаем, пока шортс не длиннее ~2,5 мин (YouTube принимает до 3 мин, монтаж — до 180 с).
 // Конец, которого нет в тексте (или слишком длинный шортс), ставим сами: последний конец предложения в пределах сюжета, до ~1 мин.
@@ -151,7 +159,7 @@ const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
 return [{
   json: {
     episode_id: c.episode_id, direction_id: c.direction_id, mode: c.mode, minutes: c.minutes, topic: c.topic, chat_id: c.chat_id,
-    title: s.title || '', words, facts_text: memNote ? facts.slice(0, 4000 - memNote.length) + memNote : facts.slice(0, 4000), claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
+    title: s.title || '', words, facts_text: factsFit(4000 - memNote.length) + memNote, claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
     script_b64: b64(JSON.stringify(s, (k, v) => typeof v === 'string' ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') : v)),   // 07.12: половинка эмодзи (обрезанный заголовок источника) ломала запись в базу — убираем
     thin, story_n: storyN,
     summary: '🎬 ДЛИННЫЙ · снимай горизонтально\n' + thinNote + lenNote + '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n' + dayNote + '⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
