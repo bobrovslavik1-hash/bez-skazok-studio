@@ -1321,7 +1321,8 @@ class Plan:
     # У прочитанных сюжетов так остаётся всё (80–99 % слов), у пропущенных — ноль. Пропущенный сюжет — без вставок, заставки и шортса.
     def find_unread(self):
         self.SKIP = self.fxn('fx_skip_story') and self.AL is not None
-        self.UNREAD, self.seg_of_mark, self.seg_first = set(), {}, []   # seg_first — слово записи, с которого сюжет начали читать (−1 — не читали)
+        self.UNREAD, self.seg_of_mark = set(), {}
+        self.seg_first, self.seg_span = [], []   # слово записи, с которого сюжет начали читать (−1 — не читали); его слова в сценарии
         if not self.SKIP:
             return
         AL, WS = self.AL, self.WS
@@ -1342,6 +1343,7 @@ class Plan:
                 else:
                     own += [stem(w) for w in self.norm(part)]
             hit = [at[i] for i in range(k, k + len(own)) if at[i] >= 0]
+            self.seg_span.append((k, k + len(own)))
             k += len(own)
             self.seg_first.append(hit[0] if hit else -1)
             if len(own) < 30 or len(hit) >= 0.06 * len(own):
@@ -1350,11 +1352,13 @@ class Plan:
                 self.UNREAD.add(si)   # иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
 
     def near_read(self, mk):
-        """Рядом с меткой (≈40 слов сценария) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
+        """Рядом с меткой (≈40 слов своего сюжета) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
         «Коротко» — несколько новостей в одном сюжете: там рядом — это 10 слов."""
         k, si = self.AL['m_at'].get(mk), self.seg_of_mark.get(mk)
-        r = 10 if si is not None and _BRIEF.match(_t(self.segs[si], 'heading')) else 40
-        return k is None or any(self.AL['at'][i] >= 0 for i in range(max(0, k - r), min(self.AL['n'], k + r)))
+        if k is None or si is None:
+            return True
+        r, (a, b) = 10 if _BRIEF.match(_t(self.segs[si], 'heading')) else 40, self.seg_span[si]
+        return any(self.AL['at'][i] >= 0 for i in range(max(a, k - r), min(b, k + r)))
 
     def in_story(self, mk, p):
         """Запасной поиск фразы — только внутри своего сюжета: дальше начинается чужой."""

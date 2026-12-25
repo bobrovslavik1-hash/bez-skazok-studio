@@ -624,7 +624,7 @@ const AL = (() => {
 // «и», «на». Прочитанным считаем только плотный кусок: рядом (±6 слов сценария) не меньше четырёх совпавших слов, и в записи они тоже рядом.
 // У прочитанных сюжетов так остаётся всё (80–99 % слов), у пропущенных — ноль. Пропущенный сюжет — без вставок, заставки и шортса.
 const SKIP = FXN('fx_skip_story') && !!AL;
-const UNREAD = new Set(), segOfMark = {}, segFirst = [];   // segFirst — слово записи, с которого сюжет начали читать (−1 — не читали)
+const UNREAD = new Set(), segOfMark = {}, segFirst = [], segSpan = [];   // segFirst — слово записи, с которого сюжет начали читать (−1 — не читали); segSpan — его слова в сценарии
 if (SKIP) {
   const was = AL.at, at = Int32Array.from(was);
   for (let i = 0; i < AL.n; i++) {
@@ -640,16 +640,16 @@ if (SKIP) {
     const own = [];
     for (const part of String(sg.text || '').split(/(\[\d+\])/)) { const mm = part.match(/^\[(\d+)\]$/); if (mm) segOfMark[mm[1]] = si; else for (const w of norm(part)) own.push(stem(w)); }
     let read = 0, first = -1; for (let i = k; i < k + own.length; i++) if (at[i] >= 0) { read++; if (first < 0) first = at[i]; }
-    k += own.length; segFirst.push(first);
+    segSpan.push([k, k + own.length]); k += own.length; segFirst.push(first);
     if (own.length < 30 || read >= 0.06 * own.length) return;
     let same3 = 0; for (let i = 0; i + 2 < own.length; i++) if (tri.has(own[i] + ' ' + own[i + 1] + ' ' + own[i + 2])) same3++;
     if (same3 < Math.max(4, 0.06 * own.length)) UNREAD.add(si);   // иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
   });
 }
-// рядом с меткой (≈40 слов сценария) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
+// рядом с меткой (≈40 слов своего сюжета) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
 // «Коротко» — несколько новостей в одном сюжете: там рядом — это 10 слов
-const nearRead = (mk) => { const k = AL.mAt[mk]; if (k === undefined) return true; const r = /^\s*коротко/i.test(String((segs[segOfMark[mk]] || {}).heading || '')) ? 10 : 40;
-  for (let i = Math.max(0, k - r); i < Math.min(AL.n, k + r); i++) if (AL.at[i] >= 0) return true; return false; };
+const nearRead = (mk) => { const k = AL.mAt[mk], si = segOfMark[mk]; if (k === undefined || si === undefined) return true; const r = /^\s*коротко/i.test(String(segs[si].heading || '')) ? 10 : 40;
+  for (let i = Math.max(segSpan[si][0], k - r); i < Math.min(segSpan[si][1], k + r); i++) if (AL.at[i] >= 0) return true; return false; };
 // запасной поиск фразы — только внутри своего сюжета: дальше начинается чужой
 const inStory = (mk, p) => { const si = segOfMark[mk]; if (si === undefined || segFirst[si] < 0) return true; const next = segFirst.slice(si + 1).filter(x => x >= 0); return p >= segFirst[si] && (!next.length || p < Math.min(...next)); };
 const NOT_READ = ['сюжет не прочитан', 'кусок не прочитан'];
