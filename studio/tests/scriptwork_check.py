@@ -45,8 +45,18 @@ SQLS = ['Материалы за сутки', 'Направления']
 check(all(S.node(n) == repo[n] for n in JS), 'узлы в Студии = файлы репозитория', [n for n in JS if S.node(n) != repo[n]])
 E3 = json.loads((ROOT / 'n8n' / 'К3_правки_23.12.json').read_text('utf-8'))['К3']['edits']
 fix = E3[-1]
+TG = [e for e in json.loads((ROOT / 'n8n' / 'Сообщения_правки_26.12.json').read_text('utf-8'))['К3']['edits'] if e['field'] == 'parameters.jsCode']      # «Лист фактов» целыми пунктами (задача 87)
+
+
+def dressed(code):
+    """Код живого узла со всеми правками из файлов; уже внесённая в n8n — второй раз не накладывается."""
+    for e in [fix] + TG:
+        code = code if e['new'] in code else code.replace(e['old'], e['new'])
+    return code
+
+
 check(all(live[n]['parameters']['jsCode'].strip() == repo[n].strip() for n in JS if n != 'Разбор сценария')
-      and live['Разбор сценария']['parameters']['jsCode'].replace(fix['old'], fix['new']).strip() == repo['Разбор сценария'].strip(), 'узлы репозитория = живой процесс К3 (с одной правкой)')
+      and dressed(live['Разбор сценария']['parameters']['jsCode']).strip() == repo['Разбор сценария'].strip(), 'узлы репозитория = живой процесс К3 (с правками из файлов)')
 check(all((S.DIR / ('К3_' + n.replace(' ', '_') + '.sql')).read_text('utf-8').strip() == live[n]['parameters']['query'].strip() for n in SQLS), 'запросы к базе = живой процесс К3',
       [n for n in SQLS if (S.DIR / ('К3_' + n.replace(' ', '_') + '.sql')).read_text('utf-8').strip() != live[n]['parameters']['query'].strip()])
 
