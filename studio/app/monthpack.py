@@ -35,6 +35,7 @@ TZ = ZoneInfo('Europe/Sofia')
 VERSION = 1
 AGE = 7                       # сравниваем выпуски на 7-й день (правило 5.5 PDF)
 MIN_N = 5                     # меньше 5 выпусков в варианте — «пока непонятно»
+EVENING = 18                  # «днём» — до 18:00, «вечером» — после
 SPIKE_X = 3.0                 # всплеск: больше медианы в 3 раза — отдельно, нормой не считать
 PLATS = ('youtube', 'facebook', 'threads', 'instagram', 'telegram')
 SHORT = {'youtube': 'yt', 'facebook': 'fb', 'threads': 'th', 'instagram': 'ig', 'telegram': 'tg'}
@@ -42,12 +43,29 @@ EXP_STATUS = ('planned', 'running', 'done', 'dropped')
 EXP_VERDICT = ('', 'worked', 'failed', 'unclear')
 EXP_MODES = ('period', 'marks')
 # метрики для сравнения групп и вариантов экспериментов (ключ → подпись)
+#
+# Чем открыт выпуск (25.12, задача 85). Первый сюжет — он же обложка и половина заголовка: сводка ударов и погибших или событие с последствиями
+# (сделка, обмен, новое оружие, взрыв у чужих). Считает код по заголовку первого сюжета: удар и при этом жертвы или украинский город — сводка;
+# иначе событие. Свои удары («FP-7», мост, завод в России) — событие: украинского города в заголовке нет.
+_VICTIMS = re.compile(r'погиб|жертв|ранен|убил|убит|траур', re.I)
+_STRIKE = re.compile(r'удар|атак|обстрел|баллист|дрон|ракет|прил[её]т|сутк', re.I)
+_UA_PLACE = re.compile(r'\b(киев|чернигов|харьков|запорож|днепр|одес|херсон|сум[ыас]|сумщин|полтав|винниц|львов|краматорск|славянск|никопол|крив\w+ рог|изюм|черкас|житомир|'
+                       r'николаев|терноп|хмельниц|ровн[оеы]|луцк|ужгород|франковск|кременчуг|павлоград|черновц|белгород-днестров|измаил|покровск|константиновк|доброполь)', re.I)
+OPEN_KINDS = ('сводка ударов', 'событие')
+
+
+def open_kind(title) -> str | None:
+    t = str(title or '').strip()
+    return None if not t else OPEN_KINDS[0] if _STRIKE.search(t) and (_VICTIMS.search(t) or _UA_PLACE.search(t)) else OPEN_KINDS[1]
+
+
 METRICS = {'yt_d7_views': 'YouTube: просмотры на 7-й день', 'ctr_w1': 'CTR обложки за 1-ю неделю', 'ret_avg': 'средний досмотр (кривая)',
            'ret_at30s': 'смотрят через 30 с', 'yt_d7_avg_pct': '% просмотра (YouTube, 7-й день)', 'yt_d7_subs': 'подписки с ролика (7-й день)',
            'fb_d7_views': 'Facebook: просмотры на 7-й день', 'th_d7_views': 'Threads: просмотры на 7-й день',
            'th_d7_comments': 'Threads: ответы на 7-й день', 'yt_d1_views': 'YouTube: просмотры за сутки',
-           'ret_hook3': 'смотрят в конце «крючка» (точка 3 кривой)', 'yt_d7_watch_min': 'YouTube: минуты просмотра на 7-й день'}
-GROUP_METRICS = ('yt_d7_views', 'ctr_w1', 'ret_avg', 'yt_d7_avg_pct', 'fb_d7_views', 'yt_d1_views', 'ret_hook3')
+           'ret_hook3': 'смотрят в конце «крючка» (точка 3 кривой)', 'yt_d7_watch_min': 'YouTube: минуты просмотра на 7-й день',
+           'ret_at180s': 'смотрят через 3 минуты'}
+GROUP_METRICS = ('yt_d7_views', 'ctr_w1', 'ret_avg', 'yt_d7_avg_pct', 'fb_d7_views', 'yt_d1_views', 'ret_hook3', 'ret_at180s')
 RULES = ['Медианы вместо средних: один залетевший выпуск не делает формат хорошим.',
          'Сравнивать со своей базой прошлого месяца, а не с чужими каналами.',
          f'Минимум {MIN_N} выпусков в каждом варианте; меньше — вывод «пока непонятно» (поле enough).',
@@ -424,7 +442,7 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
     s = ytdeep.summary(eid, ws, main_video=yt_id)
     lab = s.get('labels') or {}
     o.update(recorded_hour=lab.get('recorded_hour', rec.hour if rec else None), minutes=lab.get('minutes'), stories=lab.get('stories'),
-             opening=lab.get('opening'), rubrics=lab.get('rubrics') or [], memory=lab.get('memory') or {},
+             opening=lab.get('opening'), open_kind=open_kind(lab.get('opening')), rubrics=lab.get('rubrics') or [], memory=lab.get('memory') or {},
              cover_template=lab.get('cover_template'), cover_color=lab.get('cover_color'), cover_by=lab.get('cover_by'),
              threads=lab.get('threads') if 'threads' in dests else None, shorts=lab.get('shorts'), sources_mix=lab.get('sources_mix') or {})
     snaps = ytdeep.snapshots(eid, pub.date() if pub else None, ws)
@@ -441,7 +459,7 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
     o.update(ctr_w1=w1.get('ctr'), impressions_w1=w1.get('impressions'), ctr_all=rc.get('ctr'), impressions_all=rc.get('impressions'))
     rt = s.get('retention') or {}
     o.update(ret_at30s=rt.get('at30s'), ret_at10=rt.get('at10'), ret_at50=rt.get('at50'), ret_at90=rt.get('at90'), ret_avg=rt.get('avg'),
-             ret_steepest_min=rt.get('steepest_min'))
+             ret_steepest_min=rt.get('steepest_min'), **{f'ret_at{x}s': rt.get(f'at{x}s') for x in ytdeep.MARKS_S if x != 30})
     chs = _chapters(meta.get('chapters_text'))
     if chs and rt.get('steepest_min') is not None:   # где сильнее всего уходят — в какой главе
         sec = rt['steepest_min'] * 60
@@ -772,6 +790,11 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
         'news_day': _group(eps, lambda e: e.get('news_day'), 'новостной день'),
         # (10.12, шаг 4) что сказано в «крючке» (точки 1–3: главная новость, цифра, вопрос) и длина сюжета (медиана по выпуску)
         'hook': _group(eps, lambda e: e.get('hook_kind'), 'крючок'),
+        # (25.12, задача 85) чем открыт выпуск — и он же вместе с временем выхода: в декабре события чаще выходили днём, сводки — вечером,
+        # и «днём смотрят втрое больше» было наполовину про тему, а не про час
+        'open_kind': _group(eps, lambda e: e.get('open_kind'), 'чем открыт выпуск'),
+        'open_hour': _group(eps, lambda e: f"{e['open_kind']}, {'до' if e['pub_hour'] < EVENING else 'после'} {EVENING}:00"
+                            if e.get('open_kind') and e.get('pub_hour') is not None else None, 'чем открыт и когда вышел'),
         'story_len': _group(eps, lambda e: _band(e.get('f_story_med_s'), (60, 90, 120), ('сюжет до 60 с', '60–90 с', '90–120 с', '120+ с')),
                             'длина сюжета'),
         # (11.12, шаг 10) подача голоса: монотонно / обычно / живо (разброс высоты голоса в полутонах)
@@ -860,10 +883,10 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
 
 
 # ---------- таблица CSV (для Excel / Google Таблиц: «;», запятая в дробях, BOM) ----------
-CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 'minutes', 'stories', 'opening', 'rubrics', 'cover_template', 'cover_color',
+CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 'minutes', 'stories', 'opening', 'open_kind', 'rubrics', 'cover_template', 'cover_color',
             'threads', 'experiments', 'news_day', 'news_items', 'news_strong',
             'yt_d1_views', 'yt_d7_views', 'yt_d30_views', 'yt_d7_likes', 'yt_d7_comments', 'yt_d7_avg_pct', 'yt_d7_subs', 'yt_d7_watch_min',
-            'ctr_w1', 'impressions_w1', 'ret_at30s', 'ret_at50', 'ret_avg', 'ret_steepest_min', 'ret_steepest_chapter', 'traffic_top',
+            'ctr_w1', 'impressions_w1', 'ret_at30s', 'ret_at60s', 'ret_at120s', 'ret_at180s', 'ret_at300s', 'ret_at50', 'ret_avg', 'ret_steepest_min', 'ret_steepest_chapter', 'traffic_top',
             'fb_d1_views', 'fb_d7_views', 'fb_d7_likes', 'fb_d7_comments', 'fb_d7_shares', 'th_d1_views', 'th_d7_views', 'th_d7_likes', 'th_d7_comments',
             'tg_d7_views', 'speech_fillers_per_min', 'speech_wpm', 'speech_stumbles_per_min', 'speech_stops_long', 'speech_facts_pct',
             'speech_opinion_own_pct', 'montage_cut_min', 'inserts_total', 'inserts_placed', 'inserts_missed', 'doubts', 'rec_to_pub_min', 'cost_usd',

@@ -129,7 +129,7 @@ def slug(s) -> str:
     return s[:28] or 'x'
 
 
-RATIO = {'ctr_w1', 'ret_avg', 'ret_at30s', 'ret_at10', 'ret_at50', 'ret_at90', 'ctr_all', 'traffic_top_share', 'ret_hook1', 'ret_hook2', 'ret_hook3',
+RATIO = {'ctr_w1', 'ret_avg', 'ret_at30s', 'ret_at60s', 'ret_at120s', 'ret_at180s', 'ret_at300s', 'ret_at10', 'ret_at50', 'ret_at90', 'ctr_all', 'traffic_top_share', 'ret_hook1', 'ret_hook2', 'ret_hook3',
          'f_host_share', 'cm_pos', 'cm_neg', 'cm_spam', 'fb_d7_ret50', 'v_mono_min'}
 EP_KEYS = [('yt_d1_views', 'YouTube: просмотры за 1-е сутки', 'просм.'), ('yt_d7_views', 'YouTube: просмотры на 7-й день', 'просм.'),
            ('yt_d30_views', 'YouTube: просмотры на 30-й день', 'просм.'), ('yt_d7_avg_pct', 'YouTube: % просмотра на 7-й день', '%'),
@@ -138,6 +138,7 @@ EP_KEYS = [('yt_d1_views', 'YouTube: просмотры за 1-е сутки', '
            ('yt_h24_x', 'YouTube: во сколько раз выше «ровесников» на 24 ч', 'раз'),
            ('ctr_w1', 'CTR обложки за 1-ю неделю', '%'), ('impressions_w1', 'показы обложки за 1-ю неделю', 'пок.'),
            ('ret_avg', 'средний досмотр по кривой удержания', '%'), ('ret_at30s', 'смотрят через 30 с', '%'),
+           ('ret_at60s', 'смотрят через минуту', '%'), ('ret_at120s', 'смотрят через 2 минуты', '%'), ('ret_at180s', 'смотрят через 3 минуты', '%'), ('ret_at300s', 'смотрят через 5 минут', '%'),
            ('ret_steepest_min', 'минута, где сильнее всего уходят', 'мин'), ('traffic_top_share', 'доля главного источника трафика', '%'),
            ('fb_d1_views', 'Facebook: просмотры за 1-е сутки', 'просм.'), ('fb_d7_views', 'Facebook: просмотры на 7-й день', 'просм.'),
            ('th_d1_views', 'Threads: просмотры за 1-е сутки', 'просм.'), ('th_d7_views', 'Threads: просмотры на 7-й день', 'просм.'),
@@ -180,7 +181,7 @@ SPEECH_F = (('fillers_per_min', 'слова-паразиты в минуту', '
             ('retakes_per_min', 'дубли в минуту', 'в мин'))
 GROUP_RU = {'cover_template': 'шаблон обложки', 'cover_color': 'цвет обложки', 'threads_format': 'формат Threads', 'rubric': 'рубрика',
             'weekday': 'день недели', 'recorded_hour': 'время записи', 'published_hour': 'время публикации', 'length': 'длина',
-            'stories': 'число сюжетов', 'news_day': 'новостной день', 'hook': 'что в «крючке»', 'story_len': 'длина сюжета',
+            'stories': 'число сюжетов', 'news_day': 'новостной день', 'open_kind': 'чем открыт выпуск', 'open_hour': 'чем открыт и когда вышел', 'hook': 'что в «крючке»', 'story_len': 'длина сюжета',
             'voice': 'подача голоса'}
 PL_RU = monthpack.PLATS
 PL_NAME = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram', 'telegram': 'Telegram'}

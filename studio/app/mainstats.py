@@ -17,7 +17,7 @@ log = logging.getLogger('studio.mainstats')
 MIN_N = 3
 WINDOWS = (7, 30)
 CACHE_S = 600
-EVENING = 18                      # «днём» — до 18:00, «вечером» — после (по декабрю разница в три раза)
+EVENING = monthpack.EVENING       # «днём» — до 18:00, «вечером» — после
 _CACHE: dict = {}
 VIEW_PL = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'telegram': 'Telegram', 'instagram': 'Instagram'}
 
@@ -74,6 +74,7 @@ def _rows(did: str, since: dt.date, ws: str) -> list:
             log.warning('главное, %s: %s', eid, e)
             s = {}
         snaps, lab = s.get('snapshots') or {}, s.get('labels') or {}
+        o['open'] = monthpack.open_kind(lab.get('opening'))
         o['d1'], o['d7'] = ({p: v.get('views') for p, v in (snaps.get(a) or {}).items()} for a in ('d1', 'd7'))
         yt = {**((n.get('youtube') or {}).get('extra') or {}), **{k: v for k, v in ((snaps.get('d7') or {}).get('youtube') or {}).items() if v is not None}}
         o.update(avg_s=yt.get('avg_s'), avg_pct=yt.get('avg_pct'), subs=yt.get('subs'))
@@ -81,7 +82,7 @@ def _rows(did: str, since: dt.date, ws: str) -> list:
         curve, dur = rt.get('curve') or [], rt.get('duration') or 0
         o['dur'] = (meta.get('v_result') or {}).get('duration') or (lab.get('minutes') or 0) * 60 or dur or None
         o['at30'] = rt.get('at30s')
-        o['at120'] = min(curve, key=lambda p: abs(p[0] - 120 / dur))[1] if curve and dur > 180 else None
+        o['at120'] = ytdeep.at_second(curve, dur, 120) if dur > 180 else None
         rc = (s.get('reach') or {}).get('week1') or {}
         o['ctr'] = rc.get('ctr') if rc.get('ctr') is not None else (s.get('reach') or {}).get('ctr')
         o['traffic'] = {x['name']: x['share'] for x in (s.get('traffic') or {}).get('list') or []}
@@ -149,8 +150,12 @@ def _long(cur: list, prev: list, d0: dt.date, d1: dt.date, age: str) -> list:
     top = src[0] if src and src[0][0] else None
     out.append(_metric('traffic', 'Откуда приходят', 'text', [1 for e in cur if e['traffic']], [], ' · '.join(f'{k} {_ru(v * 100)} %' for v, k in src[1:3] if v >= .01),
                        v=f'{top[1]} {_ru(top[0] * 100)} %' if top else None))
-    t = _time(cur + prev, age)
-    out.append(_metric('time', 'Когда выходить', 'text', [1] * (t['n'] if t else 0), [], t['sub'] if t else 'мало выпусков, чтобы сравнить время', v=t['v'] if t else None))
+    k = _open(cur + prev, age)     # 25.12: чем открыт выпуск; мало данных — время выхода, как раньше
+    if k:
+        out.append(_metric('open', 'С чего начинать выпуск', 'text', [1] * k['n'], [], k['sub'], v=k['v']))
+    else:
+        t = _time(cur + prev, age)
+        out.append(_metric('time', 'Когда выходить', 'text', [1] * (t['n'] if t else 0), [], t['sub'] if t else 'мало выпусков, чтобы сравнить время', v=t['v'] if t else None))
     return out + [_days(cur, d0, d1, 'long')]
 
 
@@ -174,6 +179,28 @@ def _short(cur: list, prev: list, d0: dt.date, d1: dt.date, age: str, long_rows:
     return out + [_days(cur, d0, d1, 'short')]
 
 
+def _open(rows: list, age: str) -> dict | None:
+    """Чем открыт выпуск (25.12): событие с последствиями против сводки ударов и погибших. Медианы YouTube, по MIN_N выпусков с каждой стороны."""
+    st, ev = ([e[age].get('youtube') for e in rows if e.get('open') == k and e[age].get('youtube') is not None] for k in monthpack.OPEN_KINDS)
+    if len(st) < MIN_N or len(ev) < MIN_N:
+        return None
+    a, b = _med(ev), _med(st)
+    best, x = (True, a / b if b else 0) if a >= b else (False, b / a if a else 0)
+    return {'event': a, 'strike': b, 'x': x, 'best_event': best, 'n': len(st) + len(ev), 'v': ('С события' if best else 'Со сводки ударов') if x >= 1.3 else 'Без разницы',
+            'sub': f'событие — {_fmt(a)}, сводка ударов — {_fmt(b)}'}
+
+
+def _mixed(rows: list, age: str) -> bool:
+    """Днём и вечером выходили разные выпуски? В декабре днём события, вечером сводки: «днём втрое больше» говорило не о времени.
+    Внутри одного вида есть по MIN_N с каждой стороны — сравнение честное, иначе смотрим, на сколько отличается доля событий."""
+    have = [e for e in rows if e['hour'] is not None and e.get('open') and e[age].get('youtube') is not None]
+    half = lambda k, b: [e for e in have if e['open'] == k and (e['hour'] < EVENING) == b]      # noqa: E731
+    if any(len(half(k, True)) >= MIN_N and len(half(k, False)) >= MIN_N for k in monthpack.OPEN_KINDS):
+        return False
+    share = [len(half(monthpack.OPEN_KINDS[1], b)) / max(1, sum(len(half(k, b)) for k in monthpack.OPEN_KINDS)) for b in (True, False)]
+    return bool(have) and abs(share[0] - share[1]) >= .4
+
+
 def _time(rows: list, age: str) -> dict | None:
     """Днём (до 18:00) против вечера: медианы YouTube, по MIN_N выпусков в каждой половине."""
     day, eve = ([e[age].get('youtube') for e in rows if e['hour'] is not None and (e['hour'] < EVENING) == b and e[age].get('youtube') is not None] for b in (True, False))
@@ -181,6 +208,9 @@ def _time(rows: list, age: str) -> dict | None:
         return None
     a, b = _med(day), _med(eve)
     best, x = (True, a / b if b else 0) if a >= b else (False, b / a if a else 0)
+    if _mixed(rows, age):
+        return {'day': a, 'eve': b, 'x': 0, 'best_day': best, 'n': len(day) + len(eve), 'v': 'Пока непонятно',
+                'sub': f'{_fmt(a)} днём, {_fmt(b)} вечером, но темы в это время были разные'}
     return {'day': a, 'eve': b, 'x': x, 'best_day': best, 'n': len(day) + len(eve), 'v': f"{'До' if best else 'После'} {EVENING}:00" if x >= 1.3 else 'Без разницы',
             'sub': f'{_fmt(a)} днём, {_fmt(b)} вечером'}
 
@@ -194,6 +224,9 @@ def _say(vert: bool, cur: list, prev: list, ms: dict, age: str, miss: int, total
         if r:
             out.append(f"Просмотры {'выросли' if v['chg'] > 0 else 'упали'} {_times(r)}: {_fmt(v['v'])} против {_fmt(v['was'])}.")
     if not vert:
+        k = _open(cur + prev, age)
+        if k and k['x'] >= 1.5:
+            out.append(f"Выпуски, которые открывает {'событие' if k['best_event'] else 'сводка ударов'}, набирают {_times(k['x'])} больше: {k['sub']}.")
         t = _time(cur + prev, age)
         if t and t['x'] >= 1.5:
             out.append(f"Выпуски, вышедшие {'до' if t['best_day'] else 'после'} {EVENING}:00, набирают {_times(t['x'])} больше: {t['sub']}.")
