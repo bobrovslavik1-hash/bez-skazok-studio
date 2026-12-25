@@ -6027,18 +6027,21 @@
     let r = ready;
     if (!r) { try { r = await api('/api/release'); } catch (e) { box.innerHTML = `<div class="card-h"><h2>🚀 Выкладка</h2></div><div class="card-b">${esc(e.message)}</div>`; return; } }
     const h = r.host || {}, p = r.permit, a = r.asked, prev = (r.history || []).find(x => p && x.sha !== p.sha);
-    const state = a ? badge('ждём тесты', 'info') : r.waiting ? badge('ждёт подписи', 'warn') : badge('всё подписано', 'ok');
+    const first = !p && !a;      // подпись ещё ни разу не ставили: сервер пока берёт всё, что в main (deploy/update.sh)
+    const state = a ? badge('ждём тесты', 'info') : first ? badge('не включена', 'warn') : r.waiting ? badge('ждёт подписи', 'warn') : badge('всё подписано', 'ok');
     box.innerHTML = `<div class="card-h"><h2>🚀 Выкладка</h2>${state}</div><div class="card-b">
-      <p style="margin-top:0">Сервер берёт с GitHub только подписанный код. Подпись Студия ставит сама, когда тесты зелёные. Чужой, вошедший в GitHub, подписать не сможет.</p>
+      <p style="margin-top:0">${first ? 'Сейчас сервер ставит всё, что лежит на GitHub. Включи подпись — будет ставить только код, который подписала Студия, и только после зелёных тестов. Чужой, вошедший в GitHub, подписать не сможет.'
+    : 'Сервер берёт с GitHub только подписанный код. Подпись Студия ставит, когда тесты зелёные. Чужой, вошедший в GitHub, подписать не сможет.'}</p>
       <dl class="kv">${p ? `<dt>Подписан</dt><dd><span class="mono">${esc(p.sha.slice(0, 7))}</span> ${esc(p.subject || '')}<br><span class="muted">${when(p.at)} · ${p.mode === 'rollback' ? 'откат' : 'тесты: ' + esc(p.ci || '—')}</span></dd>` : '<dt>Подпись</dt><dd class="muted">ещё не было</dd>'}
         ${a ? `<dt>На очереди</dt><dd><span class="mono">${esc(a.sha.slice(0, 7))}</span> ${esc(a.subject || '')}<br><span class="muted">тесты ${esc(a.ci || '')}</span></dd>`
     : r.waiting ? `<dt>Без подписи</dt><dd><span class="mono">${esc((h.main || '').slice(0, 7))}</span> ${esc(h.subject || '')}<br><span class="muted">${esc(h.author || '')} · ${when(h.committed_at)}</span></dd>` : ''}</dl>
-      ${owner ? `<div class="actions" style="margin-top:12px">${r.waiting && !a ? '<button class="btn small primary" data-rel="sign">Подписать и выложить</button>' : ''}${a ? '<button class="btn small" data-rel="cancel">Не выкладывать</button>' : ''}
+      ${owner ? `<div class="actions" style="margin-top:12px">${first ? '<button class="btn small primary" data-rel="sign">Включить подпись</button>' : r.waiting && !a ? '<button class="btn small primary" data-rel="sign">Подписать и выложить</button>' : ''}${a ? '<button class="btn small" data-rel="cancel">Не выкладывать</button>' : ''}
         ${prev ? '<button class="btn small" data-rel="rollback">Вернуть прошлый код</button>' : ''}</div>` : ''}</div>`;
     box.querySelectorAll('[data-rel]').forEach(b => b.addEventListener('click', async () => {
       const act = b.dataset.rel;
       if (act === 'rollback' && !confirm(`Вернуть прошлый код?\n\n${prev.sha.slice(0, 7)} «${prev.subject || ''}»\n\nСтудия и монтаж перейдут на него за 2–5 минут. База, выпуски и процессы n8n не меняются.`)) return;
-      if (act === 'sign' && !confirm(`Выложить на сервер?\n\n${(h.main || '').slice(0, 7)} «${h.subject || ''}»\n\nНажимай, только если это выкладывал Claude.`)) return;
+      if (act === 'sign' && first && !confirm('Включить подпись?\n\nСервер будет ставить только подписанный код. Выложит Claude новое — здесь появится кнопка «Подписать и выложить», или он подпишет сам.')) return;
+      if (act === 'sign' && !first && !confirm(`Выложить на сервер?\n\n${(h.main || '').slice(0, 7)} «${h.subject || ''}»\n\nНажимай, только если это выкладывал Claude.`)) return;
       b.disabled = true;
       try { const x = await api('/api/release/' + act, { body: { sha: act === 'rollback' ? prev.sha : act === 'sign' ? h.main : '' } }); toast((x.result || {}).text || 'Готово'); drawRelease(box, owner, x); }
       catch (e) { toast(e.message, true); b.disabled = false; }
