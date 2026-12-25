@@ -34,14 +34,14 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: worker/requirements.txt
+          cache-dependency-path: worker/requirements.lock
       - name: ffmpeg, tesseract, шрифты
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core fonts-noto-core
       - name: Зависимости сервера монтажа
         run: |
-          pip install -q -r worker/requirements.txt pyflakes scikit-image   # scikit-image — только образцы фото для cover_templates_test
+          pip install -q --require-hashes -r worker/requirements.lock && pip install -q pyflakes scikit-image   # scikit-image — только образцы фото для cover_templates_test
           python -m playwright install --with-deps chromium
       - name: Тесты
         env:

@@ -5,8 +5,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-de
 COPY fonts/ /usr/share/fonts/truetype/bez/
 RUN fc-cache -f
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# 25.12 (задача 84): точные версии с отпечатками — requirements.lock (как обновить — в его шапке)
+COPY requirements.lock .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY app.py gfx.py stinger.py multicam.py keyguard.py asr_local.py vertical.py plan.py steps.py ear.py ear_lab.py rehearse.py takes.py icons.json ./
 # короткие новости 9:16 (18.12): пресет по умолчанию
 COPY vertical_assets/ ./vertical_assets/

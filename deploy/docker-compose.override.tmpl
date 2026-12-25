@@ -1,6 +1,10 @@
 # konveyer: этим файлом управляет Студия (studio-src/deploy). Ручные правки перезапишутся при обновлении.
+# Версии (image:) закреплены 25.12 (задача 84): раньше стояло latest, а под этой меткой у n8n уже третья версия. Поменял строку — deploy/stack.py переведёт
+# сам, когда сервер свободен: копия базы → новая версия → проверка → не прошла — назад. n8n: ветка 2.50 — последняя во второй версии, исправления
+# безопасности выходят в ней (npm: метка release-v2). На третью — отдельной задачей, со сверкой процессов (n8n/tests/twin).
 services:
   n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.20
     environment:
       - N8N_DEFAULT_BINARY_DATA_MODE=filesystem
       - N8N_RESTRICT_FILE_ACCESS_TO=/data/media;/home/node/.n8n-files
@@ -10,12 +14,14 @@ services:
       driver: json-file
       options: {max-size: "20m", max-file: "3"}
   caddy:
+    image: caddy:2.11.9
     volumes:
       - konveyer_media:/data/media:ro
     logging:  # журнал контейнера не растёт без конца (05.12, «да» Алекса): до 3 файлов по 20 МБ
       driver: json-file
       options: {max-size: "20m", max-file: "3"}
   postgres:
+    image: postgres:16.16
     logging:  # журнал контейнера не растёт без конца (05.12, «да» Алекса): до 3 файлов по 20 МБ
       driver: json-file
       options: {max-size: "20m", max-file: "3"}
@@ -32,7 +38,7 @@ services:
       driver: json-file
       options: {max-size: "20m", max-file: "3"}
   rsshub:
-    image: diygod/rsshub:latest
+    image: diygod/rsshub@sha256:02d8b673a743a7d11ffd497b3330b97cc7bc96f5d6360f8d5ecae5eb8c8807d8   # сборка 25.11.2026 — у RSSHub нет номеров версий, закрепляем по отпечатку
     restart: unless-stopped
     environment:
       - CACHE_TYPE=memory
