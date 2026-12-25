@@ -193,9 +193,8 @@ check(C('Загрузить эпизод') == [['Студия: фабрика в
       'граф: Студия → развилка → прежний ход или конец с одной строкой', (C('Загрузить эпизод'), C('Студия: фабрика вставок'), C('Делает n8n?')))
 nd = {n['name']: n for n in w['nodes']}
 K2 = json.loads(pathlib.Path(glob.glob(str(ROOT / 'n8n' / 'живые' / '*74cAgRYoBgtdcdnj.json'))[0]).read_text('utf-8'))
-for f in ('К5_правки_23.12.json', 'К4_правки_23.12.json'):      # обе правки КН2 ложатся друг за другом
-    for x in json.loads((ROOT / 'n8n' / f).read_text('utf-8'))['КН2']['edits']:
-        n8nedit._apply(K2, x['node'], x['field'], x['new'], x['old'])
+for x in json.loads((ROOT / 'n8n' / 'К4_правки_23.12.json').read_text('utf-8'))['КН2']['edits']:      # правка К5 (задача 76) внесена в n8n 25.12 и уже в снимке; эта ложится следом
+    n8nedit._apply(K2, x['node'], x['field'], x['new'], x['old'])
 Q = next(n for n in K2['nodes'] if n['name'] == 'Сценарий коротких без вставок')['parameters']['query']
 db.x("UPDATE k_episodes SET script = script #- '{v,kn2}', meta = '{}'::jsonb WHERE id = 'sh'")
 pick = lambda: [x['id'] for x in db.q(Q.replace("'main'", "'" + ws + "'"))]  # noqa: E731

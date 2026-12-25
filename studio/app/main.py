@@ -395,6 +395,17 @@ def script_internal(request: Request, b: dict = Body(default={})):
     return scriptwork.run(start if isinstance(start, dict) else {}, cfg if isinstance(cfg, dict) else {})
 
 
+# ---------- карточки «кто это»: репетиция (25.12, задача 85) ----------
+@app.post('/internal/who')
+def who_internal(request: Request, b: dict = Body(default={})):
+    """Репетиция карточек «кто это» (ключ сервера монтажа): кого и какой строкой показали бы в сценарии episode_id. Выпуск не меняет, 1–3 минуты.
+    То же, что live_video_tool(action='who'), — когда инструмента в чате не видно."""
+    key = request.headers.get('x-worker-key', '')
+    if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
+        raise HTTPException(403, 'Нет доступа')
+    return livevideo.who_try(str(b.get('episode_id') or ''))
+
+
 # ---------- полная ночная копия базы (12.12) ----------
 @app.get('/internal/backup/{name}')
 def backup_internal(name: str, request: Request):

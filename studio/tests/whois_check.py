@@ -179,6 +179,21 @@ lv.ask, lv._worker = ask, worker
 db.set_setting('whois:shown', {}, ws)
 done = lv.tick(ws)
 check([d for d in done if d[1] == 'who' and d[2] == 3] and lv.tick(ws) == [], 'цикл Студии ставит карточки сам и один раз', done)
+# 25.12: репетиция по ключу сервера монтажа — /internal/who (инструмента live_video_tool в чате может не быть)
+try:
+    from fastapi.testclient import TestClient
+    from app import main
+    cl = TestClient(main.app.inner if hasattr(main.app, 'inner') else main.app)
+    db.set_setting('whois:shown', {}, ws)
+    fresh('e6')
+    look = lambda: db.q1("SELECT script, meta, status, (SELECT count(*) FROM k_inserts WHERE episode_id = 'e6') AS n FROM k_episodes WHERE id = 'e6'")  # noqa: E731
+    was = look()
+    r = cl.post('/internal/who', json={'episode_id': 'e6'}, headers={'x-worker-key': 'x'})
+    check(cl.post('/internal/who', json={'episode_id': 'e6'}).status_code == 403 and cl.post('/internal/who', json={'episode_id': 'e6'}, headers={'x-worker-key': 'y'}).status_code == 403, 'репетиция — только с ключом')
+    check(r.status_code == 200 and len(r.json()['cards']) == 3 and look() == was and whois.shown() == {}, 'репетиция показывает карточки и ничего не меняет', r.text[:300])
+    check('error' in cl.post('/internal/who', json={'episode_id': 'нет'}, headers={'x-worker-key': 'x'}).json(), 'нет сценария — так и сказано')
+except ImportError as e:
+    print('пропуск проверки через приложение:', e)
 db.close()
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок {fails}')
 sys.exit(1 if fails else 0)
