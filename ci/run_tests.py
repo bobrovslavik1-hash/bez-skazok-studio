@@ -129,6 +129,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'file_check_test', 'keyframes_test', 'voice_test', 'word_zoom_test', 'keyguard_test', 'chunk_cache_test',
     'progress_test', 'chunk_cuts_test', 'cover_templates_test', 'silence_map_test',
+    'chunk_jobs_test',   # 25.12 задача 85: два куска сразу, звук и проверки рядом — ролик тот же до бита; запасные ходы
     'daily_1412_test',   # 14.12 задача 47: скрин поста t.me, тишина под «Радаром», расшифровка у прошлого номера, Wikimedia, нарезка
     'local_asr_test', 'local_asr_flow_test',   # 15.12 задача 50: точные слова — сверка AssemblyAI + GigaAM, ход на сервере
     'local_asr_model_test',   # 15.12: настоящая модель GigaAM (Hugging Face) на речи espeak-ng

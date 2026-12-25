@@ -120,7 +120,7 @@ def main():
           'копия из скачанного файла: полоска растёт до 100 (%d замеров)' % len(set(lt4)))
 
     # 3) монтаж по кускам + шортс + проверка файла
-    edl = {'keep': [{'in_ms': 0, 'out_ms': 30000}], 'bumpers': False, 'cta': False, 'zoom': 'off', 'chunk_s': 8, 'file_check': True,
+    edl = {'keep': [{'in_ms': 0, 'out_ms': 30000}], 'bumpers': False, 'cta': False, 'zoom': 'off', 'chunk_s': 8, 'file_check': True, 'par': 0,   # по очереди — видно каждый этап; быстрая сборка (25.12) — chunk_jobs_test
            'shorts': [{'name': 'short_1', 'ranges': [{'in_ms': 2000, 'out_ms': 12000}], 'words': []}], 'srt': '', 'sfx': False}
     jid3 = app.submit(app.do_render_safe, ep, edl, ep=ep, kind='render')['job_id']
     snaps3 = []

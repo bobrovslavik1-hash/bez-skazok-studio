@@ -805,6 +805,8 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_factory_py TEXT NOT NU
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_script_py TEXT NOT NULL DEFAULT 'FALSE';
 -- 25.12 (задача 85) «Без повторов и воды»: К3 — одно событие в одной главе, факт один раз, объём — потолок, а не норма. Включение — по слову Алекса, после Нового года
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_no_repeat TEXT NOT NULL DEFAULT 'FALSE';
+-- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же до бита
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

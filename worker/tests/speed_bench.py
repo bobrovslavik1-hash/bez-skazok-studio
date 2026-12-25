@@ -3,6 +3,8 @@
 карточка-цитата или цифра, карта, надпись; субтитры по словам, наезды на склейках, окошко ведущего.
     python3 worker/tests/speed_bench.py ПАПКА [минут] — собрать и показать: сколько шла картинка, сколько ядер занято, пик памяти
     BENCH_REF=папка/final.mp4 — сверить картинку с прошлой сборкой (SSIM по кадрам)
+    BENCH_FULL=1 — как настоящий выпуск: чистка и громкость звука, звуки монтажа, три шортса, проверка файла, нарезка мест
+    BENCH_PAR=1,2 — собрать подряд несколькими способами: 1 — всё по очереди, 2 и 3 — столько кусков сразу и звук рядом
 Не в CI: это замер, а не проверка."""
 import asyncio
 import json
@@ -105,7 +107,19 @@ def plan(sec):
         r += 500
     return {'keep': [{'in_ms': a, 'out_ms': b} for a, b in keep], 'inserts': ins, 'words': words, 'srt': '', 'gaps': [], 'duration_ms': total, 'brand': BRAND, 'bumpers': False, 'cta': False,
             'sfx': False, 'zoom': os.environ.get('BENCH_ZOOM', 'cuts'), 'denoise': False, 'bleep': False, 'chunk_s': 120, 'chunk_cache': True, 'chunk_by_cuts': True, 'pip_docs': True, 'pip_mix': True,
-            'exit_fx': True, 'pip_look': int(os.environ.get('BENCH_PIP', '1')), 'shorts': [], 'file_check': False}
+            'exit_fx': True, 'pip_look': int(os.environ.get('BENCH_PIP', '1')), 'shorts': [], 'file_check': False,
+            **(full(keep, total) if os.environ.get('BENCH_FULL') == '1' else {})}
+
+
+def full(keep, total):
+    """Всё, что идёт в настоящем выпуске после картинки."""
+    sh_ = []
+    for k in range(3):
+        a = keep[2 + 4 * k][0]
+        b = min(keep[2 + 4 * k][1] + 26000, keep[-1][1])
+        sh_.append({'name': 'short_%d' % (k + 1), 'ranges': [{'in_ms': a, 'out_ms': b}], 'words': [{'s': i * 500, 'e': i * 500 + 380, 'w': 'слово%d' % i} for i in range((b - a) // 500)]})
+    return {'denoise': True, 'sfx': True, 'bleep': True, 'audio_master': True, 'file_check': True, 'soft_cuts': True, 'shorts': sh_, 'shorts_layout': 'crop',
+            'review_reel': True, 'review': [{'at_ms': int(total * (i + 1) / 11), 'why': 'склейка', 'prio': 3} for i in range(10)]}
 
 
 def watch(stop, peak):
@@ -125,21 +139,11 @@ def watch(stop, peak):
         peak[0] = max(peak[0], s)
 
 
-def main():
-    sec = MIN * 60
-    assets()
-    src = os.path.join(A, 'raw_%g.mp4' % sec)
-    if not os.path.exists(src):
-        recording(src, sec)
-    ep = 'bench-' + os.environ.get('BENCH_NAME', 'a')
+def one(ep, src, e, sec):
     raw = os.path.join(app.epdir(ep), 'raw.mp4')
-    for f in (raw,):
-        if os.path.lexists(f):
-            os.remove(f)
-    os.link(src, raw)
-    subprocess.run(['rm', '-rf', os.path.join(app.epdir(ep), 'out')])
-    e = plan(sec)
-    print('запись %.1f мин (%.1f Мбит/с), вставок %d, склеек %d, ядер %d' % (sec / 60, os.path.getsize(src) * 8 / sec / 1e6, len(e['inserts']), len(e['keep']), os.cpu_count()), flush=True)
+    subprocess.run(['rm', '-rf', app.epdir(ep)])
+    os.link(src, os.path.join(app.epdir(ep), 'raw.mp4'))
+    assert os.path.exists(raw)
     stop, peak = threading.Event(), [0.0]
     th = threading.Thread(target=watch, args=(stop, peak), daemon=True)
     th.start()
@@ -148,10 +152,38 @@ def main():
     w, c1 = time.time() - t0, resource.getrusage(resource.RUSAGE_CHILDREN)
     stop.set()
     cpu = c1.ru_utime + c1.ru_stime - c0.ru_utime - c0.ru_stime
-    v = r['chunks']['secs']['video'] if r.get('chunks') else 0
-    out = {'всего_с': round(w), 'картинка_с': v, 'к_реальному': round(e['duration_ms'] / 1000 / max(1, v), 2), 'ядер_занято': round(cpu / w, 2), 'процессора_с': round(cpu), 'память_мб': round(peak[0]), 'куски': r.get('chunks')}
+    ch = r.get('chunks') or {}
+    v = (ch.get('secs') or {}).get('video') or 0
+    out = {'всего_с': round(w), 'картинка_с': v, 'к_реальному': round(e['duration_ms'] / 1000 / max(1, v), 2), 'ядер_занято': round(cpu / w, 2), 'процессора_с': round(cpu), 'память_МБ': round(peak[0]),
+           'куски': ch, 'звук': r.get('audio_master'), 'время': r.get('timing')}
     print(json.dumps(out, ensure_ascii=False), flush=True)
-    fin = os.path.join(app.epdir(ep, 'out'), 'final.mp4')
+    return os.path.join(app.epdir(ep, 'out'), 'final.mp4'), w
+
+
+def md5(path, stream):
+    return subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:' + stream, '-c', 'copy', '-f', 'md5', '-'], capture_output=True, text=True).stdout.strip()
+
+
+def main():
+    sec = MIN * 60
+    assets()
+    src = os.path.join(A, 'raw_%g.mp4' % sec)
+    if not os.path.exists(src):
+        recording(src, sec)
+    e = plan(sec)
+    app.same_rec_dirs = lambda ep: []      # каждый раз с нуля, без готовых кусков
+    print('запись %.1f мин (%.1f Мбит/с), вставок %d, склеек %d, ядер %d' % (sec / 60, os.path.getsize(src) * 8 / sec / 1e6, len(e['inserts']), len(e['keep']), os.cpu_count()), flush=True)
+    fin, res = '', []
+    for how in os.environ.get('BENCH_PAR', '').split(',') if os.environ.get('BENCH_PAR') else [None]:
+        if how is not None:
+            os.environ['CHUNK_JOBS'] = how
+            e['par'] = 0 if how == '1' else 1
+            print('--- %s' % ('по очереди, как раньше' if how == '1' else 'по %s куска сразу, звук рядом' % how), flush=True)
+        fin, w = one('bench-' + os.environ.get('BENCH_NAME', 'a') + (how or ''), src, dict(e), sec)
+        res.append((how, w, md5(fin, 'v'), md5(fin, 'a')))
+    if len(res) > 1:
+        for how, w, v, a_ in res:
+            print('способ %s: %.0f с, быстрее в %.2f раза, картинка %s, звук %s' % (how, w, res[0][1] / w, 'та же' if v == res[0][2] else 'ДРУГАЯ', 'тот же' if a_ == res[0][3] else 'ДРУГОЙ'), flush=True)
     ref = os.environ.get('BENCH_REF')
     if ref:
         p = subprocess.run(['ffmpeg', '-v', 'info', '-i', fin, '-i', ref, '-lavfi', '[0:v][1:v]ssim=stats_file=%s' % os.path.join(ROOT, 'ssim.txt'), '-an', '-f', 'null', '-'], capture_output=True, text=True)

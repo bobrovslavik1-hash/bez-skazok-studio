@@ -3240,6 +3240,24 @@ def real_time(keep, gaps=()):
 
 
 CHUNK_S = 240.0  # монтаж по кускам: секунд ролика в одном куске (edl.chunk_s = 0 — одним заходом, как раньше)
+
+
+def chunk_jobs():
+    """Сколько кусков длинного выпуска собирать сразу (25.12, задача 85). Граф одного куска FFmpeg считает почти в один поток: четыре ядра
+    сервера работали вполсилы. CHUNK_JOBS=1 — по одному, как раньше; auto — два, если ядер от четырёх и памяти хватает (кусок берёт ~1 ГБ)."""
+    v = os.environ.get('CHUNK_JOBS', 'auto').strip()
+    if v.isdigit():
+        return max(1, min(4, int(v)))
+    if (os.cpu_count() or 1) < 4:
+        return 1
+    m = mem_info()
+    free = m['limit_gb'] - (m['used_gb'] or 0) if m.get('limit_gb') else None
+    return 2 if free is None or free >= 2.6 else 1
+
+
+# Быстрая сборка (25.12): куски по два сразу, звук (сведение и громкость, ~7 минут одним ядром) — рядом с картинкой, проверка файла и нарезка
+# мест — рядом с шортсами. Выключить: у направления «Быстрая сборка» (edl.par = 0) или RENDER_PAR=0 на сервере — всё по очереди, как раньше.
+RENDER_PAR = os.environ.get('RENDER_PAR', '1') != '0'
 VENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p']  # куски — одинаково, чтобы склеить без пережатия
 IN1 = ['-threads', '1']  # вход-вставка: декодер в один поток — держит в памяти пару кадров, а не десяток (вставок в выпуске 30–50)
 ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart']
@@ -5096,6 +5114,7 @@ def do_render(ep, edl):
     final = os.path.join(out, 'final.mp4')
     chunk_info = None
     am_info = None   # edl.audio_master: итог второго прохода звука
+    par = RENDER_PAR and str(edl.get('par', 1)).lower() not in ('0', 'false')   # 25.12 «Быстрая сборка» (fx_render_par)
     if not (edl.get('only_shorts') and os.path.isfile(final)):  # монтажный стол поправил только субтитры шортсов — выпуск не трогаем
         try:
             chunk_s = float(edl.get('chunk_s', CHUNK_S) or 0)
@@ -5105,8 +5124,24 @@ def do_render(ep, edl):
                 # Не вышло — собираем одним заходом, как раньше.
                 try:
                     t_prep = int(time.time() - t_all)
+
+                    def level(track):
+                        """Громкость дорожки (edl.audio_master) до склейки с картинкой: тот же audio_master, только без видео. Не вышло — звук как был."""
+                        try:
+                            r_ = audio_master(track, track + '.am.m4a')
+                            os.replace(track + '.am.m4a', track)
+                            print('звук выровнен:', r_, flush=True)
+                            return r_
+                        except Exception as e_:  # noqa
+                            print('выравнивание звука не вышло, оставляю как было:', e_, flush=True)
+                            warn('Выравнивание звука не вышло — звук как раньше')
+                            if os.path.exists(track + '.am.m4a'):
+                                os.remove(track + '.am.m4a')
+                            return {'error': str(e_)[:300]}
                     chunk_info = render_chunked(raw, out, final + '.tmp.mp4', keep, chunk_s, vgraph, agraph, sfx_p, vtotal,
-                                                cache=bool(edl.get('chunk_cache')), gaps=gaps, pr=(5.0, 86.0), cuts=cuts, look=look)
+                                                cache=bool(edl.get('chunk_cache')), gaps=gaps, pr=(5.0, 86.0), cuts=cuts, look=look,
+                                                master=level if edl.get('audio_master') and par else None, par=par)
+                    am_info = chunk_info.pop('master', None)
                     if cuts:
                         chunk_info['secs']['prep'] = t_prep
                     done = True
@@ -5129,7 +5164,7 @@ def do_render(ep, edl):
                     os.remove(bf)
                 except OSError:
                     pass
-        if edl.get('audio_master'):   # 18.12: громкость −14 LUFS и потолок пиков; не вышло — ролик как был, с пометкой
+        if edl.get('audio_master') and not am_info:   # 18.12: громкость −14 LUFS и потолок пиков; не вышло — ролик как был, с пометкой (25.12: обычно уже выровнен рядом с картинкой)
             prog(label='Выравниваю звук: громкость −14 LUFS, без хрипа на пиках', pct=86)
             try:
                 am_info = audio_master(final + '.tmp.mp4', final + '.am.mp4')
@@ -5162,6 +5197,33 @@ def do_render(ep, edl):
         except Exception as e:
             print('оригинал для шортсов не читается, режу из лёгкой копии:', e, flush=True)
     sh_all = edl.get('shorts') or []
+
+    def check_final():
+        t0 = time.time()
+        r_ = file_check(final, vtotal, (), len(speed_win), bool(zinfo is not None and zinfo > .25), OUTRO_EXT_S if has_bump else 0.0)
+        r_['secs'] = int(time.time() - t0)
+        return r_
+
+    def cut_review():
+        return make_review_reel(final, out, list(edl.get('review') or []) + [{'at_ms': a * 1000, 'why': 'мат — запикан', 'prio': 4} for a, _b in bleeps])
+    # 25.12: готовый ролик уже есть — проверяем файл и режем места для проверки, пока собираются шортсы; не вышло рядом — после них, как раньше
+    want_fc, want_rv = bool(edl.get('file_check')) and not edl.get('only_shorts'), bool(edl.get('review_reel') and edl.get('review')) and not edl.get('only_shorts')
+    post = {}
+    if par and sh_all and (want_fc or want_rv):
+        side_ = ThreadPoolExecutor(max_workers=2, thread_name_prefix='post')
+        if want_fc:
+            post['fc'] = side_.submit(check_final)
+        if want_rv:
+            post['rv'] = side_.submit(cut_review)
+        side_.shutdown(wait=False)      # новых работ не будет; эти две доделаются сами
+
+    def ready(k, fn):
+        if k in post:
+            try:
+                return post[k].result()
+            except Exception as e:  # noqa
+                print('рядом с шортсами не вышло (%s), делаю после них:' % k, str(e)[:300], flush=True)
+        return fn()
     t_sh = time.time()
     for s_i, s in enumerate(sh_all):  # шортсы 9:16 с крупными субтитрами
         rng = [(r['in_ms'] / 1000, r['out_ms'] / 1000) for r in (s.get('ranges') or [])]
@@ -5298,14 +5360,11 @@ def do_render(ep, edl):
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
     fc = None
-    if edl.get('file_check') and not edl.get('only_shorts'):  # проверка готового файла; не получилась сама проверка — ролик всё равно отдаём, с пометкой
+    if want_fc:  # проверка готового файла; не получилась сама проверка — ролик всё равно отдаём, с пометкой
         prog(label='Проверяю готовый файл: чёрные кадры, тишина, звук', pct=97)
-        t0 = time.time()
         try:
-            fc = file_check(final, vtotal,
-                            [{'name': x['name'], 'path': os.path.join(out, x['name'] + '.mp4')} for x in shorts], len(speed_win),
-                            bool(zinfo is not None and zinfo > .25), OUTRO_EXT_S if has_bump else 0.0)
-            fc['secs'] = int(time.time() - t0)
+            fc = ready('fc', check_final)
+            fc['warn'] += shorts_check([{'name': x['name'], 'path': os.path.join(out, x['name'] + '.mp4')} for x in shorts])
             lag_ = (chunk_info or {}).get('lag_ms') or 0
             if abs(lag_) >= 100:   # 24.12: губы файл не выдаёт — ни чёрного кадра, ни тишины; считаем кадры
                 fc['warn'].append('губы расходятся с голосом до %.1f с (к %s) — посмотри это место' % (abs(lag_) / 1000.0, _mmss(chunk_info.get('lag_at_s') or 0)))
@@ -5314,10 +5373,10 @@ def do_render(ep, edl):
             warn('Проверка готового файла не сработала — ролик без неё')
             fc = {'error': str(e)[:300]}
     review = None
-    if edl.get('review_reel') and edl.get('review') and not edl.get('only_shorts'):   # 14.12: нарезка мест для проверки — необязательна
+    if want_rv:   # 14.12: нарезка мест для проверки — необязательна
         prog(label='Нарезка мест для проверки', pct=98)
         try:
-            rv = make_review_reel(final, out, list(edl.get('review') or []) + [{'at_ms': a * 1000, 'why': 'мат — запикан', 'prio': 4} for a, _b in bleeps])
+            rv = ready('rv', cut_review)
             if rv:
                 review = {'url': pub(rv['path']), 'n': rv['n'], 'secs': rv['secs'], 'duration_ms': int(probe(rv['path'])['duration'] * 1000)}
         except Exception as e:
@@ -5327,7 +5386,7 @@ def do_render(ep, edl):
             'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'sub_fixes': cap['fixed'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
-            'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None}}
+            'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None, 'par': par}}
 
 
 # ---------- нарезка для проверки (14.12, задача 47, edl.review + edl.review_reel) ----------
@@ -5554,6 +5613,12 @@ def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0)
                 warn.append('громкость %.1f LUFS (норма около −14)' % lufs)
             if peak > -0.1:
                 warn.append('пики звука до %.1f dBFS — может хрипеть' % peak)
+    return {'stop': stop, 'warn': warn + shorts_check(shorts), 'info': info}
+
+
+def shorts_check(shorts):
+    """Шортсы читаются, со звуком и картинкой — строки для «проверь»."""
+    warn = []
     for sh_ in shorts or ():
         try:
             q = probe(sh_['path'])
@@ -5561,7 +5626,7 @@ def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0)
                 warn.append('шортс %s: %s' % (sh_['name'], 'нет звука' if not q['audio'] else 'нет картинки' if not q['video'] else 'короче 3 с'))
         except Exception as e:
             warn.append('шортс %s не читается: %s' % (sh_['name'], str(e)[:80]))
-    return {'stop': stop, 'warn': warn, 'info': info}
+    return warn
 
 
 def chunk_frames(pk, gaps, h0):
@@ -5751,7 +5816,7 @@ def redo_label(i, total, todo, hit, spans):
     return 'Меняю %s из %d: сейчас кусок %d%s; %s' % (pieces(len(todo)), total, i + 1, where(i), tail)
 
 
-def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None, pr=None, cuts=False, look=None):
+def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, cache=False, gaps=None, pr=None, cuts=False, look=None, master=None, par=True):
     """Монтаж по кускам: видео — кусками по ~4 минуты (в графе только вставки куска, время кадров — как в целом ролике),
     звук — одним заходом на весь ролик, потом склейка без пережатия. Память не растёт с длиной ролика и числом вставок:
     одним заходом 26 минут с 43 вставками набирали больше 4 ГБ, кусок — около 1 ГБ.
@@ -5762,7 +5827,11 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
     в записи (plan_chunks_cuts), время в графе куска — от его начала (vgraph получает Z — где кусок начинается в ролике),
     поэтому вырез 8 с в начале меняет только первый кусок. Готовые куски ищутся и в папках прошлых номеров выпуска
     с той же записью (look) — «Пересобрать» тоже собирает только изменённое.
-    pr = (от, до) — какие проценты задачи занимает монтаж по кускам («Ход выпуска»): видео — до 92% отрезка, звук и склейка — остальное."""
+    pr = (от, до) — какие проценты задачи занимает монтаж по кускам («Ход выпуска»): видео — до 92% отрезка, звук и склейка — остальное.
+    25.12: куски, которые не зависят от прошлых (cuts), собираются по два сразу (chunk_jobs), а звук — рядом с картинкой в своём потоке.
+    Команды FFmpeg те же, поэтому и ролик тот же до бита. Кусок рядом не собрался — собираем его один, как раньше; звук — после картинки.
+    par=False — всё по очереди, как раньше.
+    master(файл) — выравнивание громкости готовой дорожки (audio_master), тоже в потоке звука; итог — в ответе, ключ master."""
     cuts = bool(cuts and cache)
     chunks = plan_chunks_cuts(keep, chunk_s) if cuts else plan_chunks(keep, chunk_s)
     jid = cur_job()
@@ -5778,6 +5847,23 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
     parts, temp, off, h0 = [], [], 0, 0.0
     want, lag, lag_at = 0, 0, 0.0   # 24.12: сколько кадров должно быть по звуку — картинка и голос не должны разойтись
     redo = []   # 15.12: куски, собранные заново: [номер, с какой по какую секунду ролика]
+    audio = os.path.join(out, 'audio.m4a')
+    temp.append(audio)
+    snd = {'mix': 0, 'master_s': 0, 'master': None}      # сколько шёл звук и чем кончилось выравнивание
+    pool = side = None
+
+    def mix_audio(show):
+        """Звук всего ролика: голос, звуки монтажа, писк; потом громкость. show — показывать ход (когда идёт один, без картинки)."""
+        t_ = time.time()
+        args_, fl_ = ['ffmpeg', '-y', '-v', 'error', '-i', raw], []
+        alast_ = agraph(args_, fl_, 1, sfx_p)
+        pa_ = pv + (p1 - pv) * 0.7
+        sh(args_ + ['-filter_complex', ';'.join(fl_), '-map', '[%s]' % alast_, '-vn', '-c:a', 'aac', '-b:a', '160k', audio], timeout=3600,
+           track=(vtotal, lambda f_, sp_, t_: prog(jid, pct=round(pv + (pa_ - pv) * (f_ or 0), 1))) if show else None)
+        snd['mix'], t_ = int(time.time() - t_), time.time()
+        if master:
+            snd['master'] = master(audio)
+            snd['master_s'] = int(time.time() - t_)
 
     def build(i, pk, h0_, T0_):
         """Граф куска i (команда FFmpeg, файл графа) и, с кэшем, имя готового куска по отпечатку."""
@@ -5829,6 +5915,39 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
         spans = [b_['span'] for b_ in pre]
         todo_s = sum(max(0.1, spans[i][1] - spans[i][0]) for i in todo) if edit else 0.0
         acc = 0.0   # сколько секунд ролика из изменённых кусков уже собрано заново
+        # 25.12: звук — сразу, рядом с картинкой
+        side = ThreadPoolExecutor(max_workers=1, thread_name_prefix='sound') if par else None
+        if side:
+            def mix_side():
+                _TL.jid = jid
+                mix_audio(False)
+            snd['fut'] = side.submit(mix_side)
+        # 25.12: независимые куски — по два сразу
+        jobs = max(1, min(chunk_jobs(), len(todo))) if par and pre and cache else 1
+        fut, got = {}, {}
+        if jobs > 1:
+            pool = ThreadPoolExecutor(max_workers=jobs, thread_name_prefix='chunk')
+            need_s = max(1.0, sum(max(0.1, spans[i][1] - spans[i][0]) for i in todo))
+
+            def cook(i):
+                """Собрать кусок i рядом с другим. Ход — общий на все куски."""
+                _TL.jid = jid
+                b_, t_, sl = pre[i], time.time(), max(0.1, spans[i][1] - spans[i][0])
+
+                def tick(f_, sp_, _t):
+                    got[i] = (sl * (f_ or 0), sp_ or 0)
+                    n_ = sum(1 for x in fut.values() if x.done())
+                    prog(jid, label='Собираю видео: готово %d из %d %s, по %d сразу' % (n_, len(todo), 'куска' if len(todo) % 10 == 1 and len(todo) % 100 != 11 else 'кусков', jobs),
+                         chunk=[min(len(todo), n_ + 1), len(todo)],
+                         pct=round(p0 + (pv - p0) * min(1.0, sum(x[0] for x in list(got.values())) / need_s), 1),
+                         speed_x=round(sum(x[1] for k, x in list(got.items()) if k in fut and not fut[k].done()), 2) or None)
+                sh(b_['args'] + ['-filter_complex_script', b_['script'], '-map', '[vc]', '-an'] + VENC + [b_['part'] + '.tmp.mp4'], timeout=3 * 3600, track=(sl, tick))
+                os.replace(b_['part'] + '.tmp.mp4', b_['part'])
+                got[i] = (sl, 0)
+                return time.time() - t_
+            for i in todo:
+                fut[i] = pool.submit(cook, i)
+        solo = False      # кусок рядом с другим не собрался — остальные по одному, как раньше
         for i, pk in enumerate(chunks):
             T0 = off / float(FPS)
             b_ = pre[i] if pre else build(i, pk, h0, T0)
@@ -5837,8 +5956,19 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
             args, script, part = b_['args'], b_['script'], b_['part']
             T1 = vtotal if b_['last'] else T0 + b_['hl'] + b_['gl']
             t0 = time.time()
-            hit = False
-            if cache:
+            hit, cooked = False, None
+            if i in fut and not solo:
+                try:
+                    cooked = fut[i].result()
+                except Exception as e:
+                    solo = True
+                    print('кусок %d рядом с другим не собрался, дальше — по одному: %s' % (i + 1, str(e)[:300]), flush=True)
+                    pool.shutdown(wait=True, cancel_futures=True)
+            if i in fut and solo and fut[i].done() and not fut[i].cancelled() and fut[i].exception() is None:
+                cooked = fut[i].result()      # успел собраться до остановки
+            if cache and cooked is not None:
+                used.add(os.path.basename(part))
+            elif cache:
                 used.add(os.path.basename(part))
                 hit, prev = os.path.isfile(part), False
                 if not hit and cuts and take_ready(os.path.basename(part), os.path.join('out', 'chunks'), part, look):
@@ -5850,7 +5980,9 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                     except Exception:
                         hit = False
             done_s = off / float(FPS)
-            if edit:
+            if cooked is not None or (fut and not solo):
+                d0 = 0.0      # ход показывают сами куски
+            elif edit:
                 d0 = acc
                 prog(jid, label=redo_label(i, len(chunks), todo, hit, spans), chunk=[i + 1, len(chunks)],
                      pct=round(p0 + (pv - p0) * min(1.0, acc / max(1.0, todo_s)), 1))
@@ -5858,7 +5990,11 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                 d0 = done_s
                 prog(jid, label='Собираю видео: кусок %d из %d%s' % (i + 1, len(chunks), ' (без изменений — беру готовый)' if hit else ''),
                      pct=round(p0 + (pv - p0) * min(1.0, done_s / max(1.0, vtotal)), 1), chunk=[i + 1, len(chunks)])
-            if not hit:
+            if cooked is not None:
+                n = nb_frames(part)
+                acc += max(0.1, T1 - T0)
+                redo.append([i + 1, round(T0, 1), round(T0 + n / float(FPS), 1)])
+            elif not hit:
                 if not part:
                     part = os.path.join(out, 'part_%02d.mp4' % i)
                     temp.append(part)
@@ -5875,8 +6011,8 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                 redo.append([i + 1, round(T0, 1), round(T0 + n / float(FPS), 1)])
             else:
                 reused += 1
-            print('кусок %d/%d: %.0f–%.0f с ролика, %d кадров, %d с%s' % (i + 1, len(chunks), T0, T0 + n / float(FPS), n, time.time() - t0,
-                                                               ' (без изменений — взят готовый)' if hit else ''), flush=True)
+            print('кусок %d/%d: %.0f–%.0f с ролика, %d кадров, %d с%s' % (i + 1, len(chunks), T0, T0 + n / float(FPS), n, cooked if cooked is not None else time.time() - t0,
+                                                               ' (без изменений — взят готовый)' if hit else ' (рядом с другим)' if cooked is not None else ''), flush=True)
             parts.append(part)
             off += n
             if not b_['last'] and abs(off - want) > abs(lag):   # в последнем куске ещё энд-карта
@@ -5884,14 +6020,18 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
         if lag:
             print('картинка и голос разошлись: %+d кадров к %s' % (lag, _mmss(lag_at)), flush=True)
         tv, ta = time.time() - tv, time.time()
-        audio = os.path.join(out, 'audio.m4a')
-        temp.append(audio)
-        args, fl = ['ffmpeg', '-y', '-v', 'error', '-i', raw], []
-        alast = agraph(args, fl, 1, sfx_p)
         pa = pv + (p1 - pv) * 0.7
-        prog(jid, label='Свожу звук: голос, звуки монтажа, писк' + (' — на весь ролик' if edit else ''), pct=round(pv, 1), chunk=None)
-        sh(args + ['-filter_complex', ';'.join(fl), '-map', '[%s]' % alast, '-vn', '-c:a', 'aac', '-b:a', '160k', audio], timeout=3600,
-           track=(vtotal, lambda f_, sp_, t_: prog(jid, pct=round(pv + (pa - pv) * (f_ or 0), 1))))
+        if not (side and snd['fut'].done()):      # звук, собранный рядом с картинкой, уже готов — показывать нечего
+            prog(jid, label='Свожу звук: голос, звуки монтажа, писк' + (' — на весь ролик' if edit else ''), pct=round(pv, 1), chunk=None)
+        ok_ = False
+        if side:
+            try:
+                snd['fut'].result()
+                ok_ = True
+            except Exception as e:  # noqa — рядом с картинкой звук не вышел: сводим сейчас, как раньше
+                print('звук рядом с картинкой не собрался, свожу после неё:', str(e)[:300], flush=True)
+        if not ok_:
+            mix_audio(True)
         ta, tc = time.time() - ta, time.time()
         prog(jid, label='Склеиваю куски в один ролик' + (' (без пережатия)' if edit else ''), pct=round(pa, 1))
         lst = os.path.join(out, 'parts.txt')
@@ -5913,9 +6053,16 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
             print('пересборка по кускам: готовыми взято %d из %d%s' % (reused, len(chunks), (' (у прошлого номера — %d)' % from_prev) if from_prev else ''), flush=True)
         res = {'chunks': len(chunks), 'reused': reused, 'redo': redo, 'lag_ms': int(round(1000.0 * lag / FPS)), 'lag_at_s': round(lag_at, 1)}
         if cuts:   # 10.12: сколько взято у прошлого номера выпуска и сколько шло видео / звук / склейка
-            res.update(mode='cuts', from_prev=from_prev, secs={'video': int(tv), 'audio': int(ta), 'concat': int(time.time() - tc)})
+            res.update(mode='cuts', from_prev=from_prev, secs={'video': int(tv), 'audio': snd['mix'], 'concat': int(time.time() - tc)})
+        if side or jobs > 1:      # 25.12: по сколько кусков сразу, звук рядом, сколько его ещё ждали после картинки
+            res.update(jobs=1 if solo else jobs, sound='рядом' if ok_ and side else 'после', wait_audio_s=int(ta))
+        if master:
+            res['master'], res['master_s'] = snd['master'], snd['master_s']
         return res
     finally:
+        for x in (pool, side):      # ошибка посреди сборки: не оставлять FFmpeg работать в фоне над тем, что уже не нужно
+            if x is not None:
+                x.shutdown(wait=True, cancel_futures=True)
         for f in temp:
             try:
                 os.remove(f)
@@ -6009,13 +6156,17 @@ async def render(req: Request):
 def do_frames(ep, items, width, file=''):
     name = file if re.fullmatch(r'short_\d+\.mp4', str(file or '')) else 'final.mp4'  # кадры из шортса — по имени файла
     final = os.path.join(epdir(ep, 'out'), name)
-    res = []
-    for it in (items or [])[:120]:
+
+    def grab(it):
         t = max(0.0, float(it.get('t_ms', 0)) / 1000)
         p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.3f' % t, '-i', final, '-frames:v', '1', '-vf', 'scale=%d:-2' % width,
                             '-q:v', '5', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'], capture_output=True, timeout=60)
         if p.returncode == 0 and p.stdout:
-            res.append({'marker': str(it.get('marker')), 't_ms': int(t * 1000), 'b64': base64.b64encode(p.stdout).decode()})
+            return {'marker': str(it.get('marker')), 't_ms': int(t * 1000), 'b64': base64.b64encode(p.stdout).decode()}
+        return None
+    # 25.12: кадр — это распаковка нескольких секунд ролика до него; по одному 60 кадров шли 40 с, по четыре — в разы быстрее. Порядок прежний
+    with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1)), thread_name_prefix='frame') as ex:
+        res = [x for x in ex.map(grab, (items or [])[:120]) if x]
     return {'frames': res}
 
 
