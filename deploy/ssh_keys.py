@@ -2,7 +2,7 @@
 """Вход на сервер по SSH — только по ключу (25.12, задача 84, «да» Алекса). Запускает update.sh раз в 5 минут, от root.
 
   1. Открытые ключи берём из deploy/ssh/authorized_keys (код, который прошёл проверку подписи) и кладём в /root/.ssh/authorized_keys своим блоком.
-     Чужих строк в этом файле не трогаем.
+     Чужих строк в этом файле не трогаем. Ключ, который добавили прямо на сервер (Termius → Export), тоже видим и засчитываем.
   2. Пароль НЕ выключаем, пока кто-то не вошёл одним из этих ключей: так нельзя остаться без доступа. Вход видно в журнале sshd по отпечатку ключа.
   3. Вошли — кладём /etc/ssh/sshd_config.d/00-studio-keys-only.conf (пароли выключены для всех, root — только ключом), проверяем sshd -t,
      перечитываем настройки и пробуем войти паролем сами: сервер обязан предлагать только ключ. Не вышло — убираем файл, всё как было.
@@ -71,6 +71,11 @@ def with_block(old: str, keys: list) -> str:
         keep.pop()
     block = [BEGIN, *(f"{k['type']} {k['key']} {k['name']}" for k in keys), END] if keys else []
     return '\n'.join(keep + block) + ('\n' if keep or block else '')
+
+
+def outside(old: str) -> str:
+    """Что в authorized_keys лежит вне нашего блока."""
+    return re.sub(r'(?ms)^# >>> studio.*?^# <<< studio[^\n]*\n?', '', old)
 
 
 def used(journal: str, fps: set) -> dict:
@@ -162,6 +167,9 @@ def main() -> int:
     except OSError:
         old = ''
     new = with_block(old, keys)
+    here = {k['fp'] for k in keys}
+    direct = [k for k in parse(outside(old)) if k['fp'] not in here]      # добавлены прямо на сервер
+    was = st.get('keys') or {}
     if new != old and (keys or BEGIN[:12] in old):
         with open(os.path.join(a.dir, '.security-expected'), 'a', encoding='utf-8') as f:
             f.write(a.home.rstrip('/') + '/\n')
@@ -173,11 +181,18 @@ def main() -> int:
         if added:
             print('SAY:🔑 Ключ для входа на сервер принят: ' + ', '.join(k['name'] for k in added) + '.\\nВойди им один раз — после этого сервер сам выключит вход по паролю.'
                   if not st.get('only_at') else 'SAY:🔑 Новый ключ для входа на сервер принят: ' + ', '.join(k['name'] for k in added) + '.')
-    was = st.get('keys') or {}
-    if not keys and not was:
+    if not keys and not direct and not was:
         return 0
-    st['keys'] = {k['fp']: {'name': k['name'], 'added_at': (was.get(k['fp']) or {}).get('added_at') or now,
-                            **({'used_at': was[k['fp']]['used_at']} if (was.get(k['fp']) or {}).get('used_at') else {})} for k in keys}
+    fresh = [k['name'] for k in direct if k['fp'] not in was]
+    if fresh:
+        print('LOG:SSH: на сервер добавили ключ — ' + ', '.join(fresh))
+        print('SAY:🔑 На сервере новый ключ для входа: ' + ', '.join(fresh) + '. Добавил ты — войди им один раз, и сервер сам выключит вход по паролю.\\nНе ты — напиши Claude «чужой ключ на сервере».')
+    try:      # добавленным на сервере верим с той минуты, как поменялся файл: зайти ключом могли раньше, чем мы его увидели
+        at = min(now, dt.datetime.fromtimestamp(os.stat(auth).st_mtime, dt.timezone.utc).isoformat(timespec='seconds'))
+    except OSError:
+        at = now
+    st['keys'] = {k['fp']: {'name': k['name'], 'added_at': (was.get(k['fp']) or {}).get('added_at') or (now if k['fp'] in here else at),
+                            **({'used_at': was[k['fp']]['used_at']} if (was.get(k['fp']) or {}).get('used_at') else {})} for k in keys + direct}
 
     # 2) кто уже входил ключом
     since = min((v['added_at'] for v in st['keys'].values()), default=None)
