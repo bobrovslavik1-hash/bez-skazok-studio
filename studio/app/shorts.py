@@ -335,16 +335,22 @@ def activate(name: str, version: int, actor: str = 'owner', ws: str = config.WOR
 # ---------- раздел Студии ----------
 
 def overview(ws: str = config.WORKSPACE) -> dict:
-    from . import directions
+    from . import directions, stats
     dirs = [d for d in directions.list_(ws) if (d.get('format') or 'horizontal') == 'vertical']
     eps = []
     if dirs and db.table_exists('k_episodes'):
         eps = [{'id': r['id'], 'direction_id': r['direction_id'], 'mode': r['mode'], 'status': r['status'], 'title': r.get('title') or '',
                 'created_at': r['created_at'].isoformat() if r.get('created_at') else None, 'preview_url': r.get('preview_url'),
-                'youtube_id': r.get('youtube_id'), 'v': r.get('v') or {}, 'social': r.get('social') or {}, 'kn2': r.get('kn2') or None}
+                'youtube_id': r.get('youtube_id'), 'v': r.get('v') or {}, 'social': r.get('social') or {}, 'kn2': r.get('kn2') or None,
+                'rehearsal': bool(r.get('reh'))}
                for r in db.q("SELECT id, direction_id, mode, status, created_at, preview_url, youtube_id, coalesce(script->>'title', '') AS title, "
-                             "meta->'v_result' AS v, meta->'social' AS social, script->'v'->'kn2' AS kn2 "
+                             "meta->'v_result' AS v, meta->'social' AS social, script->'v'->'kn2' AS kn2, script->'v'->'rehearsal' AS reh "
                              'FROM k_episodes WHERE direction_id = ANY(%s) ORDER BY created_at DESC LIMIT 20', ([d['id'] for d in dirs],))]
+    nums = stats._nums(ws) if eps else {}     # (25.12) просмотры и досмотр — прямо в списке «Прошлые»
+    for e in eps:
+        n = nums.get(e['id']) or {}
+        vs = [n[p]['views'] for p in SHORT_PLATS if isinstance((n.get(p) or {}).get('views'), int)]
+        e['views'], e['pct'] = sum(vs) if vs else None, ((n.get('youtube') or {}).get('extra') or {}).get('avg_pct')
     return {'directions': dirs, 'presets': presets(ws), 'episodes': eps,
             'steps': [{'n': n, 'title': t, 'what': w, 'status': s} for n, t, w, s in STEPS],
             'layouts': {k: (default_preset()['layouts'][k].get('title'), default_preset()['layouts'][k].get('when')) for k in LAYOUTS}}

@@ -1,0 +1,123 @@
+"""Статистика · «Главное» (25.12, задача 85): восемь чисел за 7 / 30 дней против такого же отрезка, выводы, лучшие и худшие; короткие — свои восемь.
+На выдуманных выпусках: медианы сверяются с ручным подсчётом; мало выпусков — сравнения нет; нет данных — так и сказано, ноль не подставляем.
+Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=ci_mainstats python3 studio/tests/mainstats_check.py"""
+import datetime as dt
+import os
+import statistics as st
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+from app import config, db  # noqa: E402
+
+config.DB_DSN = config.DB_DSN or 'host=%s port=%s user=%s dbname=%s' % (os.environ.get('PGHOST', '/tmp'), os.environ.get('PGPORT', '54329'),
+                                                                         os.environ.get('PGUSER', 'postgres'), os.environ.get('PGDATABASE', 'studio'))
+db.init()
+from app import mainstats as ms, monthpack, shorts  # noqa: E402
+from psycopg.types.json import Jsonb  # noqa: E402
+
+fails = 0
+
+
+def check(cond, msg, extra=''):
+    global fails
+    print(('ОК  ' if cond else 'ОШИБКА ') + msg + ('' if cond else f'  {str(extra)[:900]}'))
+    fails += 0 if cond else 1
+
+
+for t in ('studio_stats_yt', 'studio_stats_daily', 'studio_stats_eps', 'studio_stats', 'k_episodes'):
+    db.x(f'TRUNCATE {t} CASCADE')
+shorts.ensure()
+db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'news', 'Без сказок — новости') ON CONFLICT DO NOTHING")
+db.x("UPDATE studio_directions SET enabled = 'TRUE' WHERE id IN ('news', 'short_day')")
+TZ, T = monthpack.TZ, monthpack.today()
+
+
+def add(ago, hour, yt1, yt7, fb7=300, did='news', avg_s=200, pct=16.0, at30=.8, subs=1, ctr=None, react=3, com=1, dur=1300):
+    pub = T - dt.timedelta(days=ago)
+    at = dt.datetime(pub.year, pub.month, pub.day, hour, 10, tzinfo=TZ)
+    eid, vert = f'ms-{did[:2]}-{ago:03d}', did == 'short_day'
+    meta = {'stats': {'total_ms': dur * 1000}, 'fb_video_id': 'F' + eid, 'timeline': [{'s': 'published', 'at': at.isoformat()}], **({'v_result': {'duration': dur}} if vert else {})}
+    db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, script, meta, created_at, updated_at) VALUES (%s, %s, %s, 'published', %s, %s, %s, %s, %s)",
+         (eid, did, 'vrec' if vert else 'rec', 'Y' + eid, Jsonb({'yt_title': f'Выпуск {ago} дней назад'}), Jsonb(meta), at - dt.timedelta(hours=1), at))
+    db.x('UPDATE k_episodes SET meta = %s, updated_at = %s WHERE id = %s', (Jsonb(meta), at, eid))
+    for p, v, ex in (('youtube', yt7 or yt1, {'avg_s': avg_s, 'avg_pct': pct, 'subs': subs}), ('facebook', fb7, {'avg_s': dur / 2})):
+        db.x("INSERT INTO studio_stats (workspace_id, episode_id, platform, views, likes, comments, extra) VALUES ('main', %s, %s, %s, %s, %s, %s) "
+             "ON CONFLICT DO NOTHING", (eid, p, v, react if p == 'facebook' else 0, com if p == 'facebook' else 0, Jsonb(ex)))
+    for age, y, f in ((1, yt1, fb7 // 2), (7, yt7, fb7)):
+        if ago >= age and y is not None:
+            for p, v, ex in (('youtube', y, {'avg_s': avg_s, 'avg_pct': pct, 'subs': subs} if age == 7 else {}), ('facebook', f, {})):
+                db.x("INSERT INTO studio_stats_daily (workspace_id, day, episode_id, platform, views, extra) VALUES ('main', %s, %s, %s, %s, %s)", (pub + dt.timedelta(days=age), eid, p, v, Jsonb(ex)))
+    if at30:
+        curve = [[round(i / 100, 2), round(max(at30 - .03 * i, .05), 4)] for i in range(0, 101)]
+        db.x("INSERT INTO studio_stats_yt (workspace_id, video_id, kind, day, episode_id, data) VALUES ('main', %s, 'retention', %s, %s, %s), ('main', %s, 'traffic', %s, %s, %s)",
+             ('Y' + eid, pub, eid, Jsonb({'curve': curve, 'duration': dur}), 'Y' + eid, pub, eid, Jsonb({'sources': {'RELATED_VIDEO': [80, 1], 'YT_SEARCH': [15, 1], 'EXT_URL': [5, 1]}})))
+    if ctr:
+        db.x("INSERT INTO studio_stats_yt (workspace_id, video_id, kind, day, episode_id, data) VALUES ('main', %s, 'reach', %s, %s, %s)", ('Y' + eid, pub, eid, Jsonb({'impressions': 1000, 'ctr': ctr})))
+
+
+# ---------- пусто ----------
+r = ms.page('news', 30, fresh=True)
+check(r['episodes'] == 0 and r['say'] == [] and all(m['v'] in (None, '0 из 30') for m in r['metrics']), 'выпусков нет — ни нулей, ни выводов', r)
+check([d['id'] for d in r['dirs']][:2] == ['news', 'short_day'], 'кнопки: длинные, сразу за ними короткие', r['dirs'])
+
+# ---------- длинные: 8 за последние 30 дней (днём сильнее, вечером слабее), 4 — за 30 дней до них ----------
+CUR = {2: (16, 100, None), 5: (17, 90, None), 8: (16, 200, 900), 10: (20, 30, 300), 13: (16, 220, 1000), 16: (21, 20, 280), 20: (15, 260, 1100), 25: (19, 40, 320)}
+PREV = {33: (16, 80, 400), 38: (17, 90, 500), 44: (20, 10, 200), 50: (16, 70, 450)}
+for a, (h, y1, y7) in CUR.items():
+    add(a, h, y1, y7, avg_s=200 + a, subs=2)
+for a, (h, y1, y7) in PREV.items():
+    add(a, h, y1, y7, avg_s=150, at30=.7)
+r = ms.page('news', 30, fresh=True)
+by = {m['key']: m for m in r['metrics']}
+check(len(r['metrics']) == 8 and r['episodes'] == 8 and r['before'] == 4, 'восемь чисел; 8 выпусков против 4', (len(r['metrics']), r['episodes'], r['before']))
+want, was = st.median([v[2] for v in CUR.values() if v[2]]), st.median([v[2] for v in PREV.values()])
+check(by['views']['v'] == want and by['views']['n'] == 6 and by['views']['chg'] == round((want / was - 1) * 100), 'просмотры на 7-й день: медиана, без выпусков моложе недели, рост против прошлых 30 дней', by['views'])
+check(by['watch']['v'] == st.median([200 + a for a in CUR]) and by['watch']['unit'] == 'sec' and '16 % выпуска' in by['watch']['sub'], 'сколько смотрят — секундами', by['watch'])
+check(by['at30']['pp'] and by['at30']['chg'] == 10.0 and 'через 2 минуты' in by['at30']['sub'], 'удержание: разница в процентных пунктах', by['at30'])
+check(by['ctr']['v'] is None and 'вход Google' in by['ctr']['sub'], 'CTR нет — сказано, что сделать', by['ctr'])
+check(by['subs']['v'] == 16 and 'на 1000' in by['subs']['sub'], 'подписки — сумма за период', by['subs'])
+check(by['traffic']['v'] == 'Похожие видео 80 %' and 'Поиск YouTube 15 %' in by['traffic']['sub'], 'откуда приходят', by['traffic'])
+check(by['time']['v'] == 'До 18:00' and 'днём' in by['time']['sub'], 'время: днём лучше', by['time'])
+check(by['days']['v'] == '8 из 30' and by['days']['sub'] == 'пропущено 22', 'дни с выпуском', by['days'])
+check(len(r['say']) == 3 and r['say'][0].startswith('Просмотры выросли в ') and any('до 18:00' in x for x in r['say']) and any('2-й минуте' in x for x in r['say']), 'три вывода: рост, время, где уходят', (r['say'], by['at30']))
+check([x['v'] for x in r['best']] == [1100, 1000, 900] and [x['v'] for x in r['worst']] == [280, 300, 320] and r['best'][0]['x'] == round(1100 / want, 1), 'лучшие и худшие, во сколько раз от обычного', (r['best'], r['worst']))
+r7 = ms.page('news', 7, fresh=True)
+b7 = {m['key']: m for m in r7['metrics']}
+check(r7['age'] == 'd1' and b7['views']['label'] == 'Просмотры за первые сутки' and b7['views']['v'] == 95 and b7['views']['chg'] is None, '7 дней: по первым суткам; два выпуска — сравнения нет', b7['views'])
+check([x['v'] for x in r7['all']] == [100, 90] and not r7['best'], 'мало выпусков — просто список', r7['all'])
+add(3, 16, 110, None, ctr=.05)
+check({m['key']: m for m in ms.page('news', 7, fresh=True)['metrics']}['ctr']['v'] == 5.0, 'CTR пришёл — виден')
+check(ms.page('news', 7)['episodes'] == 3 and ms.page('news', 99)['window'] == 30, 'кэш; чужое число дней — 30')
+
+# ---------- короткие ----------
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script) VALUES ('short-reh', 'short_day', 'sources', 'script_ready', %s), ('short-new', 'short_day', 'sources', 'script_ready', %s)",
+     (Jsonb({'title': 'Репетиция', 'v': {'rehearsal': True}}), Jsonb({'title': 'Сегодняшний короткий'})))
+r = ms.page('short_day', 30, fresh=True)
+check(r['vertical'] and r['episodes'] == 0 and r['next']['id'] == 'short-new', 'коротких ещё не было — показан сегодняшний сценарий, не репетиция', r.get('next'))
+for a in (3, 9, 11, 15):
+    add(a, 17, 50 * a, 100 * a if a >= 7 else None, fb7=1000, did='short_day', pct=60 + a, dur=170, react=20, com=8)
+r = ms.page('short_day', 30, fresh=True)
+by = {m['key']: m for m in r['metrics']}
+check(len(r['metrics']) == 8 and [m['key'] for m in r['metrics']] == ['views', 'pct', 'react', 'coms', 'subs', 'clicks', 'd1', 'days'], 'у коротких свои восемь чисел', list(by))
+check(by['views']['v'] == st.median([1900, 2100, 2500]) and 'Facebook 1,0 тыс.' in by['views']['sub'], 'просмотры коротких — все площадки, кроме Threads', by['views'])
+check(by['pct']['v'] == st.median([63, 69, 71, 75]) and 'Facebook 50 %' in by['pct']['sub'], 'досмотр: YouTube и Facebook', by['pct'])
+check(by['coms']['v'] and 'у длинных' in by['coms']['sub'] and by['clicks']['v'] is None and 'выключен' in by['clicks']['sub'], 'комментарии против длинных; переходы не считаются — сказано', (by['coms'], by['clicks']))
+check(any('Досматривают' in x for x in r['say']) and any('Без короткого' in x for x in r['say']), 'выводы коротких', r['say'])
+
+# ---------- месяц и подключение ----------
+m = T.strftime('%Y-%m')
+r = ms.month('news', m)
+check(r['from'] == m + '-01' and r['to'] == T.isoformat() and r['age'] == 'd7', 'месяц: до сегодняшнего дня', (r['from'], r['to']))
+try:
+    ms.month('news', '2026-13')
+    check(False, 'плохой месяц — понятная ошибка')
+except ValueError as e:
+    check('Месяц' in str(e), 'плохой месяц — понятная ошибка')
+check(ms._times(3.14) == 'в 3,1 раза' and ms._times(2) == 'в 2 раза' and ms._times(5) == 'в 5 раз' and ms._times(12.3) == 'в 12 раз' and ms._fmt(1234) == '1,2 тыс.', 'слова: «в 3,1 раза», «в 5 раз», «1,2 тыс.»',
+      (ms._times(3.14), ms._times(2), ms._times(5), ms._times(12.3)))
+from app import main, mcp_server  # noqa: E402
+check(any(getattr(x, 'path', '') == '/api/mainstats' for x in getattr(main.app, 'inner', main.app).routes) and hasattr(mcp_server, 'stats_main'), 'адрес в Студии и инструмент коннектора')
+db.close()
+print('ИТОГ:', 'всё прошло' if not fails else f'ошибок {fails}')
+sys.exit(1 if fails else 0)

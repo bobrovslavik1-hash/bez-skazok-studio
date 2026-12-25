@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, b2, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, loginhealth, logs, look, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
+from . import alerts, analyst, apify, auth, b2, backup, catalog, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -244,6 +244,14 @@ def appearance_photo(user=Depends(auth.current_user)):
 def stats_overview(user=Depends(auth.current_user)):
     """Статистика: направления с опубликованными выпусками и итогами по числам."""
     return _src_errors(stats.directions, user['workspace_id'])
+
+
+@app.get('/api/mainstats')
+def mainstats_page(direction: str = 'news', days: int = 30, month: str = '', user=Depends(auth.current_user)):
+    """(25.12, задача 85) «Главное»: восемь чисел направления за 7 или 30 дней против такого же отрезка до них, лучшие и худшие, выводы.
+    month='2026-12' — те же числа за месяц (верх экрана «Месяц»). Только чтение, считает код."""
+    ws = user['workspace_id']
+    return _src_errors(mainstats.month, direction or 'news', month, ws) if month else _src_errors(mainstats.page, direction or 'news', days, ws)
 
 
 @app.get('/api/stats/{did}')

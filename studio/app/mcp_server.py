@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, loginhealth, logs, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -728,6 +728,14 @@ async def auto_report(direction: str = 'news', month: str = '', action: str = 'g
     if action == 'send':
         return await _run(analyst.send_report, id)
     return await _run(analyst.view, direction or 'news', month)
+
+
+@mcp.tool()
+async def stats_main(direction: str = 'news', days: int = 30) -> dict:
+    """Статистика · «Главное» (25.12): восемь чисел направления за 7 или 30 дней против такого же отрезка до них (chg — на сколько
+    изменилось, pp — в процентных пунктах, n — по скольким выпускам), выводы словами (say), лучшие и худшие выпуски. direction:
+    news — длинные, short_day — короткие. С этого начинай любой вопрос «как дела у канала»; подробно — month_pack, yt_deep."""
+    return await _run(mainstats.page, direction, days)
 
 
 @mcp.tool()
