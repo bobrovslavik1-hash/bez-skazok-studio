@@ -1845,13 +1845,9 @@ a.sp-tm { color: var(--accent); }
 :root[data-family="libris"] .nav a.on::before { display: none; }
 :root[data-family="libris"] .nav .count { background: var(--accent-fill); color: var(--accent-ink); font: 600 11.5px/19px var(--mono); }
 :root[data-family="libris"] .nav .count[data-cnt="errors"] { background: transparent; color: var(--err); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--err) 45%, transparent); }
-.nav-hub { display: none; }
-.nav-g2 { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); padding: 10px 12px 4px; font-weight: 600; }
-@media (min-width: 821px) {
-  :root[data-family="libris"] .nav-hub { display: flex; }
-  :root[data-family="libris"] .side .nav [data-nav="#/hub"] { display: none; }
-  :root[data-family="libris"] #subnav { display: none !important; }
-}
+/* 25.12: в меню только главное, «Мастерская» — одной строкой «Настройки», её разделы — вкладками сверху */
+.side .nav .nav-gap { margin-top: 13px; }
+.side .nav .nav-gap::after { content: ""; position: absolute; left: 10px; right: 10px; top: -7px; height: 1px; background: var(--line-2); }
 :root[data-family="libris"] .side-foot { border-top-color: var(--line-2); }
 .demo-btn { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line-2); background: transparent;
   color: var(--muted); font-size: 13px; cursor: pointer; }
@@ -2393,3 +2389,24 @@ details.fold:not(.card) > summary { padding-left: 0; }
 @media (max-width: 400px) { .card-h { flex-wrap: wrap; } }
 .sh-dir ~ .fold { margin-top: 12px; }
 @media (max-width: 820px) { .sh-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+/* «Суфлёр» · два текста на сегодня (25.12) */
+.pp-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.pp-day { margin: 0; border-top: 4px solid #d8332c; }
+.pp-day.k { border-top-color: #2563eb; }
+.pp-day .card-b { display: flex; flex-direction: column; height: 100%; }
+.pp-day-h { display: flex; align-items: center; gap: 12px; }
+.pp-day-h > div { flex: 1; min-width: 0; }
+.pp-day-h b { display: block; font: 700 21px/1.2 var(--display); }
+.pp-day-h div span { color: var(--muted); font-size: 13.5px; }
+.pp-day h2 { margin: 14px 0 6px; font-size: 18px; line-height: 1.35; }
+.pp-day .actions { margin-top: auto; padding-top: 16px; }
+.pp-day .btn { min-height: 46px; }
+.pp-day .btn.primary { font-size: 16px; padding-left: 20px; padding-right: 20px; }
+.pp-past { margin-bottom: 16px; }
+@media (max-width: 820px) {
+  .pp-days { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .pp-day.done, .pp-day.none { order: 2; }   /* на телефоне первым — то, что ещё читать */
+  .pp-day .actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .pp-day .btn { justify-content: center; }
+  .pp-day .btn.primary { min-height: 52px; }
+}

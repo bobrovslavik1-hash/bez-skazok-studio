@@ -1,0 +1,84 @@
+{
+ "scripts": [
+  {
+   "kind": "script",
+   "id": "short-20261225-1359-l3z",
+   "title": "Финляндия сбила ракету, вероятно российскую. Путин снова о 4 областях",
+   "direction": "short_day",
+   "mode": "sources",
+   "format": "vertical",
+   "minutes": 3,
+   "status": "script_ready",
+   "status_label": "Сценарий готов",
+   "words": 412,
+   "created_at": "__AGO_1__"
+  },
+  {
+   "kind": "script",
+   "id": "news-20261225-1349-j05",
+   "title": "Финляндия сбила российскую Х-101. Киев: 2100 домов без тепла. Путин хочет больше земли",
+   "direction": "news",
+   "mode": "sources",
+   "format": "horizontal",
+   "minutes": 30,
+   "status": "used",
+   "status_label": "Записан",
+   "words": 2105,
+   "created_at": "__AGO_1__"
+  },
+  {
+   "kind": "script",
+   "id": "short-20261224-1429-abz",
+   "title": "10 погибших в Киеве, а Трампа предупреждали. Краматорск без света",
+   "direction": "short_day",
+   "mode": "sources",
+   "format": "vertical",
+   "minutes": 3,
+   "status": "superseded",
+   "status_label": "Заменён новым",
+   "words": 405,
+   "created_at": "__AGO_25__"
+  },
+  {
+   "kind": "script",
+   "id": "news-20261224-1413-mhw",
+   "title": "Краматорск без света в перемирие. Отсрочки для студентов 25+. Ракеты через Беларусь",
+   "direction": "news",
+   "mode": "sources",
+   "format": "horizontal",
+   "minutes": 30,
+   "status": "used",
+   "status_label": "Записан",
+   "words": 2312,
+   "created_at": "__AGO_25__"
+  },
+  {
+   "kind": "script",
+   "id": "news-20261223-1351-aaa",
+   "title": "2 погибших в Киеве за сутки до перемирия. Свет без графиков. Ракета над Ленобластью",
+   "direction": "news",
+   "mode": "sources",
+   "format": "horizontal",
+   "minutes": 30,
+   "status": "used",
+   "status_label": "Записан",
+   "words": 2079,
+   "created_at": "__AGO_49__"
+  },
+  {
+   "kind": "script",
+   "id": "news-20261222-1433-bbb",
+   "title": "Первый удар ракетой FP-7. Запорожье без 2 мостов. Точное число пленных",
+   "direction": "news",
+   "mode": "sources",
+   "format": "horizontal",
+   "minutes": 30,
+   "status": "used",
+   "status_label": "Записан",
+   "words": 2070,
+   "created_at": "__AGO_72__"
+  }
+ ],
+ "texts": [],
+ "wpm": 150
+}

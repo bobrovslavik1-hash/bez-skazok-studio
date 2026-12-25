@@ -79,7 +79,7 @@
   };
 
   const NAV = [
-    ['#/', 'Пульт', I.home], ['#/episodes', 'Выпуски', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/shorts', 'Короткие новости', I.phone], ['#/logs', 'Журнал', I.log],
+    ['#/', 'Пульт', I.home], ['#/episodes', 'Длинные новости', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/shorts', 'Короткие новости', I.phone], ['#/logs', 'Журнал', I.log],
     ['#/costs', 'Расходы', I.coin], ['#/directions', 'Направления', I.dirs], ['#/connections', 'Подключения', I.plug], ['#/sources', 'Источники', I.rss],
     ['#/stats', 'Статистика', I.stats], ['#/month', 'Месяц · отчёт', I.cal], ['#/versions', 'Версии', I.layers], ['#/settings', 'Общие настройки', I.gear],
   ];
@@ -337,6 +337,7 @@
       el.dataset.id = top ? top.id : '';
     });
     (root || document).querySelectorAll('[data-live-panel]').forEach(el => {
+      const items = ((state.live || {}).items || []).filter(it => el.dataset.livePanel !== 'long' || !isV(it));   // «Длинные новости» — без коротких
       const html = items.length ? `<div class="section-t lv-sec">Сейчас в работе</div><div class="live-panel">${items.map(it => liveCardHTML(it)).join('')}</div>` : '';
       if (el._h !== html) { el._h = html; el.innerHTML = html; }
     });
@@ -516,18 +517,19 @@
   }
 
   // ---------- каркас ----------
-  // меню (03.12, дизайн v2): пять разделов. Всё, что настраивают раз в неделю, — в «Настройках» вкладками сверху (HUB):
-  // адреса страниц прежние, меняется только то, где их искать
-  const MAIN = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats', '#/month', '#/hub'];   // (18.12) «Короткие новости» — вертикальная часть студии, свой раздел   // (10.12) «Месяц · отчёт» — месячная статистика (этап 4) отдельным пунктом
+  // меню (25.12, Алекс): Пульт, Длинные новости, Суфлёр, Короткие новости, ниже — Статистика и Месяц; всё, что настраивают раз в неделю,
+  // — одной строкой «Настройки» (внутри вкладки HUB). «Выпуски» отдельно не нужны: длинные — в «Длинных», короткие — в «Коротких»; адреса страниц прежние
+  const MAIN = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats', '#/month', '#/hub'];
+  const NAV_GAP = ['#/stats', '#/hub'];   // перед ними в меню — черта
   const HUB = [['#/directions', 'Направления'], ['#/sources', 'Источники'], ['#/connections', 'Подключения'], ['#/costs', 'Расходы'],
     ['#/logs', 'Журнал'], ['#/flows', 'Процессы'], ['#/versions', 'Версии'], ['#/settings', 'Общие']];
   const HUB_PATHS = HUB.map(x => x[0]);
   const inHub = h => HUB_PATHS.some(x => h === x || h.startsWith(x + '/'));
   // счётчик у пункта меню: новые выпуски на проверке и новые сценарии на запись (янтарь) — с тех пор, как ты открыл раздел;
   // открыл раздел или сам выпуск — цифра гаснет (Студия помнит это по логину, на всех устройствах). Ошибки (красный) — пока не разобраны.
-  const NAV_CNT = { '#/episodes': 'review_new', '#/prompter': 'script_new', '#/hub': 'errors', '#/logs': 'errors' };
-  const NAV_CNT_T = { review_new: 'новые выпуски на проверке', script_new: 'новые сценарии ждут записи', errors: 'ошибки не разобраны' };
-  const NAV_SEEN = { '#/episodes': 'review', '#/prompter': 'script' };
+  const NAV_CNT = { '#/episodes': 'review_new', '#/shorts': 'review_short_new', '#/prompter': 'script_new', '#/hub': 'errors', '#/logs': 'errors' };
+  const NAV_CNT_T = { review_new: 'новые выпуски на проверке', review_short_new: 'новые короткие на проверке', script_new: 'новые сценарии ждут записи', errors: 'ошибки не разобраны' };
+  const NAV_SEEN = { '#/episodes': 'review', '#/shorts': 'review_short', '#/prompter': 'script' };
   const REVIEW_ST = ['preview_ready', 'partial'], SCRIPT_ST = ['script_ready', 'inserts_ready'];
   // отметить «видел»: весь раздел (id пустой) или один выпуск; цифра гаснет сразу, Студия запоминает
   function navSeen(stage, id) {
@@ -538,13 +540,13 @@
       if (n && state.counts) { Object.assign(state.counts, n); markNav(true); }
     }).catch(() => {});
   }
-  const TABS = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats'];  // на телефоне пять вкладок (25.12: и «Короткие»), настройки — в «Ещё»
-  const TAB_T = { '#/shorts': 'Короткие' };   // в узкой вкладке — коротко
+  const TABS = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats'];  // на телефоне пять вкладок, «Месяц» и настройки — в «Ещё»
+  const TAB_T = { '#/episodes': 'Длинные', '#/shorts': 'Короткие' };   // в узкой вкладке — коротко
   const navItem = h => {
     const [, t, ic] = h === '#/hub' ? ['#/hub', 'Настройки', I.gear] : NAV.find(n => n[0] === h);
-    if (h === '#/hub') return `<a href="#/directions" data-nav="#/hub">${ic}<span>${t}</span><i class="count hidden" data-cnt="errors" data-errcount title="${NAV_CNT_T.errors}"></i></a>`;
+    if (h === '#/hub') return `<a href="#/directions" data-nav="#/hub" class="nav-gap">${ic}<span>${t}</span><i class="count hidden" data-cnt="errors" data-errcount title="${NAV_CNT_T.errors}"></i></a>`;
     const c = NAV_CNT[h];
-    return `<a href="${h}" data-nav="${h}">${ic}<span>${t}</span>${c ? `<i class="count hidden ${c === 'errors' ? '' : 'go'}" data-cnt="${c}"
+    return `<a href="${h}" data-nav="${h}"${NAV_GAP.includes(h) ? ' class="nav-gap"' : ''}>${ic}<span>${t}</span>${c ? `<i class="count hidden ${c === 'errors' ? '' : 'go'}" data-cnt="${c}"
       ${c === 'errors' ? 'data-errcount' : ''} title="${NAV_CNT_T[c]}"></i>` : ''}</a>`;
   };
   const CLK = 'studio.clock.big';
@@ -559,8 +561,6 @@
             <button class="btn small icon" type="button" data-palette title="Быстрый переход: Ctrl+K" aria-label="Быстрый переход">${I.search}</button></div>
           <button class="tally" id="tally" type="button" data-state="idle" title="Открыть выпуск, который сейчас в работе">${tallyInner(state.now)}</button>
           <nav class="nav">${nav}</nav>
-          <nav class="nav nav-hub" aria-label="Мастерская"><div class="nav-g2">Мастерская</div>${HUB.map(([h, t]) => { const n = NAV.find(x => x[0] === h);
-            return `<a href="${h}" data-nav="${h}">${n ? n[2] : I.gear}<span>${t}</span>${h === '#/logs' ? '<i class="count hidden" data-cnt="errors"></i>' : ''}</a>`; }).join('')}</nav>
           <div class="mascot-spot"><button class="mascot" type="button" data-mascot-btn title="Кот-талисман: нажми — скажет, что ждёт твоего хода" aria-label="Кот-талисман">${CAT.sit}</button>
             <div class="mascot-say" role="status" aria-live="polite"></div></div>
           <div class="side-foot">
@@ -767,7 +767,7 @@
   // «Ещё» на телефоне: остальные разделы, тема и выход — листом снизу
   function openMore() {
     closeDrawer();
-    const rest = HUB.map(([x]) => NAV.find(n => n[0] === x));
+    const rest = ['#/month', ...HUB.map(([x]) => x)].map(x => NAV.find(n => n[0] === x)).filter(Boolean);
     const shade = document.createElement('div');
     shade.className = 'shade';
     const s = document.createElement('div');
@@ -791,6 +791,7 @@
     document.querySelectorAll('.pal,.pal-shade').forEach(e => e.remove());
     const acts = [
       ...NAV.map(([h, t, ic]) => ({ t, k: 'раздел', ic, go: h })),
+      { t: 'Все выпуски: длинные, короткие, уроки', k: 'вид', ic: I.film, go: '#/episodes?all=1' },
       { t: 'Выпуски по этапам', k: 'вид', ic: I.film, go: '#/episodes?view=board' },
       { t: 'Ошибки в журнале', k: 'вид', ic: I.log, go: '#/logs?view=errors' },
       { t: 'Новое направление', k: 'действие', ic: I.plus, go: '#/directions/edit?new=1' },
@@ -1131,11 +1132,12 @@
     let vmode = params.get('view');
     if (!['list', 'board'].includes(vmode)) { try { vmode = localStorage.getItem(EVIEW) || 'list'; } catch (e) { vmode = 'list'; } }
     try { localStorage.setItem(EVIEW, vmode); } catch (e) { /* без памяти — по умолчанию списком */ }
-    const url = o => '#/episodes?' + new URLSearchParams(Object.entries(Object.assign({ kind, dir, view: vmode }, o)).filter(([, v]) => v)).toString();
+    const all = params.get('all') || '';   // «Все выпуски» — и короткие тоже (быстрый переход, Ctrl+K)
+    const url = o => '#/episodes?' + new URLSearchParams(Object.entries(Object.assign({ kind, dir, view: vmode, all }, o)).filter(([, v]) => v)).toString();
     const seg = `<div class="seg">${[['', 'Все'], ['recording', 'Записи'], ['script', 'Сценарии']].map(([k, t]) =>
       `<button data-go="${esc(url({ kind: k }))}" class="${k === kind ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="seg">${[['list', 'Списком'], ['board', 'По этапам']].map(([k, t]) => `<button data-go="${esc(url({ view: k }))}" class="${k === vmode ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-    view.innerHTML = head('Выпуски', 'Сценарии, записи и готовые видео — по всем направлениям', seg) + '<div data-live-panel></div>' + loading();
+    view.innerHTML = head(all ? 'Все выпуски' : 'Длинные новости', all ? 'Длинные, короткие и уроки вместе' : 'Горизонтальные выпуски: сценарии, записи и готовые видео', seg) + `<div data-live-panel="${all ? '' : 'long'}"></div>` + loading();
     liveMount(view);
     view.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
     const epq = params.get('ep') || params.get('id');  // ссылка из Telegram: #/episodes?ep=ID&check=1 — открыть выпуск на сомнительных вставках; id — ссылки «Коротких новостей»
@@ -1146,13 +1148,14 @@
     let d;
     try { d = await api('/api/episodes?limit=100' + (kind ? '&kind=' + kind : '') + (dir ? '&direction=' + encodeURIComponent(dir) : '')); }
     catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
-    const list = d.episodes || [];
-    const dirs = d.directions || [];
+    const list = (d.episodes || []).filter(e => all || !isV(e));
+    const vert = new Set((d.episodes || []).filter(isV).map(e => e.direction));
+    const dirs = (d.directions || []).filter(x => all || !(x.format === 'vertical' || vert.has(x.id)));
     const many = dirs.length > 1 && !dir;
     const chips = dirs.length > 1 ? `<div class="dir-chips">${[{ id: '', name: 'Все направления', n: dirs.reduce((a, x) => a + x.n, 0) }, ...dirs].map(x =>
       `<a class="chip${x.id === dir ? ' on' : ''}" href="${esc(url({ dir: x.id }))}">${esc(x.name)}<span>${x.n}</span></a>`).join('')}</div>` : '';
     let body;
-    if (!list.length) body = `<div class="card"><div class="empty"><b>Пусто</b>Здесь появятся сценарии и выпуски${dir ? ' этого направления' : ''}</div></div>`;
+    if (!list.length) body = `<div class="card"><div class="empty"><b>Пусто</b>Здесь появятся сценарии и выпуски${dir ? ' этого направления' : ''}${all ? '' : '. Короткие — в разделе <a href="#/shorts">«Короткие новости»</a>'}</div></div>`;
     else if (vmode === 'board') {
       const cols = BOARD.map(c => {
         const items = list.filter(e => c.st.includes(e.status));
@@ -3648,7 +3651,7 @@
     const long = v.duration ? mmss(v.duration) : '', warn = v.len_ok === false ? `Ролик ${long} — не попал в нужную длину, посмотри перед публикацией.` : '';
     const [st, tone, text, acts] = !rec
       ? ['Можно записывать', 'warn', `Сними вертикально, около трёх минут. Файл положи в папку — ролик соберётся сам.`,
-        `<a class="btn primary" href="#/prompter/view?s=${id}">${I.prompter}Открыть суфлёр</a>${x.folder_url ? `<a class="btn" href="${esc(x.folder_url)}" target="_blank" rel="noopener">${I.folder}Папка</a>` : ''}${tx}`]
+        `<button class="btn primary" type="button" data-read="s:${esc(e.id)}">${I.prompter}Открыть суфлёр</button>${x.folder_url ? `<a class="btn" href="${esc(x.folder_url)}" target="_blank" rel="noopener">${I.folder}Папка</a>` : ''}${tx}`]
       : busy ? [SH_EST[e.status], 'info', e.status === 'v_publish' || e.status === 'publishing' ? 'Уходит на площадки, итог придёт в Telegram.' : 'Обычно 6–15 минут. Превью придёт в бот и сюда.', more]
         : e.status === 'error' ? ['Не собрался', 'err', 'Открой — там видно, на чём остановилось.', `<button class="btn primary" data-open="${esc(e.id)}">Что случилось</button>`]
           : e.status === 'published' ? ['Опубликовано', 'ok', e.views ? `Уже ${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}.` : 'Числа появятся через час-два.',
@@ -3666,18 +3669,19 @@
     let d;
     try { d = await api('/api/shorts'); } catch (e) { if (!quiet) view.lastElementChild.outerHTML = failBox(e.message); return; }
     const eps = (d.episodes || []).filter(e => !e.rehearsal), now = shNow(eps), dirOf = e => (d.directions || []).find(x => x.id === e.direction_id) || (d.directions || [])[0] || {};
-    const rest = eps.filter(e => !now.includes(e) && e.status !== 'used').slice(0, 10);
-    const row = e => { const rec = e.mode === 'vrec', nums = [e.views != null ? `${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}` : '', e.pct != null ? `досмотр ${Math.round(e.pct)} %` : ''].filter(Boolean).join(' · ');
-      return `<li><button type="button" data-open="${esc(e.id)}"><span class="ms-t">${esc(e.title || e.id)}</span><span class="faint">${esc(dt(e.created_at))} · ${esc(rec ? SH_EST[e.status] || e.status : 'не записан')}</span></button>${nums ? `<span class="sh-r-n">${nums}</span>` : ''}</li>`; };
+    const rest = eps.filter(e => e.mode === 'vrec' && e.status !== 'cancelled' && !now.includes(e)).slice(0, 10);   // только записанные: сценарии, которые так и не сняли, — не выпуски
+    const row = e => { const nums = [e.views != null ? `${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}` : '', e.pct != null ? `досмотр ${Math.round(e.pct)} %` : ''].filter(Boolean).join(' · ');
+      return `<li><button type="button" data-open="${esc(e.id)}"><span class="ms-t">${esc(e.title || e.id)}</span><span class="faint">${esc(dt(e.created_at))} · ${esc(SH_EST[e.status] || e.status)}</span></button>${nums ? `<span class="sh-r-n">${nums}</span>` : ''}</li>`; };
     const did = ((d.directions || [])[0] || {}).id || 'short_day';
     const html = `<div class="sh-today">${now.map(e => shNowCard(e, dirOf(e))).join('') || `<div class="card"><div class="empty"><b>Сегодня короткого ещё нет</b>Сценарий приходит сам через 5–10 минут после длинного.
-        <div class="actions ms-act"><a class="btn" href="#/episodes">Выпуски</a></div></div></div>`}
+        <div class="actions ms-act"><a class="btn" href="#/prompter">Суфлёр</a></div></div></div>`}
       ${rest.length ? `<section class="card"><div class="card-h"><h2>Прошлые</h2></div><div class="card-b"><ul class="ms-list sh-rest">${rest.map(row).join('')}</ul></div></section>` : ''}
       <div class="actions ms-more"><a class="btn" href="#/stats?dir=${encodeURIComponent(did)}">Статистика коротких</a><a class="btn" href="#/stats?cmp=1">Сравнить с длинными</a></div></div>`;
     if (!view.lastElementChild) return;
     view.lastElementChild.outerHTML = html;
     liveMount(view);
     view.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => openEpisode(b.dataset.open)));
+    view.querySelectorAll('[data-read]').forEach(b => b.addEventListener('click', () => readNow(b.dataset.read)));
     bindShActs(view);
     const x = now.length && now.some(e => e.mode !== 'vrec') ? dirOf(now.find(e => e.mode !== 'vrec')) : null, box = x && x.folder_url && view.querySelector(`[data-fold="${CSS.escape(x.id)}"]`);
     if (box) api('/api/directions/' + encodeURIComponent(x.id) + '/folder').then(f => { box.innerHTML = folderHTML(x, f); }).catch(() => { box.innerHTML = ''; });
@@ -4462,33 +4466,53 @@
   }
   const textWords = body => String(body || '').replace(/^\s*#.*$/gm, ' ').replace(/\/{2,}/g, ' ').split(/\s+/).filter(w => pNorm(w)).length;
 
+  // (25.12, Алекс) каждый день — два суфлёра: длинный и короткий, оба сразу видны; прошлые дни — под строкой «Прошлые»
+  const ymdS = x => { const t = new Date(x); return isNaN(t) ? '' : `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; };
+  function ppToday(all) {
+    const now = ymdS(Date.now()), waits = s => ['script_ready', 'inserts_ready'].includes(s.status), fresh = s => Date.now() - new Date(s.created_at) < 36 * 36e5;
+    const live = all.filter(s => !['superseded', 'cancelled'].includes(s.status) && (isV(s) || s.direction === 'news'));
+    // сегодняшний; его ещё нет — вчерашний, который так и не сняли; снял — ждём новый
+    const pick = v => { const xs = live.filter(s => isV(s) === v); return xs.find(s => ymdS(s.created_at) === now) || xs.find(s => waits(s) && fresh(s)) || null; };
+    return { long: pick(false), short: pick(true) };
+  }
+  function ppCard(s, vert, wpm, long) {
+    const kind = vert ? 'короткий' : 'длинный', f = { format: vert ? 'vertical' : 'horizontal' };
+    if (!s) {
+      return `<section class="card pp-day none ${vert ? 'k' : 'd'}"><div class="card-b"><div class="pp-day-h">${fmtTile(f, true)}<div><b>${vert ? 'Короткий' : 'Длинный'}</b><span>${vert ? 'вертикально, 3 минуты' : 'горизонтально'}</span></div></div>
+        <p class="faint">${vert ? (long ? 'Пишется из новостей длинного — появится здесь через 5–10 минут после него.' : 'Появится сам, через 5–10 минут после длинного.') : 'Сценарий на сегодня приходит около 14:00.'}</p></div></section>`;
+    }
+    const done = !['script_ready', 'inserts_ready'].includes(s.status), old = ymdS(s.created_at) !== ymdS(Date.now());
+    return `<section class="card pp-day ${vert ? 'k' : 'd'}${done ? ' done' : ''}"><div class="card-b"><div class="pp-day-h">${fmtTile(s, true)}<div><b>${vert ? 'Короткий' : 'Длинный'}</b><span>${vert ? 'вертикально, 3 минуты' : 'горизонтально'}</span></div>
+        ${badge(done ? 'Записан' : old ? 'Не записан, вчерашний' : 'Можно читать', done ? 'ok' : 'warn')}</div>
+      <h2>${esc(s.title)}</h2><div class="faint">${esc(when(s.created_at))} · ${s.words.toLocaleString('ru-RU')} ${plural(s.words, 'слово', 'слова', 'слов')}</div>
+      <div class="actions"><button class="btn${done ? '' : ' primary'}" type="button" data-read="s:${esc(s.id)}">${I.prompter}Читать ${kind}</button>
+        <a class="btn" href="#/prompter/view?s=${encodeURIComponent(s.id)}">Текст и папка</a></div></div></section>`;
+  }
   async function pagePrompter(view) {
     const wpm = pPrefs().wpm;
-    view.innerHTML = head('Суфлёр', 'Текст бежит по экрану в твоём темпе: сценарии конвейера и любые свои тексты',
-      `<a class="btn" href="#/remote" title="Открой на телефоне — он станет пультом для суфлёра у камеры">${I.phone}Пульт</a><a class="btn primary" href="#/prompter/edit">${I.plus}Свой текст</a>`) + loading();
+    view.innerHTML = head('Суфлёр', 'Два текста на сегодня: длинный и короткий',
+      `<a class="btn" href="#/remote" title="Открой на телефоне — он станет пультом для суфлёра у камеры">${I.phone}Пульт</a><a class="btn" href="#/prompter/edit">${I.plus}Свой текст</a>`) + loading();
     let d;
     try { d = await api('/api/prompter'); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
     const row = (href, title, meta, right, tile = '') => `<li class="click" data-href="${esc(href)}">${tile}<div class="grow"><div class="title">${esc(title)}</div>
       <div class="meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div></div>${right}</li>`;
     const one = s => row('#/prompter/view?s=' + encodeURIComponent(s.id), s.title,
-      [when(s.created_at), s.words.toLocaleString('ru-RU') + ' ' + plural(s.words, 'слово', 'слова', 'слов'), mins(s.words, wpm)],
-      `<div class="pp-row-act">${badge(s.status_label || s.status, EP_TONE[s.status] || '')}<a class="btn small primary" data-read="s:${esc(s.id)}">Читать</a>
+      [when(s.created_at), s.words.toLocaleString('ru-RU') + ' ' + plural(s.words, 'слово', 'слова', 'слов')],
+      `<div class="pp-row-act">${badge(s.status_label || s.status, EP_TONE[s.status] || '')}<a class="btn small" data-read="s:${esc(s.id)}">Читать</a>
         ${EP_BUSY.includes(s.status) ? '' : `<button class="btn small icon" data-pdel="s:${esc(s.id)}" title="Удалить" aria-label="Удалить">${I.trash}</button>`}</div>`, fmtTile(s));
-    // длинные и короткие — отдельными группами, длинные сверху: короткий пишется позже и раньше стоял первым
-    const all = d.scripts || [], long = all.filter(s => !isV(s)), short = all.filter(isV);
-    const grp = (list, x, t) => list.length ? `<li class="fmt-h ${isV(x) ? 'k' : 'd'}"><b>${t}</b><span>${fmtHow(x)}</span></li>${list.map(one).join('')}` : '';
-    const scripts = short.length ? grp(long, {}, 'Длинные') + grp(short, { format: 'vertical' }, 'Короткие, 3 минуты') : all.map(one).join('');
+    const all = d.scripts || [], td = ppToday(all), other = all.filter(s => s !== td.long && s !== td.short);
+    // сценарий другого направления (урок) или второй на сегодня — тоже на виду
+    const more = other.filter(s => ['script_ready', 'inserts_ready'].includes(s.status) && Date.now() - new Date(s.created_at) < 36 * 36e5), past = other.filter(s => !more.includes(s));
+    const scripts = past.map(one).join('');
     const texts = (d.texts || []).map(t => row('#/prompter/view?t=' + t.id, t.title,
       [when(t.updated_at), t.words.toLocaleString('ru-RU') + ' ' + plural(t.words, 'слово', 'слова', 'слов'), mins(t.words, wpm)],
       `<div class="pp-row-act"><a class="btn small primary" data-read="t:${t.id}">Читать</a>
         <button class="btn small icon" data-pdel="t:${t.id}" title="Удалить" aria-label="Удалить">${I.trash}</button></div>`)).join('');
     view.lastElementChild.outerHTML = `
-      <div class="grid two">
-        <div class="card"><div class="card-h"><h2>Сценарии конвейера</h2><span class="faint">${short.length ? '<b class="fmt-w d">Д</b> длинный · <b class="fmt-w k">К</b> короткий' : 'новые сверху'}</span></div>
-          <div class="card-b flush">${scripts ? `<ul class="rows pp-list">${scripts}</ul>` : `<div class="empty"><b>Сценариев пока нет</b>Отправь боту /news или /topic — сценарий появится здесь</div>`}</div></div>
-        <div class="card"><div class="card-h"><h2>Свои тексты</h2><a href="#/prompter/edit">Добавить</a></div>
-          <div class="card-b flush">${texts ? `<ul class="rows">${texts}</ul>` : `<div class="empty"><b>Своих текстов нет</b>Вставь любой текст — суфлёр прокрутит его с той скоростью, с какой ты читаешь</div>`}</div></div>
-      </div>
+      <div class="pp-days">${ppCard(td.long, false, wpm)}${ppCard(td.short, true, wpm, td.long)}</div>
+      ${more.length ? `<div class="card"><div class="card-h"><h2>Ещё ждут записи</h2></div><div class="card-b flush"><ul class="rows pp-list">${more.map(one).join('')}</ul></div></div>` : ''}
+      ${scripts ? `<details class="card fold pp-past"><summary>Прошлые сценарии <span class="faint">${past.length}</span></summary><ul class="rows pp-list">${scripts}</ul></details>` : ''}
+      ${texts ? `<div class="card"><div class="card-h"><h2>Свои тексты</h2><a href="#/prompter/edit">Добавить</a></div><div class="card-b flush"><ul class="rows">${texts}</ul></div></div>` : ''}
       <details class="note keys" style="margin-top:16px"><summary>Клавиши, кликер и пульт с телефона</summary>
         <div class="keys-g"><div><kbd>Пробел</kbd> или касание</div><span>пауза и пуск</span><div><kbd>↑</kbd> <kbd>↓</kbd></div><span>скорость</span>
           <div><kbd>←</kbd> <kbd>→</kbd></div><span>предыдущий и следующий раздел</span><div><kbd>1</kbd>–<kbd>9</kbd></div><span>к сюжету</span>
@@ -6722,7 +6746,7 @@
       <section class="card p-card p-next"><div class="p-h"><h2>Следующая публикация</h2></div>${nextHTML}</section>
       <section class="card p-card p-nums"><div class="p-h"><h2>Цифры</h2><span class="p-hr">${dir ? esc(dname(dir)) : 'все направления'} · <a href="#/stats${dir ? '?dir=' + encodeURIComponent(dir) : ''}">Статистика →</a></span></div>
         <div class="p-kpis">${kpis}</div>${platHTML ? `<div class="p-plats">${platHTML}</div>` : ''}</section>
-      <section class="card p-card p-recent"><div class="p-h"><h2>Последние выпуски</h2><span class="p-hr"><a href="#/episodes">Все выпуски →</a></span></div>
+      <section class="card p-card p-recent"><div class="p-h"><h2>Последние выпуски</h2><span class="p-hr"><a href="#/episodes">Длинные новости →</a></span></div>
         <div class="p-eps">${recent}</div></section>`;
     if (!box.dataset.bound) {
       box.dataset.bound = '1';

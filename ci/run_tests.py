@@ -46,6 +46,7 @@ STUDIO = [
     # botstats берёт данные, которые оставил monthpack (MONTHPACK_KEEP=1), — одной цепочкой в одной базе
     ('monthpack_check + botstats_check', 'pg', [['env', 'MONTHPACK_KEEP=1', PY, T + 'monthpack_check.py'], [PY, T + 'botstats_check.py']]),
     ('peers_check', 'pg', [[PY, T + 'peers_check.py']]),
+    ('menu_check', 'pg', [[PY, T + 'menu_check.py']]),   # 25.12 задача 85: меню «Длинные / Короткие», два суфлёра в день, счётчики
     ('mainstats_check', 'pg', [[PY, T + 'mainstats_check.py']]),   # 25.12 задача 85: «Главное» — восемь чисел длинных и коротких
     ('costs_check', 'pg', [[PY, T + 'costs_check.py']]),   # 22.12 задача 69: цены Fable и длинных запросов Haiku, запуски КН1 не «пустые»
     ('len_test_check', 'pg', [[PY, T + 'len_test_check.py']]),   # 18.12 задача 66: тест длины — len_next в К3 «Направления», метки эксперимента сами
