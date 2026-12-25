@@ -1,10 +1,11 @@
 """Пропустил сюжет при записи (25.12, задача 86; fx_skip_story): план на настоящей записи 10.12, из которой вырезаны куски речи. Нужен node.
 Проверяем: пропущенный сюжет — без вставок, заставки и шортса, назван в stats.skipped, номера следующих сюжетов — подряд; прочитан наполовину —
 вставки непрочитанной части чужие слова не закрывают; прочитано всё или переключатель выключен — план прежний; сюжеты прочитаны в другом порядке —
-не считаем пропущенными; JS = Python; сервер монтажа рисует заставку с новым номером; слово с вырезанным звуком в субтитры не идёт.
+не считаем пропущенными, рассказан своими словами — тоже; JS = Python; сервер монтажа рисует заставку с новым номером; слово с вырезанным звуком в субтитры не идёт.
     python3 worker/tests/skip_story_test.py"""
 import copy
 import os
+import random
 import re
 import sys
 
@@ -103,6 +104,17 @@ A, B, C = WORDS[S[k]:S[j]], WORDS[S[j]:S[j + 1]], WORDS[S[j + 1]:]
 sh = lambda ws, d: [[w[0] + d, w[1] + d, w[2]] for w in ws]  # noqa: E731
 swap = [list(w) for w in WORDS[:S[k]]] + sh(B, A[0][0] - B[0][0]) + sh(A, B[-1][1] - B[0][0] + 400) + [list(w) for w in C]
 ok(read(swap, ON)['stats']['skipped'] == [], 'сюжеты в другом порядке — не пропущены')
+
+own = [w for w in plan.norm_n(plan._MARK.sub(' ', SCRIPT['segments'][k]['text'])) if len(w) >= 5][::2]      # тот же сюжет — своими словами
+random.Random(4).shuffle(own)
+t0, talk = WORDS[S[k]][0], []
+for q, w in enumerate(own):
+    talk += [[t0 + q * 900, t0 + q * 900 + 420, w], [t0 + q * 900 + 450, t0 + q * 900 + 600, ('ну', 'там', 'короче', 'знаете')[q % 4]]]
+told = [list(w) for w in WORDS[:S[k]]] + talk + sh(WORDS[S[j]:], talk[-1][1] + 400 - WORDS[S[j]][0])
+r = read(told, ON)
+ok(r['stats']['skipped'] == [] and not any(p.get('redo') for p in r['edl']['inserts']), 'рассказал своими словами — сюжет не пропущен', r['stats']['skipped'])
+beg = next(p['at_ms'] for p in r['edl']['inserts'] if p['kind'] == 'chapter' and no.get(p['marker'], 0) == k + 2)
+ok(all(p['at_ms'] < beg for p in r['edl']['inserts'] if re.sub(r'п\d+$', '', p['marker']) in MARKS[k]), 'и его вставки не заходят в чужой', [p['marker'] for p in r['edl']['inserts'] if re.sub(r'п\d+$', '', p['marker']) in MARKS[k]])
 
 for d in (ON, OFF):                                      # субтитры: «настоящее» вырезано ровно по границе — на экране его нет
     c = T.case(WORDS, SCRIPT, d)

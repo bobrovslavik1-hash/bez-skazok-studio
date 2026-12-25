@@ -624,7 +624,7 @@ const AL = (() => {
 // «и», «на». Прочитанным считаем только плотный кусок: рядом (±6 слов сценария) не меньше четырёх совпавших слов, и в записи они тоже рядом.
 // У прочитанных сюжетов так остаётся всё (80–99 % слов), у пропущенных — ноль. Пропущенный сюжет — без вставок, заставки и шортса.
 const SKIP = FXN('fx_skip_story') && !!AL;
-const UNREAD = new Set(), segOfMark = {}, segFirst = [], segSpan = [];   // segFirst — слово записи, с которого сюжет начали читать (−1 — не читали); segSpan — его слова в сценарии
+const UNREAD = new Set(), RETOLD = new Set(), segOfMark = {}, segFirst = [], segSpan = [];   // segFirst — слово записи, с которого сюжет начали читать (−1 — не читали); segSpan — его слова в сценарии
 if (SKIP) {
   const was = AL.at, at = Int32Array.from(was);
   for (let i = 0; i < AL.n; i++) {
@@ -635,20 +635,27 @@ if (SKIP) {
   }
   AL.at = at;
   const tri = new Set(); for (let p = 0; p + 2 < WT.length; p++) tri.add(WS[p] + ' ' + WS[p + 1] + ' ' + WS[p + 2]);
-  let k = 0;
+  let k = 0; const segLast = [], strong = [], maybe = [];
   segs.forEach((sg, si) => {
-    const own = [];
-    for (const part of String(sg.text || '').split(/(\[\d+\])/)) { const mm = part.match(/^\[(\d+)\]$/); if (mm) segOfMark[mm[1]] = si; else for (const w of norm(part)) own.push(stem(w)); }
-    let read = 0, first = -1; for (let i = k; i < k + own.length; i++) if (at[i] >= 0) { read++; if (first < 0) first = at[i]; }
-    segSpan.push([k, k + own.length]); k += own.length; segFirst.push(first);
+    const own = [], big = new Set();
+    for (const part of String(sg.text || '').split(/(\[\d+\])/)) { const mm = part.match(/^\[(\d+)\]$/); if (mm) segOfMark[mm[1]] = si; else for (const w of norm(part)) { own.push(stem(w)); if (w.length >= 5 || /^\d+$/.test(w)) big.add(stem(w)); } }
+    let read = 0, first = -1, last = -1; for (let i = k; i < k + own.length; i++) if (at[i] >= 0) { read++; if (first < 0) first = at[i]; last = Math.max(last, at[i]); }
+    segSpan.push([k, k + own.length]); k += own.length; segFirst.push(first); segLast.push(last); strong.push(big);
     if (own.length < 30 || read >= 0.06 * own.length) return;
     let same3 = 0; for (let i = 0; i + 2 < own.length; i++) if (tri.has(own[i] + ' ' + own[i + 1] + ' ' + own[i + 2])) same3++;
-    if (same3 < Math.max(4, 0.06 * own.length)) UNREAD.add(si);   // иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
+    if (same3 < Math.max(4, 0.06 * own.length)) maybe.push(si);   // иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
   });
+  for (const si of maybe) {   // рассказал своими словами? В промежутке между соседними сюжетами звучат слова, которые есть только в этом
+    const from = Math.max(-1, ...segLast.slice(0, si)) + 1, next = segFirst.slice(si + 1).filter(x => x >= 0), to = next.length ? Math.min(...next) : WS.length;
+    const said = new Set(); for (let p = from; p < to; p++) said.add(WS[p]);
+    let n = 0, hit = 0;
+    for (const w of strong[si]) { if (strong.some((o, j) => j !== si && o.has(w))) continue; n++; if (said.has(w)) hit++; }
+    if (hit >= Math.max(4, 0.15 * n)) { RETOLD.add(si); segFirst[si] = from; } else UNREAD.add(si);
+  }
 }
 // рядом с меткой (≈40 слов своего сюжета) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
 // «Коротко» — несколько новостей в одном сюжете: там рядом — это 10 слов
-const nearRead = (mk) => { const k = AL.mAt[mk], si = segOfMark[mk]; if (k === undefined || si === undefined) return true; const r = /^\s*коротко/i.test(String(segs[si].heading || '')) ? 10 : 40;
+const nearRead = (mk) => { const k = AL.mAt[mk], si = segOfMark[mk]; if (k === undefined || si === undefined || RETOLD.has(si)) return true; const r = /^\s*коротко/i.test(String(segs[si].heading || '')) ? 10 : 40;
   for (let i = Math.max(segSpan[si][0], k - r); i < Math.min(segSpan[si][1], k + r); i++) if (AL.at[i] >= 0) return true; return false; };
 // запасной поиск фразы — только внутри своего сюжета: дальше начинается чужой
 const inStory = (mk, p) => { const si = segOfMark[mk]; if (si === undefined || segFirst[si] < 0) return true; const next = segFirst.slice(si + 1).filter(x => x >= 0); return p >= segFirst[si] && (!next.length || p < Math.min(...next)); };

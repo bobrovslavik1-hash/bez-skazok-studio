@@ -1321,7 +1321,7 @@ class Plan:
     # У прочитанных сюжетов так остаётся всё (80–99 % слов), у пропущенных — ноль. Пропущенный сюжет — без вставок, заставки и шортса.
     def find_unread(self):
         self.SKIP = self.fxn('fx_skip_story') and self.AL is not None
-        self.UNREAD, self.seg_of_mark = set(), {}
+        self.UNREAD, self.RETOLD, self.seg_of_mark = set(), set(), {}
         self.seg_first, self.seg_span = [], []   # слово записи, с которого сюжет начали читать (−1 — не читали); его слова в сценарии
         if not self.SKIP:
             return
@@ -1333,29 +1333,41 @@ class Plan:
                 at[i] = -1
         AL['at'] = at
         tri = {(WS[p], WS[p + 1], WS[p + 2]) for p in range(self.n - 2)}
-        k = 0
+        k, seg_last, strong, maybe = 0, [], [], []
         for si, sg in enumerate(self.segs):
-            own = []
+            own, big = [], set()
             for part in _MARK_SPLIT.split(_t(sg, 'text')):
                 mm = _MARK_NUM.fullmatch(part)
                 if mm:
                     self.seg_of_mark[mm.group(1)] = si
                 else:
-                    own += [stem(w) for w in self.norm(part)]
+                    ws = self.norm(part)
+                    own += [stem(w) for w in ws]
+                    big |= {stem(w) for w in ws if len(w) >= 5 or _DIGITS.match(w)}
             hit = [at[i] for i in range(k, k + len(own)) if at[i] >= 0]
+            seg_last.append(max(hit) if hit else -1)
+            strong.append(big)
             self.seg_span.append((k, k + len(own)))
             k += len(own)
             self.seg_first.append(hit[0] if hit else -1)
             if len(own) < 30 or len(hit) >= 0.06 * len(own):
                 continue
             if sum(1 for i in range(len(own) - 2) if (own[i], own[i + 1], own[i + 2]) in tri) < max(4, 0.06 * len(own)):
-                self.UNREAD.add(si)   # иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
+                maybe.append(si)   # иначе сюжет прочитан, но в другом порядке — ищем вставки, как раньше
+        for si in maybe:   # рассказал своими словами? В промежутке между соседними сюжетами звучат слова, которые есть только в этом
+            fr, to = max([-1] + seg_last[:si]) + 1, min([x for x in self.seg_first[si + 1:] if x >= 0], default=len(WS))
+            only, said = strong[si] - set().union(*(o for j, o in enumerate(strong) if j != si)), set(WS[fr:to])
+            if len(only & said) >= max(4, 0.15 * len(only)):
+                self.RETOLD.add(si)
+                self.seg_first[si] = fr
+            else:
+                self.UNREAD.add(si)
 
     def near_read(self, mk):
         """Рядом с меткой (≈40 слов своего сюжета) прочитано хоть что-то — вставка о том, о чём говорит ведущий: пригодится как картинка темы.
         «Коротко» — несколько новостей в одном сюжете: там рядом — это 10 слов."""
         k, si = self.AL['m_at'].get(mk), self.seg_of_mark.get(mk)
-        if k is None or si is None:
+        if k is None or si is None or si in self.RETOLD:
             return True
         r, (a, b) = 10 if _BRIEF.match(_t(self.segs[si], 'heading')) else 40, self.seg_span[si]
         return any(self.AL['at'][i] >= 0 for i in range(max(a, k - r), min(b, k + r)))
