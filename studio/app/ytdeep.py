@@ -167,6 +167,22 @@ def _reach(rows: list, pub: dt.date | None) -> dict | None:
     return out
 
 
+MARKS_S = (30, 60, 120, 180, 300)   # (25.12) сколько осталось на этой секунде: досмотр в процентах длины у роликов 18 и 29 минут не сравнить
+
+
+def at_second(curve: list, dur, sec: float):
+    """Доля зрителей на секунде sec — между соседними точками кривой по прямой: точка кривой — 1 % ролика, это 10–18 секунд.
+    Раньше бралась ближайшая: «через 30 секунд» у одного выпуска значило 23-ю, у другого — 35-ю, и у начала это 5–15 процентных пунктов."""
+    if not curve or not dur or sec > dur:
+        return None
+    x = sec / dur
+    a, b = [p for p in curve if p[0] <= x], [p for p in curve if p[0] >= x]
+    if not a or not b:
+        return (a or b)[-1 if a else 0][1]
+    (x0, y0), (x1, y1) = a[-1][:2], b[0][:2]
+    return round(y0 if x1 == x0 else y0 + (y1 - y0) * (x - x0) / (x1 - x0), 4)
+
+
 def _retention(rows: list, full: bool = False) -> dict | None:
     rs = sorted((r for r in rows if r['kind'] == 'retention'), key=lambda r: r['day'])
     if not rs:
@@ -183,8 +199,8 @@ def _retention(rows: list, full: bool = False) -> dict | None:
     out = {'day': rs[-1]['day'].isoformat(), 'at10': at(.1), 'at25': at(.25), 'at50': at(.5), 'at75': at(.75), 'at90': at(.9),
            'avg': round(sum(p[1] for p in c) / len(c), 4), 'steepest_at': drop[1],
            'steepest_min': round(drop[1] * dur / 60, 1) if dur else None, 'points': [p[:2] for p in c[::10]]}
-    if dur and dur > 60:   # (09.12) первые 30 секунд — главное место, где уходят с новостей
-        out['at30s'] = at(30 / dur)
+    if dur and dur > 60:   # (09.12) первые 30 секунд — главное место, где уходят с новостей; (25.12) и дальше по секундам: 1, 2, 3, 5 минут
+        out.update({f'at{s}s': at_second(c, dur, s) for s in MARKS_S if dur > s * 1.5 or s == 30})
     if full:   # (09.12) страница «YouTube подробно»: кривая целиком и сравнение с похожими по длине роликами YouTube
         out.update(curve=[p[:2] for p in c], duration=dur or None)
         rel = sorted(p[2] for p in c if len(p) > 2 and p[2] is not None)

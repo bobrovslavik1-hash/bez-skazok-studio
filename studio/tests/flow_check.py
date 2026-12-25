@@ -264,7 +264,7 @@ KNOWN = {   # настройки узлов, которые движок учи�
     'code': r'jsCode|mode', 'postgres': r'operation|query|options\.queryReplacement', 'wait': r'amount|unit', 'stopAndError': r'errorMessage',
     'if': r'conditions\..*', 'filter': r'conditions\..*', 'switch': r'rules\.values\[\]\.(conditions\..*|outputKey|renameOutput)|options\.(fallbackOutput|renameFallbackOutput|allMatchingOutputs)',
     'set': r'mode|assignments\.assignments\[\]\.(id|name|type|value)', 'executeWorkflow': r'mode|workflowId\..*|workflowInputs\..*|options\.waitForSubWorkflow',
-    'telegram': r'resource|operation|chatId|text|fileId|queryId|binaryData|binaryPropertyName|replyMarkup|inlineKeyboard\..*|additionalFields\.(appendAttribution|caption|disable_notification|disable_web_page_preview|parse_mode|reply_to_message_id|text)',
+    'telegram': r'resource|operation|chatId|text|fileId|queryId|binaryData|binaryPropertyName|replyMarkup|inlineKeyboard\..*|additionalFields\.(appendAttribution|caption|disable_notification|disable_web_page_preview|fileName|parse_mode|reply_to_message_id|text)',
     'youTube': r'resource|operation|title|regionCode|categoryId|binaryProperty|options\.(defaultLanguage|description|privacyStatus|selfDeclaredMadeForKids|tags)', 'openAi': r'resource|operation|options\.language',
     'readWriteFile': r'operation|fileSelector', 'convertToFile': r'operation|mode|sourceProperty|binaryPropertyName|options\.(fileName|format)', 'n8n': r'resource|operation|returnAll',
     'scheduleTrigger': r'rule\.interval\[\]\.(field|expression|minutesInterval)', 'webhook': r'path|httpMethod|authentication|responseMode', 'telegramTrigger': r'updates\[\]', 'executeWorkflowTrigger': r'inputSource'}

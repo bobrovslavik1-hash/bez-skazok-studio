@@ -244,6 +244,116 @@
      "name": "Telegram — Продюсер (бот конвейера)"
     }
    }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000031",
+   "name": "Инструкция с GitHub",
+   "notes": "25.12: PDF из main — что делать, если сервер умер, взломан или не отвечает (собирается из RUNBOOK.md, deploy/runbook_pdf.py).",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "position": [
+    932,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "https://raw.githubusercontent.com/bobrovslavik1-hash/bez-skazok-studio/main/docs/%D0%92%D0%BE%D1%81%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%BB%D0%B5%D0%BD%D0%B8%D0%B5_%D1%81%D1%82%D1%83%D0%B4%D0%B8%D0%B8.pdf",
+    "options": {
+     "timeout": 120000,
+     "response": {
+      "response": {
+       "responseFormat": "file",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000032",
+   "name": "Инструкция в Марио",
+   "notes": "Копия инструкции там, где не нужны ни сервер, ни GitHub (Алекс 25.12: «пусть будет копия в Марио»).",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "position": [
+    1192,
+    0
+   ],
+   "parameters": {
+    "operation": "sendDocument",
+    "chatId": "6293812767",
+    "binaryData": true,
+    "binaryPropertyName": "data",
+    "additionalFields": {
+     "disable_notification": true,
+     "caption": "=📕 Студия: что делать при аварии · {{ $now.setZone('Europe/Sofia').toFormat('dd.MM.yyyy') }}\nСервер умер, взломан или сломалась новая версия — по шагам. Открывается без интернета.",
+     "fileName": "Восстановление_студии.pdf"
+    }
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "L5XmeoU5G8ZdnqWf",
+     "name": "Telegram — Секретарь Mario"
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000033",
+   "name": "Код с GitHub",
+   "notes": "25.12: архив ветки main целиком — Студия, сервер монтажа, процессы n8n, скрипт восстановления. Ключей в нём нет.",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "position": [
+    1452,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "https://codeload.github.com/bobrovslavik1-hash/bez-skazok-studio/zip/refs/heads/main",
+    "options": {
+     "timeout": 120000,
+     "response": {
+      "response": {
+       "responseFormat": "file",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "b0c0c0b0-0000-4000-8000-000000000034",
+   "name": "Код в Марио",
+   "notes": "Нужен, если GitHub недоступен: раздел 2 инструкции. Имена файлов с точкой (.sh, .md) в подпись не писать — Telegram делает из них ссылки на чужие сайты.",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "position": [
+    1712,
+    0
+   ],
+   "parameters": {
+    "operation": "sendDocument",
+    "chatId": "6293812767",
+    "binaryData": true,
+    "binaryPropertyName": "data",
+    "additionalFields": {
+     "disable_notification": true,
+     "caption": "=📦 Код студии · {{ $now.setZone('Europe/Sofia').toFormat('dd.MM.yyyy') }}\nВнутри — скрипт восстановления и та же инструкция.",
+     "fileName": "=bez-skazok-code_{{ $now.setZone('Europe/Sofia').toFormat('yyyy-MM-dd') }}.zip"
+    }
+   },
+   "credentials": {
+    "telegramApi": {
+     "id": "L5XmeoU5G8ZdnqWf",
+     "name": "Telegram — Секретарь Mario"
+    }
+   }
   }
  ],
  "connections": {
@@ -337,6 +447,50 @@
     [
      {
       "node": "Копия базы в Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Файл в Telegram": {
+   "main": [
+    [
+     {
+      "node": "Инструкция с GitHub",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Инструкция с GitHub": {
+   "main": [
+    [
+     {
+      "node": "Инструкция в Марио",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Инструкция в Марио": {
+   "main": [
+    [
+     {
+      "node": "Код с GitHub",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Код с GitHub": {
+   "main": [
+    [
+     {
+      "node": "Код в Марио",
       "type": "main",
       "index": 0
      }
