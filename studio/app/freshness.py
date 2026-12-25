@@ -4,6 +4,7 @@
 11:00 по Софии) Студия смотрит, что вышло, и пишет в Telegram — только если есть что ставить:
   • n8n — свежая версия нашей ветки (npm, метка release-v2): во второй ветке выходят только исправления безопасности, значит ставить надо;
   • Postgres — свежая 16.x (postgresql.org), Caddy и Docker — последние выпуски (GitHub);
+  • браузер сервера монтажа (Playwright) — если нашему больше двух месяцев: им открываются чужие сайты, а до 25.12 он не менялся два года;
   • библиотеки Python Студии и сервера монтажа (файлы requirements.lock) — известные уязвимости по базе OSV (osv.dev).
 Ставит Claude по слову «обнови версии»: правка строки в deploy/docker-compose.override.tmpl, deploy/docker-engine.txt или requirements.lock → тесты → подпись →
 deploy/stack.py переводит с копией и откатом. Состояние — studio_settings 'versions:fresh', MCP server_inventory(section='fresh')."""
@@ -23,6 +24,7 @@ STATE = 'versions:fresh'
 TZ = zoneinfo.ZoneInfo('Europe/Sofia')
 RAW = f'https://raw.githubusercontent.com/{REPO}/main'
 LOCKS = {'Студия': 'studio/requirements.lock', 'сервер монтажа': 'worker/requirements.lock'}
+BROWSER_DAYS = 60
 RX_PIN = re.compile(r'^([a-z0-9][a-z0-9._-]*)==([^\s\\]+)', re.I | re.M)
 
 
@@ -68,6 +70,17 @@ def newest() -> dict:
     return out
 
 
+def browser(now: dt.datetime) -> dict | None:
+    """Браузер, которым сервер монтажа снимает сайты: старше BROWSER_DAYS и вышел новее → строка для todo."""
+    r = httpx.get(f"{RAW}/{LOCKS['сервер монтажа']}", timeout=40, follow_redirects=True)
+    have = dict(RX_PIN.findall(r.text)).get('playwright') if r.status_code == 200 else None
+    if not have:
+        return None
+    d = _json('https://pypi.org/pypi/playwright/json')
+    new, born = d['info']['version'], dt.datetime.fromisoformat(d['releases'][have][0]['upload_time_iso_8601'].replace('Z', '+00:00'))
+    return {'what': 'browser', 'have': have, 'new': new} if (now - born).days > BROWSER_DAYS and _ver(new) > _ver(have) else None
+
+
 def holes() -> list:
     """Известные уязвимости в закреплённых библиотеках → [{lib, version, where, ids, fixed}]."""
     pins = {}
@@ -99,17 +112,22 @@ def check(ws: str = config.WORKSPACE, now: dt.datetime | None = None) -> dict:
     except Exception as e:  # noqa
         errors.append('уязвимости библиотек не проверились: ' + str(e)[:120])
     todo = [{'what': k, 'have': _text(have[k]), 'new': _text(v)} for k, v in new.items() if have.get(k) and v > have[k]]
+    try:
+        todo += [b for b in [browser(now)] if b]
+    except Exception as e:  # noqa
+        errors.append('браузер сервера монтажа не проверился: ' + str(e)[:120])
     out = {'at': now.isoformat(timespec='seconds'), 'have': {k: _text(v) for k, v in have.items() if v}, 'new': {k: _text(v) for k, v in new.items()},
            'todo': todo, 'holes': bad, 'errors': errors + [f'{k}: источник не ответил' for k in ('n8n', 'postgres', 'caddy', 'docker') if k not in new]}
     db.set_setting(STATE, {**(db.get_setting(STATE, None, ws) or {}), **out}, ws)
     return out
 
 
-NAME = {'n8n': 'n8n', 'postgres': 'Postgres', 'caddy': 'Caddy', 'docker': 'Docker'}
+NAME = {'n8n': 'n8n', 'postgres': 'Postgres', 'caddy': 'Caddy', 'docker': 'Docker', 'browser': 'Браузер сервера монтажа'}
+WHY = {'n8n': ' — исправления безопасности', 'browser': ' — нашему больше двух месяцев, а им открываются чужие сайты'}
 
 
 def message(r: dict) -> str:
-    lines = [f"• {NAME[t['what']]} {t['have']} → {t['new']}" + (' — исправления безопасности' if t['what'] == 'n8n' else '') for t in r['todo']]
+    lines = [f"• {NAME[t['what']]} {t['have']} → {t['new']}" + WHY.get(t['what'], '') for t in r['todo']]
     lines += [f"• библиотека {h['lib']} {h['version']} ({h['where']}) — известная уязвимость" for h in r['holes'][:6]]
     if len(r['holes']) > 6:
         lines.append(f"• и ещё библиотек с уязвимостями: {len(r['holes']) - 6}")

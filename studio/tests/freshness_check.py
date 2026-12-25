@@ -29,16 +29,17 @@ db.set_setting('host:inventory', {'at': '2026-12-25T05:17:00Z', 'docker': {'vers
     {'service': 'postgres', 'image': 'postgres:16.16', 'image_version': None, 'env': {'values': {'PG_VERSION': '16.16-1.pgdg13+1'}}},
     {'service': 'caddy', 'image': 'caddy:2.11.9', 'image_version': 'v2.11.9', 'env': {'values': {'CADDY_VERSION': 'v2.11.9'}}}]}})
 check(fr.running() == {'docker': (29, 10, 0), 'n8n': (2, 50, 20), 'postgres': (16, 16), 'caddy': (2, 11, 9)}, 'что работает — из описи', fr.running())
-NET = {'npm': {'latest': '3.8.0', 'release-v2': '2.50.23'}, 'pg': [{'major': 17, 'latestMinor': 9}, {'major': 16, 'latestMinor': 16}], 'caddy': 'v2.11.9', 'docker': 'docker-v29.9.9', 'osv': {}, 'down': set()}
+NET = {'npm': {'latest': '3.8.0', 'release-v2': '2.50.23'}, 'pg': [{'major': 17, 'latestMinor': 9}, {'major': 16, 'latestMinor': 16}], 'caddy': 'v2.11.9', 'docker': 'docker-v29.9.9', 'osv': {}, 'down': set(),
+       'pypi': {'info': {'version': '1.68.0'}, 'releases': {'1.66.1': [{'upload_time_iso_8601': '2026-12-18T10:00:00.000000Z'}]}}}
 
 
 def fake(url, body=None):
-    kind = 'npm' if 'npmjs' in url else 'pg' if 'postgresql' in url else 'caddy' if 'caddy' in url else 'docker' if 'moby' in url else 'osv'
+    kind = 'pypi' if 'pypi.org' in url else 'npm' if 'npmjs' in url else 'pg' if 'postgresql' in url else 'caddy' if 'caddy' in url else 'docker' if 'moby' in url else 'osv'
     if kind in NET['down']:
         raise OSError('не отвечает')
     if kind == 'osv':
         return {'results': [{'vulns': [{'id': i} for i in NET['osv'].get((q['package']['name'], q['version']), [])]} if NET['osv'].get((q['package']['name'], q['version'])) else {} for q in body['queries']]}
-    return NET[kind] if kind in ('npm', 'pg') else {'tag_name': NET[kind]}
+    return NET[kind] if kind in ('npm', 'pg', 'pypi') else {'tag_name': NET[kind]}
 
 
 class R:
@@ -49,13 +50,19 @@ class R:
 
 
 fr._json = fake
-fr.httpx = type('H', (), {'get': staticmethod(lambda url, **k: R(open(os.path.join(HERE, '..', '..', url.split('/main/')[1]), encoding='utf-8').read() if '/studio/requirements' in url else 'pillow==9.0.0 \\\n    --hash=sha256:aa\n')), 'HTTPError': OSError})
-r = fr.check()
+fr.httpx = type('H', (), {'get': staticmethod(lambda url, **k: R(open(os.path.join(HERE, '..', '..', url.split('/main/')[1]), encoding='utf-8').read() if '/studio/requirements' in url else 'pillow==9.0.0 \\\n    --hash=sha256:aa\nplaywright==1.66.1 \\\n    --hash=sha256:bb\n')), 'HTTPError': OSError})
+xmas = dt.datetime(2026, 12, 26, 9, tzinfo=dt.timezone.utc)
+r = fr.check(now=xmas)
 check([(t['what'], t['new']) for t in r['todo']] == [('n8n', '2.50.23')], 'новее только n8n; третья ветка и старый Docker — не в счёт', r['todo'])
 check(r['holes'] == [] and r['errors'] == [], 'дыр в библиотеках нет', r)
 NET['osv'] = {('pillow', '9.0.0'): ['GHSA-1', 'GHSA-2']}
 r = fr.check()
 check(len(r['holes']) == 1 and r['holes'][0]['lib'] == 'pillow' and r['holes'][0]['where'] == 'сервер монтажа', 'дыра в библиотеке — видно какая и где', r['holes'])
+r = fr.check(now=xmas + dt.timedelta(days=70))
+check({'what': 'browser', 'have': '1.66.1', 'new': '1.68.0'} in r['todo'] and 'Браузер сервера монтажа 1.66.1 → 1.68.0 — нашему больше двух месяцев' in fr.message(r), 'браузер старше двух месяцев — в списке', r['todo'])
+NET['down'] = {'pypi'}
+check(any('браузер' in e for e in fr.check(now=xmas)['errors']) and [t['what'] for t in fr.check(now=xmas)['todo']] == ['n8n'], 'PyPI не ответил — записано, остальное на месте')
+NET['down'] = set()
 mon = dt.datetime(2026, 12, 28, 9, 30, tzinfo=dt.timezone.utc)      # понедельник, 11:30 по Софии
 said = lambda: [x['text'] for x in db.q('SELECT text FROM studio_outbox ORDER BY id')]      # noqa: E731
 check(fr.tick(now=mon - dt.timedelta(days=1)) is None and fr.tick(now=mon.replace(hour=7)) is None, 'в воскресенье и с утра молчит')
