@@ -145,19 +145,28 @@ fi
 : "${PG_SERVICE:=postgres}" "${PG_USER:=bot}" "${PG_DB:=bot_memory}"
 
 step "5. Образы тех же версий"
-# В compose версия закреплена — скачается она. В старых копиях стояло «latest»: тогда под этим именем кладём образ по отпечатку со старого сервера.
-python3 -I - "$W/s/manifest.json" <<'PY' > "$W/images"
+# Те, что работали на старом сервере: имя и отпечаток — из копии. В настройках написана другая версия (не успела встать или не поднялась) — ставим
+# ту, что работала; до написанной потом доведёт автообновление (deploy/stack.py) — с копией базы и проверкой.
+docker compose config --format json 2>/dev/null > "$W/config.json"
+python3 -I - "$W/s/manifest.json" "$W/config.json" <<'PY' > "$W/images"
 import json, sys
-for svc, x in (json.load(open(sys.argv[1])).get('images') or {}).items():
-    if x.get('digest') and x.get('image') and svc not in ('studio', 'worker'):
-        print(x['image'], x['digest'])
+have = json.load(open(sys.argv[1])).get('images') or {}
+try:
+    want = json.load(open(sys.argv[2])).get('services') or {}
+except ValueError:
+    want = {}
+for svc, x in have.items():
+    if x.get('image') and svc not in ('studio', 'worker') and (want.get(svc) or {}).get('image'):
+        print(want[svc]['image'], x['image'], x.get('digest') or '-')
 PY
-WANT_IMG=$(docker compose config --images 2>/dev/null)
-while read -r NAME DIGEST; do
-  grep -qxF "$NAME" <<<"$WANT_IMG" || continue
-  case "$NAME" in *:latest|*:2|*:16) docker pull -q "$DIGEST" </dev/null >/dev/null 2>&1 && docker tag "$DIGEST" "$NAME" && echo "   $NAME — по отпечатку" ;; esac
+while read -r NOW NAME DIGEST; do
+  if [ "$NOW" != "$NAME" ]; then
+    sed -i "s|image: *$(sed 's/[.[\*^$|]/\\&/g' <<<"$NOW") *$|image: $NAME|" docker-compose.yml docker-compose.override.yml && echo "   $NAME — работала она, в настройках была $NOW"
+  fi
+  case "$NAME $DIGEST" in *@*" "*|*" -") ;; *) docker pull -q "$DIGEST" </dev/null >/dev/null 2>&1 && docker tag "$DIGEST" "$NAME" && echo "   $NAME — по отпечатку" ;; esac
 done < "$W/images"
-case "$WANT_IMG" in *n8nio/n8n:latest*) [ -n "$N8N_VER" ] && ! grep -q 'n8nio/n8n:latest ' "$W/images" &&
+WANT_IMG=$(docker compose config --images 2>/dev/null)
+case "$WANT_IMG" in *n8nio/n8n:latest*) [ -n "$N8N_VER" ] && ! grep -q 'n8nio/n8n:latest docker' "$W/images" &&
   { docker pull -q "docker.n8n.io/n8nio/n8n:$N8N_VER" </dev/null >/dev/null && docker tag "docker.n8n.io/n8nio/n8n:$N8N_VER" docker.n8n.io/n8nio/n8n:latest ||
     echo "   ⚠️ n8n $N8N_VER скачать не вышло — будет последняя"; } ;; esac
 docker compose pull -q --ignore-buildable --policy missing </dev/null >/dev/null 2>&1 || true
@@ -252,6 +261,7 @@ git -C "$DIR/studio-src" rev-parse HEAD:studio > "$DIR/.studio-deployed"
 git -C "$DIR/studio-src" rev-parse HEAD:worker > "$DIR/.worker-deployed"
 
 step "10. Автообновление из GitHub"
+exec 8>/tmp/studio-update.lock; flock -w 5 8 || true   # начнёт работать, когда этот скрипт закончит: иначе полезет обновляться посреди проверки
 if [ "$STAND" = 1 ]; then echo "   стенд: не ставлю"
 else
   cat > /usr/local/bin/studio-update <<'EOF'

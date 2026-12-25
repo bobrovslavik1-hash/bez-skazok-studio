@@ -1,0 +1,78 @@
+{
+ "key": {
+  "set": true,
+  "recipient_tail": "k3v9q2lm",
+  "created_at": "2026-12-25T07:12:00+00:00",
+  "created_by": "alex",
+  "sent_at": "2026-12-25T07:15:00+00:00",
+  "replaced": 0
+ },
+ "last": {
+  "workflows": {
+   "name": "bez-skazok-n8n_2026-12-25.json.gz",
+   "at": "2026-12-25T02:31:00+00:00",
+   "bytes": 412000,
+   "encrypted": false,
+   "sent_at": "2026-12-25T03:15:00+00:00",
+   "workflows": 33,
+   "active": 32
+  },
+  "code": {
+   "name": "bez-skazok-code_2026-12-25.tar.gz",
+   "at": "2026-12-25T02:31:00+00:00",
+   "bytes": 3900000,
+   "encrypted": false,
+   "sent_at": "2026-12-25T03:15:00+00:00",
+   "commit": "fd7cd49"
+  },
+  "secrets": {
+   "name": "bez-skazok-secrets_2026-12-25_0914.tar.gz.age",
+   "at": "2026-12-25T07:14:00+00:00",
+   "bytes": 1180000,
+   "encrypted": true,
+   "sent_at": "2026-12-25T07:15:00+00:00",
+   "files": 14,
+   "missing": [],
+   "credentials": 16,
+   "studio_keys": 9,
+   "workflows": 33
+  }
+ },
+ "host_run": {
+  "ok": true,
+  "at": "2026-12-25T07:14:20+00:00",
+  "errors": []
+ },
+ "asked": null,
+ "kept_days": 14,
+ "second_place": {
+  "place": "Google Диск",
+  "folder_url": "https://drive.google.com/x",
+  "keep": {
+   "days": 14,
+   "weeks": 8,
+   "months": 12
+  },
+  "last_ok": "2026-12-25T07:50:00+00:00",
+  "last": {
+   "day": "2026-12-25",
+   "at": "2026-12-25T07:50:00+00:00",
+   "ok": true,
+   "errors": [],
+   "notes": [],
+   "files": 5
+  }
+ },
+ "third_place": {
+  "place": "Backblaze B2",
+  "set": false,
+  "bucket": null,
+  "lock_days": 30,
+  "keep": {
+   "days": 30,
+   "weeks": 12,
+   "months": 12
+  },
+  "last": null
+ }
+}

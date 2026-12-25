@@ -10,6 +10,7 @@
   4. Восстановление: настоящий deploy/restore.sh, пароль вводится в окно age, как это сделает человек. Время — по шагам.
   5. Проверка: deploy/verify.sh + вход в Студию и n8n прежними паролями, коннектор Claude по прежнему токену, копия с нового сервера, автообновление берёт
      только подписанный код, SSH закрывается на ключ.
+  6. Новые версии (deploy/stack.py): n8n «не поднялся» — сам вернулся на прежнюю с прежней базой; поднялся — процессы и вход на месте; Docker обновился.
 
     sudo REHEARSAL=1 python3 deploy/tests/rehearsal.py [--stand]     — только на одноразовой машине: стирает Docker и /opt/n8n
 Итог — таблица в вывод и в сводку GitHub. Код выхода 1, если хоть одна проверка не прошла."""
@@ -33,6 +34,10 @@ D = '/opt/n8n'
 COPIES = '/root/copies'
 PW = 'кот ест суп вечером 2026'            # пароль ключа копий на репетиции — выдуманный
 STUDIO_PW, N8N_PW, N8N_MAIL = 'пароль студии 2026', 'Vladelec-n8n-2026', 'alex@example.com'
+# что стоит на рабочем сервере (25.12) — с этого репетиция начинает; до чего обновлять — берёт из deploy/docker-compose.override.tmpl, не записано — отсюда
+OLD = {'n8n': 'docker.n8n.io/n8nio/n8n:2.49.5', 'caddy': 'caddy:2.11.9', 'postgres': 'postgres:16.16'}
+NEW = {'n8n': 'docker.n8n.io/n8nio/n8n:2.50.20'}
+OLD_ENGINE, NEW_ENGINE = '29.10.0', '29.10.2'
 rows, notes = [], []
 T0 = time.time()
 
@@ -103,6 +108,42 @@ def write(path, text, mode=0o600):
     os.chmod(path, mode)
 
 
+def pins(text, images=None):
+    """Образы, закреплённые в docker-compose.override.tmpl: прочитать (images=None) или поставить → новый текст."""
+    lines, svc, found = text.split('\n'), '', {}
+    out_ = []
+    for ln in lines:
+        if ln.startswith('  ') and not ln.startswith('   ') and ln.rstrip().endswith(':'):
+            svc = ln.strip()[:-1]
+            out_.append(ln)
+            if images and svc in images:
+                out_.append(f'    image: {images[svc]}')
+            continue
+        if ln.startswith('    image: '):
+            found[svc] = ln.split('image: ', 1)[1].split(' #')[0].strip()
+            if images and svc in images:
+                continue
+        out_.append(ln)
+    return found if images is None else '\n'.join(out_)
+
+
+def push(dev, title, sign=True):
+    """Правка в «GitHub» репетиции → номер коммита; sign — Студия подписывает его, как после зелёных тестов."""
+    sh(f'git -c user.name=r -c user.email=r@r commit -qam "{title}" && git push -q origin HEAD:main', cwd=dev)
+    new = out(['git', '-C', dev, 'rev-parse', 'HEAD'])
+    if sign:
+        studio(f"from app import release, config\nrelease._permit({new!r}, 'forward', 'репетиция', '', 'все зелёные', 'репетиция', config.WORKSPACE)\nprint('ok')")
+    return new
+
+
+def update(env=None):
+    """Один проход автообновления — тот же, что запускает таймер."""
+    sh('systemctl stop studio-update.timer', check=False)
+    wait(lambda: out('systemctl is-active studio-update.service', check=False) in ('inactive', 'failed'), 900, 'автообновление закончилось')
+    r = sh('/usr/local/bin/studio-update', check=False, timeout=1800, env=env)
+    return r.returncode, out(['git', '-C', D + '/studio-src', 'rev-parse', 'HEAD'])
+
+
 # ---------- 1. старый сервер ----------
 def old_server(ip):
     host = f'{ip}.sslip.io'
@@ -122,7 +163,7 @@ def old_server(ip):
               f'STUDIO_PUBLIC_URL=https://studio.{host}\nMEDIA_PUBLIC_BASE=https://media.{host}/m/{env["MEDIA_TOKEN"]}\nMEDIA_DIR=/data/media\nOWNER_CHAT_ID=\nSETTINGS_SHEET_URL=\n')
     studio_env('пока-нет')
     sh(['git', 'clone', '-q', '/root/hub.git', D + '/studio-src'])
-    write(D + '/docker-compose.override.yml', open(ROOT + '/deploy/docker-compose.override.tmpl').read().replace('__WORKER_CTX__', './studio-src/worker'), 0o644)
+    write(D + '/docker-compose.override.yml', open(D + '/studio-src/deploy/docker-compose.override.tmpl').read().replace('__WORKER_CTX__', './studio-src/worker'), 0o644)
     dc('up', '-d', 'postgres')
     wait(lambda: dc('exec', '-T', 'postgres', 'pg_isready', '-U', 'bot', check=False).returncode == 0, 90, 'Postgres')
     time.sleep(3)
@@ -292,11 +333,6 @@ def after(facts, text, stand):
     shutil.copy(ca, '/usr/local/share/ca-certificates/rehearsal.crt')
     sh('update-ca-certificates')
 
-    def update():
-        sh('systemctl stop studio-update.timer', check=False)
-        wait(lambda: out('systemctl is-active studio-update.service', check=False) in ('inactive', 'failed'), 900, 'автообновление закончилось')
-        r = sh('/usr/local/bin/studio-update', check=False, timeout=1500)
-        return r.returncode, out(['git', '-C', D + '/studio-src', 'rev-parse', 'HEAD'])
     rc, _ = update()
     rc, _ = update()
     log = open(D + '/studio-update.log', encoding='utf-8').read()
@@ -304,17 +340,63 @@ def after(facts, text, stand):
     ok('файервол ufw включён' in log or 'самопроверка прошла' in log, 'файервол включён, самопроверка прошла', [ln for ln in log.splitlines() if 'файервол' in ln])
     # неподписанный код не берётся, подписанный — берётся и собирается
     dev = '/root/dev'
-    shutil.rmtree(dev, ignore_errors=True)
-    sh(['git', 'clone', '-q', '/root/hub.git', dev])
     with open(dev + '/studio/app/config.py', 'a', encoding='utf-8') as fh:
         fh.write('\nREHEARSAL = True\n')
-    sh('git -c user.name=r -c user.email=r@r commit -qam "код без подписи" && git push -q origin HEAD:main', cwd=dev)
-    new = out(['git', '-C', dev, 'rev-parse', 'HEAD'])
+    new = push(dev, 'код без подписи', sign=False)
     ok(update()[1] == facts['head'], 'код без подписи новый сервер не взял')
     studio(f"from app import release, config\nrelease._permit({new!r}, 'forward', 'репетиция', '', 'все зелёные', 'репетиция', config.WORKSPACE)\nprint('ok')")
     got = update()[1]
     wait(lambda: 'healthy' in out("docker inspect -f '{{.State.Health.Status}}' $(docker compose ps -q studio)", cwd=D), 150, 'Студия после обновления')
     ok(got == new and studio('from app import config; print(config.REHEARSAL)') == 'True', 'подписанный — взял, пересобрал Студию, она ответила')
+
+
+# ---------- 6. новые версии ----------
+def upgrade(facts):
+    dev, ca, host = '/root/dev', '/root/caddy-root.crt', facts['host']
+    tmpl = dev + '/deploy/docker-compose.override.tmpl'
+    want = {**NEW, **pins(open(ROOT + '/deploy/docker-compose.override.tmpl').read())}
+    write(tmpl, pins(open(tmpl).read(), want), 0o644)
+    push(dev, 'новые версии: ' + ', '.join(want.values()))
+
+    def state():
+        code, body, _ = http(f'https://{host}/rest/login', {'emailOrLdapLoginId': N8N_MAIL, 'password': N8N_PW}, {'browser-id': 'b'}, ca)
+        return (dc('exec', '-T', 'n8n', 'n8n', '--version').stdout.decode().split()[-1], code == 200,
+                int(studio("from app import n8n\nprint(len(n8n._get('/workflows', {'active': 'true', 'limit': 250})['data']))")))
+
+    def journal():
+        return '\n'.join(ln for ln in open(D + '/studio-update.log', encoding='utf-8').read().splitlines() if any(x in ln for x in ('n8n', 'Docker', 'postgres', 'caddy', 'версии')))[-1800:]
+    oldv, newv = OLD['n8n'].rsplit(':', 1)[1], want['n8n'].rsplit(':', 1)[1]
+    before = state()
+    ok(before == (oldv, True, facts['active']), f'до обновления: n8n {before[0]}, включено {before[2]}', before)
+    update({'STUDIO_STACK_FAIL': 'n8n'})
+    back = state()
+    ok(back == before and 'возвращаю' in journal(), f'n8n {newv} «не поднялся» — сам вернулся на {back[0]}, база и процессы прежние', (back, journal()))
+    update()
+    ok(state() == before, 'и второй раз ту же версию сам не пробует', journal())
+    for f in ('.stack.json', '.stack-ok'):
+        if os.path.exists(f'{D}/{f}'):
+            os.remove(f'{D}/{f}')
+    update()
+    now = state()
+    ok(now == (newv, True, facts['active']), f'n8n обновлён сам: {before[0]} → {now[0]}, процессы включены, вход прежний', (now, journal()))
+    run = json.loads(out('docker compose config --format json', cwd=D))['services']
+    ok(all(run[k]['image'] == v for k, v in want.items()), 'в настройках — написанные версии', {k: run[k]['image'] for k in want})
+    # движок Docker: ставим прежний, просим новый
+    ver = {m.split('|')[1].strip().split('-')[0].split(':')[-1]: m.split('|')[1].strip() for m in out('apt-cache madison docker-ce').splitlines() if '|' in m}
+    if OLD_ENGINE in ver and NEW_ENGINE in ver:
+        sh(f'apt-get install -y -q --allow-downgrades docker-ce={ver[OLD_ENGINE]} docker-ce-cli={ver[OLD_ENGINE]}', env={'DEBIAN_FRONTEND': 'noninteractive'})
+        wait(lambda: sh('docker info', check=False).returncode == 0, 120, 'Docker')
+        dc('up', '-d', '--no-build', check=False)
+        wait(lambda: 'healthy' in out("docker inspect -f '{{.State.Health.Status}}' $(docker compose ps -q studio)", cwd=D), 200, 'Студия после смены Docker')
+        write(dev + '/deploy/docker-engine.txt', NEW_ENGINE + '\n', 0o644)
+        push(dev, 'Docker ' + NEW_ENGINE)
+        update()
+        v = out("docker version --format '{{.Server.Version}}'")
+        ok(v == NEW_ENGINE and state() == now, f'Docker обновлён сам: {OLD_ENGINE} → {v}, контейнеры поднялись', journal())
+    else:
+        say('движок Docker: таких версий в репозитории нет, пропускаю', list(ver)[:6])
+    r = sh(['bash', D + '/studio-src/deploy/verify.sh', '--dir', D, '--tls', 'internal'], check=False)
+    ok(r.returncode == 0, 'после всех обновлений проверка сервера — вся зелёная', r.stdout.decode()[-1800:])
 
 
 def ssh_keys():
@@ -335,10 +417,10 @@ def ssh_keys():
     c = run()
     later = out(probe, check=False)
     ok('password' in before and 'принят' in a and 'только по ключу' not in b, 'SSH: ключ добавлен, пароль ещё работает', (before, a, b))
-    ok('вошёл' in login.stdout.decode() and 'только по ключу' in c and later == 'Permission denied (publickey).', 'SSH: вошли ключом — сервер сам закрыл пароль', (login.stderr.decode()[-300:], c, later))
+    ok('вошёл' in login.stdout.decode() and 'только по ключу' in c and later == 'Permission denied (publickey)', 'SSH: вошли ключом — сервер сам закрыл пароль', (login.stderr.decode()[-300:], c, later))
     sh('systemctl restart ssh.socket ssh', check=False)
     again = sh('ssh -F /dev/null -i /root/k/id -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 echo вошёл', check=False)
-    ok('вошёл' in again.stdout.decode() and out(probe, check=False) == 'Permission denied (publickey).', 'SSH: после перезапуска — то же')
+    ok('вошёл' in again.stdout.decode() and out(probe, check=False) == 'Permission denied (publickey)', 'SSH: после перезапуска — то же')
 
 
 def summary():
@@ -367,12 +449,19 @@ def main():
     shutil.rmtree('/root/hub.git', ignore_errors=True)
     sh(['git', 'config', '--global', '--add', 'safe.directory', '*'])
     sh(f'git clone -q --bare {ROOT} /root/hub.git && git -C /root/hub.git update-ref refs/heads/main $(git -C {ROOT} rev-parse HEAD) && git -C /root/hub.git symbolic-ref HEAD refs/heads/main')
+    dev = '/root/dev'      # отсюда репетиция «пушит на GitHub»; первым — версии, которые стоят на рабочем сервере
+    shutil.rmtree(dev, ignore_errors=True)
+    sh(['git', 'clone', '-q', '/root/hub.git', dev])
+    write(dev + '/deploy/docker-compose.override.tmpl', pins(open(dev + '/deploy/docker-compose.override.tmpl').read(), OLD), 0o644)
+    write(dev + '/deploy/docker-engine.txt', OLD_ENGINE + '\n', 0o644)
+    push(dev, 'репетиция: версии рабочего сервера', sign=False)
     facts = old_server(ip)
     f = copies(facts)
     disaster()
     text, _ = restore(f, ip, ['--stand'] if a.stand else [])
     after(facts, text, a.stand)
     if not a.stand:
+        upgrade(facts)
         ssh_keys()
     sys.exit(summary())
 

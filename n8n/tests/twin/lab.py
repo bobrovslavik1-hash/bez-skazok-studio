@@ -27,9 +27,10 @@ def patch():
     p = LAB + '/node_modules/n8n-nodes-base/dist/nodes/Google/YouTube/GenericFunctions.js'
     s = open(p, encoding='utf-8').read()
     if 'LAB_GOOGLE' not in s:
-        a = '`https://www.googleapis.com${resource}`'
+        a, new = '`https://www.googleapis.com${resource}`', "(process.env.LAB_GOOGLE || 'https://www.googleapis.com') + resource"
         assert a in s, 'узел YouTube изменился: адрес Google не нашёлся'
-        open(p, 'w', encoding='utf-8').write(s.replace(a, "(process.env.LAB_GOOGLE || 'https://www.googleapis.com') + resource"))
+        tag = '(0, n8n_workflow_1.requestUrl) ' + a      # 25.12: в 2.49.5 и 2.50 адрес собирает своя функция n8n — без неё, иначе «A request URL must start with…»
+        open(p, 'w', encoding='utf-8').write(s.replace(tag if tag in s else a, new))
 
 
 class Mock:

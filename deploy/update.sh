@@ -192,6 +192,7 @@ if [ -f "$SEC" ] && [ ! -f "$SEC2" ]; then
   printf '/etc/ssh/sshd_config.d/\n' >> "$DIR/.security-expected"
   SSHD_DROP=/etc/ssh/sshd_config.d/00-studio-hardening.conf
   printf '# Студия «Без сказок» (18.12, задача 62): защита входа по SSH. Пароль и root не трогаем (SSH-ключа у Алекса пока нет).\nMaxAuthTries 3\nLoginGraceTime 30\nMaxStartups 10:30:60\nX11Forwarding no\nPermitEmptyPasswords no\nClientAliveInterval 300\nClientAliveCountMax 2\n' > "$SSHD_DROP"
+  mkdir -p -m 755 /run/sshd   # Ubuntu 24.04 создаёт её, только когда кто-то подключён; без неё sshd -t падает (репетиция 25.12)
   if sshd -t >>"$LOG" 2>&1; then
     systemctl reload ssh >>"$LOG" 2>&1 || systemctl reload sshd >>"$LOG" 2>&1 || true
     log "SSH: 3 попытки на соединение, 30 с на вход, без X11 (00-studio-hardening.conf)"
@@ -234,7 +235,7 @@ if [ -f "$SEC2" ] && [ ! -f "$FW" ] && command -v ufw >/dev/null 2>&1; then
     ( cd "$DIR" && docker compose exec -T studio python -c "import urllib.request;urllib.request.urlopen('http://n8n:5678/healthz',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не видит n8n;"; }
     ( cd "$DIR" && docker compose exec -T worker python -c "import urllib.request;urllib.request.urlopen('https://www.googleapis.com/discovery/v1/apis',timeout=15)" ) >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY сервер монтажа не выходит в интернет;"; }
     [ -n "$FWHOST" ] && { curl -fsS -m 20 "https://studio.$FWHOST/api/health" >/dev/null 2>&1 || { FWOK=0; FWWHY="$FWWHY Студия не открывается снаружи;"; }; }
-    ss -H -ltn 2>/dev/null | grep -q ':22 ' || { FWOK=0; FWWHY="$FWWHY SSH не слушает;"; }
+    ss -H -ltn 2>/dev/null | grep ':22 ' >/dev/null || { FWOK=0; FWWHY="$FWWHY SSH не слушает;"; }
     if [ "$FWOK" = 1 ]; then
       rm -f "$DIR/.host-inventory-at"; log "файервол ufw включён: снаружи только 22, 80, 443; самопроверка прошла"
     else
@@ -439,6 +440,24 @@ if [ "$WORKER_FROM_GIT" = 1 ]; then
     else
       log "сервер монтажа занят — обновлю, когда освободится"
     fi
+  fi
+fi
+# ---------- закреплённые версии (25.12, задача 84, «да» Алекса) ----------
+# Какой образ у n8n, Caddy, Postgres и RSSHub и какой Docker — написано в deploy/docker-compose.override.tmpl и deploy/docker-engine.txt, то есть
+# меняется только подписанным кодом. deploy/stack.py переводит по одному, когда сервер свободен: копия базы n8n → новая версия → проверка →
+# не прошла — всё назад. Зовём, когда список поменялся, и раз в сутки — убрать копии старше недели.
+SO=$DIR/.stack-ok; ENGINE=$(grep -m1 -oE '^[0-9]+(\.[0-9]+)+' "$SRC/deploy/docker-engine.txt" 2>/dev/null)
+if [ -f "$SRC/deploy/stack.py" ] && command -v python3 >/dev/null 2>&1; then
+  KS=$(cat "$DIR/$COMPOSE_BASE" "$DIR/$OVR" "$SRC/deploy/docker-engine.txt" "$SRC/deploy/stack.py" 2>/dev/null | sha256sum | cut -c1-16)
+  if [ "$KS" != "$(cat "$SO" 2>/dev/null)" ] || [ $(( $(date +%s) - $(stat -c %Y "$SO" 2>/dev/null || echo 0) )) -ge 86400 ]; then
+    cp "$SRC/deploy/stack.py" /tmp/studio-stack.py &&
+      timeout 5400 python3 -I /tmp/studio-stack.py --dir "$DIR" --pg "$PG_SERVICE" --pg-user "$PG_USER" --pg-db "$PG_DB" --engine "$ENGINE" --stamp "$KS" 2>>"$LOG" 9>&- |
+      while IFS= read -r L; do
+        case "$L" in
+          LOG:*) log "${L#LOG:}" ;;
+          SAY:*) notify "$(printf '%b' "${L#SAY:}")" </dev/null ;;
+        esac
+      done
   fi
 fi
 exit 0

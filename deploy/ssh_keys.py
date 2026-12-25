@@ -121,6 +121,7 @@ def keys_only(conf: str) -> str:
         os.remove(conf)
         reload_()
         return why
+    os.makedirs('/run/sshd', 0o755, exist_ok=True)      # Ubuntu 24.04 создаёт её, только когда кто-то подключён; без неё sshd -t падает
     rc, out = sh(['sshd', '-t'])
     if rc != 0:
         return back('sshd не принял настройку: ' + out.strip()[-160:])

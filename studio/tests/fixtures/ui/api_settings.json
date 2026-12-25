@@ -1,0 +1,43 @@
+{
+ "role": "owner",
+ "version": {
+  "commit": "6686119",
+  "at": "25.12.2026 11:40"
+ },
+ "mcp_enabled": true,
+ "n8n_key": true,
+ "links": {
+  "n8n": "https://n8n.example",
+  "settings_sheet": "https://sheet.example"
+ },
+ "services": {
+  "apify": {
+   "set": true,
+   "last4": "aB3d",
+   "state": {
+    "used_usd": 1.2,
+    "per_day": 20,
+    "today_got": 3
+   }
+  },
+  "gemini": {
+   "set": true,
+   "last4": "9xYz"
+  }
+ },
+ "users": [
+  {
+   "login": "alex",
+   "name": "Алекс",
+   "role": "owner",
+   "last_login": "2026-12-25T07:10:00+00:00"
+  }
+ ],
+ "audit": [
+  {
+   "action": "copies_key_create",
+   "actor": "alex",
+   "at": "2026-12-25T07:12:00+00:00"
+  }
+ ]
+}
