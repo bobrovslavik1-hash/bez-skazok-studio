@@ -1,4 +1,4 @@
-# ВРЕМЕННО (25.12, задача 84): вся графика старым и новым браузером — сравнить перед выкладкой. В main не попадёт.
+# ВРЕМЕННО (25.12, задача 84): сервер монтажа целиком, как на сервере, — скрины живых сайтов и графика старым и новым браузером. В main не попадёт.
 name: Проба браузера
 on:
   push:
@@ -6,69 +6,51 @@ on:
 permissions:
   contents: read
 jobs:
-  shots:
+  sites:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
+      fail-fast: false
       matrix:
-        v: ['1.49.0', '1.66.1']
+        ref: ['main', 'versii-2512']
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
       - name: Образ
         run: |
-          sed -i "s#playwright/python:v[0-9.]*-noble#playwright/python:v${{ matrix.v }}-noble#" worker/Dockerfile
-          sed -i "s#^playwright==.*#playwright==${{ matrix.v }}#" worker/requirements.txt
-          head -3 worker/Dockerfile; docker build -q -t w worker
-      - name: Графика
+          grep -n "^FROM\|requirements" worker/Dockerfile
+          time docker build -q -t w worker; docker image ls w
+      - name: Скрины сайтов
         run: |
-          for i in 1 2; do
-            mkdir -p out/$i && chmod 777 out/$i
-            docker run --rm -v $PWD/worker/tests/gallery.py:/g/gallery.py:ro -v $PWD/out/$i:/out -e WORKER_DIR=/app w python /g/gallery.py /out движение
-          done
-          docker run --rm w python -c "import app, vertical, gfx, plan; print('сервер монтажа загружается')"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shots-${{ matrix.v }}
-          path: out
-          retention-days: 3
-  compare:
-    needs: shots
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: shots
-      - run: |
-          pip install -q pillow numpy
-          cat > cmp.py <<'PY'
-          import json, os, numpy as np
+          docker run -d --name w -p 8080:8080 -m 4608m -e LOCAL_ASR_WARM=0 w
+          for i in $(seq 1 40); do curl -fsS localhost:8080/health >/dev/null 2>&1 && break; sleep 2; done
+          curl -sS localhost:8080/health | head -c 600; echo
+          pip install -q pillow numpy requests
+          cat > probe.py <<'PY'
+          import io, subprocess, sys, time, requests, numpy as np
           from PIL import Image
-          S = {'старый-1': 'shots/shots-1.49.0/1', 'старый-2': 'shots/shots-1.49.0/2', 'новый-1': 'shots/shots-1.66.1/1', 'новый-2': 'shots/shots-1.66.1/2'}
-          for k, p in S.items():
-              i = json.load(open(p + '/info.json')); t = i['took']
-              print('НАБОР', k, i['browser'], 'картинок', len([f for f in os.listdir(p) if f.endswith('.png')]), 'кадров снято', sum(v[0] for v in t.values()), 'за', round(sum(v[1] for v in t.values())), 'с')
-          T = {k: json.load(open(p + '/info.json'))['took'] for k, p in S.items()}
-          print('ЧИСЛО КАДРОВ одинаковое:', all(T['старый-1'][n][0] == T[k][n][0] for k in T for n in T['старый-1']))
-
-          def cmp(p, q):
-              fa, fb = ({f for f in os.listdir(S[x]) if f.endswith('.png')} for x in (p, q))
-              rows = []
-              for f in sorted(fa & fb):
-                  ia, ib = (Image.open(f'{S[x]}/{f}').convert('RGBA') for x in (p, q))
-                  if ia.size != ib.size:
-                      rows.append((999, f, ia.size, ib.size)); continue
-                  w, h = ia.size
-                  sx, sy = (np.asarray(i.resize((w // 12, h // 12), Image.BOX)).astype(int) for i in (ia, ib))
-                  e = np.abs(sx - sy).max(axis=2)
-                  part = float((e > 16).mean() * 100)
-                  ys, xs = np.where(e > 16)
-                  box = (int(xs.min()) * 12, int(ys.min()) * 12, int(xs.max()) * 12 + 12, int(ys.max()) * 12 + 12) if len(xs) else '-'
-                  rows.append((round(part, 2), f, 'макс %d' % int(e.max()), 'где', box, 'средний цвет', [int(v) for v in sx.mean(axis=(0, 1))], [int(v) for v in sy.mean(axis=(0, 1))]))
-              bad = sorted((r for r in rows if r[0] > 0.05), reverse=True, key=lambda r: r[0])
-              print('СРАВНЕНИЕ', p, '↔', q, 'всего', len(rows), 'разных', len(bad), 'только в одном', len(fa ^ fb))
-              for r in bad[:25]:
-                  print('   РАЗНОЕ', *r)
-          cmp('старый-1', 'старый-2'); cmp('новый-1', 'новый-2'); cmp('старый-1', 'новый-1'); cmp('старый-2', 'новый-2')
+          SITES = [('https://www.bbc.com/russian', ''), ('https://www.bbc.com/ukrainian', ''), ('https://www.dw.com/ru/', ''), ('https://www.pravda.com.ua/', ''),
+                   ('https://www.radiosvoboda.org/', ''), ('https://suspilne.media/', ''), ('https://meduza.io/', ''), ('https://www.reuters.com/', ''),
+                   ('https://apnews.com/', ''), ('https://www.theguardian.com/world', ''), ('https://www.rbc.ua/', ''), ('https://www.unian.net/', ''),
+                   ('https://nv.ua/', ''), ('https://www.president.gov.ua/', ''), ('https://understandingwar.org/', ''), ('https://www.politico.eu/', ''),
+                   ('https://ru.wikipedia.org/wiki/%D0%9A%D1%80%D0%B0%D0%BC%D0%B0%D1%82%D0%BE%D1%80%D1%81%D0%BA', 'город областного значения'),
+                   ('https://en.wikipedia.org/wiki/Kramatorsk', 'is a city'), ('https://t.me/telegram/200', ''), ('https://t.me/durov/300', '')]
+          ok = 0
+          for i, (u, hl) in enumerate(SITES):
+              t0 = time.time()
+              try:
+                  r = requests.post('http://localhost:8080/screenshot', json={'episode_id': 'proba', 'name': 's%d' % i, 'url': u, 'highlight': hl, 'tidy': True}, timeout=120)
+                  j = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+                  if r.status_code != 200 or not j.get('path'):
+                      print('САЙТ', u, 'ОТКАЗ', r.status_code, str(j or r.text)[:160], '%.1f с' % (time.time() - t0)); continue
+                  raw = subprocess.run(['docker', 'exec', 'w', 'cat', j['path']], capture_output=True).stdout
+                  im = Image.open(io.BytesIO(raw)).convert('RGB'); a = np.asarray(im.resize((160, 90))).reshape(-1, 3)
+                  ok += 1
+                  print('САЙТ', u, 'снят', im.size, '%d КБ' % (len(raw) // 1024), 'разных цветов', len({tuple(x // 16) for x in a}), 'разброс %.0f' % a.std(), 'выделено', j.get('highlighted'), j.get('tidy'), '%.1f с' % (time.time() - t0))
+              except Exception as e:
+                  print('САЙТ', u, 'ОШИБКА', repr(e)[:160])
+          print('ИТОГО снято', ok, 'из', len(SITES))
           PY
-          python cmp.py
+          python probe.py; docker stats --no-stream w; docker logs --tail 25 w 2>&1 | cut -c1-300
