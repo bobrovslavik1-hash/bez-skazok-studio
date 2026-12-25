@@ -529,7 +529,7 @@ compose, Caddyfile и др. с `manifest.json`). Секреты шифруютс
   процесс n8n «💾 Копия процессов и секретов → Telegram» (раз в час в :15, `/internal/hostbackup/plan|file|sent`).
 - **Проверить:** Настройки → «🔐 Ключ копий» → «Проверить пароль и копию»; MCP `backup_check` → `host_copies`. Нет копии 30 ч — алерт 16.
 - **Открыть на новом сервере:** `age -d -i bez-skazok-backup-key.age копия.tar.gz.age > secrets.tar.gz` (спросит пароль) или
-  `python -m app.hostbackup decrypt ключ.age копия.tar.gz.age > secrets.tar.gz` в контейнере Студии — `docs/АВАРИЯ.md`, раздел 2а.
+  `python -m app.hostbackup decrypt ключ.age копия.tar.gz.age > secrets.tar.gz` в контейнере Студии. Весь сервер целиком — `deploy/restore.sh`, по шагам в `RUNBOOK.md`.
 
 ## Копии на Google Диск (18.12, Главный план 4.2, Б2)
 
@@ -540,8 +540,8 @@ compose, Caddyfile и др. с `manifest.json`). Секреты шифруютс
 - **Кто делает:** процесс n8n «💾 Копии → Google Диск (каждую ночь)» (каждый час в :50, `n8n/Копии_на_Google_Диск.json`) + `studio/app/gdrive.py`
   (`/internal/gdrive/plan|file|report|deleted`). Вход n8n «Google Sheets — bobrovslavik1» (видит только файлы, которые создал сам).
 - **Проверить:** MCP `backup_check` → `host_copies.second_place` (папка, последний набор, сверка, сколько наборов). Нет сверенного набора 30 ч — алерт 16.
-- **Достать при аварии:** `docs/АВАРИЯ.md`, раздел 2б. **Выключить:** выключить этот процесс в n8n.
-- Защиты от удаления у Google Диска нет — её даёт только хранилище с блокировкой (Backblaze B2), по желанию потом.
+- **Достать при аварии:** `RUNBOOK.md`, раздел 2. **Выключить:** выключить этот процесс в n8n.
+- Защиты от удаления у Google Диска нет — для этого третье место, Backblaze B2 (ниже).
 
 ## Опись сервера и авария (18.12, Главный план 4.1)
 
@@ -554,8 +554,21 @@ compose, Caddyfile и др. с `manifest.json`). Секреты шифруютс
   `schedule`, `security`, `files`, `logins` — входы n8n по именам и где используются, `workflows`, `tables`, `services`, `risks`) или
   `storage_report` → `inventory` (коротко). Вручную на сервере: `python3 /opt/n8n/studio-src/deploy/inventory.py --print` (в базу не пишет).
 - **Карта** — `docs/АРХИТЕКТУРА.md`: компоненты, потоки, сервисы и входы, что копируется и что нет, неизвестные, риски, схема копий, план пробного
-  восстановления. **Авария** — `docs/АВАРИЯ.md`: что делать, если сервер не отвечает или умер, база испорчена, процесс удалён, диск полон.
+  восстановления. **Авария** — `RUNBOOK.md`: что делать, если сервер не отвечает или умер, база испорчена, процесс удалён, диск полон, вошёл чужой.
 - Тест: `studio/tests/inventory_check.py` (секреты скрыты, риски по фактам); в CI ещё `bash -n deploy/*.sh` — сломанный `update.sh` остановил бы автообновление.
+
+## Защита и восстановление (25.12, задача 84)
+
+- **Копия под замком — Backblaze B2** (`studio/app/b2.py`): тот же набор дня, каждый файл под Object Lock (compliance) на 30 дней — до срока его не удалит никто. Ключ
+  вписывает Алекс: Настройки → «🧊 Копия, которую нельзя удалить»; Студия принимает его, только если пробный файл удалить не дали. Проверить — `backup_check` → `third_place`.
+- **На сервер — только подписанный код** (`studio/app/release.py`, `deploy/signed.py`, `deploy/update.sh`): подпись HMAC на номер коммита ключом из `STUDIO_SECRET`. Просит её Claude
+  (`deploy_tool(action='sign')`) или Алекс (Настройки → «🚀 Выкладка»); Студия ставит, когда тесты зелёные. Откат — там же. Запасной ход без Студии — `/opt/n8n/.deploy-allow`.
+- **SSH только по ключу** (`deploy/ssh_keys.py`, ключи — `deploy/ssh/authorized_keys`): пароль выключается сам после первого удачного входа ключом.
+- **Версии закреплены** (`deploy/docker-compose.override.tmpl`, `deploy/docker-engine.txt`, `studio/requirements.lock`): `deploy/stack.py` переводит по одному, когда сервер свободен:
+  копия базы n8n → новая версия → проверка → не прошла — всё назад. История — `/opt/n8n/.stack.json`.
+- **Восстановление** — `deploy/restore.sh` (версия 3): `--b2` сам скачает набор (`deploy/b2_get.py`), поднимет ту же версию кода и программ, базу n8n целиком, ключи и входы Студии,
+  проверит всё `deploy/verify.sh`. **Репетиция** — `deploy/tests/rehearsal.py`, по понедельникам сама на GitHub (`.github/workflows/restore.yml`); проверить ветку — `git push origin HEAD:repeticiya-ДАТА`.
+- Тесты: `b2_check`, `release_check`, `ssh_keys_check`, `stack_check`, `keys_copy_check`, `restore_dry_check`.
 
 ## Установка (один раз, на сервере от root)
 

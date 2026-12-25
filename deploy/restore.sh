@@ -10,6 +10,7 @@
 # Запуск от root на чистой Ubuntu 24.04:
 #   git clone https://github.com/bobrovslavik1-hash/bez-skazok-studio.git /root/bz
 #   bash /root/bz/deploy/restore.sh --key ключ.age --secrets копия.tar.gz.age --db база.json.gz [--ip НОВЫЙ_IP] [--stand]
+#     --b2     три файла скачать из Backblaze B2 самому (спросит keyID и applicationKey) — тогда --key, --secrets, --db не нужны; --day 2026-12-25 — за этот день
 #     --ip     адрес сервера (по умолчанию — первый адрес этой машины); домены станут <IP>.sslip.io, studio.<IP>…, media.<IP>…
 #     --stand  пробный стенд: процессы n8n выключены, входы Студии не вводятся, Telegram молчит, автообновление не ставится. Можно рядом с рабочей студией
 #     --code ФАЙЛ  код из копии bez-skazok-code_ДАТА.tar.gz, а не с GitHub (GitHub недоступен или ему нельзя верить)
@@ -22,12 +23,12 @@
 set -uo pipefail
 DIR=/opt/n8n
 REPO=${RESTORE_REPO:-https://github.com/bobrovslavik1-hash/bez-skazok-studio.git}   # другой адрес — только для репетиции
-KEY="" SECRETS="" DBFILE="" NEWIP="" STAND=0 PLAIN=0 DRY="" CODE="" USEMAIN=0 TLS=""
+KEY="" SECRETS="" DBFILE="" NEWIP="" STAND=0 PLAIN=0 DRY="" CODE="" USEMAIN=0 TLS="" B2=0 DAY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) KEY=$2; shift 2 ;; --secrets) SECRETS=$2; shift 2 ;; --db) DBFILE=$2; shift 2 ;; --ip) NEWIP=$2; shift 2 ;;
     --stand) STAND=1; shift ;; --plain) PLAIN=1; shift ;; --dry) DRY=$2; shift 2 ;; --code) CODE=$2; shift 2 ;;
-    --main) USEMAIN=1; shift ;; --tls) TLS=$2; shift 2 ;;
+    --main) USEMAIN=1; shift ;; --tls) TLS=$2; shift 2 ;; --b2) B2=1; shift ;; --day) DAY=$2; shift 2 ;;
     *) echo "Неизвестный параметр: $1"; exit 1 ;;
   esac
 done
@@ -40,6 +41,15 @@ step() {  # step "название" — печатает, сколько зан�
 }
 [ -n "$DRY" ] && DIR=$(readlink -m "$DRY")
 [ -n "$DRY" ] || [ "$(id -u)" = 0 ] || fail "Запусти от root"
+if [ "$B2" = 1 ]; then
+  [ -e "$DIR/docker-compose.yml" ] && fail "$DIR/docker-compose.yml уже есть — это не чистый сервер. Остановился, чтобы ничего не затереть."
+  echo "▶ 0. Копии из Backblaze B2"
+  command -v python3 >/dev/null || { apt-get update -q >/dev/null; apt-get install -y -q python3 >/dev/null; }
+  KOPII=/root/kopii; [ -n "$DRY" ] && KOPII=$DRY.kopii
+  GOT=$(python3 -I "$(dirname "$(readlink -f "$0")")/b2_get.py" --out "$KOPII" ${DAY:+--day "$DAY"}) || exit 1
+  got() { sed -n "s/^$1=//p" <<<"$GOT"; }
+  KEY=$(got KEY); SECRETS=$(got SECRETS); DBFILE=$(got DB)
+fi
 [ -f "$SECRETS" ] || fail "Нет файла копии секретов (--secrets)"
 [ -n "$DRY" ] || [ -f "$DBFILE" ] || fail "Нет файла копии базы (--db)"
 [ "$PLAIN" = 1 ] || [ -f "$KEY" ] || fail "Нет файла ключа копий (--key)"
@@ -198,9 +208,21 @@ FLOWS_ON=$(echo "UPDATE studio_flow_state SET on_studio = FALSE, note = 'вос�
 step "8. n8n: процессы и входы"
 n8n_up() { for _ in $(seq 1 80); do docker compose exec -T n8n wget -qO- http://127.0.0.1:5678/healthz </dev/null >/dev/null 2>&1 && return 0; sleep 3; done; return 1; }
 N8N_WHOLE=0
+# старый адрес есть и внутри узлов (ссылки на Студию в сообщениях бота) — меняем на новый
+[ "$OLDIP" = "$NEWIP" ] || sed -i "s/$(sed 's/\./\\./g' <<<"$OLDIP")/$NEWIP/g" "$W/s/n8n/workflows.json"
+new_address() { [ "$OLDIP" = "$NEWIP" ] || python3 -I - "$1" "$OLDIP" "$NEWIP" <<'PY'
+import sqlite3, sys
+con, n = sqlite3.connect(sys.argv[1]), 0
+for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'workflow%'").fetchall():
+    for c in [x[1] for x in con.execute(f'PRAGMA table_info("{t}")')]:
+        n += con.execute(f'UPDATE "{t}" SET "{c}" = replace("{c}", ?, ?) WHERE typeof("{c}") = \'text\' AND instr("{c}", ?)', (sys.argv[2], sys.argv[3], sys.argv[2])).rowcount
+con.commit()
+print(f'   адрес внутри процессов: поправлен в {n} местах')
+PY
+}
 if [ -s "$W/s/n8n/database.sqlite.gz" ]; then
   # 25.12: база n8n целиком (без истории запусков) — владелец со своим паролем, ключ API, входы и включённые процессы встают как были.
-  gzip -dc "$W/s/n8n/database.sqlite.gz" > "$W/n8n.sqlite" && docker compose run --rm -T --no-deps --user root --entrypoint sh n8n -c \
+  gzip -dc "$W/s/n8n/database.sqlite.gz" > "$W/n8n.sqlite" && new_address "$W/n8n.sqlite" && docker compose run --rm -T --no-deps --user root --entrypoint sh n8n -c \
     'cat > /home/node/.n8n/database.sqlite && chown -R node:node /home/node/.n8n && chmod 600 /home/node/.n8n/database.sqlite' < "$W/n8n.sqlite" >/dev/null 2>&1 &&
     { [ "$STAND" != 1 ] || docker compose run --rm -T --no-deps n8n unpublish:workflow --all </dev/null >/dev/null 2>&1; } &&
     docker compose up -d n8n >/dev/null 2>&1 && n8n_up && N8N_WHOLE=1

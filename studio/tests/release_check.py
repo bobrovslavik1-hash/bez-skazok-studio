@@ -111,6 +111,13 @@ C[b]['checks'] = [(JOB, 'completed', 'success'), ('Сервер монтажа',
 check(release.tick() == 'signed' and release.status()['permit']['sha'] == b and not release.status()['asked'], 'позеленели — подписал сам')
 c = commit('c', 'третий код', [(JOB, 'completed', 'failure')], 't3')
 check(says(lambda: release.ask(by='claude'), 'не прошли'), 'тесты красные — отказ')
+C[MAIN[0]]['checks'] = [(JOB, 'completed', 'success'), ('Репетиция восстановления', 'completed', 'failure'), ('Сторож снаружи', 'completed', 'failure')]
+check(release.ci(MAIN[0])['state'] == 'ok', 'красный сторож или репетиция подписать не мешают: сервер лежит — починку выложить можно')
+C[MAIN[0]]['checks'] = [(JOB, 'completed', 'failure')]
+wf = os.path.join(ROOT, '.github', 'workflows')
+timed = [t for t in (open(os.path.join(wf, f), encoding='utf-8').read() for f in sorted(os.listdir(wf))) if '\n  schedule:' in t]
+jobs = [n for t in timed for n in re.findall(r'^    name: (.+)$', t.split('\njobs:')[1], re.M)]
+check(timed and len(jobs) == len(timed) and set(jobs) <= release.ASIDE, f'проверки по расписанию не решают судьбу выкладки: {", ".join(jobs)}')
 C[c]['checks'] = [(JOB, 'queued', None)]
 release.ask(by='claude')
 C[c]['checks'] = [(JOB, 'completed', 'failure')]

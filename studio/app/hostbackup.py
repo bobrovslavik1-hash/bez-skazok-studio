@@ -19,7 +19,7 @@
   • Проверка пароля и копии: check_password() — расшифровать ключ паролем, потом последнюю копию секретов, сверить файлы
     с manifest. Так видно, что вся цепочка открывается, без чистой машины.
 
-Как открыть копию на новом сервере — docs/АВАРИЯ.md («Открыть копию секретов»): age -d -i ключ.age копия.tar.gz.age
+Как открыть копию на новом сервере — RUNBOOK.md: age -d -i ключ.age копия.tar.gz.age
 (age спросит пароль) или `python -m app.hostbackup decrypt ключ.age копия.tar.gz.age > архив.tar.gz` в контейнере Студии.
 Второе место хранения (Б2, решение Алекса 18.12) — Google Диск: gdrive.py, поколения 7/4/6, сверка каждой копии.
 22.12 (задача 74, «да» Алекса): туда же — код студии целиком (вид code: `git archive` папки studio-src с сервера, секретов в нём нет).
@@ -55,7 +55,7 @@ FORMAT = 'bez-skazok-secrets'
 NAMES = {'workflows': 'bez-skazok-n8n_{d}.json.gz', 'secrets': 'bez-skazok-secrets_{d}.tar.gz.age', 'code': 'bez-skazok-code_{d}.tar.gz'}
 # без этого студию из кода не поднять: Студия, сервер монтажа, таблицы базы, процессы коротких, скрипты сервера, инструкция
 CODE_MUST = ('studio/app/main.py', 'studio/web/app.js', 'worker/app.py', 'worker/plan.py', 'worker/vertical.py', 'worker/schema.sql',
-             'deploy/restore.sh', 'deploy/update.sh', 'docs/АВАРИЯ.md', 'CLAUDE.md')
+             'deploy/restore.sh', 'deploy/update.sh', 'RUNBOOK.md', 'CLAUDE.md')
 KEY_FILE = 'bez-skazok-backup-key.age'
 
 SCHEMA = """
@@ -203,12 +203,12 @@ def caption(kind: str, row: dict) -> str:
     m, d = row.get('meta') or {}, row['created_at'].astimezone(TZ).strftime('%d.%m.%Y')
     if kind == 'workflows':
         return (f"🧩 Копия процессов n8n · {d} · процессов {m.get('workflows', '?')} (включено {m.get('active', '?')}) · "
-                f"{_size(row['bytes'])}\nВходов и ключей внутри нет. Как восстановить — docs/АВАРИЯ.md.")
+                f"{_size(row['bytes'])}\nВходов и ключей внутри нет. Как восстановить — RUNBOOK.md.")
     if kind == 'secrets':
         return (f"🔐 Копия секретов · {d} · {_size(row['bytes'])}\nЗашифрована ключом копий: открывается только твоим паролем. "
                 f"Внутри: входы n8n ({m.get('credentials', '?')}), ключи и входы Студии ({m.get('studio_keys', 'нет')}), процессы ({m.get('workflows', '?')}), файлов {m.get('files', '?')} — "
                 f".env, studio.env, worker.env, ключ Google, compose, Caddyfile.\nКонтрольная сумма …{row['sha256'][-8:]}. "
-                "Как открыть — docs/АВАРИЯ.md.")
+                "Как открыть — RUNBOOK.md.")
     return ''
 
 

@@ -237,12 +237,14 @@ db.x("DELETE FROM studio_settings WHERE key LIKE 'key:login:%%' OR key LIKE 'flo
 DIFF = {'kp9CvIgXSqh4ADTH': 'ветка со старой Google-таблицей убрана: о молчащих источниках сообщает Студия (alerts.py)'}
 live = {}
 for p in glob.glob(os.path.join(ROOT, 'n8n', 'живые', '*.json')):
-    g = json.load(open(p, encoding='utf-8'))
+    g = json.loads(open(p, encoding='utf-8').read().replace(runs.OLD_HOME, config.PUBLIC_URL))      # 25.12: Студия сама ставит нынешний адрес вместо записанного в узлах
     live[g['id']] = g
 mine = {k: f for k, f in runs.flows().items() if k not in T}
 check(set(live) - set(mine) == set(plan.LEFT) and not set(mine) - set(live), 'все процессы студии есть в коде, кроме двух ненужных (%d)' % len(mine), (set(live) ^ set(mine)))
 bad = [f.name for k, f in mine.items() if k not in DIFF and runs._norm(f.raw) != runs._norm(live[k])]
 check(not bad, 'графы в коде = снимок живых процессов n8n/живые', bad)
+txt = json.dumps([f.raw for f in mine.values()], ensure_ascii=False)
+check(runs.OLD_HOME not in txt and txt.count(config.PUBLIC_URL) >= 3, 'переехали на другой адрес — ссылки на Студию в сообщениях бота новые')
 a, b = runs._norm(mine['kp9CvIgXSqh4ADTH'].raw), runs._norm(live['kp9CvIgXSqh4ADTH'])
 check(all(a['nodes'][x] == b['nodes'][x] for x in a['nodes']) and set(b['nodes']) - set(a['nodes']) == {'Направления', 'Источники', 'Последние материалы', 'Молчащие ленты', 'Есть молчащие?', 'Сообщить: ленты'}, 'Уборка: убрана только ветка с Google-таблицей')
 check(runs.origin() == {k: runs.print_of(live[k]) for k in mine}, 'origin.json: отпечатки — от снимка n8n/живые (python3 n8n/tools/to_flow.py --origin)', [k for k in mine if runs.origin().get(k) != runs.print_of(live[k])])

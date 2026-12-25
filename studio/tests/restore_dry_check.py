@@ -5,6 +5,8 @@
 («не чистый сервер»). С программой age (если есть на машине) — то же из зашифрованной копии с паролем через терминал.
 Запуск: python3 studio/tests/restore_dry_check.py"""
 import base64
+import hashlib
+import http.server
 import importlib.util
 import io
 import json
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,6 +128,56 @@ if shutil.which('age'):
                 sent = True
         _, st = os.waitpid(pid, 0)
         check(os.WEXITSTATUS(st) == 0 and os.path.isfile(os.path.join(W, 'new4', 'studio.env')), 'зашифрованная копия: age спросил пароль, файлы разложены')
+        # то же, но файлы скрипт достаёт из Backblaze B2 сам (25.12): спрашивает keyID, applicationKey и пароль; больше человеку ничего не нужно
+        IDS, KID, SEC = {}, '0041aaaaaaaaaaaa0000000001', 'K004' + 'g' * 27
+        for n, (day, name, f) in enumerate([('2026-12-24', 'bez-skazok-db_2026-12-24.json.gz', None), ('2026-12-25', 'bez-skazok-backup-key_2026-12-25.age', 'k.age'),
+                                            ('2026-12-25', 'bez-skazok-secrets_2026-12-25.tar.gz.age', 's.age'), ('2026-12-25', 'bez-skazok-db_2026-12-25.json.gz', 's.tar.gz')]):
+            b = open(os.path.join(W, f), 'rb').read() if f else b'x'
+            IDS[f'f{n}'] = ({'action': 'upload', 'fileId': f'f{n}', 'fileName': f'copies/{day}/{name}', 'contentLength': len(b), 'contentSha1': hashlib.sha1(b).hexdigest(),
+                             'uploadTimestamp': n, 'fileInfo': {'sha256': hashlib.sha256(b).hexdigest()}}, b)
+
+        class B2(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                me = f'http://127.0.0.1:{self.server.server_port}'
+                if 'fileId=' in self.path:
+                    return self.out(200, IDS[self.path.split('fileId=')[1]][1])
+                good = self.headers['Authorization'] == 'Basic ' + base64.b64encode(f'{KID}:{SEC}'.encode()).decode()
+                self.out(200 if good else 401, json.dumps({'authorizationToken': 'T', 'apiInfo': {'storageApi': {'apiUrl': me, 'downloadUrl': me, 'allowed': {'buckets': [{'id': 'b', 'name': 'x'}]}}}}).encode())
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                self.out(200, json.dumps({'files': [f for f, _ in IDS.values()], 'nextFileName': None}).encode())
+
+            def out(self, code, b):
+                self.send_response(code)
+                self.send_header('Content-Length', str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+        web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), B2)
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.environ.update(STUDIO_B2_URL=f'http://127.0.0.1:{web.server_port}', no_proxy='127.0.0.1', NO_PROXY='127.0.0.1')
+            os.execvp('bash', ['bash', SH, '--b2', '--dry', os.path.join(W, 'new7'), '--ip', '10.0.0.9'])
+        out, asks, t = b'', [(b'keyid backblaze', KID), (b'applicationkey backblaze', SEC), (b'passphrase', PW)], time.time()
+        while time.time() - t < 60:
+            try:
+                d = os.read(fd, 1024)
+            except OSError:
+                break
+            if not d:
+                break
+            out += d
+            if asks and asks[0][0] in out.lower():
+                time.sleep(0.3)
+                os.write(fd, (asks.pop(0)[1] + '\n').encode())
+        _, st = os.waitpid(pid, 0)
+        check(os.WEXITSTATUS(st) == 0 and not asks and os.path.isfile(os.path.join(W, 'new7', 'studio.env')) and SEC.encode() not in out and PW.encode() not in out,
+              'из Backblaze B2: спросил два ключа и пароль, взял последний полный день, разложил; ключей на экране нет' + ('' if os.WEXITSTATUS(st) == 0 else ': ' + out.decode(errors='replace')[-600:]))
+        web.shutdown()
     except ImportError:
         print('пропуск: нет pyrage')
 else:

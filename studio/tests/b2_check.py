@@ -48,6 +48,13 @@ class B2(http.server.BaseHTTPRequestHandler):
         self.out(code, {'status': code, 'code': name, 'message': text or name})
 
     def do_GET(self):
+        if 'b2_download_file_by_id' in self.path:
+            f = FILES.get(urllib.parse.parse_qs(self.path.split('?', 1)[1])['fileId'][0])
+            b = f['_body'] if 'cut' not in FAULTS else f['_body'][:-1]
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
         kid, _, sec = base64.b64decode(self.headers['Authorization'].split()[1]).decode().partition(':')
         k = KEYS.get(kid)
         if not k or k['secret'] != sec:
@@ -211,6 +218,32 @@ hb.report({'started_at': 'x', 'manual': True})
 hb.put('secrets', arch)
 db.x("UPDATE studio_host_backups SET created_at = %s WHERE id = (SELECT max(id) FROM studio_host_backups WHERE kind = 'secrets')", (NOW[0] + dt.timedelta(minutes=1),))
 check(b2.due(NOW[0] + dt.timedelta(minutes=2)), '«Сделать копию сейчас» — набор пойдёт ещё раз')
+
+# 5а) новый сервер достаёт набор сам: restore.sh --b2 → deploy/b2_get.py
+import subprocess, tempfile  # noqa: E402,E401
+GET = os.path.join(HERE, '..', '..', 'deploy', 'b2_get.py')
+
+
+def fetch(kid, *a, **env):
+    out = tempfile.mkdtemp()
+    r = subprocess.run([sys.executable, '-I', GET, '--out', out, *a], capture_output=True, text=True, timeout=120, env={**os.environ, 'B2_KEY_ID': kid, 'B2_APP_KEY': KEYS[kid]['secret'], **env})
+    return r, dict(ln.split('=', 1) for ln in r.stdout.splitlines() if '=' in ln)
+
+
+good, day = '0041aaaaaaaaaaaa0000000001', b2.status()['last']['day']
+r, got = fetch(good)
+check(r.returncode == 0 and {'KEY', 'SECRETS', 'DB'} <= set(got) and f'набор за {day}' in r.stderr, 'новый сервер скачал набор из B2 сам: ключ, секреты, база ' + ('' if r.returncode == 0 else r.stderr[-300:]))
+newest = max((f for f in FILES.values() if 'secrets' in f['fileName']), key=lambda f: int(f['fileId'][1:]))
+check(open(got['SECRETS'], 'rb').read() == newest['_body'] and oct(os.stat(got['SECRETS']).st_mode)[-3:] == '600', 'взята последняя копия секретов за день, файл видит только root')
+check(KEYS[good]['secret'] not in r.stdout + r.stderr, 'ключ B2 на экран не выходит')
+r, _ = fetch(good, '--day', '2020-01-01')
+check(r.returncode == 1 and 'нет полного набора за 2020-01-01' in r.stderr, 'такого дня нет — говорит')
+r, _ = fetch(good, B2_APP_KEY='K004' + 'x' * 27)
+check(r.returncode == 1 and 'не принял ключ' in r.stderr, 'ключ неверный — говорит')
+FAULTS.append('cut')
+r, _ = fetch(good)
+check(r.returncode == 1 and 'скачался не тот' in r.stderr, 'файл испортился по дороге — не берёт')
+FAULTS.clear()
 
 # 6) уборка и алерт
 db.x("DELETE FROM studio_host_backups WHERE kind <> 'code'")

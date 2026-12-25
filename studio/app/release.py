@@ -29,6 +29,7 @@ API = f'https://api.github.com/repos/{REPO}'
 PERMIT, WANT, HOST, HIST, SEEN = 'deploy:permit', 'deploy:want', 'deploy:host', 'deploy:history', 'deploy:alerted'
 MUST = 'Студия, n8n, pyflakes'      # без этой проверки коммит не считается проверенным (tests.yml)
 GOOD = {'success', 'skipped', 'neutral'}
+ASIDE = {'Репетиция восстановления', 'Сторож снаружи', 'check'}      # не про этот код: репетиция аварии и сторож снаружи ходят по расписанию — сервер лежит, а починку не подписать
 CODE = ('studio', 'worker', 'deploy')   # те же папки, что в update.sh (same_code)
 WAIT_MIN = 45                       # дольше тесты не идут — сказать и снять просьбу
 ALERT_MIN = 15
@@ -110,7 +111,8 @@ def ci(sha: str) -> dict:
     runs = _gh(f'/commits/{sha}/check-runs?per_page=100').get('check_runs') or []
     last = {}
     for r in sorted(runs, key=lambda x: str(x.get('started_at') or '')):
-        last[r['name']] = r
+        if r['name'] not in ASIDE:
+            last[r['name']] = r
     if MUST not in last:
         return {'state': 'none', 'text': 'тесты ещё не начинались', 'checks': len(last)}
     busy = [n for n, r in last.items() if r.get('status') != 'completed']

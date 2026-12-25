@@ -38,6 +38,7 @@ STUDIO_PW, N8N_PW, N8N_MAIL = 'пароль студии 2026', 'Vladelec-n8n-20
 OLD = {'n8n': 'docker.n8n.io/n8nio/n8n:2.49.5', 'caddy': 'caddy:2.11.9', 'postgres': 'postgres:16.16'}
 NEW = {'n8n': 'docker.n8n.io/n8nio/n8n:2.50.20'}
 OLD_ENGINE, NEW_ENGINE = '29.10.0', '29.10.2'
+LIVE_IP, OLD_IP = '194.146.12.84', '192.0.2.10'      # адрес в процессах n8n из репозитория → адрес «старого сервера» (из диапазона для примеров, никому не принадлежит)
 rows, notes = [], []
 T0 = time.time()
 
@@ -173,7 +174,8 @@ def old_server(ip):
     wait(lambda: 'healthy' in out("docker inspect -f '{{.State.Health.Status}}' $(docker compose ps -q studio)", cwd=D), 150, 'Студия')
     # n8n: входы и процессы из репозитория, владелец, ключ API, включить те же, что включены на сервере
     sh([sys.executable, ROOT + '/n8n/tools/snapshot.py', '--assemble', '/root/w.json'])
-    ws, creds = json.load(open('/root/w.json')), {}
+    ws, creds = json.loads(open('/root/w.json', encoding='utf-8').read().replace(LIVE_IP, OLD_IP)), {}
+    write('/root/w.json', json.dumps(ws, ensure_ascii=False), 0o644)
     for w in ws:
         for n in w['nodes']:
             for t, v in (n.get('credentials') or {}).items():
@@ -315,6 +317,9 @@ def after(facts, text, stand):
     ok('тот, что работал на старом сервере' in text and out(['git', '-C', D + '/studio-src', 'rev-parse', 'HEAD']) == facts['head'], 'код — ровно тот, что работал')
     code, body, _ = http(f'https://{host}/rest/login', {'emailOrLdapLoginId': N8N_MAIL, 'password': N8N_PW}, {'browser-id': 'b'}, ca)
     ok(code == 200 and N8N_MAIL in body, 'вход владельца в n8n — прежний пароль', (code, body[:200]))
+    if not stand:
+        a = studio(f"import json\nfrom app import n8n\nt = json.dumps(n8n._get('/workflows', {{'limit': 250}})['data'])\nprint(t.count({OLD_IP!r}), t.count({host!r}))")
+        ok(a.startswith('0 ') and a != '0 0', f'старый адрес внутри процессов сменился на новый (старых и новых: {a})')
     n = studio("print(db.q1('SELECT count(*) AS n FROM k_episodes')['n'])")
     ok(n == '25', f'выпусков в базе: {n}')
     if stand:
@@ -455,7 +460,8 @@ def main():
     write(dev + '/deploy/docker-compose.override.tmpl', pins(open(dev + '/deploy/docker-compose.override.tmpl').read(), OLD), 0o644)
     write(dev + '/deploy/docker-engine.txt', OLD_ENGINE + '\n', 0o644)
     push(dev, 'репетиция: версии рабочего сервера', sign=False)
-    facts = old_server(ip)
+    facts = old_server(OLD_IP)
+    facts['host'] = f'{ip}.sslip.io'
     f = copies(facts)
     disaster()
     text, _ = restore(f, ip, ['--stand'] if a.stand else [])

@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 ORDER = ['rsshub', 'caddy', 'postgres', 'n8n']      # от безобидного к главному; Студия и сервер монтажа собираются из кода — ими занят update.sh
 SOFIA = ZoneInfo('Europe/Sofia')
 KEEP_DAYS = 7
+LIMIT = int(os.environ.get('STUDIO_STACK_WAIT') or 420)      # сколько ждём ответа новой версии, секунд
 
 
 def sh(cmd, cwd=None, inp=None, timeout=600):
@@ -142,7 +143,7 @@ class Stack:
             return sh(['curl', '-ksS', '-m', '15', '-o', '/dev/null', '-w', '%{http_code}', f'https://studio.{host}/api/health'])[1] == '200'
         return False
 
-    def wait(self, svc, want=None, sec=420):
+    def wait(self, svc, want=None, sec=LIMIT):
         t = time.time()
         while time.time() - t < sec:
             if os.environ.get('STUDIO_STACK_FAIL') != svc and self.alive(svc, want):
@@ -210,7 +211,7 @@ def move(s: Stack, svc: str, cur: dict, want: str) -> str:
         json.dump({'services': {svc: {'image': cur['image']}}}, f)
     s.dc(*s.files(), '-f', '/tmp/studio-stack-back.yml', 'up', '-d', '--no-deps', '--no-build', '--force-recreate', svc, timeout=600)
     os.environ.pop('STUDIO_STACK_FAIL', None)
-    back = s.wait(svc, n, 300)
+    back = s.wait(svc, n)
     return why + ('; прежняя версия вернулась' if back else '; ПРЕЖНЯЯ ТОЖЕ НЕ ОТВЕЧАЕТ')
 
 

@@ -49,7 +49,7 @@ jobs:
       - name: psql и ffmpeg (разбор кадров в video_review_check)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg postgresql-client
+          sudo apt-get install -y -q --no-install-recommends ffmpeg postgresql-client age   # age — restore_dry_check: копия с паролем
       - name: Зависимости Студии
         run: pip install -q --require-hashes -r studio/requirements.lock && pip install -q pyflakes numpy   # numpy — plan_parity_test (worker/plan.py)
       - name: Тесты

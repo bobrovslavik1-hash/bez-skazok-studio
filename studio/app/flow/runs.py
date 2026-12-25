@@ -39,12 +39,18 @@ _origin: dict = {}
 
 
 # ---------- графы ----------
+OLD_HOME = 'https://studio.194.146.12.84.sslip.io'   # так Студия записана в узлах (ссылки в сообщениях бота); переехали — подставляем нынешний адрес
+
+
 def flows() -> dict:
     with _guard:
         if not _flows:
             for p in sorted(glob.glob(os.path.join(HERE, 'graphs', '*.json'))):
                 with open(p, encoding='utf-8') as f:
-                    fl = Flow(json.load(f))
+                    text = f.read()
+                if config.PUBLIC_URL and config.PUBLIC_URL != OLD_HOME:
+                    text = text.replace(OLD_HOME, config.PUBLIC_URL)
+                fl = Flow(json.loads(text))
                 _flows[fl.id] = fl
         return _flows
 
@@ -353,8 +359,9 @@ def _norm(g: dict) -> dict:
 
 
 def print_of(g: dict) -> str:
-    """Отпечаток графа: одинаков, пока не поменялось то, что влияет на работу."""
-    return hashlib.sha256(json.dumps(_norm(g), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    """Отпечаток графа: одинаков, пока не поменялось то, что влияет на работу. Адрес Студии — не отличие: после переезда он другой у всех."""
+    text = json.dumps(_norm(g), ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256((text.replace(config.PUBLIC_URL, OLD_HOME) if config.PUBLIC_URL else text).encode()).hexdigest()[:16]
 
 
 def origin() -> dict:

@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   check:
+    name: Сторож снаружи
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -52,7 +53,7 @@ jobs:
             if (bad && !open.length) {
               try { await github.rest.issues.createLabel({ owner, repo, name: label, color: 'B60205' }); } catch (e) { /* уже есть */ }
               await github.rest.issues.create({ owner, repo, labels: [label], title: '🚨 Сервер студии не отвечает',
-                body: `${when} (София): не отвечает ${bad}\n\nЧто делать: \`docs/АВАРИЯ.md\`, раздел 1 — подождать 10 минут, потом панель провайдера → «Перезагрузить». ` +
+                body: `${when} (София): не отвечает ${bad}\n\nЧто делать: \`RUNBOOK.md\`, раздел 1 — подождать 10 минут, потом панель провайдера → «Перезагрузить». ` +
                       'Напиши Claude «сервер не отвечает». Когда сервер снова ответит, эта задача закроется сама.' });
             } else if (bad && open.length) {
               core.info('уже открыта задача #' + open[0].number);
