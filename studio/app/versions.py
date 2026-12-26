@@ -333,7 +333,7 @@ def _episodes(ws: str) -> list:
                    FROM k_episodes e
                    LEFT JOIN studio_stats st ON st.workspace_id = %s AND st.episode_id = e.id AND st.platform = 'youtube'
                    LEFT JOIN studio_speech sp ON sp.episode_id = e.id
-                   WHERE e.mode NOT IN ('sources', 'topic') AND coalesce(e.status, '') NOT IN ('superseded', 'cancelled')
+                   WHERE e.mode NOT IN ('sources', 'topic', 'base') AND coalesce(e.status, '') NOT IN ('superseded', 'cancelled')
                    ORDER BY e.created_at""", (ws,))
     ids = [r['id'] for r in rows] + [r['script_id'] for r in rows if r.get('script_id')]
     cm = costs.episode_costs(ids) if ids else {}

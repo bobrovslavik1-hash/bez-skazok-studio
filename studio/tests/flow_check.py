@@ -235,7 +235,7 @@ db.x("DELETE FROM studio_settings WHERE key LIKE 'key:login:%%' OR key LIKE 'flo
 
 # ---------- 1. графы = живые процессы, всё в них движок знает ----------
 DIFF = {'kp9CvIgXSqh4ADTH': 'ветка со старой Google-таблицей убрана: о молчащих источниках сообщает Студия (alerts.py)'}
-EDITS = ['k4_2312.json', 'k3_2312.json', 'k5_2612.json', 'tg_2612.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12
+EDITS = ['k2_2612.json', 'k4_2312.json', 'k3_2312.json', 'k5_2612.json', 'tg_2612.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12
 live = {}
 for p in glob.glob(os.path.join(ROOT, 'n8n', 'живые', '*.json')):
     g = json.loads(open(p, encoding='utf-8').read().replace(runs.OLD_HOME, config.PUBLIC_URL))      # 25.12: Студия сама ставит нынешний адрес вместо записанного в узлах

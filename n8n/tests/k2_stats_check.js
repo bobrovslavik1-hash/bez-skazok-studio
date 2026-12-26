@@ -18,6 +18,15 @@ let r = run('как вчерашний выпуск?');
 ok(r.action === 'stats' && r.text === 'как вчерашний выпуск?', 'свободный текст → stats (Студия решит, про статистику ли)');
 r = run('/news 30');
 ok(r.action === 'script' && r.minutes === 30, '/news 30 — как раньше');
+// 26.12 (задача 89): короткий без длинного — в Студию; длинный выпуск — как раньше
+for (const c of ['news 3', '/news 3', 'News 3', 'news3', 'новости 5', 'news 3 мин', 'news 3 @news', '/короткий', 'короткий', 'Короткий заново', '/short']) {
+  r = run(c);
+  ok(r.action === 'stats' && r.text === c.replace(/^\//, '') && /\/news 3 — короткий/.test(r.help), `${c} → Студия соберёт короткий`);
+}
+for (const [c, m] of [['news 30', 30], ['/news', 15], ['news 10', 10], ['выпуск 25', 25], ['news 6', 6]]) {
+  r = run(c);
+  ok(r.action === 'script' && r.mode === 'sources' && r.minutes === m, `${c} — длинный на ${m} минут, как раньше`);
+}
 r = run('/status');
 ok(r.action === 'status', '/status — как раньше');
 r = run('/держи Саров');

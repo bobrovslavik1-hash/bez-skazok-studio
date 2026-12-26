@@ -2352,12 +2352,23 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 /* «Короткие новости» · «Сегодня» (25.12): короткий дня с кнопками, ниже — прошлые */
 .sh-today { display: grid; gap: 14px; max-width: 860px; }
 .sh-today > .card { margin: 0; }
-.sh-now h2 { margin: 8px 0 6px; font-size: 21px; line-height: 1.25; }
+.sh-now h2 { margin: 8px 0 6px; font-size: 21px; line-height: 1.25; text-wrap: balance; }
 .sh-now p { margin: 0 0 14px; color: var(--muted); line-height: 1.45; max-width: 60ch; }
 .sh-now-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .sh-now .fold-b { margin-top: 14px; }
 .sh-now .fold-b:empty { display: none; }
 .sh-now .sh-tx { margin-top: 14px; }
+/* (26.12) короткий без длинного: шаги сборки — где сейчас, что готово */
+.sh-quick p:last-child { margin-bottom: 0; }
+.sh-quick h2 { margin-top: 0; }
+.sh-now .sh-q-err { color: var(--err); }
+.sh-steps { list-style: none; margin: 16px 0 14px; padding: 0; display: grid; gap: 11px; }
+.sh-steps li { position: relative; padding-left: 28px; color: var(--muted); line-height: 1.35; }
+.sh-steps li::before { content: ""; position: absolute; left: 2px; top: .18em; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
+.sh-steps li[data-s="done"]::before { border-color: var(--ok); background: var(--ok); }
+.sh-steps li[data-s="now"] { color: var(--text); font-weight: 600; }
+.sh-steps li[data-s="now"]::before { border-color: var(--accent); border-right-color: transparent; animation: sh-spin 1s linear infinite; }
+@keyframes sh-spin { to { transform: rotate(360deg); } }
 .sh-rest button { flex: 1; min-width: 0; padding: 10px 0; color: inherit; display: grid; gap: 2px; background: none; border: 0; text-align: left; cursor: pointer; }
 .sh-rest button:hover .ms-t { text-decoration: underline; }
 .sh-r-n { font-size: 13px; color: var(--muted); text-align: right; flex: 0 0 auto; max-width: 45%; }
@@ -2365,6 +2376,7 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
   .sh-now-a { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .sh-now-a .btn { justify-content: center; min-height: 46px; white-space: normal; text-align: center; }
   .sh-now-a .btn.primary { grid-column: 1 / -1; min-height: 50px; font-size: 16px; }
+  .sh-now-a .btn:last-child:nth-child(even) { grid-column: 1 / -1; }      /* без пары — во всю ширину, а не половинкой */
   .sh-rest li { flex-direction: column; align-items: stretch; gap: 0; }
   .sh-rest li:has(.sh-r-n) button { padding-bottom: 2px; }
   .sh-r-n { text-align: left; max-width: none; padding-bottom: 10px; }

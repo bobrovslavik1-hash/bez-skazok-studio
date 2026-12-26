@@ -230,14 +230,20 @@ def flag_on(did: str, ws: str = config.WORKSPACE) -> bool:
     return on(r.get('v'))
 
 
-def run(eid: str, only: list | None = None, ws: str = config.WORKSPACE, worker=None) -> dict:
-    """Вставки сценария целиком (или только метки only). → {ok: True, n, fail, secs}; {ok: False, why} — пусть делает n8n."""
+N8N_ONLY = ('stock', 'ai_image')      # сток и картинки ИИ умеет только n8n
+
+
+def run(eid: str, only: list | None = None, ws: str = config.WORKSPACE, worker=None, force: bool = False) -> dict:
+    """Вставки сценария целиком (или только метки only). → {ok: True, n, fail, secs}; {ok: False, why} — пусть делает n8n.
+    force — сделать и при выключенном переключателе (короткий без длинного, quickshort.py): вместо стока и картинок ИИ — скрин, иконка или карточка."""
     e = db.q1('SELECT id, direction_id, script FROM k_episodes WHERE id = %s', (eid,))
     if not e or not isinstance(e.get('script'), dict):
         return {'ok': False, 'why': 'нет сценария'}
-    if not flag_on(e.get('direction_id') or '', ws):
+    if not force and not flag_on(e.get('direction_id') or '', ws):
         return {'ok': False, 'why': 'выключено'}
     d = db.q1('SELECT * FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, e['direction_id'])) or {}
+    if force:
+        d = dict(d, ai_images='FALSE', inserts=','.join(x for x in _s(_or(d.get('inserts'), 'card,quote,number')).split(',') if x.strip() not in N8N_ONLY))
     jobs = rows(e, d, only)
     if [j for j in jobs if j['route'] in ('stock', 'ai')]:
         return {'ok': False, 'why': 'сток и картинки ИИ делает n8n'}

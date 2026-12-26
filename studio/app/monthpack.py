@@ -820,7 +820,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
     }
     weeks, fillers = _speech_weeks(sp) if sp else ([], [])
     def _prod():
-        recs = db.q("SELECT status, count(*)::int AS n FROM k_episodes WHERE direction_id = %s AND mode NOT IN ('sources', 'topic') "
+        recs = db.q("SELECT status, count(*)::int AS n FROM k_episodes WHERE direction_id = %s AND mode NOT IN ('sources', 'topic', 'base') "
                     "AND (created_at AT TIME ZONE 'Europe/Sofia')::date BETWEEN %s AND %s GROUP BY status", (did, d0, d1)) \
             if db.table_exists('k_episodes') else []
         tot = db.q1("SELECT coalesce(sum(c.usd), 0) AS usd FROM studio_costs c JOIN k_episodes e ON e.id = c.episode_id WHERE e.direction_id = %s "

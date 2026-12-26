@@ -88,7 +88,7 @@ def list_(ws: str = config.WORKSPACE) -> list:
     eps = {}
     if db.table_exists('k_episodes'):
         for r in db.q("SELECT direction_id, count(*)::int AS n, max(created_at) AS last FROM k_episodes "
-                      "WHERE created_at > now() - interval '30 days' GROUP BY direction_id"):
+                      "WHERE created_at > now() - interval '30 days' AND coalesce(mode, '') <> 'base' GROUP BY direction_id"):
             eps[r['direction_id']] = r
     src = {r['direction_id']: r['n'] for r in db.q('SELECT direction_id, count(*)::int AS n FROM studio_sources '
                                                     'WHERE workspace_id = %s AND enabled GROUP BY direction_id', (ws,))}

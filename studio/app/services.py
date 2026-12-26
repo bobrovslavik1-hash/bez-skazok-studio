@@ -27,6 +27,7 @@ ACTIONS = {
     'cancel': ('preview_ready', 'partial', 'error', 'script_ready', 'inserts_ready'),
 }
 SCRIPT_MODES = ('sources', 'topic')
+HIDDEN = "coalesce(e.mode, '') <> 'base'"      # 26.12: «основа» короткого без длинного (quickshort.py) — рабочая строка, людям её не показываем
 
 
 def _iso(v):
@@ -109,7 +110,7 @@ def _dir_colors() -> dict:
 def episodes(limit: int = 30, kind: str | None = None, direction: str | None = None) -> list:
     if not _k_ready():
         return []
-    cond, args = [], []
+    cond, args = [HIDDEN], []
     if kind == 'script':
         cond.append("e.mode IN ('sources', 'topic')")
     elif kind == 'recording':
@@ -117,7 +118,7 @@ def episodes(limit: int = 30, kind: str | None = None, direction: str | None = N
     if direction:
         cond.append('e.direction_id = %s')
         args.append(direction)
-    where = ('WHERE ' + ' AND '.join(cond)) if cond else ''
+    where = 'WHERE ' + ' AND '.join(cond)
     rows = db.q(f"""SELECT e.id, e.direction_id, e.mode, e.minutes, e.topic, e.status, e.preview_url, e.youtube_id, e.created_at, e.updated_at,
             e.meta->>'script_id' AS script_id, e.meta->>'publish_at' AS publish_at,
             coalesce(e.script->>'yt_title', e.script->>'title', s.script->>'yt_title', s.script->>'title') AS title
@@ -138,7 +139,7 @@ def episode_directions() -> list:
     if not _k_ready():
         return []
     names, colors = _dir_names(), _dir_colors()
-    cnt = {r['d']: r['n'] for r in db.q('SELECT direction_id AS d, count(*)::int AS n FROM k_episodes GROUP BY 1')}
+    cnt = {r['d']: r['n'] for r in db.q(f'SELECT e.direction_id AS d, count(*)::int AS n FROM k_episodes e WHERE {HIDDEN} GROUP BY 1')}
     ids = list(names) + [d for d in cnt if d not in names and d]
     fmts = dir_formats()
     return [{'id': d, 'name': names.get(d) or d, 'n': cnt.get(d, 0), 'color': colors.get(d) or '', 'format': fmts.get(d) or 'horizontal'} for d in ids if cnt.get(d)]
