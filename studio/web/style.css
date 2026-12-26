@@ -2424,3 +2424,9 @@ details.fold:not(.card) > summary { padding-left: 0; }
   .pp-day .btn { justify-content: center; }
   .pp-day .btn.primary { min-height: 52px; }
 }
+/* (26.12) сообщения, которые не ушли в Telegram */
+.tg-q { margin-top: 14px; }
+.tg-q > summary { cursor: pointer; font-weight: 600; min-height: 28px; }
+.tg-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 420px; overflow: auto; }
+.tg-list li { padding: 10px 0; border-top: 1px solid var(--line-2); white-space: pre-line; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4; }
+.tg-list .faint { font-size: 12.5px; margin-bottom: 2px; }

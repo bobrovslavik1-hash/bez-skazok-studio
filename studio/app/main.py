@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort
+from . import alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -41,6 +41,10 @@ def scanner() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
+    try:   # 26.12 задача 90: в Telegram — только то, где нужен Алекс; остальное база помечает тихим и оставляет в Студии
+        outbox.ensure()
+    except Exception as e:  # noqa — без фильтра сообщения идут, как раньше
+        log.warning('тихие сообщения: %s', e)
     try:   # 18.12 задача 68: первая версия пресета кадра коротких новостей (раз; есть — ничего не делает)
         shorts.ensure()
     except Exception as e:  # noqa
@@ -2028,6 +2032,22 @@ def settings(user=Depends(auth.current_user)):
         'audit': db.q('SELECT actor, action, at FROM studio_audit WHERE workspace_id = %s ORDER BY at DESC LIMIT 15', (user['workspace_id'],)),
         'services': _services(user['workspace_id']), 'role': user.get('role'),
     }
+
+
+# ---------- сообщения в Telegram: что уходит, что остаётся здесь (26.12, задача 90) ----------
+@app.get('/api/outbox')
+def outbox_view(user=Depends(auth.current_user)):
+    return outbox.view(ws=user['workspace_id'])
+
+
+@app.post('/api/outbox')
+async def outbox_set(request: Request, user=Depends(auth.current_user)):
+    """all: true — присылать в Telegram всё подряд, как до 26.12; false — только важное."""
+    auth.require_write(request)
+    if user.get('role') != 'owner':
+        raise HTTPException(403, 'Сообщения в Telegram настраивает владелец кабинета')
+    b = await _body(request)
+    return await run_in_threadpool(outbox.set_all, bool(b.get('all')), user['login'], user['workspace_id'])
 
 
 # ---------- ключи сервисов (Apify) ----------

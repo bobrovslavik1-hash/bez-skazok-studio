@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -574,6 +574,10 @@ async def quick_short(action: str = 'status', again: bool = False) -> dict:
                 return {'error': str(e)}
         return {**quickshort.view(), 'last': quickshort.state()}
     return await _run(_go)
+async def quiet_messages(limit: int = 60) -> dict:
+    """Сообщения, которые Алексу в Telegram не ушли (26.12, outbox.py): молчащие ленты, обновления кода, проверка и ремонт вставок, разовые сбои фоновых
+    процессов, взлёты. what — почему тихое, week — сколько ушло и сколько осталось за 7 дней. Смотреть в начале работы: что из этого пора чинить."""
+    return await _run(outbox.view, limit)
 
 
 @mcp.tool()

@@ -6062,6 +6062,7 @@
           <div class="card look-card"><div class="card-h"><h2>Оформление</h2></div><div class="card-b">
             <p style="margin-top:0">Тема (Студия, День, Котики), обои с котами или своё фото, кот в меню.</p>
             <button class="btn primary" data-look-s>${I.palette}Настроить</button></div></div>
+          <div class="card" id="tg-quiet"></div>
           <div class="card"><div class="card-h"><h2>Доступ Claude (MCP)</h2>${d.mcp_enabled ? badge('включён', 'ok') : badge('выключен', 'warn')}</div><div class="card-b">
             <p style="margin-top:0">Через этот вход Claude сам смотрит журнал, ошибки, выпуски и расходы. Секреты в ответах скрыты, каждое действие пишется в журнал действий.</p>
             <ol class="steps"><li>Адрес с токеном показал установщик на сервере. Показать ещё раз (в окне сервера): <span class="mono">cd /opt/n8n &amp;&amp; docker compose exec -T studio python -m app.cli mcp-url</span></li>
@@ -6096,10 +6097,28 @@
     drawClaude($('#svc-claude'), (d.services || {}).anthropic || {}, d.role === 'owner');
     drawCopies($('#copies-key'), d.role === 'owner');
     drawRelease($('#release'), d.role === 'owner');
+    drawOutbox($('#tg-quiet'), d.role === 'owner');
     view.querySelector('[data-look-s]').addEventListener('click', openLook);
     $('#pwsave').addEventListener('click', async () => {
       try { await api('/api/password', { body: { current: $('#pw0').value, new: $('#pw1').value } }); toast('Пароль изменён'); $('#pw0').value = $('#pw1').value = ''; }
       catch (e) { toast(e.message, true); }
+    });
+  }
+
+  // (26.12, задача 90) в Telegram — только то, где нужен Алекс; остальное видно здесь
+  async function drawOutbox(box, owner) {
+    if (!box) return;
+    let d;
+    try { d = await api('/api/outbox'); } catch (e) { box.remove(); return; }
+    const w = d.week || {}, items = d.items || [];
+    box.innerHTML = `<div class="card-h"><h2>Сообщения в Telegram</h2>${d.all ? badge('всё подряд', 'warn') : badge('только важное', 'ok')}</div><div class="card-b">
+      <p style="margin-top:0">В бот приходит то, где нужен ты: сценарий, превью, публикация, сбой монтажа, заявка, вход, который скоро кончится. Остальное лежит здесь.</p>
+      ${owner ? `<label class="look-row"><span class="switch"><input type="checkbox" data-tg-all${d.all ? ' checked' : ''}><i></i></span><span>Присылать всё подряд</span></label>` : ''}
+      ${items.length ? `<details class="tg-q"><summary>Что не пришло <span class="faint">за неделю ${Number(w.quiet || 0)}</span></summary><ul class="tg-list">${items.map(x => `<li><div class="faint">${when(x.at)}${x.what ? ' · ' + esc(x.what) : ''}</div><div>${esc(x.text)}</div></li>`).join('')}</ul></details>` : '<p class="faint" style="margin-bottom:0">Пока пусто.</p>'}</div>`;
+    const t = box.querySelector('[data-tg-all]');
+    if (t) t.addEventListener('change', async () => {
+      try { await api('/api/outbox', { body: { all: t.checked } }); toast(t.checked ? 'В бот снова приходит всё' : 'В бот — только важное'); drawOutbox(box, owner); }
+      catch (e) { t.checked = !t.checked; toast(e.message, true); }
     });
   }
 

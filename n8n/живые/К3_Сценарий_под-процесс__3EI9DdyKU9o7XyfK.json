@@ -824,6 +824,7 @@
   {
    "id": "659468d3-7828-4c04-b63c-5a3fbba29b31",
    "name": "Память: лог в бот",
+   "disabled": true,
    "type": "n8n-nodes-base.telegram",
    "typeVersion": 1.2,
    "onError": "continueRegularOutput",

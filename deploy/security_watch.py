@@ -82,6 +82,12 @@ def users():
     return out
 
 
+def own_client(p):
+    """26.12 (задача 90): часы и сеть самой системы спрашивают время и адреса с каждый раз нового номера UDP — это не открытый порт. Дважды за два дня пришла ложная тревога."""
+    proto, _, proc = p.partition(' ')
+    return proto.startswith('udp/') and proc in ('systemd-timesyn', 'systemd-resolve', 'systemd-network', 'chronyd', 'ntpd', 'dhclient')
+
+
 def ports():
     rc, out = run(['ss', '-H', '-ltnup'], 15)
     res = set()
@@ -313,7 +319,7 @@ def check(a, st, studio, now=None):
     # 5. порты
     ps = ports()
     if st.get('ports') is not None:
-        new = [p for p in ps if p not in st['ports'] and p.split()[0].split('/')[-1] not in OK_PORTS]
+        new = [p for p in ps if p not in st['ports'] and p.split()[0].split('/')[-1] not in OK_PORTS and not own_client(p)]
         if new:
             alerts.append(('ports:' + ','.join(new), '⚠️ На сервере открылся новый порт для интернета: ' + ', '.join(new) + '. Если это не Claude — напиши «проверь сервер».'))
     st['ports'] = ps
