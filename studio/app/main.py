@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude
+from . import alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeders, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=comments.loop, name='comments', daemon=True).start()   # комментарии FB/Threads и тон (11.12, Аналитик шаг 6, fx_comments)
     threading.Thread(target=tgdeep.loop, name='tg-stats', daemon=True).start()
     threading.Thread(target=competitors.loop, name='competitors', daemon=True).start()   # чужие каналы раз в сутки после 05:00 (11.12, Аналитик шаг 8, fx_competitors)   # Telegram-канал подробно раз в сутки (11.12, Аналитик шаг 7, fx_tg_stats)
+    threading.Thread(target=feeders.loop, name='feeders', daemon=True).start()   # кто приводит зрителей: раз в сутки после 07:00 (26.12, задача 88)
     threading.Thread(target=voice.loop, name='voice', daemon=True).start()   # тембр и подача голоса: /voice по готовому ролику, раз в 30 мин (11.12, Аналитик шаг 10, fx_retention_plus)
     threading.Thread(target=words.loop, name='words', daemon=True).start()   # слова и упаковка: метки раз в час, эмоция Haiku раз в сутки (11.12, Аналитик шаг 9, fx_words)
     threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)

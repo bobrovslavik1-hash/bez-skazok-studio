@@ -2303,6 +2303,44 @@
       <section class="card"><div class="card-h"><h2>Слабые</h2></div><div class="card-b">${msList(d.worst, 'worst')}</div></section></div>`
     : (d.all || []).length ? `<section class="card"><div class="card-h"><h2>Выпуски</h2></div><div class="card-b">${msList(d.all)}</div></section>` : '';
   const dirShort = x => x.id === 'news' ? 'Длинные' : x.id === 'short_day' ? 'Короткие' : x.name;
+  // ---------- «Кто приводит зрителей» (26.12, задача 88): чужие каналы, ролики и поисковые запросы — поимённо, а не одним словом «Похожие видео» ----------
+  const whShort = t => { const a = String(t).split(/[.!?|](?:\s|$)/)[0].trim(); return a.length > 46 ? a.slice(0, 44).replace(/\s+\S*$/, '') + '…' : a; };   // от заголовка выпуска — первая новость
+  const whPct = x => x > 0 && x < .01 ? '<1 %' : `${Math.round(x * 100)} %`;
+  const whRow = (href, t, sub, n, btn = '') => `<li><div class="wh-t">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(t)}</a>` : `<span>${esc(t)}</span>`}${sub ? `<small class="faint">${sub}</small>` : ''}</div>
+      <b class="num">${ruN(n)}</b>${btn}</li>`;
+  const whChannels = w => (w.channels || []).map(c => whRow('https://www.youtube.com/channel/' + encodeURIComponent(c.id), c.title || 'Канал без названия',
+    c.own ? 'твой канал' : `${whPct(c.share)} · ${c.videos} ${plural(c.videos, 'ролик', 'ролика', 'роликов')}${c.watched ? ' · уже в «Конкурентах»' : ''}`, c.views,
+    c.own || c.watched ? '' : `<button class="btn sm wh-add" data-wh-add="${esc(c.id)}" data-t="${esc(c.title)}" aria-label="Добавить «${esc(c.title)}» в «Конкуренты»"><span class="wh-plus" aria-hidden="true">＋</span><span class="wh-txt">В конкуренты</span></button>`));
+  const whVideos = w => (w.videos || []).map(v => whRow('https://www.youtube.com/watch?v=' + encodeURIComponent(v.id), v.title || 'Ролик удалён или закрыт',
+    [esc(v.own ? 'твой ролик' : v.channel || ''), v.ep && v.ep.title ? 'на «' + esc(whShort(v.ep.title)) + '»' : ''].filter(Boolean).join(' → '), v.views));
+  const whSearch = w => (w.search || []).map(s => whRow('', s.q, whPct(s.share), s.views));
+  const WHO = [['ch', 'Каналы', whChannels], ['vi', 'Ролики', whVideos], ['se', 'Запросы', whSearch]];
+  function whoCard(w) {
+    if (!w) return '';
+    const tabs = WHO.map(([k, t, f]) => [k, t, f(w)]).filter(x => x[2].length);
+    if (!tabs.length) return '';
+    return `<section class="card wh"><div class="card-h"><h2>Кто приводит зрителей</h2></div><div class="card-b">
+      <p class="faint wh-cap">${w.views ? `Из «Похожих видео» пришло ${ruN(w.all || w.views)}${w.own >= .01 ? `, из них с твоих роликов ${whPct(w.own)}` : ''}. ` : ''}Выпусков: ${w.episodes}, на ${msDay(w.day)}</p>
+      ${tabs.length > 1 ? `<div class="seg-tabs wh-tabs" role="tablist">${tabs.map(([k, t], i) => `<button type="button" role="tab" data-wh="${k}" class="${i ? '' : 'on'}" aria-selected="${i ? 'false' : 'true'}">${t}</button>`).join('')}</div>` : ''}
+      ${tabs.map(([k, , rows], i) => `<ol class="ms-list wh-list" data-whl="${k}"${i ? ' hidden' : ''}>${rows.join('')}${k === 'ch' && w.channels.some(c => !c.own && !c.watched) ? '<li class="faint wh-hint">＋ добавляет канал в «Конкуренты»: Студия будет каждый день смотреть, что у него выстрелило</li>' : ''}</ol>`).join('')}</div></section>`;
+  }
+  function whoWire(root, did) {
+    const box = root.querySelector('.wh');
+    if (!box) return;
+    box.addEventListener('click', async ev => {
+      const t = ev.target.closest('[data-wh]'), add = ev.target.closest('[data-wh-add]');
+      if (t) {
+        box.querySelectorAll('[data-wh]').forEach(b => { const on = b === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+        box.querySelectorAll('[data-whl]').forEach(l => { l.hidden = l.dataset.whl !== t.dataset.wh; });
+      } else if (add) {
+        add.disabled = true;
+        try {
+          await api('/api/competitors', { body: { link: add.dataset.whAdd, direction: did, niche: '', weight: 2 } });
+          toast(`«${add.dataset.t || 'Канал'}» — в «Конкурентах»`); add.outerHTML = '<span class="badge ok">добавлен</span>';
+        } catch (e) { toast(e.message, true); add.disabled = false; }
+      }
+    });
+  }
   async function pageStatsMain(view, params) {
     const did = params.get('dir') || 'news', days = params.get('d') === '7' ? 7 : 30, q = encodeURIComponent;
     const url = (x, n) => `#/stats?dir=${q(x)}${n === 7 ? '&d=7' : ''}`;
@@ -2321,7 +2359,8 @@
     const cmp = d.metrics.some(m => m.chg != null);
     view.lastElementChild.outerHTML = pick + `<p class="ms-cap faint">${msDay(d.from)} – ${msDay(d.to)}, выпусков: ${d.episodes}${cmp ? `. Стрелки — против ${days} дней до этого` : ''}</p>` + msGrid(d.metrics)
       + ((d.say || []).length ? `<section class="card ms-say"><div class="card-h"><h2>Что видно</h2></div><div class="card-b"><ul>${d.say.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></section>` : '')
-      + msTop(d) + `<div class="actions ms-more"><a class="btn" href="#/stats?plat=1&dir=${q(did)}">Все выпуски по площадкам</a>${d.vertical ? '<a class="btn" href="#/stats?cmp=1">Сравнить с длинными</a>' : `<a class="btn" href="#/stats?month=1&dir=${q(did)}">Отчёт за месяц</a>`}</div>`;
+      + whoCard(d.who) + msTop(d) + `<div class="actions ms-more"><a class="btn" href="#/stats?plat=1&dir=${q(did)}">Все выпуски по площадкам</a>${d.vertical ? '<a class="btn" href="#/stats?cmp=1">Сравнить с длинными</a>' : `<a class="btn" href="#/stats?month=1&dir=${q(did)}">Отчёт за месяц</a>`}</div>`;
+    whoWire(view, did);
   }
 
   async function pageStats(view, params) {
@@ -2585,6 +2624,9 @@
       ${bare.length ? `<div class="label yd-gap">Ведущий без вставок дольше 20 с</div><div class="yd-lbs">${bare.map(b => `<span class="yd-lb">${b.t}, ${b.len_s} с${b.loss_rel_min != null ? ` — уходят ${pp(b.loss_rel_min)}%/мин` : ''}</span>`).join('')}</div>
         ${d.bare_vs_all != null ? `<div class="faint yd-sub">В таких кусках уходят в ${pp(d.bare_vs_all)} раза ${d.bare_vs_all >= 1 ? 'быстрее' : 'медленнее'}, чем в среднем по выпуску.</div>` : ''}` : ''}`;
   }
+  // (26.12, задача 88) на этот выпуск: пять роликов, с которых пришли, и пять запросов
+  const ydWho = w => !w ? '' : [['С каких роликов', whVideos({ videos: (w.videos || []).map(v => ({ ...v, ep: null })) })], ['Что искали', whSearch(w)]].filter(x => x[1].length)
+    .map(([t, rows]) => `<div class="label yd-gap">${t}</div><ol class="ms-list wh-list">${rows.join('')}</ol>`).join('');
   function ydTraffic(t) {   // откуда пришли: доли источников, как в YouTube Studio → «Источники трафика»
     const l = (t && t.list) || [];
     if (!l.length) return '<div class="sp-nochart faint">пока нет данных</div>';
@@ -2664,7 +2706,7 @@
             ${k('Через 30 с', r ? ydPct(r.at30s) : '—', 'ещё смотрят')}${k('До середины', r ? ydPct(r.at50) : '—', 'досмотрели до половины')}
             ${k('Средний досмотр', r ? ydPct(r.avg) : '—', r && r.rel_median != null ? `лучше, чем у ${Math.round(r.rel_median * 100)}% роликов той же длины` : '')}</div>
           ${e.detail && e.detail.points ? `<div class="label">Удержание по точкам <span class="faint">· на ${ydDay(e.detail.day || (r || {}).day)}</span></div>${ydCurvePlus(e.detail)}${ydPlus(e.detail, (e.traffic || {}).views)}${ydReview(e)}${ydComments(e.comments)}
-            <div class="label yd-gap">Откуда пришли</div>${ydTraffic(e.traffic)}`
+            <div class="label yd-gap">Откуда пришли</div>${ydTraffic(e.traffic)}${ydWho(e.who)}`
           : `<div class="yd-two"><div><div class="label">Удержание${r ? ` <span class="faint">· на ${ydDay(r.day)}</span>` : ''}</div>${ydCurve(r)}${r && r.steepest_min != null ? `<div class="faint yd-sub">Сильнее всего уходят около ${mmss(r.steepest_min * 60)}</div>` : ''}</div>
             <div><div class="label">Откуда пришли</div>${ydTraffic(e.traffic)}</div></div>${e.detail && e.detail.error ? ydPlus(e.detail) : ''}`}`}
           <div class="label yd-gap">Цифры на одинаковый возраст выпуска</div>${ydSnaps(e.snapshots)}

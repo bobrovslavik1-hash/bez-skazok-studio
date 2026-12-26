@@ -381,6 +381,11 @@ def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video
                 log.warning('удержание подробно %s: %s', eid, e)
                 out['detail'] = {'error': str(e)[:200]}
         if full and plus:
+            try:   # (26.12, задача 88) с каких роликов и по каким запросам пришли на этот выпуск
+                from . import feeders
+                out['who'] = feeders.episode(eid, ws)
+            except Exception as e:   # noqa — без этого страница цела
+                log.warning('кто приводит %s: %s', eid, e)
             try:   # (11.12, шаг 6) комментарии зрителей всех площадок: сколько, тон, темы
                 from . import comments
                 out['comments'] = comments.summary(eid, ws)

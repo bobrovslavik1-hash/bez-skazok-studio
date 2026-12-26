@@ -76,6 +76,7 @@ EXTRA = [
     ('studio_competitors', 'TRUE', 'workspace_id, id'),
     ('studio_comp_videos', 'TRUE', 'workspace_id, video_id'),
     ('studio_comp_snaps', 'TRUE', 'workspace_id, video_id, day'),
+    ('studio_yt_names', 'TRUE', 'workspace_id, video_id'),  # названия роликов, с которых приходят зрители (26.12): удалённый ролик второй раз не спросишь
     ('studio_alerts', 'TRUE', 'id'),
     # память выпусков
     ('studio_passports', 'TRUE', 'script_id'),

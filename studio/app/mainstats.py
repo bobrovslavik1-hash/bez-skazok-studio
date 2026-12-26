@@ -86,6 +86,7 @@ def _rows(did: str, since: dt.date, ws: str) -> list:
         rc = (s.get('reach') or {}).get('week1') or {}
         o['ctr'] = rc.get('ctr') if rc.get('ctr') is not None else (s.get('reach') or {}).get('ctr')
         o['traffic'] = {x['name']: x['share'] for x in (s.get('traffic') or {}).get('list') or []}
+        o['traffic_n'] = (s.get('traffic') or {}).get('views')
         fb = (n.get('facebook') or {}).get('extra') or {}
         o['fb_pct'] = round(100.0 * fb['avg_s'] / o['dur'], 1) if isinstance(fb.get('avg_s'), (int, float)) and o['dur'] else None
         pl = [v for p, v in n.items() if p != 'threads' and p in dests]
@@ -282,6 +283,15 @@ def build(did: str, d0: dt.date, d1: dt.date, ws: str = config.WORKSPACE, age: s
            'metrics': ms, 'say': _say(vert, cur, prev, by, age, n - have, n) if cur else [], **_best(cur, vert, age)}
     if vert and not cur:
         out['next'] = _next_short(did, ws)
+    if not vert and cur:       # 26.12: кто приводит зрителей — чужие ролики, каналы и запросы (feeders.py); ещё не собирали — блока нет
+        try:
+            from . import feeders
+            out['who'] = feeders.board([{'id': e['id'], 'title': e['title'], 'related': round((e['traffic_n'] or 0) * e['traffic'].get('Похожие видео', 0))} for e in cur], did, ws)
+            line = feeders.say(out['who'])
+            if line:
+                out['say'] = (out['say'][:2] + [line]) if len(out['say']) > 2 else out['say'] + [line]
+        except Exception as e:   # noqa — без этого блока экран цел
+            log.warning('главное, кто приводит: %s', e)
     return out
 
 

@@ -381,6 +381,10 @@ CREATE TABLE IF NOT EXISTS studio_stats_yt (
   episode_id TEXT, data JSONB NOT NULL DEFAULT '{}'::jsonb, src TEXT, at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (workspace_id, video_id, kind, day));
 CREATE INDEX IF NOT EXISTS studio_stats_yt_ep ON studio_stats_yt (episode_id, kind, day);
+-- 26.12 (задача 88): «Кто приводит зрителей» — названия и каналы чужих роликов, с которых пришли (feeders.py); сами числа — studio_stats_yt, kind = 'who'
+CREATE TABLE IF NOT EXISTS studio_yt_names (
+  workspace_id TEXT NOT NULL DEFAULT 'main', video_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', channel_id TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '',
+  published_at TIMESTAMPTZ, views BIGINT, at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, video_id));
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_deep TEXT;
 UPDATE studio_directions SET fx_yt_deep = 'FALSE' WHERE fx_yt_deep IS NULL;
 UPDATE studio_directions SET fx_yt_deep = 'TRUE', updated_at = now(), updated_by = 'claude'

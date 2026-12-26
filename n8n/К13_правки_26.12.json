@@ -1,0 +1,36 @@
+{
+ "about": "26.12 (задача 88): «Кто приводит зрителей». К13 пропускает чтение аналитики своего канала (YouTube Analytics API). Вносит Студия: n8n_edit_batch, сначала dry_run; откат — n8n_undo. Без этой правки сбор просто не начнётся.",
+ "К13": {
+  "id": "I4hb4zLoQjkRPFqH",
+  "edits": [
+   {
+    "node": "Запрос",
+    "field": "parameters.jsCode",
+    "old": "const PARTS = ['snippet', 'statistics', 'contentDetails', 'liveStreamingDetails'];\n",
+    "new": "const PARTS = ['snippet', 'statistics', 'contentDetails', 'liveStreamingDetails'];\n// 26.12 (задача 88): ep reports — аналитика СВОЕГО канала (YouTube Analytics API, только чтение, квота отдельная): откуда приходят зрители.\n// Канал — всегда свой (ids = channel==MINE), столбцы и фильтры — из белого списка, строк не больше 200. Денег и чужих каналов здесь нет.\nconst AN = { metrics: ['views', 'estimatedMinutesWatched', 'averageViewDuration', 'averageViewPercentage', 'subscribersGained'],\n  dimensions: ['insightTrafficSourceDetail', 'insightTrafficSourceType', 'video', 'day', 'subscribedStatus'],\n  filter: /^(video==[\\w-]{11}(,[\\w-]{11}){0,49}|insightTrafficSourceType==[A-Z_]{3,30}|subscribedStatus==(UN)?SUBSCRIBED)$/, sort: /^-?(views|estimatedMinutesWatched|day)$/ };\nconst report = (q) => {\n  const list = (v, ok) => String(v || '').split(',').filter(x => ok.includes(x)).join(','), day = (v) => /^\\d{4}-\\d\\d-\\d\\d$/.test(String(v || '')) ? String(v) : '';\n  if (!day(q.startDate) || !day(q.endDate)) return '';\n  const p = { ids: 'channel==MINE', startDate: day(q.startDate), endDate: day(q.endDate), metrics: list(q.metrics, AN.metrics) || 'views', dimensions: list(q.dimensions, AN.dimensions),\n    filters: String(q.filters || '').split(';').filter(x => AN.filter.test(x)).join(';'), sort: AN.sort.test(String(q.sort || '')) ? String(q.sort) : '',\n    maxResults: q.maxResults ? String(Math.min(200, Math.max(1, Number(q.maxResults) || 25))) : '' };\n  return 'https://youtubeanalytics.googleapis.com/v2/reports?' + Object.entries(p).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');\n};\n",
+    "why": "чтение аналитики своего канала (reports): кто приводит зрителей"
+   },
+   {
+    "node": "Запрос",
+    "field": "parameters.jsCode",
+    "old": "for (const c of calls) {\n",
+    "new": "for (const c of calls) {\n  if (c && c.ep === 'reports') {\n    const url = report(c.q || {});\n    if (url) out.push({ json: { id: String(c.id || '').slice(0, 40), url } });\n    continue;\n  }\n",
+    "why": "чтение аналитики своего канала (reports): кто приводит зрителей"
+   },
+   {
+    "node": "Запрос",
+    "field": "parameters.jsCode",
+    "old": "if (!out.length) throw new Error('Пустой запрос: нужны calls с ep channels, playlistItems или videos');\n",
+    "new": "if (!out.length) throw new Error('Пустой запрос: нужны calls с ep channels, playlistItems, videos или reports');\n",
+    "why": "чтение аналитики своего канала (reports): кто приводит зрителей"
+   },
+   {
+    "node": "Что делает",
+    "field": "parameters.content",
+    "old": "Поиск и запись узел «Запрос» не пропускает.",
+    "new": "Поиск и запись узел «Запрос» не пропускает. С 26.12 — ещё reports: аналитика СВОЕГО канала (откуда приходят зрители, feeders.py), только чтение, квота отдельная.",
+    "why": "записка"
+   }
+  ]
+ }
+}

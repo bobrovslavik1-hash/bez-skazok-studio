@@ -140,7 +140,7 @@ def iso_dur(s: str) -> int | None:
 
 
 # ---------- квота и шлюз n8n К13 ----------
-UNITS = {'channels': 1, 'playlistItems': 1, 'videos': 1}
+UNITS = {'channels': 1, 'playlistItems': 1, 'videos': 1, 'reports': 0}     # reports — аналитика своего канала (feeders.py, 26.12): квота у неё отдельная
 
 
 def _quota_add(n: int, ws: str) -> None:
