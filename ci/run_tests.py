@@ -61,6 +61,7 @@ STUDIO = [
     ('media_check', 'pg', [[PY, T + 'media_check.py']]),   # 23.12 задача 77: паспорта фото, повторы, метки людей
     ('factory_check', 'pg', [[PY, T + 'factory_check.py']]),   # 23.12 задача 79: фабрика вставок в коде = узел n8n К4, повторы, правки К4
     ('scriptwork_check', 'pg', [[PY, T + 'scriptwork_check.py']]),   # 23.12 задача 79: сценарий в коде — каждый узел К3 в движке Студии = Node, запасные ходы, правки К3
+    ('quickshort_check', 'pg', [[PY, T + 'quickshort_check.py']]),   # 26.12 задача 89: «news 3» — короткий без длинного: весь путь, КН2 и КН1, списки, бот, кнопка, уборка
     ('hostwatch_check', 'pg', [[PY, T + 'hostwatch_check.py']]),   # 12.12: прогноз диска неделя к неделе, Telegram < 14 дней
     ('video_review_check', 'pg', [[PY, T + 'video_review_check.py']]),
     ('voice_check', 'pg', [[PY, T + 'voice_check.py']]),

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude
+from . import alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -618,6 +618,9 @@ async def bot_internal(request: Request):
     if not config.WORKER_KEY or not hmac.compare_digest(key, config.WORKER_KEY):
         raise HTTPException(403, 'Нет доступа')
     b = await _body(request)
+    q = await run_in_threadpool(quickshort.bot, str(b.get('text') or ''))      # «news 3», «короткий» (26.12, задача 89)
+    if q is not None:
+        return {'text': q, 'cmd': 'short', 'by': 'code'}
     return await run_in_threadpool(botstats.answer, str(b.get('text') or ''), str(b.get('help') or ''), str(b.get('direction') or 'news'))
 
 
@@ -1786,6 +1789,24 @@ def _preset_errors(fn, *a, **kw):
 def shorts_overview(user=Depends(auth.current_user)):
     """Раздел «Короткие новости»: вертикальные направления, пресеты кадра с версиями, выпуски, шаги плана."""
     return shorts.overview(user['workspace_id'])
+
+
+# ---------- короткий без длинного (26.12, задача 89) ----------
+@app.get('/api/shorts/quick')
+def shorts_quick(user=Depends(auth.current_user)):
+    """Ход сборки короткого прямо из новостей («news 3»): шаги, ошибка, готовый сценарий."""
+    return quickshort.view(user['workspace_id'])
+
+
+@app.post('/api/shorts/quick')
+async def shorts_quick_start(request: Request, user=Depends(auth.current_user)):
+    """«Собрать короткий»: новости за сутки → сценарий и вставки, без длинного выпуска. again — собрать другой, прежний станет «Заменён новым»."""
+    auth.require_write(request)
+    b = await _body(request)
+    try:
+        return await run_in_threadpool(quickshort.start, user['login'], bool(b.get('again')), user['workspace_id'])
+    except quickshort.QuickError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get('/api/shorts/presets/{name}')

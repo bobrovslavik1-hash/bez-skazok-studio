@@ -143,6 +143,11 @@ def run_after() -> list:
             continue
         db.audit('studio', 'tidy_script_superseded', {'id': o['id'], 'freed_mb': freed})
         done.append({'id': o['id'], 'removed': [o['id']], 'freed_mb': freed})
+    try:      # 26.12: вставки «основы» короткого без длинного (quickshort.py) — через 4 дня
+        from . import quickshort
+        done += quickshort.tidy()
+    except Exception as e:  # noqa
+        log.warning('уборка основы короткого: %s', e)
     return done
 
 

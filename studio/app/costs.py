@@ -213,5 +213,12 @@ def summary(days: int = 30, ws: str = config.WORKSPACE) -> dict:
 def episode_costs(ids: list) -> dict:
     if not ids:
         return {}
-    rows = db.q('SELECT episode_id, sum(usd) AS usd FROM studio_costs WHERE episode_id = ANY(%s) GROUP BY 1', (list(ids),))
-    return {r['episode_id']: float(r['usd']) for r in rows}
+    # 26.12: у короткого без длинного (quickshort.py) всё считает его «основа» — скрытая строка; её цена и есть цена короткого
+    base = {r['id']: r['b'] for r in db.q("SELECT id, meta->>'short_of' AS b FROM k_episodes WHERE id = ANY(%s) AND mode = 'sources' AND meta->>'quick' = 'true' AND coalesce(meta->>'short_of', '') <> ''",
+                                          (list(ids),))} if db.table_exists('k_episodes') else {}
+    rows = db.q('SELECT episode_id, sum(usd) AS usd FROM studio_costs WHERE episode_id = ANY(%s) GROUP BY 1', (list(ids) + list(base.values()),))
+    usd = {r['episode_id']: float(r['usd']) for r in rows}
+    for sid, b in base.items():
+        if b in usd:
+            usd[sid] = usd.get(sid, 0) + usd[b]
+    return usd

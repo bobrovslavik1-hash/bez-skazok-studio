@@ -3655,7 +3655,7 @@
     const long = v.duration ? mmss(v.duration) : '', warn = v.len_ok === false ? `Ролик ${long} — не попал в нужную длину, посмотри перед публикацией.` : '';
     const [st, tone, text, acts] = !rec
       ? ['Можно записывать', 'warn', `Сними вертикально, около трёх минут. Файл положи в папку — ролик соберётся сам.`,
-        `<button class="btn primary" type="button" data-read="s:${esc(e.id)}">${I.prompter}Открыть суфлёр</button>${x.folder_url ? `<a class="btn" href="${esc(x.folder_url)}" target="_blank" rel="noopener">${I.folder}Папка</a>` : ''}${tx}`]
+        `<button class="btn primary" type="button" data-read="s:${esc(e.id)}">${I.prompter}Открыть суфлёр</button>${x.folder_url ? `<a class="btn" href="${esc(x.folder_url)}" target="_blank" rel="noopener">${I.folder}Папка</a>` : ''}${tx}${e.quick ? '<button class="btn" type="button" data-quick="again">Собрать другой</button>' : ''}`]
       : busy ? [SH_EST[e.status], 'info', e.status === 'v_publish' || e.status === 'publishing' ? 'Уходит на площадки, итог придёт в Telegram.' : 'Обычно 6–15 минут. Превью придёт в бот и сюда.', more]
         : e.status === 'error' ? ['Не собрался', 'err', 'Открой — там видно, на чём остановилось.', `<button class="btn primary" data-open="${esc(e.id)}">Что случилось</button>`]
           : e.status === 'published' ? ['Опубликовано', 'ok', e.views ? `Уже ${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}.` : 'Числа появятся через час-два.',
@@ -3668,6 +3668,37 @@
       <div class="actions sh-now-a">${acts}</div>${!rec ? `<div class="fold-b" data-fold="${esc(x.id)}">${folderHTML(x, null)}</div>` : ''}
       <div class="sh-tx" data-txbox="${esc(e.id)}" hidden></div></div></section>`;
   }
+  // (26.12, задача 89) короткий без длинного: кнопка «Собрать короткий» и ход сборки. old — есть вчерашний неснятый сценарий; в выходные карточка — над ним
+  const shDayOff = () => [0, 6].includes(new Date().getDay());
+  function shQuickCard(q, old) {
+    if (q.run && q.short) return `<section class="card sh-now sh-quick" aria-live="polite"><div class="card-b"><div class="sh-now-h">${badge('Готовлю фото и карточки', 'info')}</div><p>Текст готов, записывать уже можно. Фото и карточки встанут сами.</p></div></section>`;
+    if (q.run) return `<section class="card sh-now sh-quick" aria-live="polite"><div class="card-b"><div class="sh-now-h">${badge('Собираю короткий', 'info')}<span class="faint">4–6 минут</span></div>
+      <ol class="sh-steps">${(q.steps || []).map(s => `<li data-s="${esc(s.state)}">${esc(s.label)}</li>`).join('')}</ol><p>Страницу можно закрыть: текст придёт и в бот.</p></div></section>`;
+    const off = shDayOff();
+    return `<section class="card sh-now sh-quick"><div class="card-b"><h2>${off ? 'Короткий на сегодня' : old ? 'Нужен свежий короткий?' : 'Сегодня короткого ещё нет'}</h2>${q.error ? `<p class="sh-q-err">Не собрался: ${esc(q.error)}</p>` : ''}
+      <p>${off ? 'Сегодня выходной, длинного нет.' : (old ? 'Сценарий выше — вчерашний.' : 'По будням он приходит сам, через 5–10 минут после длинного.') + ' Длинного сегодня не будет?'} Соберу короткий прямо из новостей за сутки: 4–6 минут, около 30 центов.</p>
+      <div class="actions sh-now-a"><button class="btn primary" type="button" data-quick="">Собрать короткий</button>${old ? '' : '<a class="btn" href="#/prompter">Суфлёр</a>'}</div></div></section>`;
+  }
+  function shQuickBind(view, q, now) {
+    view.querySelectorAll('[data-quick]').forEach(b => b.addEventListener('click', async () => {
+      const again = b.dataset.quick === 'again';
+      if (again && !confirm('Собрать другой короткий?\n\nВозьму свежие новости, а этот сценарий станет «Заменён новым».')) return;
+      b.disabled = true;
+      try { const r = await api('/api/shorts/quick', { body: { again } }); if (r.have) toast('Короткий на сегодня уже готов'); }
+      catch (e) { toast(e.message, true); b.disabled = false; return; }
+      pageShortsToday(view, true);
+    }));
+    if (!q.run) return;
+    clearInterval(state.timer);
+    state.timer = setInterval(async () => {   // пока собирается — раз в 4 секунды смотрим шаг; готов текст или всё — перерисовать страницу
+      if (document.hidden) return;
+      let x; try { x = await api('/api/shorts/quick'); } catch (e) { return; }
+      const box = view.querySelector('.sh-quick');
+      if (!box) { clearInterval(state.timer); return; }
+      if (!x.run || (x.short && !now.some(e => e.id === x.short))) { clearInterval(state.timer); if (!view.querySelector('.sh-tx:not([hidden])')) pageShortsToday(view, true); }
+      else if (!x.short) box.outerHTML = shQuickCard(x, false);
+    }, 4000);
+  }
   async function pageShortsToday(view, quiet) {
     if (!quiet) view.innerHTML = head('Короткие новости', 'Вертикальный выпуск «главное за день», около трёх минут', shTabs('')) + loading();
     let d;
@@ -3676,9 +3707,10 @@
     const rest = eps.filter(e => e.mode === 'vrec' && e.status !== 'cancelled' && !now.includes(e)).slice(0, 10);   // только записанные: сценарии, которые так и не сняли, — не выпуски
     const row = e => { const nums = [e.views != null ? `${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}` : '', e.pct != null ? `досмотр ${Math.round(e.pct)} %` : ''].filter(Boolean).join(' · ');
       return `<li><button type="button" data-open="${esc(e.id)}"><span class="ms-t">${esc(e.title || e.id)}</span><span class="faint">${esc(dt(e.created_at))} · ${esc(SH_EST[e.status] || e.status)}</span></button>${nums ? `<span class="sh-r-n">${nums}</span>` : ''}</li>`; };
-    const did = ((d.directions || [])[0] || {}).id || 'short_day';
-    const html = `<div class="sh-today">${now.map(e => shNowCard(e, dirOf(e))).join('') || `<div class="card"><div class="empty"><b>Сегодня короткого ещё нет</b>Сценарий приходит сам через 5–10 минут после длинного.
-        <div class="actions ms-act"><a class="btn" href="#/prompter">Суфлёр</a></div></div></div>`}
+    const did = ((d.directions || [])[0] || {}).id || 'short_day', q = d.quick || {}, isToday = e => new Date(e.created_at).toDateString() === new Date().toDateString();
+    const quick = q.run || !eps.some(e => isToday(e) && !['cancelled', 'superseded'].includes(e.status)) ? shQuickCard(q, now.some(e => e.mode !== 'vrec')) : '';
+    const up = q.run ? !q.short : shDayOff();
+    const html = `<div class="sh-today">${up ? quick : ''}${now.map(e => shNowCard(e, dirOf(e))).join('')}${up ? '' : quick}
       ${rest.length ? `<section class="card"><div class="card-h"><h2>Прошлые</h2></div><div class="card-b"><ul class="ms-list sh-rest">${rest.map(row).join('')}</ul></div></section>` : ''}
       <div class="actions ms-more"><a class="btn" href="#/stats?dir=${encodeURIComponent(did)}">Статистика коротких</a><a class="btn" href="#/stats?cmp=1">Сравнить с длинными</a></div></div>`;
     if (!view.lastElementChild) return;
@@ -3687,9 +3719,10 @@
     view.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => openEpisode(b.dataset.open)));
     view.querySelectorAll('[data-read]').forEach(b => b.addEventListener('click', () => readNow(b.dataset.read)));
     bindShActs(view);
+    shQuickBind(view, q, now);
     const x = now.length && now.some(e => e.mode !== 'vrec') ? dirOf(now.find(e => e.mode !== 'vrec')) : null, box = x && x.folder_url && view.querySelector(`[data-fold="${CSS.escape(x.id)}"]`);
     if (box) api('/api/directions/' + encodeURIComponent(x.id) + '/folder').then(f => { box.innerHTML = folderHTML(x, f); }).catch(() => { box.innerHTML = ''; });
-    if (!quiet && now.some(e => SH_BUSY.includes(e.status))) {   // идёт монтаж — раз в минуту смотрим, не готово ли; открытые тексты и карточку не трогаем
+    if (!quiet && !q.run && now.some(e => SH_BUSY.includes(e.status))) {   // идёт монтаж — раз в минуту смотрим, не готово ли; открытые тексты и карточку не трогаем
       state.timer = setInterval(() => { if (!document.hidden && !document.querySelector('.drawer') && !view.querySelector('.sh-tx:not([hidden])')) pageShortsToday(view, true); }, 60000);
     }
   }
