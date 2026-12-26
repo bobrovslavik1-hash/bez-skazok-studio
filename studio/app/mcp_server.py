@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -559,6 +559,21 @@ async def shorts_rehearsal(action: str = 'status', episode_id: str = '') -> dict
         return await _run(_rehearsal, action.strip() or 'status', episode_id.strip())
     except Exception as e:  # noqa
         return {'error': str(e)[-400:]}
+
+
+@mcp.tool()
+async def quick_short(action: str = 'status', again: bool = False) -> dict:
+    """«news 3» — короткий без длинного (26.12, quickshort.py): новости за сутки → сценарий короткого → фото и карточки; дальше КН2, КН3, КН4, как у
+    обычного. action: status — шаги, сколько длился каждый, вставки и ошибка последней сборки; start — собрать (≈ 35 центов, сценарий придёт Алексу в бот;
+    только по его просьбе). again=True — собрать другой, хотя сегодняшний ещё не снят: прежний станет «Заменён новым»."""
+    def _go():
+        if action.strip() == 'start':
+            try:
+                return quickshort.start('claude-mcp', again)
+            except quickshort.QuickError as e:
+                return {'error': str(e)}
+        return {**quickshort.view(), 'last': quickshort.state()}
+    return await _run(_go)
 
 
 @mcp.tool()

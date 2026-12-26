@@ -3672,11 +3672,11 @@
   const shDayOff = () => [0, 6].includes(new Date().getDay());
   function shQuickCard(q, old) {
     if (q.run && q.short) return `<section class="card sh-now sh-quick" aria-live="polite"><div class="card-b"><div class="sh-now-h">${badge('Готовлю фото и карточки', 'info')}</div><p>Текст готов, записывать уже можно. Фото и карточки встанут сами.</p></div></section>`;
-    if (q.run) return `<section class="card sh-now sh-quick" aria-live="polite"><div class="card-b"><div class="sh-now-h">${badge('Собираю короткий', 'info')}<span class="faint">4–6 минут</span></div>
+    if (q.run) return `<section class="card sh-now sh-quick" aria-live="polite"><div class="card-b"><div class="sh-now-h">${badge('Собираю короткий', 'info')}<span class="faint">2–4 минуты</span></div>
       <ol class="sh-steps">${(q.steps || []).map(s => `<li data-s="${esc(s.state)}">${esc(s.label)}</li>`).join('')}</ol><p>Страницу можно закрыть: текст придёт и в бот.</p></div></section>`;
     const off = shDayOff();
     return `<section class="card sh-now sh-quick"><div class="card-b"><h2>${off ? 'Короткий на сегодня' : old ? 'Нужен свежий короткий?' : 'Сегодня короткого ещё нет'}</h2>${q.error ? `<p class="sh-q-err">Не собрался: ${esc(q.error)}</p>` : ''}
-      <p>${off ? 'Сегодня выходной, длинного нет.' : (old ? 'Сценарий выше — вчерашний.' : 'По будням он приходит сам, через 5–10 минут после длинного.') + ' Длинного сегодня не будет?'} Соберу короткий прямо из новостей за сутки: 4–6 минут, около 30 центов.</p>
+      <p>${off ? 'Сегодня выходной, длинного нет.' : (old ? 'Сценарий выше — вчерашний.' : 'По будням он приходит сам, через 5–10 минут после длинного.') + ' Длинного сегодня не будет?'} Соберу короткий прямо из новостей за сутки: 2–4 минуты, около 35 центов.</p>
       <div class="actions sh-now-a"><button class="btn primary" type="button" data-quick="">Собрать короткий</button>${old ? '' : '<a class="btn" href="#/prompter">Суфлёр</a>'}</div></div></section>`;
   }
   function shQuickBind(view, q, now) {
