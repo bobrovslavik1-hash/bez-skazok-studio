@@ -574,6 +574,9 @@ async def quick_short(action: str = 'status', again: bool = False) -> dict:
                 return {'error': str(e)}
         return {**quickshort.view(), 'last': quickshort.state()}
     return await _run(_go)
+
+
+@mcp.tool()
 async def quiet_messages(limit: int = 60) -> dict:
     """Сообщения, которые Алексу в Telegram не ушли (26.12, outbox.py): молчащие ленты, обновления кода, проверка и ремонт вставок, разовые сбои фоновых
     процессов, взлёты. what — почему тихое, week — сколько ушло и сколько осталось за 7 дней. Смотреть в начале работы: что из этого пора чинить."""
