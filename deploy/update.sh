@@ -118,7 +118,8 @@ if [ -f "$SRC/deploy/hostbackup.py" ] && command -v python3 >/dev/null 2>&1; the
   HBS=$(sha256sum "$SRC/deploy/hostbackup.py" 2>/dev/null | cut -c1-16)
   HBDUE=""
   [ "$HBS" != "$(cat "$HB" 2>/dev/null)" ] && HBDUE=1
-  [ "$(date +%H)" = 03 ] && [ $(( $(date +%s) - $(stat -c %Y "$HB" 2>/dev/null || echo 0) )) -ge 72000 ] && HBDUE=1
+  # 26.12 (задача 90): было «прошло 20 часов» — после дневного запуска (скрипт поменялся) ночь пропускалась, и утром приходила тревога «копии нет больше 30 ч»
+  [ "$(date +%H)" = 03 ] && [ $(( $(date +%s) - $(stat -c %Y "$HB" 2>/dev/null || echo 0) )) -ge 7200 ] && HBDUE=1
   # 25.12 (задача 84): «сделать копию сейчас» — Студия, когда создан ключ копий, и кнопка. Просьбу снимаем в начале: не вышло — не повторяем по кругу
   HBMAN=""
   HBW=$(printf "SELECT count(*) FROM studio_settings WHERE key = 'backup:want';\n" |

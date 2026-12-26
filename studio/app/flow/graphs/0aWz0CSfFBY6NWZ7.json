@@ -78,7 +78,8 @@
    ],
    "parameters": {
     "additionalFields": {
-     "caption": "=💾 Бэкап n8n · {{ $now.setZone('Europe/Sofia').toFormat('dd.MM.yyyy') }} · воркфлоу: {{ $('Все воркфлоу').all().length }}"
+     "caption": "=💾 Бэкап n8n · {{ $now.setZone('Europe/Sofia').toFormat('dd.MM.yyyy') }} · воркфлоу: {{ $('Все воркфлоу').all().length }}",
+     "disable_notification": true
     },
     "binaryData": true,
     "binaryPropertyName": "data",
