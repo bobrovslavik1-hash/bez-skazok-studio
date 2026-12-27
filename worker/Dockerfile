@@ -13,10 +13,11 @@ COPY app.py gfx.py stinger.py hop.py places.py multicam.py keyguard.py asr_local
 COPY vertical_assets/ ./vertical_assets/
 COPY data/ ./data/
 # 27.12 (задача 91): «Перелёт» и сцены — свои программы на C и готовая планета. Собираются здесь, на этом же сервере (под его процессор);
-# компилятор после сборки убирается, в образе остаётся только итог (≈ 17 МБ)
+# компилятор ставится на время сборки и убирается ровно то, что было поставлено; в образе остаётся только итог (≈ 17 МБ)
 COPY scenes/ ./scenes/
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && python3 scenes/make.py /app/scenes/bin \
-    && apt-get purge -y gcc libc6-dev && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+RUN set -e; dpkg-query -W -f '${Package}\n' | sort -u > /tmp/was; apt-get update; apt-get install -y --no-install-recommends gcc libc6-dev; \
+    python3 scenes/make.py /app/scenes/bin; dpkg-query -W -f '${Package}\n' | sort -u > /tmp/now; apt-get purge -y $(comm -13 /tmp/was /tmp/now); \
+    rm -rf /var/lib/apt/lists/* /tmp/was /tmp/now
 # детектор лиц для обложки (YuNet, MIT)
 COPY models/ ./models/
 ENV MEDIA_DIR=/data/media STATE_DIR=/data/state PYTHONUNBUFFERED=1
