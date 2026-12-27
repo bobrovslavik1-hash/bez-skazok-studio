@@ -1503,7 +1503,7 @@ def tame_peak(mix, af, out, tp_max=-1.0, tries=3):
 
 def build_audio(plan, ctx, total, out, hops=()):
     """Звук ролика: голос ведущего целиком + звук чужих видео на foreign_db (−22 дБ) под голосом, −14 LUFS в два прохода.
-    hops — «Перелёт» (27.12): его звук под голосом, тише голоса на HOP_DB."""
+    hops — «Перелёт» (27.12): его звук; «Умный звук» (fx_smart_sound, mix.py) — под словами тихо, в паузе громче, иначе ровно на HOP_DB от голоса."""
     p = ctx['preset']
     db = float((p.get('rules') or {}).get('foreign_db', -22))
     lufs = float((p.get('rules') or {}).get('lufs', -14))
@@ -1526,7 +1526,17 @@ def build_audio(plan, ctx, total, out, hops=()):
                       f'volume={vdb}dB,adelay={ms}:all=1[f{k}]')
         labels.append(f'[f{k}]')
         k += 1
-    nf = k - 1
+    nf, sound = k - 1, None
+    if hops and (plan.get('flags') or {}).get('fx_smart_sound'):
+        try:
+            fx, sound = smart_hops(plan, ctx, total, hops)
+            inputs += ['-i', fx]
+            chains.append(f'[{k}:a]aresample={SR},aformat=channel_layouts=mono[f{k}]')
+            labels.append(f'[f{k}]')
+            k, hops = k + 1, ()
+        except Exception as e:  # noqa — не вышло: прежняя ровная громкость
+            print('умный звук не вышел, громкость ровная:', str(e)[:300], flush=True)
+            sound = {'error': str(e)[:200]}
     if hops:
         try:
             hdb = float((loudness(ctx['host']) or {}).get('input_i') or -16) + HOP_DB
@@ -1534,7 +1544,7 @@ def build_audio(plan, ctx, total, out, hops=()):
             hdb = -16.0 + HOP_DB
         for h in hops:
             inputs += ['-i', h['wav']]
-            chains.append(f"[{k}:a]aresample={SR},aformat=channel_layouts=mono,volume={max(-60.0, min(0.0, hdb)):.1f}dB,adelay={int(round(float(h['t0']) * 1000))}:all=1[f{k}]")
+            chains.append(f"[{k}:a]aresample={SR},aformat=channel_layouts=mono,volume={max(-60.0, min(0.0, hdb)):.1f}dB,adelay={max(0, int(round(float(h['t0']) * 1000)))}:all=1[f{k}]")
             labels.append(f'[f{k}]')
             k += 1
     mix = os.path.join(ctx['work'], 'mix.wav')
@@ -1547,7 +1557,7 @@ def build_audio(plan, ctx, total, out, hops=()):
     else:
         af = f'loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample={SR}'
     sh(['ffmpeg', '-y', '-v', 'error', '-i', mix, '-af', af, '-c:a', 'aac', '-b:a', '160k', '-ar', str(SR), out])
-    info = {'measured_i': (m or {}).get('input_i'), 'foreign': nf}
+    info = {'measured_i': (m or {}).get('input_i'), 'foreign': nf, 'sound': sound}
     try:
         info.update(tame_peak(mix, af, out))
     except Exception as e:  # noqa — звук уже собран, это только поправка пика: не вышла — ролик как раньше
@@ -1557,6 +1567,33 @@ def build_audio(plan, ctx, total, out, hops=()):
 
 # ---------- «Перелёт» между сюжетами (27.12, задача 91; hop.py, переключатель fx_hop) ----------
 HOP_DB = 0.0     # пик перехода относительно громкости голоса (LUFS): после выравнивания голос −14 LUFS, переход — пиком около −14 dBFS
+
+
+def smart_hops(plan, ctx, total, hops):
+    """Звук переходов одной дорожкой под голос ведущего (mix.py) → (файл, итог)."""
+    import hop
+    import mix
+    import numpy as np
+    import wave
+    vo = mix.Voice.file(ctx['host'], words=[(float(w[0]), float(w[1])) for w in plan.get('words') or [] if isinstance(w, (list, tuple)) and len(w) >= 2])
+    if vo.on.sum() < 5 * mix.HZ:
+        raise RuntimeError('голоса в записи не слышно')
+    n = int(total * mix.SR) + 1
+    buf = np.zeros(n, np.float32)
+    for h in hops:
+        x, t0 = hop.load(h['wav']).mean(1), float(h['t0'])
+        if t0 < 0:
+            x, t0 = x[int(-t0 * mix.SR):], 0.0
+        x, a = vo.fit(x, t0).mean(1), int(round(t0 * mix.SR))
+        b = min(n, a + len(x))
+        buf[a:b] += x[:max(0, b - a)]
+    p = os.path.join(ctx['work'], 'fx.wav')
+    with wave.open(p, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(mix.SR)
+        w.writeframes((np.clip(buf, -1, 1) * 32767).astype('<i2').tobytes())
+    return p, vo.info()
 
 
 def lay_hops(parts, lens, hops, work):
@@ -2777,8 +2814,9 @@ def auto(job, work, out, vf_pre='', progress=None):
         except Exception as e:  # noqa
             print('места сюжетов для «Перелёта» не нашлись:', str(e)[:200], flush=True)
     prep = job.get('prepared') or {}
+    fx = d.get('fx') if isinstance(d.get('fx'), dict) else {}       # 27.12: все переключатели направления; новые берём отсюда, прежние — из flags
     plan.update({'keep': ed['keep'], 'prepared': prep, 'host': prep.get('proxy') or job.get('host'), 'face': prep.get('face'),
-                 'flags': job.get('flags') or {}})
+                 'flags': dict({k: str(fx.get(k) or '').upper() == 'TRUE' for k in ('fx_smart_sound',)}, **(job.get('flags') or {}))})
     sv = (job.get('script') or {}).get('v') or {}
     if sv.get('cover'):   # строки обложки-заставки от КН1 (19.12)
         plan['cover_lines'] = [str(x) for x in sv['cover']][:2]
