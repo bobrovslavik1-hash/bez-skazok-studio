@@ -673,6 +673,17 @@ try:
     check(False, 'репетиция не публикуется')
 except ValueError as e:
     check('репетиция' in str(e), 'репетиция не публикуется', str(e))
+check('try' not in row['script']['v'], 'репетиция: без просьбы ничего выключенного не включает')
+try:
+    shorts.rehearse('news-reh-long', with_='fx_v_publish')
+    check(False, 'репетиция: публикацию так не включить')
+except ValueError as e:
+    check('fx_scenes' in str(e), 'репетиция: публикацию так не включить', str(e))
+rt = shorts.rehearse('news-reh-long', with_='fx_scenes')
+check(db.q1("SELECT script->'v'->'try' AS t FROM k_episodes WHERE id = %s", (rt['id'],))['t'] == ['fx_scenes'] or rt['id'] == rh['id'], 'репетиция со «Сценами по словам»: только в её сценарии')
+check(str((db.q1("SELECT fx_scenes FROM studio_directions WHERE id = 'short_day'") or {}).get('fx_scenes')).upper() == 'FALSE', '«Сцены по словам» у коротких выключены, пока Алекс не включит')
+db.x("UPDATE k_episodes SET status = 'cancelled' WHERE id = %s AND id <> %s", (rt['id'], rh['id']))
+db.set_setting(shorts.REH, dict(db.get_setting(shorts.REH, None, 'main'), id=rh['id']), 'main')
 dn = shorts.rehearse_done()
 check(dn['cancelled'] == 2 and db.q1('SELECT status FROM k_episodes WHERE id = %s', (rh['id'],))['status'] == 'cancelled', 'репетицию убрали: сценарий и монтаж «Отменён»', dn)
 from app import mcp_server as _mcp  # noqa: E402

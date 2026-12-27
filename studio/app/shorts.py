@@ -530,8 +530,15 @@ def is_rehearsal(script) -> bool:
     return bool(((script or {}).get('v') or {}).get('rehearsal'))
 
 
-def rehearse(eid: str, ws: str = config.WORKSPACE, actor: str = 'claude') -> dict:
-    """Начать репетицию из длинной записи eid (смонтированной не больше 7 дней назад). Идёт монтаж — отказ: сервер один."""
+TRY = ('fx_scenes', 'fx_smart_sound')      # что репетиция умеет показать, не включая у направления (worker/vertical.NEW_FX)
+
+
+def rehearse(eid: str, ws: str = config.WORKSPACE, actor: str = 'claude', with_: str = '') -> dict:
+    """Начать репетицию из длинной записи eid (смонтированной не больше 7 дней назад). Идёт монтаж — отказ: сервер один.
+    with_ — переключатели через запятую, которые включить только в этой репетиции (TRY): у направления они остаются как есть."""
+    extra = [x.strip() for x in str(with_ or '').split(',') if x.strip()]
+    if set(extra) - set(TRY):
+        raise ValueError('Репетиция умеет попробовать только: ' + ', '.join(TRY))
     L = db.q1('SELECT id, direction_id, drive_file_id, script, meta FROM k_episodes WHERE id = %s', (eid,)) or {}
     if not L.get('drive_file_id'):
         raise ValueError('Нужна длинная запись с Диска: номер выпуска-монтажа')
@@ -547,6 +554,8 @@ def rehearse(eid: str, ws: str = config.WORKSPACE, actor: str = 'claude') -> dic
     from . import montage
     r = montage._worker('POST', '/vertical/rehearse_plan', timeout=120,
                         json={'episode_id': eid, 'script': sc, 'long_id': meta.get('script_id') or eid, 'seconds': d.get('v_seconds') or 170})
+    if extra:
+        r['script']['v'] = dict(r['script'].get('v') or {}, **{'try': extra})
     rid = 'short-' + time.strftime('%Y%m%d-%H%M', time.gmtime(time.time())) + '-reh'
     db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script, meta, updated_at) VALUES (%s, %s, 'sources', 'script_ready', %s::jsonb, %s::jsonb, now()) "
          'ON CONFLICT (id) DO NOTHING', (rid, d['id'], json.dumps(r['script'], ensure_ascii=False),
