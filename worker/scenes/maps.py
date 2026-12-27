@@ -44,9 +44,11 @@ def flyto(j, lon, lat, city, a2='UA', reg=None, land=None):
     j.sound(0, 'whoosh', d=1.9, a=300, b=900, p=.6, g=.5); j.sound(1.1, 'boom', g=.35); j.sound(1.8, 'whoosh', d=1.8, a=900, b=260, p=.55, g=.55); j.sound(2.5, 'tick', g=.2); j.sound(3.35, 'boom', g=.7); j.sound(3.35, 'bell', n=81, g=.26)
 
 
-def missiles(j, target, name, n, down=0, a2='UA', word='ракет', cap=None, origins=None, kick='Удар', ic='missile', src=None):
-    """3. Ракеты и дроны: N траекторий к точке, счётчик растёт на каждом пуске. Откуда — только если источник назвал место."""
+def missiles(j, target, name, n, down=0, a2='UA', word='ракет', cap=None, origins=None, kick='Удар', ic='missile', src=None, seq=False):
+    """3. Ракеты и дроны: N траекторий к точке, счётчик растёт на каждом пуске. Откуда — только если источник назвал место.
+    seq — по порядку речи: сначала все пуски, потом сбитые, потом попадания (моменты — в j.beats, их ставит на слова j.pin)."""
     lon, lat = target; rng = np.random.default_rng(n * 7 + 1); I = j.add(icon(ic, 200), 0); pre = 1.15; gap = min(.24, 2.0 / max(1, n)); fl = 1.35
+    if seq: gap, fl = .9 / max(1, n - 1), 2.1
     j.kf(0, lon - 5, lat - 3, .95, .30, -.18); j.kf(1.5, lon + (0 if j.v else 0), lat, .40, .92, .02, .5 if j.v else .66, .66 if j.v else .64); j.f('drift', .045, .010); j.f('ap', 5); j.hi(a2, lon, lat, .35, .8); st = []
     for i in range(n):
         t0 = pre + i * gap + rng.uniform(-.03, .03)
@@ -55,15 +57,15 @@ def missiles(j, target, name, n, down=0, a2='UA', word='ракет', cap=None, o
         cut = 0
         if i in rng.permutation(n)[:0]: pass
         j.arc(o, (lon + rng.normal(0, .10), lat + rng.normal(0, .06)), h, t0, fl, s, I, cut); st.append(t0); j.sound(t0, 'launch', g=.16, pan=float(np.clip((o[0] - lon) / 9, -.8, .8)))
-    dn = sorted(np.random.default_rng(3).permutation(n)[:down].tolist()); c2 = []
+    dn = list(range(down)) if seq else sorted(np.random.default_rng(3).permutation(n)[:down].tolist()); c2 = []; hits = []
     k = 0; L = []
     for l in j.L:
         if l.startswith('arc '):
-            if k in dn: cut = .62 + .22 * ((k * 37) % 10) / 10; l = l.rsplit(' ', 1)[0] + ' %.3f' % cut; te = st[k] + fl * cut; c2.append(te); j.sound(te, 'pop', g=.18)
-            else: j.sound(st[k] + fl, 'boom', g=.42 if n <= 12 else .26)
+            if k in dn: cut = .60 + .16 * k / max(1, down) if seq else .62 + .22 * ((k * 37) % 10) / 10; l = l.rsplit(' ', 1)[0] + ' %.3f' % cut; te = st[k] + fl * cut; c2.append(te); j.sound(te, 'pop', g=.18)
+            else: hits.append(st[k] + fl); j.sound(st[k] + fl, 'boom', g=.42 if n <= 12 else .26)
             k += 1
         L.append(l)
-    j.L = L; j.f('steps', *sorted(st)); j.f('cnt', 0, n, pre - .1, 0, 0, 0, 1.0, 0); j.text('cap', cap or word, FS('SemiBold'), 54)
+    j.L = L; j.beats = {'launch': min(st), 'all': max(st), **({'down': min(c2), 'downed': max(c2)} if c2 else {}), **({'hit': min(hits), 'hits': max(hits)} if hits else {})}; j.f('steps', *sorted(st)); j.f('cnt', 0, n, pre - .1, 0, 0, 0, 1.0, 0); j.text('cap', cap or word, FS('SemiBold'), 54)
     if down: j.f('cnt2', *sorted(c2)); j.text('cap2', 'сбили', FS('SemiBold'), 50)
     j.title(kick, None, src=src); j.mark((lon, lat), .75, 1.1, 1); j.lab((lon, lat), name.upper(), None, 0, .8, 99, 1, 58)
 
