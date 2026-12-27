@@ -8,9 +8,9 @@ from maps import icon
 INK, RD = (242, 240, 234), (229, 57, 53)
 
 
-def count(j, n, ic, cap, kick, title=None, unit=None, per=1, per_t=None, src=None):
+def count(j, n, ic, cap, kick, title=None, unit=None, per=1, per_t=None, src=None, pre=None):
     """2. Счётчик: каждый предмет — одна штука (или per штук), число растёт вместе с ними."""
-    j.m('icon', icon(ic, 256), 0); j.f('n', n, per); j.title(kick, title, src=src); j.text('cap', cap, FS('SemiBold'), 54)
+    j.m('icon', icon(ic, 256), 0); j.f('n', n, per); j.title(kick, title, src=src); j.para('cap', cap); pre and j.text('pre', pre, FS('SemiBold'), 58)
     if unit: j.text('unit', unit, XB, 120)
     if per > 1: j.text('per', per_t or '1 знак = %d' % per, FS('Medium'), 40)
     nn = -(-n // per); TT = min(2.4, .5 + nn * .16)
@@ -32,9 +32,9 @@ def compare(j, a, b, na, nb, ratio, rcap, kick, title, dec=0, src=None):
     j.sound(.5, 'rise', d=1.1, f0=200, f1=200 + 500 * a / max(a, b), g=.22); j.sound(1.35, 'rise', d=1.4, f0=200, f1=200 + 700 * b / max(a, b), g=.28); j.sound(2.75, 'boom', g=.6); j.sound(3.05, 'boom', g=.5); j.sound(3.05, 'bell', n=81, g=.26)
 
 
-def money(j, v, cur, unit, cap, conv=(), dec=1, kick='Деньги', before=True, src=None):
+def money(j, v, cur, unit, cap, conv=(), dec=1, kick='Деньги', before=True, src=None, pre=None):
     """12. Деньги: монеты ложатся в стопки, сумма и во что она переводится."""
-    j.f('v', v, dec, ord({'$': '$', '€': 'e', '₴': 'h'}[cur]), 1 if before else 0); j.text('unit', unit, XB, 120); j.text('cap', cap, FS('SemiBold'), 52); [j.text('c%d' % i, c, FS('Medium'), 46) for i, c in enumerate(conv)]; j.title(kick, None, src=src); j.f('acc', 1, .42, .08, 1, .78, .42); rng = np.random.default_rng(3)
+    j.f('v', v, dec, ord({'$': '$', '€': 'e', '₴': 'h'}[cur]), 1 if before else 0); unit and j.text('unit', unit, XB, 120); j.para('cap', cap, None, 52); pre and j.text('pre', pre, FS('SemiBold'), 58); [j.text('c%d' % i, c, FS('Medium'), 46) for i, c in enumerate(conv)]; j.title(kick, None, src=src); j.f('acc', 1, .42, .08, 1, .78, .42); rng = np.random.default_rng(3)
     for i in range(26): j.sound(.35 + .2 + 2.1 * i / 26, 'coin', g=float(rng.uniform(.10, .20)), pan=float(rng.uniform(-.6, .6)), f=float(rng.uniform(.9, 1.25)))
     j.sound(2.55, 'boom', g=.6); j.sound(2.55, 'bell', n=79, g=.24)
 
@@ -53,12 +53,20 @@ def growth(j, xs, ys, unit, kick, title, base=0, dec=0, src=None):
     j.sound(2.9, 'boom', g=.7); j.sound(2.3, 'whoosh', d=1.3, a=700, b=300, p=.5, g=.35)
 
 
-def quote(j, text, key, who, role, kick='Цитата', src=None, speed=None):
-    """5. Цитата: слова появляются по одному (в монтаже — ровно по голосу), главная фраза — под маркером."""
-    w = 950 if j.v else 1560
+def quote(j, text, key, who, role, kick='Цитата', src=None, speed=None, top=None):
+    """5. Цитата: слова появляются по одному (в монтаже — ровно по голосу), главная фраза — под маркером. top — короткие: автор сверху и сразу, слова ниже,
+    справа место под кнопки площадки. Моменты слов — j.beats['w']: [(когда слово встало, слово)]."""
+    w = (950 if top is None else 850) if j.v else 1560; f0 = lambda t, z, m: min(z, int(z * m / max(1, font(FS('Bold'), z).getlength(t)))); rh = 0
+    if top is not None: j.text('who', who, FS('Bold'), max(34, f0(who, 56, 560))); rh = (j.para('role', role, FS('Medium'), 42, 820, 2) + 56) if role else 0
+    hmax = j.H * (.52 if j.v else .50) if top is None else 1395 - (top + 60 + rh + 60)
+    best = None
     for z in range(104 if j.v else 112, 40, -3):
-        L, q = wrap('«%s»' % text, FS('Bold'), w, [z], 9 if j.v else 6); lh = int(z * 1.24)
-        if font(FS('Bold'), z).getlength(max(L, key=len)) <= w * 1.02 and len(L) * lh <= j.H * (.52 if j.v else .50): break
+        L, bad = (wrap('«%s»' % text, FS('Bold'), w, [z], 9 if j.v else 6)[0], 0) if top is None else flow('«%s»' % text, font(FS('Bold'), z), w); lh = int(z * 1.24)
+        if max(font(FS('Bold'), z).getlength(l) for l in L) <= w * 1.02 and len(L) * lh <= hmax:
+            if top is None: break
+            if best is None or z / 100 - 2.2 * bad > best[0]: best = (z / 100 - 2.2 * bad, z, L)      # чуть мельче, зато строки ровные
+            if z < best[1] * .8: break
+    if best: z, L = best[1:]; lh = int(z * 1.24)
     f = font(FS('Bold'), z); x, y = [], []; ks = key.split(); flat = [q for l in L for q in l.split()]; cl = lambda s: re.sub(r'[«».,!?:;—]', '', s).lower(); kw = [cl(k) for k in ks]; st = next((i for i in range(len(flat)) if [cl(q) for q in flat[i:i + len(kw)]] == kw), -1); n = 0; hl, boxes = [], []
     for r, l in enumerate(L):
         cx_ = 0.; hx = None
@@ -67,7 +75,10 @@ def quote(j, text, key, who, role, kick='Цитата', src=None, speed=None):
             if on: hx = (hx[0] if hx else cx_, cx_ + f.getlength(q))
             cx_ += f.getlength(q + ' '); n += 1
         if hx: boxes += [hx[0] - 14, r * lh - z * .86, hx[1] - hx[0] + 28, z * 1.12]
-    TT = speed or max(1.5, min(3.2, n * .15)); hgt = len(L) * lh; oy = (j.H * (.45 if j.v else .475)) - hgt / 2 + z * .8; j.f('nw', n, TT); [j.f(k, *v) for k, v in (('wx', x), ('wy', y), ('wh', hl))]; boxes and j.f('hb', *boxes); j.f('org', 64 if j.v else 150, oy, hgt + 46); j.text('who', who, FS('Bold'), 54); j.text('role', role, FS('Medium'), 40); j.m('qm', *mask('“', font(XC, 420))); j.title(kick, None, src=src)
+    TT = speed or max(1.5, min(3.2, n * .15)); hgt = len(L) * lh; oy = (j.H * (.45 if j.v else .475)) - hgt / 2 + z * .8 if top is None else top + 60 + rh + 60 + min(120, (hmax - hgt) * .4) + z * .8; j.f('nw', n, TT); [j.f(k, *v) for k, v in (('wx', x), ('wy', y), ('wh', hl))]; boxes and j.f('hb', *boxes); j.f('org', (64 if top is None else j.x0) if j.v else 150, oy, hgt + 46); j.beats = {'w': [(.45 + TT * i / n + .14, q) for i, q in enumerate(flat)]}
+    if top is None: j.text('who', who, FS('Bold'), 54); j.text('role', role, FS('Medium'), 40)
+    else: j.f('whoy', top + 46, .05, 48 + rh if rh else 56); j.f('sung', .17)
+    j.m('qm', *mask('“', font(XC, 420))); j.title(kick, None, src=src)
     for i in range(n): j.sound(.45 + TT * i / n, 'tick', f=900, g=.05)
     j.sound(.45 + TT + .22, 'swipe', g=.35); j.sound(.45 + TT + .45, 'boom', g=.5)
 

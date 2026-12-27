@@ -1,0 +1,542 @@
+"""sceny.py — «Сцены по словам» коротких (27.12.2026, задача 92, переключатель fx_scenes).
+
+Вместо неподвижной карточки — живая сцена из worker/scenes, и её моменты встают на слова ведущего: сказал «Пюхяярви» — камера долетела
+до Пюхяярви, сказал «тридцать» — число досчитало, сказал «сбили» — ракеты сбиты, слова цитаты загораются под голос.
+
+Берутся только свои вставки сценария — карта, цифра, цитата; фото, видео и скрины из источников не трогаем. Данные — из самой вставки и из её
+фразы, ничего сверх сказанного: откуда летели ракеты, сцена не показывает, цель — только если место названо. Не вышло — остаётся прежняя карточка.
+
+facts(script, plan) — что известно о метках: в план (его же правит монтажный стол);  put(segs, plan, …) — сцены ровно под длину кадров."""
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [p for p in (HERE, os.path.join(HERE, 'scenes')) if p not in sys.path]
+
+FPS = 30
+KINDS = ('map', 'number', 'quote')
+SAD = re.compile(r'погиб|убит|ранен|жертв|смерт|умер|трагед|похорон|казн|пытк|изнасил|детей|ребен|ребён', re.I)      # о людях и беде — без звона и щелчков
+WEAP = (('missile', re.compile(r'\bракет|баллист|искандер|кинжал|циркон|калибр|томагавк', re.I)), ('drone', re.compile(r'дрон|беспилотн|шахед|бпла|геран', re.I)))
+THING = WEAP + (('plane', re.compile(r'самол|истребит|рейс|\bf-?\d\d|\bф-16|миг-\d|\bсу-\d', re.I)), ('house', re.compile(r'\bдом(а|ов|е)?\b|многоэтаж|квартир', re.I)),
+                ('man', re.compile(r'депутат|голос|пленн|человек|люд(ей|и)\b|солдат|военн|студент', re.I)))
+DOWN = re.compile(r'сбил|сбит|перехвач|перехватил|уничтож|обезвре|подавлен|подавил', re.I)
+HIT = re.compile(r'попал|попадан|прилет|прилёт|достиг|поразил|взрыв|удар', re.I)
+FIRE = re.compile(r'выпуст|запуст|применил|атаков|летел|пустил|ударил|обстрел', re.I)
+PRE = (('почти', r'почти'), ('около', r'около|примерно|порядка|≈|~'), ('более', r'более|больше|свыше|>'), ('до', r'до'), ('не менее', r'не менее|минимум|как минимум'), ('меньше', r'меньше|менее|<'))
+CUR = (('$', r'\$|долл\w*|usd'), ('€', r'€|евро|eur'), ('₴', r'₴|грн\.?|грив\w*|uah'))
+SCALE = (('тыс.', r'тыс\w*\.?'), ('млн', r'млн\.?|миллион\w*'), ('млрд', r'млрд\.?|миллиард\w*'), ('трлн', r'трлн\.?|триллион\w*'))
+
+
+# ---------- что известно о вставках ----------
+def sentences(t):
+    return [x.strip() for x in re.split(r'(?<=[.!?…])["»”]?\s+(?=[«"A-ZА-ЯЁ0-9$€])', t) if x.strip()]
+
+
+def facts(script, plan=None):
+    """Метка → данные вставки, её фраза и место сюжета. Только карта, цифра и цитата."""
+    out, geo = {}, {}
+    for s in (plan or {}).get('stories') or []:
+        if isinstance(s.get('si'), int):
+            geo[s['si']] = s.get('geo')
+    ins = {str(x.get('marker') or ''): x for x in script.get('inserts') or [] if isinstance(x, dict)}
+    for si, g in enumerate(script.get('segments') or []):
+        t = str(g.get('text') or '')
+        for m in re.finditer(r'\[(\d+)\]', t):
+            x = ins.get(m.group(1))
+            if not x or x.get('kind') not in KINDS:
+                continue
+            S = sentences(re.sub(r'\s*\[\d+\]', '', t[:m.start()]))
+            f = {k: x.get(k) for k in ('kind', 'place', 'region', 'country', 'cc', 'lat', 'lon', 'from_place', 'from_lat', 'from_lon', 'strike', 'number', 'label', 'sub',
+                                       'quote', 'person', 'kicker') if x.get(k) not in (None, '', [], False)}
+            out[m.group(1)] = dict(f, si=si, phrase=S[-1] if S else '', before=S[-2] if len(S) > 1 else '', head=str(g.get('heading') or ''), geo=geo.get(si))
+    return out
+
+
+def number(s):
+    """«почти 30», «$1,6 млрд», «131,7%», «4200+», «129 км/ч» → из чего состоит число. Два числа и больше — не наше дело (None)."""
+    t = ' ' + re.sub(r'[\u00a0\u202f\u2009]', ' ', str(s or '')).strip().lower() + ' '
+    t = re.sub(r'\b[a-zа-яё]{1,4}-\d+[a-zа-яё]*\b', ' ', t)           # F-16, Х-101 — имя, а не число
+    N = re.findall(r'\d+(?: \d{3})*(?:[.,]\d+)?', t)
+    if len(N) != 1 or re.search(r'[-−–]\s*\d', t) or re.search(r'\d\s*(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр|год|г\.)', t):
+        return None                      # два числа, минус, дата — остаётся карточка
+    raw = N[0]
+    r = {'raw': raw, 'v': float(raw.replace(' ', '').replace(',', '.')), 'dec': len(re.split(r'[.,]', raw)[1]) if re.search(r'[.,]', raw) else 0, 'pre': None, 'cur': None, 'scale': None}
+    a, b = t.split(raw, 1)
+    r['pct'], r['plus'] = bool(re.match(r'\s*(%|процент)', b)), bool(re.match(r'\s*\+', b))
+    b = re.sub(r'^\s*(%|процент\w*|\+)', ' ', b)
+    for k, p in PRE:
+        if re.search(r'(^|\s)(%s)\s*$' % p, re.sub(r'[$€₴]', '', a)):
+            r['pre'] = k
+            break
+    for k, p in CUR:
+        if re.search(r'(%s)' % p, a) or re.search(r'(^|\s)(%s)' % p, b):
+            r['cur'] = k
+            a, b = re.sub(p, ' ', a), re.sub(p, ' ', b)
+            break
+    for k, p in SCALE:
+        if re.match(r'\s*(%s)(\s|$)' % p, b):
+            r['scale'] = k
+            b = re.sub(r'^\s*(%s)' % p, ' ', b)
+            break
+    r['unit'] = b.strip() or None
+    return r
+
+
+def icon_of(*texts):
+    for t in texts:
+        for k, p in THING:
+            if t and p.search(t):
+                return k
+    return None
+
+
+def shot_down(phrase, n):
+    """Сколько сбили — если это число сказано в той же фразе рядом со словом «сбили»."""
+    for part in re.split(r'[,;.:!?—–]|\s(?:а|но|и)\s', re.sub(r'(\d) (\d{3})', r'\1\2', phrase)):      # «7 сбили, 3 попали» — число из той же части фразы
+        W = re.findall(r'[0-9]+|[A-Za-zА-Яа-яЁё-]+', part)
+        i = next((k for k, w in enumerate(W) if DOWN.search(w)), None)
+        N = [(abs(k - i), int(w)) for k, w in enumerate(W) if w.isdigit() and 0 < int(w) < n] if i is not None else []
+        if N and min(N)[0] <= 4:
+            return min(N)[1]
+        if i is not None and 'не' not in [w.lower() for w in W[max(0, i - 2):i]] and (re.search(r'\bвс[её]\b', part) or str(n) in W):      # «сбили больше 30 таких ракет» — сбиты все, о ком речь
+            return n
+    return 0
+
+
+# ---------- слова ведущего ----------
+class Said:
+    """Слова кадра: секунды — от его начала."""
+    def __init__(s, words, t0, t1):
+        s.t0, s.L = t0, t1 - t0
+        s.W = [(float(w[0]) - t0, float(w[1]) - t0, str(w[2])) for w in words or [] if len(w) >= 3 and float(w[1]) > t0 - .25 and float(w[0]) < t1 + .1]
+
+    def rx(s, p, frm=0):
+        return next((i for i in range(frm, len(s.W)) if p.search(s.W[i][2])), None)
+
+    def num(s, raw):
+        """Где сказано число: (номер первого слова, номер последнего — вместе с «миллиарда долларов»)."""
+        import ear as ME
+        want = ME.tokens(str(raw).split()[0])
+        T, R = ME.tokens_of([w for _, _, w in s.W])
+        k = next((R[i] for i, x in enumerate(T) if want and x == want[0]), None)
+        if k is None:
+            return None
+        e = k
+        while e + 1 < len(s.W) and re.match(r'(тысяч|миллион|миллиард|триллион|процент|доллар|евро|гривен|гривн|километр|метр|\d{3}$)', re.sub(r'[^0-9a-zа-яё]', '', s.W[e + 1][2].lower())):
+            e += 1
+        return k, e
+
+    def name(s, name):
+        """Где названо место: по началу слова («Киеве», «Ореховском»)."""
+        import ear as ME
+        q = [x for x in re.split(r'[\s-]+', re.sub(r'[^0-9a-zа-яё\s-]', '', str(name or '').lower().replace('ё', 'е'))) if len(x) > 2]
+        if not q:
+            return None
+        k = max(4, len(q[0]) - 2)
+        for i, (_, _, w) in enumerate(s.W):
+            x = re.sub(r'[^0-9a-zа-яё-]', '', w.lower().replace('ё', 'е'))
+            if len(x) >= 3 and (x[:k] == q[0][:k] or (len(q[0]) > 4 and ME.like(x, q[0]) >= .78)):
+                return i
+        return None
+
+
+# ---------- какая сцена ----------
+def city_said(f):
+    """Город, названный в самой фразе или строкой раньше, — цель ракет. Страна или область целью не считаются."""
+    import places
+    for t in (f.get('phrase'), f.get('before')):
+        C = [x for x in places.scan(re.sub(r'«[^»]*»', ' ', t or '')) if x[1] == 'city']
+        if len({x[2] for x in C}) == 1:
+            return C[0][2], C[0][3], C[0][4], C[0][5]
+    return None
+
+
+def way(f):
+    """«Из Варшавы в Киев» — откуда и куда, если во фразе ровно два города с такими предлогами: ((имя, долгота, широта, страна), (…)) или None."""
+    import places
+    t = re.sub(r'\s+', ' ', f.get('phrase') or '')
+    C = [(p, n, lo, la, cc) for p, k, n, lo, la, cc in places.scan(t) if k == 'city']
+    if len({c[1] for c in C}) != 2 or len(C) != 2:
+        return None
+    pr = [(re.findall(r'[а-яё-]+', t[:c[0]].lower()) or [''])[-1] for c in C]
+    a = next((c for c, q in zip(C, pr) if q in ('из', 'от', 'с', 'со')), None)
+    b = next((c for c, q in zip(C, pr) if q in ('в', 'на', 'до', 'к', 'по', 'под')), None)
+    if not a or not b or a is b:
+        return None
+    return tuple((nice(c[1], t), c[2], c[3], (c[4] or places.country_at(c[2], c[3]) or 'UA')) for c in (a, b))
+
+
+def nice(label, t=''):
+    return re.sub(r'(^|[\s-])([а-яёa-z])', lambda m: m.group(1) + m.group(2).upper(), str(label).lower()) if str(label).isupper() else str(label)
+
+
+def flying(f):
+    """Сколько ракет или дронов летело: (сколько, что, подпись, «почти») — из цифры вставки или из фразы рядом с картой."""
+    if f['kind'] == 'number':
+        n = number(f.get('number'))
+        if not n or n['cur'] or n['pct'] or n['dec'] or n['scale'] or n['unit'] and not icon_of(n['unit']):
+            return None
+        for k, p in WEAP:
+            if p.search(str(f.get('label') or '') + ' ' + (n['unit'] or '')):
+                return int(n['v']), k, str(f.get('label') or n['unit']), n['pre'], n['raw']
+        return None
+    for P in (f.get('phrase'), f.get('before')):       # число могло быть строкой раньше: «Выпустили 10 ракет. Семь сбили»
+        r = rockets(P)
+        if r:
+            return r
+    return None
+
+
+def rockets(P):
+    P = re.sub(r'(\d) (\d{3})', r'\1\2', P or '')
+    m = re.search(r'(?:(почти|около|более|больше|свыше|до|примерно)\s+)?(?<![\d-])(\d{1,4})\s+((?:[а-яё-]+\s+){0,3}?)(ракет\w*|дрон\w*|беспилотник\w*|шахед\w*|бпла)', P, re.I)
+    if not m:
+        return None
+    pre = next((k for k, p in PRE if m.group(1) and re.fullmatch(p, m.group(1).lower())), None)
+    return int(m.group(2)), 'missile' if m.group(4).lower().startswith('ракет') else 'drone', (m.group(3) + m.group(4)).strip(), pre, m.group(2)
+
+
+def kick_of(f):
+    """Рубрика над числом — только своя у вставки. Место сюжета сюда не берём: «4200 детей» с начала войны — это не «Винница»."""
+    return str(f.get('kicker') or '').strip()[:22] or None
+
+
+def scene(f, said, top=None):
+    """Данные вставки и слова → (имя сцены, что рисовать, какие моменты на какие секунды, с какой секунды сцены начать). None — оставить карточку."""
+    if f['kind'] == 'quote':
+        return quote_(f, said, top)
+    fly = flying(f)
+    if fly:
+        n, ic, cap, pre, raw = fly
+        w = way(f)
+        c = (f['place'].split(',')[0], float(f['lon']), float(f['lat']), str(f.get('cc') or 'UA')) if f['kind'] == 'map' and f.get('lat') and f.get('place') else w[1] if w else city_said(f)
+        if c and 1 < n <= 40:
+            return missiles_(f, said, c, n, ic, cap, pre, raw, [w[0][1:3]] if w and w[1][0].lower()[:4] == c[0].lower()[:4] else None)
+        if 1 < n <= 60:
+            return count_(f, said, n, ic, cap, pre, raw)
+    if f['kind'] == 'map':
+        return map_(f, said)
+    return number_(f, said)
+
+
+def tidy(t, n=64):
+    t = re.sub(r'\s+', ' ', str(t or '')).strip(' .,;:—–-')
+    return t if len(t) <= n else t[:n].rsplit(' ', 1)[0].rstrip(' ,;:—–-') + '…'
+
+
+def at_num(said, raw, lo=.9):
+    """Секунда, когда число договорили."""
+    k = said.num(raw)
+    return max(lo, said.W[k[1]][1] - .06) if k else None
+
+
+def missiles_(f, said, c, n, ic, cap, pre, raw, orig=None):
+    down = shot_down(f.get('phrase') or '', n) or shot_down(f.get('before') or '', n)
+    k, w = said.num(raw), said.W
+    a = w[k[0]][0] - .12 if k else (lambda i: w[i][0] if i is not None else None)(said.rx(FIRE))
+    d = said.rx(DOWN) if down else None
+    h = said.rx(HIT, (d if d is not None else k[1] if k else 0) + 1)
+    t0 = max(.55, a if a is not None else .9)
+    fly = max(1.7, min(4.2, (w[d][0] - t0) / .60 if d is not None and w[d][0] > t0 else (w[h][0] - t0) if h is not None and w[h][0] > t0 else 2.1))      # летят столько, сколько он до «сбили» говорит
+
+    def pins(j):
+        B, P = j.beats, []
+        if a is not None:
+            P += [(B['launch'], t0), (B['all'], t0 + .85)]
+        if d is not None:
+            P += [(B['down'], w[d][0]), (B['downed'], w[d][0] + .9)]
+        if h is not None and 'hit' in B:
+            P += [(B['hit'], w[h][0] + .05)]
+        return P
+    return 'missiles', 3.4 + fly + 1.0, lambda j: _m().missiles(j, (c[1], c[2]), c[0], n, down, c[3] or 'UA', cap=tidy(cap), kick=kick_of(f), ic=ic, seq=True, pre=pre, origins=orig, fly=fly), pins, 0.
+
+
+def count_(f, said, n, ic, cap, pre, raw):
+    e = at_num(said, raw)
+    return 'count', 5.2, lambda j: _p().count(j, n, ic, tidy(cap), kick_of(f), pre=pre), lambda j: [(j.beat(), e)] if e else [], 0.
+
+
+def map_(f, said):
+    from lib import data
+    try:
+        lat, lon = float(f['lat']), float(f['lon'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    a2, city = str(f.get('cc') or '').upper(), str(f.get('place') or '').split(',')[0].strip()
+    from lib import META
+    if not city or a2 not in META:
+        return None
+    w = way(f)
+    if f.get('from_lat') and f.get('from_lon') and f.get('from_place'):
+        A, na = (float(f['from_lon']), float(f['from_lat'])), str(f['from_place']).split(',')[0].strip()
+    elif w and any(x[0].lower()[:4] == city.lower()[:4] for x in w):
+        (na, *A), (city, lon, lat) = w[0][:3], w[1][:3]
+    else:
+        A = None
+    if A:
+        A = (float(A[0]), float(A[1]))
+        ia, ib = said.name(na), said.name(city)
+        return 'route', 6.2, lambda j: _m().route(j, A, (lon, lat), na, city, 'по прямой', kick=kick_of(f)), \
+            lambda j: [(.45, said.W[ia][0])] * (ia is not None) + [(3.2, said.W[ib][0] + .1)] * (ib is not None), 0.
+    reg = str(f.get('region') or '').strip()
+    R = [r['n'] for r in data('admin1') if r['a2'] == a2 and reg and r['n'].lower()[:7] == reg.lower()[:7]]
+    reg = R[0] if len(R) == 1 and city.lower()[:4] != reg.lower()[:4] else None
+    land = next((c['n'] for c in data('countries') if c['a2'] == a2), None) or str(f.get('country') or '')
+    i, r, c = said.name(city), said.name(reg) if reg else None, said.name(land)
+    t = said.W[i][0] + .12 if i is not None else min(2.3, said.L * .45)
+    start = max(0., min(1.3, 3.35 - max(1.15, t) * 1.7))      # место названо сразу — начинаем уже над страной
+
+    def pins(j):
+        B, P = j.beats, []
+        if c is not None and (i is None or c < i):
+            P.append((B['land'], said.W[c][0]))
+        if r is not None and 'reg' in B and (i is None or r < i):
+            P.append((B['reg'], said.W[r][0]))
+        return P + [(B['city'], max(1.1, t))]
+    return 'flyto', 5.6, lambda j: _m().flyto(j, lon, lat, city, a2, reg, land or None), pins, start
+
+
+def number_(f, said):
+    n = number(f.get('number'))
+    if not n:
+        return None
+    lab, e, pre = tidy(f.get('label') or f.get('sub')), at_num(said, n['raw']), n['pre']
+    if not lab:
+        return None
+    one = lambda j: [(j.beat(), e)] if e else []  # noqa: E731
+    if n['cur'] and not n['plus'] and not n['unit'] and n['v'] < 100000:
+        big = len(n['raw']) + (4 if n['scale'] else 0)
+        return 'money', 5.2, lambda j: (_p().money(j, n['v'], n['cur'], n['scale'], lab, dec=n['dec'], kick=kick_of(f), before=n['cur'] != '₴', pre=pre), j.f('sc', min(1., 7.6 / max(1, big)))), one, 0.
+    if n['cur']:
+        return None
+    if n['pct'] and 0 < n['v'] <= 100 and not n['plus'] and not pre:
+        return 'percent', 5.0, lambda j: _p().percent(j, n['v'], lab, [], kick_of(f), None, dec=n['dec']), one, 0.
+    ic = icon_of(lab, n['unit'])
+    whole = not (n['dec'] or n['scale'] or n['pct'] or n['plus'])
+    if whole and ic and 1 < n['v'] <= 60 and not (ic == 'man' and SAD.search(lab)):
+        return 'count', 5.2, lambda j: _p().count(j, int(n['v']), ic, tidy(((n['unit'] or '') + ' ' + lab).strip()), kick_of(f), pre=pre), one, 0.
+    unit = ' '.join(x for x in (n['scale'], n['unit']) if x) or None
+    if unit and len(unit) > 12:
+        return None
+    return 'number', 4.8, lambda j: _p().number(j, n['v'], lab, kick_of(f), pre=pre, unit=unit, suf='%' if n['pct'] else '+' if n['plus'] else '', dec=n['dec']), one, 0.
+
+
+def quote_(f, said, top=None):
+    import ear as ME
+    q = re.sub(r'\s+', ' ', str(f.get('quote') or '')).strip(' «»"“”')
+    n = len(q.split())
+    if not 2 <= n <= 60:
+        return None
+    who, _, role = str(f.get('label') or f.get('person') or '').partition(',')
+    Q = q.split()
+    a, ra = ME.tokens_of(Q)
+    b, rb = ME.tokens_of([w for _, _, w in said.W])
+    M = {}
+    for x, y in ME.pair(a, b, free=False) if a and b else []:
+        if x >= 0 and y >= 0:
+            M.setdefault(ra[x], rb[y])
+    ok = len(M) >= 3 and len(M) >= .55 * (max(M) - min(M) + 1)       # сказана вся цитата или её конец — слова до этого уже стоят
+    hide = None
+    if ok:
+        i0, i1 = min(M), max(M)
+        hide = (said.W[M[i0]][0] - .02, said.W[M[i1]][1] + .05)
+
+    def pins(j):
+        if not ok:
+            return []
+        P = []
+        for i in sorted(M):
+            t = said.W[M[i]][0] + .06
+            if not P or t > P[-1][1] + .02:
+                P.append((j.beats['w'][i][0], t))
+        k = max(1, -(-len(P) // 20))
+        return P[::k] if P[-1] in P[::k] else P[::k] + [P[-1]]
+
+    def start(j):
+        """Кадр начался посреди цитаты — уже сказанные слова стоят сразу."""
+        i = min(M) if ok else 0
+        return max(0., j.beats['w'][i][0] - .35) if i > 0 else 0.
+    return 'quote', None, lambda j: _p().quote(j, q, '', who.strip() or 'Цитата', role.strip(), None, top=top or 300), pins, start, hide
+
+
+def _m():
+    import maps
+    return maps
+
+
+def _p():
+    import plain
+    return plain
+
+
+# ---------- рисуем ----------
+def job(f, words, t0, t1, d, top=None, tail=.5):
+    """Задание сцены для кадра t0…t1 (секунды ролика) в папке d → (задание, имя, когда субтитры не нужны) или None."""
+    import lib
+    said = Said(words, t0, t1)
+    r = scene(f, said, top)
+    if not r:
+        return None
+    name, dur, draw, pins, start = r[:5]
+    out = t1 - t0 + tail
+    kinds = {'missiles': 'map', 'flyto': 'map', 'route': 'map', 'number': 'num'}
+    if dur is None:
+        dur = 1.2 + max(1.5, min(3.2, len(str(f.get('quote')).split()) * .15)) + 1.2
+    j = lib.Job(kinds.get(name, name), dur, True, d)
+    j.x0 = 70
+    j.f('x0', 70)
+    j.f('yt', (top or 300) + 22)
+    draw(j)
+    if name == 'quote':
+        j.ev = []
+        j.sound(0, 'whoosh', d=.8, a=300, b=900, p=.5, g=.35)
+    if SAD.search(' '.join(str(f.get(k) or '') for k in ('label', 'phrase', 'sub'))) or f.get('strike') and name == 'flyto':
+        j.ev = [dict(e, g=round(e.get('g', .3) * .7, 3)) for e in j.ev if e['k'] in ('boom', 'whoosh', 'launch', 'pop')]
+    j.pin(out, pins(j), start=start(j) if callable(start) else start, **({'lo': .12, 'hi': 6.} if name == 'quote' else {}))
+    j.save()
+    return j, name, (r[5] if len(r) > 5 else None)
+
+
+def key(d, n):
+    h = hashlib.sha1(('сцены 1 %d ' % n).encode())
+    import make
+    h.update(make.version().encode())
+    for x in sorted(os.listdir(d)):
+        with open(os.path.join(d, x), 'rb') as f:
+            h.update(x.encode() + f.read())
+    return h.hexdigest()[:16]
+
+
+def clip(d, sec, cache):
+    """Папка задания → (ролик 1080×1920 без звука, звук) — из кэша, если уже нарисованы."""
+    import make
+    import zvuk
+    n = int(round(sec * FPS))
+    k = key(d, n)
+    mp4, wav = os.path.join(cache, 'sc_%s.mp4' % k), os.path.join(cache, 'sc_%s.wav' % k)
+    if os.path.isfile(mp4) and os.path.isfile(wav):
+        return mp4, wav
+    B = make.ready()
+    zvuk.scene(d)
+    tmp = mp4[:-4] + '.tmp.mp4'
+    r = subprocess.Popen([os.path.join(B, 'scenev'), '0', str(n)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, 'JOB': d, 'GEO': B})
+    f = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '1080x1920', '-r', str(FPS), '-i', '-', '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p',
+                        '-c:v', 'libx264', '-crf', '14', '-preset', 'ultrafast', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-an', '-frames:v', str(n), tmp], stdin=r.stdout, stderr=subprocess.PIPE)
+    r.stdout.close()
+    r.wait()
+    if f.returncode or r.returncode:
+        raise RuntimeError('сцена не нарисовалась: ' + (f.stderr or b'').decode('utf-8', 'replace')[-200:])
+    os.replace(os.path.join(d, 'sound.wav'), wav)
+    os.replace(tmp, mp4)
+    return mp4, wav
+
+
+def whole(f):
+    """Что сцена показывает целиком: цитату или «Выпустили 10 ракет. Семь сбили» — если это несколько предложений."""
+    if f['kind'] == 'quote':
+        return str(f.get('quote') or '')
+    if f['kind'] == 'map' and f.get('before') and not rockets(f.get('phrase')) and rockets(f['before']):
+        return f['before'] + ' ' + f['phrase']
+    return ''
+
+
+def from_start(segs, i, f, words, least=2.0, most=9.0):
+    """Цитата из нескольких предложений: кадр начинался с последнего из них. Берём время у ведущего перед ней — и слышно, и видно её целиком."""
+    s, p = segs[i], segs[i - 1] if i else None
+    if not p or p.get('insert') or abs(float(p['t1']) - float(s['t0'])) > .02:
+        return
+    import ear as ME
+    t0, t1 = float(s['t0']), float(s['t1'])
+    W = [w for w in words if len(w) >= 3 and max(float(p['t0']), t1 - most) - .1 <= float(w[0]) < t1]
+    a, ra = ME.tokens_of(re.sub(r'[«»"“”]', ' ', whole(f)).split())
+    b, rb = ME.tokens_of([w[2] for w in W])
+    M = {}
+    for x, y in ME.pair(a, b, free=False) if a and b else []:
+        if x >= 0 and y >= 0:
+            M.setdefault(ra[x], rb[y])
+    if len(M) < 4 or min(M) > 2 or len(M) < .6 * (max(M) + 1):
+        return
+    t = max(float(W[M[min(M)]][0]) - .3, t1 - most)
+    q = segs[i - 2] if i > 1 and not segs[i - 2].get('insert') and abs(float(segs[i - 2]['t1']) - float(p['t0'])) < .02 else None
+    if t - float(p['t0']) < least and q and t - float(q['t0']) >= 2 * least:        # ведущему перед сценой мало места — делим поровну с его прошлым планом
+        q['t1'] = p['t0'] = round((float(q['t0']) + t) / 2 * FPS) / FPS
+    t = round(max(t, float(p['t0']) + least) * FPS) / FPS
+    if t < t0 - .2:
+        p['t1'] = s['t0'] = t
+
+
+def put(segs, plan, cache, check=None, plates=(), tick=None):
+    """Кадры со своими вставками → сцены. segs правит на месте; check(segs) → план годится (лица ведущего хватает). plates — [(с, по, низ плашки)].
+    Возвращает (звуки [{t0, wav}], итог)."""
+    F, words, t_ = plan.get('facts') or {}, plan.get('words') or [], time.time()
+    for i, s in enumerate(segs):
+        f = F.get(str((s.get('insert') or {}).get('marker') or ''))
+        if f and whole(f) and s.get('layout') in ('card', 'window'):
+            was = [(x['t0'], x['t1']) for x in segs]
+            try:
+                from_start(segs, i, f, words)
+                bad = check and not check(segs)
+            except Exception:  # noqa — кадр прежней длины
+                bad = True
+            if bad:
+                for x, (p, q) in zip(segs, was):
+                    x['t0'], x['t1'] = p, q
+    os.makedirs(cache, exist_ok=True)
+    jobs, skip = [], []
+    with tempfile.TemporaryDirectory(prefix='sc_', dir=cache) as D:
+        for i, s in enumerate(segs):
+            mk = str((s.get('insert') or {}).get('marker') or '')
+            f = F.get(mk)
+            if not f or s.get('layout') not in ('card', 'window', 'split', 'voice') or (s['insert'].get('kind') == 'video' and not s['insert'].get('own')) \
+                    or s['insert'].get('kind') in ('image', 'screenshot') and s['insert'].get('source'):
+                continue                 # на месте карты или цифры стоит настоящее фото или видео — оно важнее
+            a, b = float(s['t0']), float(s['t1'])
+            top = max([int(y) + 24 for p, q, y in plates if p < b - .05 and q > a + .05] or [0]) or None
+            try:
+                d = os.path.join(D, '%03d' % i)
+                r = job(f, words, a, b, d, top)
+            except Exception as e:  # noqa — эта вставка остаётся карточкой
+                r = None
+                skip.append([mk, str(e)[:140]])
+            if r:
+                jobs.append((i, d, b - a + .5, r[1], r[2]))
+            elif not skip or skip[-1][0] != mk:
+                skip.append([mk, 'карточка подходит больше'])
+
+        def one(q):
+            try:
+                x = clip(q[1], q[2], cache)
+            except Exception as e:  # noqa
+                x = None
+                skip.append([segs[q[0]]['insert'].get('marker'), str(e)[:140]])
+            tick and tick()
+            return x
+        with ThreadPoolExecutor(max(1, min(len(jobs) or 1, os.cpu_count() or 2))) as ex:
+            R = list(ex.map(one, jobs))
+    snd, done = [], []
+    for (i, _, _, name, hide), r in zip(jobs, R):
+        if not r:
+            continue
+        s = segs[i]
+        old = (dict(s), s.get('insert'))
+        s['insert'] = {'path': r[0], 'kind': 'video', 'own': True, 'mute': True, 'ss': 0.0, 'marker': s['insert'].get('marker'), 'scene': name}
+        s['layout'] = s['layout'] if s['layout'] == 'window' and name in ('flyto', 'route') else 'card'
+        s.pop('window', None)
+        if check and not check(segs):          # лица ведущего стало меньше половины — с ведущим в кружке, не помогло — как было
+            s['layout'] = 'window'
+            if name not in ('flyto', 'route') or not check(segs):
+                s.clear()
+                s.update(old[0])
+                skip.append([str((old[1] or {}).get('marker')), 'не хватает лица ведущего'])
+                continue
+        if hide:
+            s['nosub'] = [round(float(s['t0']) + hide[0], 3), round(float(s['t0']) + hide[1], 3)]
+        snd.append({'t0': float(s['t0']), 'wav': r[1], 'len': float(s['t1']) - float(s['t0']), 'scene': name})
+        done.append([s['insert']['marker'], name])
+    return snd, {'n': len(done), 'scenes': done, 'skip': skip[:12], 'secs': round(time.time() - t_, 1)}
