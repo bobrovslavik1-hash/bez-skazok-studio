@@ -46,12 +46,12 @@ def flyto(j, lon, lat, city, a2='UA', reg=None, land=None, side=0):
     j.sound(0, 'whoosh', d=1.9, a=300, b=900, p=.6, g=.5); j.sound(1.1, 'boom', g=.35); j.sound(1.8, 'whoosh', d=1.8, a=900, b=260, p=.55, g=.55); j.sound(2.5, 'tick', g=.2); j.sound(3.35, 'boom', g=.7); j.sound(3.35, 'bell', n=81, g=.26)
 
 
-def missiles(j, target, name, n, down=0, a2='UA', word='ракет', cap=None, origins=None, kick='Удар', ic='missile', src=None, seq=False, pre=None, fly=2.1):
+def missiles(j, target, name, n, down=0, a2='UA', word='ракет', cap=None, origins=None, kick='Удар', ic='missile', src=None, seq=False, pre=None, fly=2.1, py=.66):
     """3. Ракеты и дроны: N траекторий к точке, счётчик растёт на каждом пуске. Откуда — только если источник назвал место.
     seq — по порядку речи: сначала все пуски, потом сбитые, потом попадания (моменты — в j.beats, их ставит на слова j.pin)."""
     lon, lat = target; rng = np.random.default_rng(n * 7 + 1); I = j.add(icon(ic, 200), 0); t1 = 1.15; gap = min(.24, 2.0 / max(1, n)); fl = 1.35
     if seq: gap, fl = .9 / max(1, n - 1), fly
-    j.kf(0, lon - 5, lat - 3, .95, .30, -.18); j.kf(1.5, lon + (0 if j.v else 0), lat, .40, .92, .02, .5 if j.v else .66, .66 if j.v else .64); j.f('drift', .045, .010); j.f('ap', 5); j.hi(a2, lon, lat, .35, .8); st = []
+    j.kf(0, lon - 5, lat - 3, .95, .30, -.18); j.kf(1.5, lon + (0 if j.v else 0), lat, .40, .92, .02, .5 if j.v else .66, py if j.v else .64); j.f('drift', .045, .010); j.f('ap', 5); j.hi(a2, lon, lat, .35, .8); st = []
     for i in range(n):
         t0 = t1 + i * gap + rng.uniform(-.03, .03)
         if origins: o = origins[i % len(origins)]; o = (o[0] + rng.normal(0, .5), o[1] + rng.normal(0, .35)); h, s = .055 + .30 * km(o, target) / 6371, 0

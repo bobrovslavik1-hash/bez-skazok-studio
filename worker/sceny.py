@@ -254,7 +254,7 @@ def missiles_(f, said, c, n, ic, cap, pre, raw, orig=None):
         if h is not None and 'hit' in B:
             P += [(B['hit'], w[h][0] + .05)]
         return P
-    return 'missiles', 3.4 + fly + 1.0, lambda j: _m().missiles(j, (c[1], c[2]), c[0], n, down, c[3] or 'UA', cap=tidy(cap), kick=kick_of(f), ic=ic, seq=True, pre=pre, origins=orig, fly=fly), pins, 0.
+    return 'missiles', 3.4 + fly + 1.0, lambda j: _m().missiles(j, (c[1], c[2]), c[0], n, down, c[3] or 'UA', cap=tidy(cap), kick=kick_of(f), ic=ic, seq=True, pre=pre, origins=orig, fly=fly, py=.60), pins, 0.
 
 
 def count_(f, said, n, ic, cap, pre, raw):
@@ -376,6 +376,9 @@ def _p():
 
 
 # ---------- рисуем ----------
+PY = {'count': .565, 'money': .60, 'percent': .44}      # предметы выше, чем в самой сцене: в начале сюжета внизу ещё висит заголовок «Перелёта»
+
+
 def job(f, words, t0, t1, d, top=None, tail=.5):
     """Задание сцены для кадра t0…t1 (секунды ролика) в папке d → (задание, имя, когда субтитры не нужны) или None."""
     import lib
@@ -393,6 +396,8 @@ def job(f, words, t0, t1, d, top=None, tail=.5):
     j.f('x0', 70)
     j.f('yt', (top or 300) + 22)
     draw(j)
+    if name in PY:
+        j.f('py', PY[name])
     if name == 'quote':
         j.ev = []
         j.sound(0, 'whoosh', d=.8, a=300, b=900, p=.5, g=.35)
