@@ -154,6 +154,9 @@ check('не нарисовалось — «Радар», ролик собран
 if KEEP:
     app.do_render('news-20261227-1500-hop', edl()); os.makedirs(KEEP, exist_ok=True); subprocess.run(['cp', f1, os.path.join(KEEP, 'long.mp4')])
 
+q = app.do_hop_check({'from': 'Киев', 'to': 'Бельгия: 10 F-16', 'vertical': True})
+check('проба на сервере: рисует и отвечает', q['ok'] and q['places'] == ['КИЕВ', 'БЕЛЬГИЯ'] and len(q['jpg']) > 5000, {k: v for k, v in q.items() if k != 'jpg'})
+
 # --- 4. короткие
 wk = tempfile.mkdtemp()
 A = vertical.sample_assets(wk)

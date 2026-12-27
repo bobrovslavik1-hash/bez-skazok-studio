@@ -1,5 +1,5 @@
 """make.py — один раз собрать программы сцен и планету: python3 make.py папка (в образе сервера монтажа — при его сборке, worker/Dockerfile).
-ready() — папка с готовым: из SCENES_BIN, рядом (bin/), в кэше; ничего нет, но есть gcc — собирает в кэш (тесты, проба у себя)."""
+find() — папка с готовым: из SCENES_BIN, рядом (bin/), в кэше; пусто — нигде нет. ready() — то же, но если есть gcc, собирает в кэш (тесты, проба у себя)."""
 import hashlib, os, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,18 +15,23 @@ def version():
 
 
 def build(dst):
-    tmp = dst + '.new'; shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
+    tmp = '%s.%d' % (dst, os.getpid()); shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
     jobs = [subprocess.Popen(CC + (['-DW=1080', '-DH=1920'] if v else []) + [n + '.c', '-o', os.path.join(os.path.abspath(tmp), n + v), '-lm'], cwd=HERE) for n in ('hop', 'scene') for v in ('', 'v')] + [subprocess.Popen([sys.executable, os.path.join(HERE, 'geo.py'), tmp])]
-    if any([j.wait() for j in jobs]): raise RuntimeError('программы сцен не собрались')
+    if any([j.wait() for j in jobs]): shutil.rmtree(tmp, ignore_errors=True); raise RuntimeError('программы сцен не собрались')
+    if whole(dst): shutil.rmtree(tmp, ignore_errors=True); return dst        # пока собирали, соседний процесс уже положил
     shutil.rmtree(dst, ignore_errors=True); os.replace(tmp, dst); return dst
 
 
+def whole(d): return bool(d) and all(os.path.isfile(os.path.join(d, n)) for n in NEED)
+def cache(): return os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'bez-skazok-scenes', version())
+def find(): return next((d for d in (os.environ.get('SCENES_BIN') or '', os.path.join(HERE, 'bin'), cache()) if whole(d)), '')
+
+
 def ready():
-    c = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'bez-skazok-scenes', version())
-    for d in (os.environ.get('SCENES_BIN') or '', os.path.join(HERE, 'bin'), c):
-        if d and all(os.path.isfile(os.path.join(d, n)) for n in NEED): return d
+    d = find()
+    if d: return d
     if not shutil.which('gcc'): raise RuntimeError('нет программ сцен и нечем собрать (gcc)')
-    os.makedirs(os.path.dirname(c), exist_ok=True); return build(c)
+    os.makedirs(os.path.dirname(cache()), exist_ok=True); return build(cache())
 
 
 if __name__ == '__main__': print(build(os.path.abspath(sys.argv[1])))

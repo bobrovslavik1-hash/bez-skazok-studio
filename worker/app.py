@@ -4574,6 +4574,30 @@ def hop_apply(ep, edl, out, bumpers):
         return None
 
 
+def do_hop_check(b):
+    """Проба «Перелёта» на этом сервере (после выкладки): рисует один переход и говорит, сколько ушло секунд. Выпуски не трогает.
+    b: from, to — заголовки (места найдутся сами), vertical. Ответ: secs, size_mb, places, кадр с заголовком (jpg, base64)."""
+    if hop is None or not hop.ready():
+        return {'ok': False, 'error': 'нет модуля hop' if hop is None else 'нет программ сцен'}
+    t0, v = time.time(), bool(b.get('vertical'))
+    A, B = (hop.places.find([b.get(k) or d_]) for k, d_ in (('from', 'Киев: проба'), ('to', 'Финляндия: проба')))
+    with tempfile.TemporaryDirectory(prefix='hopcheck_', dir=STATE) as d:
+        j = hop.Job(v)
+        j.total = hop.T_LEN / j.speed
+        j.topic(A), j.topic(B)
+        j.shot(0, 1, 0, 1, '2 / 2', b.get('to') or 'Финляндия: проба')
+        mov, _wav = hop.clip(j, d, 1)
+        secs = round(time.time() - t0, 1)
+        p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % (1.95 / j.speed), '-i', mov, '-frames:v', '1', '-vf', 'scale=%d:-2,format=yuvj420p' % (360 if v else 640), '-q:v', '5', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'],
+                           capture_output=True, timeout=60)
+        return {'ok': True, 'secs': secs, 'size_mb': round(os.path.getsize(mov) / 1e6, 1), 'places': [(x or {}).get('label') for x in (A, B)], 'cpu': os.cpu_count(), 'jpg': base64.b64encode(p.stdout).decode()}
+
+
+@app.post('/hop/check')
+async def hop_check(req: Request):
+    return await bg(do_hop_check, await req.json())
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
     edl = dict(edl, inserts=[{k: v for k, v in i.items() if k not in ('hop', 'hop_wav')} for i in edl.get('inserts') or []])   # 27.12: своя копия — запасной заход начинает с исходного плана
@@ -7154,7 +7178,7 @@ async def vertical_preset():
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('hop',) if (hop is not None and not hop.ready()) else ('hop_missing',)) + \
+           (('hop',) if (hop is not None and hop.ready()) else ('hop_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \

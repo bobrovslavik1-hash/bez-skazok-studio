@@ -22,9 +22,8 @@ FAR = {'label': '', 'lon': 24.0, 'lat': 38.0, 'cc': '', 'far': True}
 
 
 def ready():
-    """Пусто — всё на месте; иначе — чего не хватает (для /health)."""
-    try: make.ready(); return ''
-    except Exception as e: return str(e)[:200]
+    """Программы и планета на месте? Ничего не собирает — для /health."""
+    return bool(make.find())
 
 
 # ---------- задание для программы ----------
