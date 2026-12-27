@@ -56,6 +56,8 @@ BEGIN
       ep := substring(NEW.text from '([a-z][a-z0-9_-]*-[0-9]{{8}}-[0-9]{{4}}-[a-z0-9]+)');
       hush := NEW.text ~ 'РЕПЕТИЦИЯ' OR (ep IS NOT NULL AND EXISTS (SELECT 1 FROM k_episodes r LEFT JOIN k_episodes s ON s.id = r.meta->>'script_id'
         WHERE r.id = ep AND (coalesce(r.script->'v', '{{}}'::jsonb) ? 'rehearsal' OR coalesce(s.script->'v', '{{}}'::jsonb) ? 'rehearsal')));
+      IF hush AND ep IS NOT NULL AND NEW.text ~ 'превью готово' AND EXISTS (SELECT 1 FROM k_episodes r LEFT JOIN k_episodes s ON s.id = r.meta->>'script_id' WHERE r.id = ep
+        AND (coalesce(r.script->'v', '{{}}'::jsonb) ? 'try' OR coalesce(s.script->'v', '{{}}'::jsonb) ? 'try')) THEN hush := FALSE; END IF;      -- проба нового для Алекса (shorts.rehearse with_): это превью он и ждёт
     END IF;
   EXCEPTION WHEN OTHERS THEN hush := FALSE;        -- не разобрались — пусть придёт
   END;

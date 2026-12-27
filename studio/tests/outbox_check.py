@@ -95,6 +95,10 @@ db.x("INSERT INTO k_episodes (id, direction_id, mode, status, meta) VALUES ('sho
 check(not went('episode', '📱 Короткие: запись получена — РЕПЕТИЦИЯ short-20261224-1609-reh.mov\nМонтирую') and not went('episode', '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\n📱 Короткие новости: превью готово · short_day-20261224-1819-vclp\n⏱ 3:06'),
       'репетиция Claude — ни «запись получена», ни «превью готово»')
 check(outbox.view(1, ws)['items'][0]['what'] == 'репетиция Claude', 'в Студии — «репетиция Claude»', outbox.view(1, ws))
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, script) VALUES ('q90-try', 'short_day', 'sources', 'cancelled', %s)", (Jsonb({'v': {'rehearsal': True, 'try': ['fx_scenes']}}),))
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, meta) VALUES ('short_day-20261224-1830-abcd', 'short_day', 'vrec', 'cancelled', %s)", (Jsonb({'script_id': 'q90-try'}),))
+check(went('episode', '📱 Короткие новости: превью готово · short_day-20261224-1830-abcd\n⏱ 2:50') and not went('episode', '📱 Короткие: запись получена · short_day-20261224-1830-abcd'),
+      'проба нового («with_») — Алекс получает превью, и только его')
 
 # ---------- источники: настоящая тревога сбора ----------
 db.x("DELETE FROM studio_sources WHERE url = 'q90'")

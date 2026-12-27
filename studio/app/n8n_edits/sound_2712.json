@@ -1,0 +1,31 @@
+{
+ "about": "Правки живых процессов n8n 27.12 (задача 92, «Умный звук»). Все переключатели fx_… направления доходят до сервера монтажа одним объектом fx: у длинных — в строке направления (план → сборка), у коротких — в direction задания. Новому переключателю сервера монтажа правка n8n больше не нужна. Прежние поля не тронуты. Вносит Студия: n8n_edit_batch(процесс, этот файл), сначала dry_run. Откат — n8n_undo.",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_hop', 'FALSE') AS fx_hop FROM",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_hop', 'FALSE') AS fx_hop, (SELECT jsonb_object_agg(x.k, x.v) FROM jsonb_each_text(to_jsonb(studio_directions)) AS x(k, v) WHERE x.k LIKE 'fx%') AS fx FROM"
+   }
+  ]
+ },
+ "КН3": {
+  "id": "76NV4wTnBHieZwh9",
+  "edits": [
+   {
+    "node": "Короткие: направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(d)->>'fx_hop', 'FALSE') AS fx_hop,",
+    "new": "coalesce(to_jsonb(d)->>'fx_hop', 'FALSE') AS fx_hop, (SELECT jsonb_object_agg(x.k, x.v) FROM jsonb_each_text(to_jsonb(d)) AS x(k, v) WHERE x.k LIKE 'fx%') AS fx,"
+   },
+   {
+    "node": "Задание монтажа",
+    "field": "parameters.jsCode",
+    "old": "direction: { cut_pauses: d.cut_pauses,",
+    "new": "direction: { fx: d.fx || {}, cut_pauses: d.cut_pauses,"
+   }
+  ]
+ }
+}

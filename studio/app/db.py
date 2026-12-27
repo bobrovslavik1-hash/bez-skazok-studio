@@ -825,6 +825,15 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_skip_story TEXT NOT NU
 UPDATE studio_directions SET fx_skip_story = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_skip_story_2612');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_skip_story_2612', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 27.12 (задача 92) «Умный звук»: под словами ведущего звук переходов и вставок тише голоса, в паузе — громче (сервер монтажа, worker/mix.py).
+-- Просьба Алекса 27.12: включено один раз у длинных и коротких новостей; выключит человек — само не вернётся
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_smart_sound TEXT NOT NULL DEFAULT 'FALSE';
+UPDATE studio_directions SET fx_smart_sound = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'short_day') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:smart_sound_2712');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:smart_sound_2712', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 27.12 (задача 92) «Сцены по словам» (короткие): карта, цифра и цитата — живой сценой, её моменты на словах ведущего (сервер монтажа, worker/sceny.py).
+-- Выключено: включает Алекс, когда посмотрит пример
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_scenes TEXT NOT NULL DEFAULT 'FALSE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

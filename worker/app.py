@@ -17,6 +17,11 @@ try:  # 27.12 (задача 91) «Перелёт» — заставка и пе�
 except Exception as e:  # noqa
     print('«Перелёт»: нет модуля —', e, flush=True)
     hop = None
+try:  # 27.12 (задача 92) «Умный звук»: под голосом тихо, в паузе громче; нет модуля — прежние громкости
+    import mix
+except Exception as e:  # noqa
+    print('«Умный звук»: нет модуля —', e, flush=True)
+    mix = None
 try:
     import numpy as np
 except Exception:  # без numpy — без звуков и наездов, остальное как было
@@ -4527,6 +4532,50 @@ def captions(edl):
 # ---------- «Перелёт» (27.12, задача 91; hop.py, scenes/) ----------
 # Заставка выпуска и переход между темами вместо «Радара»: переключатель fx_hop у направления. План монтажа не меняется — места переходов те же, что у
 # «Радара» (вставки kind = stinger и вклейки 1,7 с), поэтому и длина ролика та же. Нет сценария, места, программы, любая ошибка — «Радар», как раньше.
+def dir_flag(ep, key):
+    """Включён ли переключатель направления — из входа плана (plan_in.json.gz: строка направления, как её прислал К5)."""
+    try:
+        with gzip.open(os.path.join(epdir(ep), PLAN_IN_FILE), 'rt', encoding='utf-8') as f:
+            b = json.load(f)
+        did = str((b.get('ep') or {}).get('direction_id'))
+        return any(str(x.get(key) or (x.get('fx') or {}).get(key) or '').upper() == 'TRUE' for x in b.get('dirs') or [] if isinstance(x, dict) and str(x.get('id')) == did)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def smart_sound(ep, edl, keep, gaps_a, real, total, track, mute):
+    """«Умный звук» (mix.py, fx_smart_sound): звуки монтажа под речью тише голоса, в паузах — громче. track — [(секунда, звук, громкость)].
+    Вернёт (дорожка с готовыми громкостями, итог) — или исходную дорожку и None: выключено, нет голоса, не вышло."""
+    if mix is None or np is None or not track or edl.get('smart_sound') is False or not (edl.get('smart_sound') or dir_flag(ep, 'fx_smart_sound')):
+        return track, None
+    try:
+        t0, d = time.time(), epdir(ep)
+        src = next((p for p in (os.path.join(d, 'audio.mp3'), os.path.join(d, 'raw.mp4')) if os.path.isfile(p)), '')
+        segs, r = [], 0.0
+        for k in keep:
+            a, b, sp = seg(k)
+            n = max(0, int(round(grid(b) * FPS)) - int(round(grid(a) * FPS)))
+            n = (n + sp - 1) // sp
+            if n:
+                segs.append((grid(a), r, n / float(FPS), sp))
+                r += n / float(FPS)
+        vo = mix.Voice.cut(src, segs, gaps_a, total, words=[(real(a), real(b)) for a, b in word_secs(edl.get('words'))], mute=[(real(x[0]), real(x[1])) for x in mute])
+        if vo.on.sum() < 5 * mix.HZ:
+            raise RuntimeError('голоса в записи не слышно')
+        bank, res = sfx_bank(), []
+        for t, n, g in track:
+            x = bank.get(n) if isinstance(n, str) else n
+            if x is not None:
+                res.append((t, vo.fit(x, real(t), cap=g if isinstance(n, str) else None), 1.0))
+        info = dict(vo.info(), secs=round(time.time() - t0, 1))
+        print('умный звук:', info, flush=True)
+        return res, info
+    except Exception as e:  # noqa — не вышло: громкости как раньше
+        print('умный звук не вышел, громкости прежние:', str(e)[:300], flush=True)
+        warn('Умный звук не вышел — звуки монтажа с прежней громкостью')
+        return track, {'error': str(e)[:200]}
+
+
 def hop_script(ep, edl):
     """(сценарий, имя направления) — если у направления включён «Перелёт»; иначе None. Сценарий и переключатели — из входа плана (plan_in.json.gz)."""
     if hop is None or np is None or not ep or edl.get('hop') is False or edl.get('_safe') or edl.get('only_shorts'):
@@ -4799,7 +4848,9 @@ def do_render(ep, edl):
         at = grid(it.get('at_ms', 0) / 1000)
         kind = str(it.get('kind') or '')
         is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
-        if it.get('hop') is not None:   # «Перелёт»: его звук — готовой дорожкой
+        if it.get('snd') and hop is not None and os.path.isfile(str(it['snd'])):   # сцена (scenes/): её звук — своей дорожкой, громкость — «Умный звук»
+            sfx_ev.append((at, hop.load(it['snd']), HOP_GAIN))
+        elif it.get('hop') is not None:   # «Перелёт»: его звук — готовой дорожкой
             sfx_ev.append((max(0.0, at - it['hop']), hop.load(it['hop_wav']), HOP_GAIN))
         elif kind == 'stinger':   # «Радар»: вжух на входе, писк на каждой точке, вжух на выходе
             sfx_ev.append((at - .05, 'whoosh', .14))
@@ -5222,7 +5273,8 @@ def do_render(ep, edl):
 
     # звуки монтажа (edl.sfx = False — без них): одна дорожка, тихо, поверх речи
     sfx_p = ''
-    track = (sfx_ev if edl.get('sfx', True) else []) + ([(a, bleep_tone(b - a), .28) for a, b in bleeps] if np is not None else [])
+    fx_ev, sound_info = smart_sound(ep, edl, keep, gaps_a, real, vtotal, sfx_ev if edl.get('sfx', True) and not edl.get('only_shorts') else [], quiet + speed_win)   # 27.12: под голосом тихо, в паузе громче
+    track = fx_ev + ([(a, bleep_tone(b - a), .28) for a, b in bleeps] if np is not None else [])
     if np is not None and track:
         try:
             p_ = os.path.join(out, 'sfx.wav')
@@ -5505,7 +5557,7 @@ def do_render(ep, edl):
             print('нарезка для проверки не собралась:', e, flush=True)
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
+            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'sound': sound_info, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'sub_fixes': cap['fixed'], 'misread': cap['misread'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None, 'par': par}}
@@ -7198,7 +7250,7 @@ async def vertical_preset():
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'skip_story', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
-           (('hop',) if (hop is not None and hop.ready()) else ('hop_missing',)) + \
+           (('hop',) if (hop is not None and hop.ready()) else ('hop_missing',)) + (('smart_sound',) if mix is not None and np is not None else ()) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \

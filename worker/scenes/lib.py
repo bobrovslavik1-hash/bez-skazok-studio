@@ -68,6 +68,28 @@ def wrap(text, path, width, sizes, nmax=3):
     return (best[1], best[2]) if best else ([text], sizes[-1])
 
 
+def flow(text, f, width):
+    """Строки длинного текста: справа ровно, предлоги и числа не висят в конце, одно слово в строке — только если длинное."""
+    ws = text.split(); n = len(ws); best = [(0., None)] + [(1e9, None)] * n
+    for i in range(n):
+        for j in range(i + 1, n + 1):
+            l = ' '.join(ws[i:j]); q = f.getlength(l) / width
+            if q > 1 and j > i + 1: break
+            c = best[i][0] + (max(0., 1 - q) ** 2 * (1 if j < n else .25)) + (.10 if j < n and re.search(HANG.pattern[:-1] + r',?$', l, re.I) else 0) + (.12 if j == i + 1 and q < .5 else 0) + (3 * (q - 1) if q > 1 else 0) - (.05 if j < n and re.search(r'[.!?…:;]$', l) else .02 if j < n and re.search(r'[,—]$', l) else 0)
+            if c < best[j][0]: best[j] = (c, i)
+    L, j = [], n
+    while j: i = best[j][1]; L.insert(0, ' '.join(ws[i:j])); j = i
+    return L, best[n][0] / max(1, len(L))
+
+
+def para(text, path, size, width, nmax=3, lh=1.18, small=.68):
+    """Подпись в несколько строк одной маской → (маска, базовая линия первой строки, на сколько ниже неё последняя)."""
+    L, z = wrap(text, path, width, range(int(size), int(size * small), -2), nmax); Q = [mask(l, font(path, z)) for l in L]; st = int(z * lh); up = max(b for _, b in Q); dn = max(a.shape[0] - b for a, b in Q)
+    out = np.zeros((up + (len(Q) - 1) * st + dn, max(a.shape[1] for a, _ in Q)), np.uint8)
+    for i, (a, b) in enumerate(Q): y = up + i * st - b; out[y:y + a.shape[0], :a.shape[1]] = np.maximum(out[y:y + a.shape[0], :a.shape[1]], a)
+    return out, up, (len(Q) - 1) * st
+
+
 def xyz(lon, lat):
     lon, lat = np.radians(np.asarray(lon, float)), np.radians(np.asarray(lat, float)); return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1).astype(np.float32)
 
@@ -108,7 +130,7 @@ GLY = {'m': '−', 'x': '×', 'e': '€', 'h': '₴', 'd': '°'}
 
 class Job:
     def __init__(s, scene, dur, vert=False, out='job', n=None, name=None):
-        s.v, s.W, s.H = vert, *((1080, 1920) if vert else (1920, 1080)); s.out = out; os.makedirs(out, exist_ok=True); s.L = ['scene ' + scene, 'dur %.3f' % dur]; s.M = []; s.dur = dur; s.ev = []; s.lb = []; s.dr = (0, 0); s.tw = s.hb = 0; s.x0 = 64 if vert else 110; s.names = {}
+        s.v, s.W, s.H = vert, *((1080, 1920) if vert else (1920, 1080)); s.out = out; os.makedirs(out, exist_ok=True); s.L = ['scene ' + scene, 'dur %.3f' % dur]; s.M = []; s.dur = dur; s.ev = []; s.lb = []; s.dr = (0, 0); s.tw = s.hb = 0; s.x0 = 64 if vert else 110; s.names = {}; s.beats = {}
         s.glyphs()
         if name: s.text('tag', name, FS('Medium'), 34); s.text('tagn', '%02d' % n, FS('Bold'), 34)
 
@@ -119,6 +141,9 @@ class Job:
         s.raw('f', name, len(v), *[float(x) for x in v])
     def m(s, name, a, base): i = s.add(a, base); s.names[name] = i; s.raw('s', name, i); return i
     def text(s, name, t, path=None, size=42, track=0.0): return s.m(name, *mask(t, font(path or FS(), size), track))
+
+    def para(s, name, t, path=None, size=54, width=None, nmax=3):
+        a, b, h = para(t, path or FS('SemiBold'), size, width or (820 if s.v else 860), nmax); s.m(name, a, b); return h
 
     def glyphs(s, size=300):
         f = font(XC, size); asc, desc = f.getmetrics(); cell = max(f.getlength(c) for c in '0123456789')
@@ -185,9 +210,43 @@ class Job:
     def xc(s, name, rgb, L, r, t0=0., d=.5, mode=0): s.raw('xc', name, *map(float, (*rgb, L, r, t0, d)), mode)
     def sound(s, t, kind, **k): s.ev.append(dict(t=round(float(t), 3), k=kind, **k))
 
+    def beat(s):
+        """Главный момент сцены: колокольчик (число досчитало, точка долетела), нет его — самый громкий удар, нет и его — середина."""
+        b = [e['t'] for e in s.ev if e['k'] == 'bell'] or [e['t'] for e in sorted((e for e in s.ev if e['k'] == 'boom'), key=lambda e: -e.get('g', .3))]
+        return b[0] if b else s.dur * .5
+
+    def pin(s, out, pins=(), lo=.55, hi=1.7, start=0.):
+        """Сцена длиной out секунд, её моменты — на словах: pins = [(секунда сцены, секунда ролика)]. Быстрее чем в hi раз и медленнее чем в lo не гоним:
+        тогда момент встаёт как можно ближе к слову. После последнего момента сцена просто держится — сколько говорят. start — с какой секунды сцены начать."""
+        P = [(float(start), 0.)]
+        for a, b in sorted((float(a), float(b)) for a, b in pins):
+            a0, b0 = P[-1]
+            if a - a0 < .05: continue
+            b = min(max(b, b0 + (a - a0) / hi), b0 + (a - a0) / lo)
+            if b < out - .25: P.append((a, b))
+        a0, b0 = P[-1]; end = s.dur if out - b0 >= (s.dur - a0) / hi else a0 + (out - b0) * hi
+        P.append((end, float(out))); s.W_ = [(b, a) for a, b in P]; s.out_dur = float(out); s.raw('warp', len(P), *[float(x) for q in s.W_ for x in q])
+        return s
+
+    def at(s, t):
+        """Секунда сцены → секунда ролика."""
+        if not getattr(s, 'W_', None): return t
+        return float(np.interp(t, [a for _, a in s.W_], [b for b, _ in s.W_]))
+
+    def heard(s):
+        """Звуки во времени ролика: момент и длина — по той же растяжке, что и картинка."""
+        if not getattr(s, 'W_', None): return {'dur': s.dur, 'ev': s.ev}
+        ev = []
+        for e in s.ev:
+            if e['t'] > s.W_[-1][1] + 1e-6 or e['t'] + e.get('d', 0) * .6 < s.W_[0][1] - .02: continue
+            q = dict(e, t=round(s.at(e['t']), 3))
+            if 'd' in e: q['d'] = round(max(.12, s.at(e['t'] + e['d']) - s.at(e['t'])), 3)
+            ev.append(q)
+        return {'dur': s.out_dur, 'ev': ev}
+
     def save(s):
         s.solve(); [s.raw('lab', q['p'][0], q['p'][1], q['a'], q['b'], q['side'] or 0, q['t0'], q['t1'], q['s']) for q in s.lb]
-        open(s.out + '/job.txt', 'w').write('\n'.join(s.L) + '\n'); json.dump({'dur': s.dur, 'ev': s.ev}, open(s.out + '/snd.json', 'w'))
+        open(s.out + '/job.txt', 'w').write('\n'.join(s.L) + '\n'); json.dump(s.heard(), open(s.out + '/snd.json', 'w'))
         with open(s.out + '/masks.bin', 'wb') as f:
             f.write(struct.pack('i', len(s.M)))
             for a, b in s.M: f.write(struct.pack('iii', a.shape[1], a.shape[0], b)); f.write(a.tobytes())

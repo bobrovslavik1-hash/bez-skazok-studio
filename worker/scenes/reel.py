@@ -1,5 +1,5 @@
 """reel.py — задания → ролик со звуком. python3 reel.py итог.mp4 папка 01 03 …  (вертикальные — 01v 03v …; задания пишет demo.py)"""
-import os, subprocess, sys, tempfile, time
+import json, os, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 import make, zvuk
 
@@ -7,7 +7,7 @@ import make, zvuk
 def clip(job, out, crf=17, fade=.13):
     """Одна сцена: кадры рисует программа scene, звук — zvuk.py по тем же моментам."""
     v = job.rstrip('/').endswith('v'); W, H = (1080, 1920) if v else (1920, 1080); B = make.ready(); tmp = out[:-4] + '.tmp.mp4'; zvuk.scene(job)
-    with open(job + '/job.txt') as f: dur = float(next(l.split()[1] for l in f if l.startswith('dur')))
+    with open(job + '/snd.json', encoding='utf-8') as f: dur = json.load(f)['dur']
     n = int(round(dur * 30)); r = subprocess.Popen([os.path.join(B, 'scenev' if v else 'scene'), '0', str(n)], stdout=subprocess.PIPE, env={**os.environ, 'JOB': job, 'GEO': B})
     f = subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '%dx%d' % (W, H), '-r', '30', '-i', '-', '-i', job + '/sound.wav', '-vf', 'fade=t=in:d=%.2f,fade=t=out:st=%.3f:d=%.2f,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' % (fade, dur - fade, fade),
                         '-c:v', 'libx264', '-crf', str(crf), '-preset', 'veryfast', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-c:a', 'aac', '-b:a', '192k', '-t', '%.3f' % dur, tmp], stdin=r.stdout)

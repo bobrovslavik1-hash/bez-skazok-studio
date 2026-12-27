@@ -541,22 +541,24 @@ async def local_asr_check(episode_id: str, action: str = 'status', windows: str 
         return {'error': str(e)[-400:]}
 
 
-def _rehearsal(action: str, episode_id: str = '') -> dict:
+def _rehearsal(action: str, episode_id: str = '', with_: str = '') -> dict:
+    action, _, more = action.partition(' ')         # «start fx_scenes» — чат, который ещё не видит with_
     if action in ('start', 'rehearse'):
-        return shorts.rehearse(episode_id)
+        return shorts.rehearse(episode_id, with_=','.join(x for x in (with_, *more.split()) if x))
     if action in ('done', 'rehearse_done'):
         return shorts.rehearse_done()
     return shorts.rehearse_status()
 
 
 @mcp.tool()
-async def shorts_rehearsal(action: str = 'status', episode_id: str = '') -> dict:
+async def shorts_rehearsal(action: str = 'status', episode_id: str = '', with_: str = '') -> dict:
     """Репетиция коротких (22.12, Главный план Л1): весь путь КН2 → КН3 без новой записи и без публикации. action: start — из длинной записи
     episode_id (номер выпуска-монтажа не старше 7 дней; идёт монтаж — откажет) сервер вырезает 7 кусков в вертикальный файл «как с iPhone»,
     дальше всё само, превью — в бот; status — ход и итог (время шагов — montage.meta.timeline, итог — meta.v_result); done — убрать репетицию
-    («Отменён»). Занимает сервер монтажа на 15–30 минут — не запускать перед записью Алекса."""
+    («Отменён»). with_ — новое, что ещё выключено, попробовать только в этой репетиции («fx_scenes» — «Сцены по словам»); у направления ничего
+    не меняется. Занимает сервер монтажа на 15–30 минут — не запускать перед записью Алекса."""
     try:
-        return await _run(_rehearsal, action.strip() or 'status', episode_id.strip())
+        return await _run(_rehearsal, action.strip() or 'status', episode_id.strip(), with_.strip())
     except Exception as e:  # noqa
         return {'error': str(e)[-400:]}
 
