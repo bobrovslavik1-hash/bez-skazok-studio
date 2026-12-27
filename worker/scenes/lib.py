@@ -18,7 +18,9 @@ def data(n):
     return _c[n]
 
 
-def font(path, size): return ImageFont.truetype(path, int(size))
+def font(path, size):
+    if not os.path.isfile(path): raise FileNotFoundError('нет шрифта %s — положить в worker/fonts' % os.path.basename(path))      # Pillow молча нашёл бы его в системе, а на сервере его нет (27.12)
+    return ImageFont.truetype(path, int(size))
 
 
 def mask(text, f, track=0.0, pad=3):

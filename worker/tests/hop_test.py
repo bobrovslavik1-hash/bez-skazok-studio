@@ -122,7 +122,8 @@ def fake_frames(jobs):
 app.render_frames = app.render_frames_cached = fake_frames
 script['chapters'], script['segments'] = [script['chapters'][0], script['chapters'][1], script['chapters'][3]], [script['segments'][0], script['segments'][1], script['segments'][3]]
 episode('news-20261227-1500-hop', 'TRUE')
-r1 = app.do_render('news-20261227-1500-hop', edl())
+e0 = edl()
+r1 = app.do_render('news-20261227-1500-hop', e0)
 f1 = os.path.join(app.epdir('news-20261227-1500-hop', 'out'), 'final.mp4')
 print('   ', r1['hop'])
 check('переходы и заставка нарисованы', r1['hop'] and r1['hop']['n'] == 2 and r1['hop']['intro'] and [x[1] for x in r1['hop']['places']] == ['КИЕВ', ''], r1['hop'])
@@ -144,8 +145,6 @@ check('заставка главы убрана: через секунду по�
 check('заголовок темы ещё висит слева внизу', np.abs(src[118:165, 12:90] - fin[118:165, 12:90]).mean() > 12, round(float(np.abs(src[118:165, 12:90] - fin[118:165, 12:90]).mean()), 1))
 check('звук перехода есть, на записи тихо', level(f1, g0 + .9, g0 + 1.6) > .02 > .004 > level(f1, 18.4, 19.2), (level(f1, g0 + .9, g0 + 1.6), level(f1, 18.4, 19.2)))
 check('заставка в начале — «Перелёт»', diff(1.2) > 5 and level(f1, 1.8, 3.4) > .02, (diff(1.2), level(f1, 1.8, 3.4)))
-e0 = edl()
-app.do_render('news-20261227-1500-hop', e0)
 check('план сборки не тронут (запасной ход — с исходного)', len(e0['inserts']) == 4 and not any('hop' in i for i in e0['inserts']))
 c0 = hop.clip
 hop.clip = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('проверка: программа не запустилась'))
