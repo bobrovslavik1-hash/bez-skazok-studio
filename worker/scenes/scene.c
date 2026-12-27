@@ -112,11 +112,16 @@ static void sc_map(float t) {
 // ---------- запуск ----------
 typedef struct { const char *n; void (*f)(float); } Sc;
 static const Sc SCN[] = {{"map", sc_map}, SCENES2 {0, 0}};
+/* время сцены по времени ролика: «warp k  t_ролика t_сцены …» — ключевые моменты сцены попадают на слова ведущего (lib.Job.pin) */
+static float WA[24][2]; static int nwa = 0;
+static float warp(float t) { if (nwa < 2) return t; int i = 0; while (i < nwa - 2 && t > WA[i + 1][0]) i++; float u = (t - WA[i][0]) / fmaxf(1e-4f, WA[i + 1][0] - WA[i][0]); return WA[i][1] + (WA[i + 1][1] - WA[i][1]) * (u < 0 ? 0 : u > 1 ? 1 : u); }
+
 int main(int ac, char **av) {
     const char *J = getenv("JOB") ? getenv("JOB") : "job", *B = getenv("GEO") ? getenv("GEO") : "bin"; char fn[400], w[32], b[200], scn[24] = "map"; for (int i = 0; i < 128; i++) GL[i] = -1;
     for (int i = 0; i < 256; i++) { float x = i / 255.f; LINL[i] = x <= .04045f ? x / 12.92f : powf((x + .055f) / 1.055f, 2.4f); }
     snprintf(fn, 400, "%s/masks.bin", J); masks(fn); snprintf(fn, 400, "%s/job.txt", J); FILE *f = fopen(fn, "r"); if (!f) { perror(fn); return 1; } X0 = VT ? 64 : 110; YT = VT ? 250 : 132;
     while (fscanf(f, "%31s", w) == 1) { if (!strcmp(w, "scene")) { if (fscanf(f, "%23s", scn) != 1) return 1; } else if (!strcmp(w, "dur")) { if (fscanf(f, "%f", &DUR) != 1) return 1; }
+        else if (!strcmp(w, "warp")) { if (fscanf(f, "%d", &nwa) != 1 || nwa < 2 || nwa > 24) return 1; for (int i = 0; i < nwa; i++) if (fscanf(f, "%f%f", &WA[i][0], &WA[i][1]) != 2) return 1; }
         else if (!strcmp(w, "f")) { Par *p = PR + npr++; if (npr > 159 || fscanf(f, "%23s%d", p->n, &p->k) != 2 || p->k > 96) return 1; for (int i = 0; i < p->k; i++) if (fscanf(f, "%f", &p->v[i]) != 1) return 1; }
         else if (!strcmp(w, "s")) { if (nsm > 398 || fscanf(f, "%23s%d", SM[nsm].n, &SM[nsm].id) != 2) return 1; nsm++; } else if (!strcmp(w, "g")) { int c, m; float a; if (fscanf(f, "%d%d%f", &c, &m, &a) != 3) return 1; GL[c] = m; GA[c] = a; }
         else if (!strcmp(w, "i")) { Img *m = IM + nim++; if (fscanf(f, "%23s%d%d%199s", m->n, &m->w, &m->h, b) != 4) return 1; snprintf(fn, 400, "%s/%s", J, b); FILE *g = fopen(fn, "rb"); m->mw[0] = m->w; m->mh[0] = m->h; m->mp[0] = malloc((size_t)m->w * m->h * 4); if (!g || fread(m->mp[0], (size_t)m->w * m->h * 4, 1, g) != 1) { perror(fn); return 1; } fclose(g); m->nm = 1; for (int l = 1; l < 9 && m->mw[l - 1] > 4 && m->mh[l - 1] > 4; l++) { int ww = m->mw[l - 1] / 2, hh = m->mh[l - 1] / 2, sw = m->mw[l - 1]; const uint8_t *s = m->mp[l - 1]; m->mw[l] = ww; m->mh[l] = hh; m->mp[l] = malloc((size_t)ww * hh * 4); for (int y = 0; y < hh; y++) for (int x = 0; x < ww; x++) for (int c = 0; c < 4; c++) m->mp[l][(y * ww + x) * 4 + c] = (s[(y * 2 * sw + x * 2) * 4 + c] + s[(y * 2 * sw + x * 2 + 1) * 4 + c] + s[((y * 2 + 1) * sw + x * 2) * 4 + c] + s[((y * 2 + 1) * sw + x * 2 + 1) * 4 + c] + 2) / 4; m->nm++; } }
@@ -135,7 +140,7 @@ int main(int ac, char **av) {
     if (!strcmp(scn, "map") || F("geo", 0, 0) > 0) { snprintf(fn, 400, "%s/coarse.bin", B); rc(fn, &Cc); snprintf(fn, 400, "%s/fine.bin", B); rc(fn, &Cf); snprintf(fn, 400, "%s/lights.bin", B); rc(fn, &Cl); snprintf(fn, 400, "%s/lines.bin", B); nline = lines_(fn, &LN); }
     stars(); for (int i = 0; i < 500; i++) DU[i] = v3((rnd() - .5f) * 40, rnd() * 30 - 15, (rnd() - .5f) * 36); const Sc *s = SCN; while (s->n && strcmp(s->n, scn)) s++; if (!s->n) { fprintf(stderr, "нет сцены %s\n", scn); return 1; }
     int a = ac > 1 ? atoi(av[1]) : 0, e = ac > 2 ? atoi(av[2]) : (int)(DUR * FPS + .5f), st = ac > 3 ? atoi(av[3]) : 1; uint8_t *o = malloc(W * H * 3); int tag = S("tag"), tag2 = S("tagn");
-    for (int i = a; i < e; i += st) { memset(acc, 0, sizeof acc); float t = i / (float)FPS; s->f(t); if (tag >= 0) { put(tag, W - 60 - MK[tag].w, VT ? 118 : 84, 1, (C3){.62f, .63f, .63f}, .95f, ALL); put(tag2, W - 60 - MK[tag].w - 14 - MK[tag2].w, VT ? 118 : 84, 1, (C3){.95f, .30f, .26f}, 1, ALL); flushl(); }
+    for (int i = a; i < e; i += st) { memset(acc, 0, sizeof acc); float t = warp(i / (float)FPS); s->f(t); if (tag >= 0) { put(tag, W - 60 - MK[tag].w, VT ? 118 : 84, 1, (C3){.62f, .63f, .63f}, .95f, ALL); put(tag2, W - 60 - MK[tag].w - 14 - MK[tag2].w, VT ? 118 : 84, 1, (C3){.95f, .30f, .26f}, 1, ALL); flushl(); }
         for (int q = 0; q < W * H * 3; q++) { float v = dsp[q] + .5f; o[q] = v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; } if (fwrite(o, W * H * 3, 1, stdout) != 1) return 1; }
     return 0;
 }

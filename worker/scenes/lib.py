@@ -108,7 +108,7 @@ GLY = {'m': '−', 'x': '×', 'e': '€', 'h': '₴', 'd': '°'}
 
 class Job:
     def __init__(s, scene, dur, vert=False, out='job', n=None, name=None):
-        s.v, s.W, s.H = vert, *((1080, 1920) if vert else (1920, 1080)); s.out = out; os.makedirs(out, exist_ok=True); s.L = ['scene ' + scene, 'dur %.3f' % dur]; s.M = []; s.dur = dur; s.ev = []; s.lb = []; s.dr = (0, 0); s.tw = s.hb = 0; s.x0 = 64 if vert else 110; s.names = {}
+        s.v, s.W, s.H = vert, *((1080, 1920) if vert else (1920, 1080)); s.out = out; os.makedirs(out, exist_ok=True); s.L = ['scene ' + scene, 'dur %.3f' % dur]; s.M = []; s.dur = dur; s.ev = []; s.lb = []; s.dr = (0, 0); s.tw = s.hb = 0; s.x0 = 64 if vert else 110; s.names = {}; s.beats = {}
         s.glyphs()
         if name: s.text('tag', name, FS('Medium'), 34); s.text('tagn', '%02d' % n, FS('Bold'), 34)
 
@@ -185,9 +185,43 @@ class Job:
     def xc(s, name, rgb, L, r, t0=0., d=.5, mode=0): s.raw('xc', name, *map(float, (*rgb, L, r, t0, d)), mode)
     def sound(s, t, kind, **k): s.ev.append(dict(t=round(float(t), 3), k=kind, **k))
 
+    def beat(s):
+        """Главный момент сцены: колокольчик (число досчитало, точка долетела), нет его — самый громкий удар, нет и его — середина."""
+        b = [e['t'] for e in s.ev if e['k'] == 'bell'] or [e['t'] for e in sorted((e for e in s.ev if e['k'] == 'boom'), key=lambda e: -e.get('g', .3))]
+        return b[0] if b else s.dur * .5
+
+    def pin(s, out, pins=(), lo=.55, hi=1.7):
+        """Сцена длиной out секунд, её моменты — на словах: pins = [(секунда сцены, секунда ролика)]. Быстрее чем в hi раз и медленнее чем в lo не гоним:
+        тогда момент встаёт как можно ближе к слову. После последнего момента сцена просто держится — сколько говорят."""
+        P = [(0., 0.)]
+        for a, b in sorted((float(a), float(b)) for a, b in pins):
+            a0, b0 = P[-1]
+            if a - a0 < .05: continue
+            b = min(max(b, b0 + (a - a0) / hi), b0 + (a - a0) / lo)
+            if b < out - .25: P.append((a, b))
+        a0, b0 = P[-1]; end = s.dur if out - b0 >= (s.dur - a0) / hi else a0 + (out - b0) * hi
+        P.append((end, float(out))); s.W_ = [(b, a) for a, b in P]; s.out_dur = float(out); s.raw('warp', len(P), *[float(x) for q in s.W_ for x in q])
+        return s
+
+    def at(s, t):
+        """Секунда сцены → секунда ролика."""
+        if not getattr(s, 'W_', None): return t
+        return float(np.interp(t, [a for _, a in s.W_], [b for b, _ in s.W_]))
+
+    def heard(s):
+        """Звуки во времени ролика: момент и длина — по той же растяжке, что и картинка."""
+        if not getattr(s, 'W_', None): return {'dur': s.dur, 'ev': s.ev}
+        ev = []
+        for e in s.ev:
+            if e['t'] > s.W_[-1][1] + 1e-6: continue
+            q = dict(e, t=round(s.at(e['t']), 3))
+            if 'd' in e: q['d'] = round(max(.12, s.at(e['t'] + e['d']) - s.at(e['t'])), 3)
+            ev.append(q)
+        return {'dur': s.out_dur, 'ev': ev}
+
     def save(s):
         s.solve(); [s.raw('lab', q['p'][0], q['p'][1], q['a'], q['b'], q['side'] or 0, q['t0'], q['t1'], q['s']) for q in s.lb]
-        open(s.out + '/job.txt', 'w').write('\n'.join(s.L) + '\n'); json.dump({'dur': s.dur, 'ev': s.ev}, open(s.out + '/snd.json', 'w'))
+        open(s.out + '/job.txt', 'w').write('\n'.join(s.L) + '\n'); json.dump(s.heard(), open(s.out + '/snd.json', 'w'))
         with open(s.out + '/masks.bin', 'wb') as f:
             f.write(struct.pack('i', len(s.M)))
             for a, b in s.M: f.write(struct.pack('iii', a.shape[1], a.shape[0], b)); f.write(a.tobytes())

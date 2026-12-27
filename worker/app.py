@@ -4836,7 +4836,9 @@ def do_render(ep, edl):
         at = grid(it.get('at_ms', 0) / 1000)
         kind = str(it.get('kind') or '')
         is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
-        if it.get('hop') is not None:   # «Перелёт»: его звук — готовой дорожкой
+        if it.get('snd') and hop is not None and os.path.isfile(str(it['snd'])):   # сцена (scenes/): её звук — своей дорожкой, громкость — «Умный звук»
+            sfx_ev.append((at, hop.load(it['snd']), HOP_GAIN))
+        elif it.get('hop') is not None:   # «Перелёт»: его звук — готовой дорожкой
             sfx_ev.append((max(0.0, at - it['hop']), hop.load(it['hop_wav']), HOP_GAIN))
         elif kind == 'stinger':   # «Радар»: вжух на входе, писк на каждой точке, вжух на выходе
             sfx_ev.append((at - .05, 'whoosh', .14))
