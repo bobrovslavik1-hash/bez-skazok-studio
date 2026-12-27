@@ -4563,7 +4563,7 @@ def hop_apply(ep, edl, out, bumpers):
         near = [h['t0'] for h in r['hops']]
         edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or
                           not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + hop.T_LEN + 1.0 for t in near)]
-        info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro'])}
+        info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro']), 'skipped': r.get('skipped') or []}
         print('«Перелёт»: переходов %d, заставка %s, %d с: %s' % (info['n'], 'есть' if r['intro'] else 'нет', info['secs'], '; '.join('%s — %s' % (a, b or 'вся планета') for a, b in info['places'])), flush=True)
         return {'intro': r['intro'], 'info': info}
     except Exception as e:  # noqa

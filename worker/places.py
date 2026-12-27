@@ -194,14 +194,14 @@ def find(heads, text='', maps=(), prev=None):
 
 
 def topics(script):
-    """Темы выпуска по порядку: [{'title', 'anchor', 'kind': 'topic' | 'brief' | 'final', 'place': … или None}]."""
+    """Темы выпуска по порядку: [{'title', 'anchor', 'text' — слова сюжета через пробел, 'kind': 'topic' | 'brief' | 'final', 'place': … или None}]."""
     segs = script.get('segments') or []; norm = lambda t: re.sub(r'[^а-яa-z0-9 ]+', ' ', re.sub(r'\[\d+\]', ' ', str(t or '')).lower().replace('ё', 'е')).split(); T = [' '.join(norm(g.get('text'))) for g in segs]; out, prev = [], None
     heads = [(str(c.get('heading') or ''), str(c.get('anchor') or '')) for c in script.get('chapters') or [] if c.get('anchor')]
     for n, (h, a) in enumerate(heads):
         q = ' '.join(norm(a)[:3]); si = next((i for i, t in enumerate(T) if q and q in t), -1); g = segs[si] if si >= 0 else {}; mk = set(re.findall(r'\[(\d+)\]', str(g.get('text') or '')))
         kind = 'final' if re.match(r'\s*(итог|главное|что в итоге|вывод)', h, re.I) and n >= len(heads) - 2 else 'brief' if g.get('rubric') == 'brief' or re.match(r'\s*коротко', h, re.I) else 'topic'
         r = None if kind != 'topic' else find([h, g.get('heading')], g.get('text'), [x for x in script.get('inserts') or [] if str(x.get('marker')) in mk and x.get('kind') == 'map'], prev)
-        out.append({'title': h or str(g.get('heading') or ''), 'anchor': a, 'kind': kind, 'place': r}); prev = (r or {}).get('label') or prev
+        out.append({'title': h or str(g.get('heading') or ''), 'anchor': a, 'text': T[si] if si >= 0 else '', 'kind': kind, 'place': r}); prev = (r or {}).get('label') or prev
     return out
 
 

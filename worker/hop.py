@@ -159,38 +159,52 @@ def match(starts, words, tops):
     return out
 
 
+def unread(tops, idx, starts, words):
+    """Номера тем, которых в записи нет: перехода к теме нет, и между соседними переходами не звучит её текст (ни трёх четвёрок слов подряд).
+    Их не считаем: на экране «3 / 9» — третья из девяти, что прозвучали, а не «4 / 10» сразу после «2 / 10»."""
+    out, W = set(), [(a, x) for a, _, w in words for x in norm(w)]
+    for i, t in enumerate(tops):
+        T = norm(t.get('text'))
+        if i in idx or t['kind'] == 'final' or len(T) < 20: continue
+        lo, hi = max((starts[n] for n, k in enumerate(idx) if k < i), default=0.0), min((starts[n] for n, k in enumerate(idx) if k > i), default=1e9)
+        said = [x for a, x in W if lo <= a < hi]; S = {tuple(said[q:q + 4]) for q in range(len(said) - 3)}
+        if sum(tuple(T[q:q + 4]) in S for q in range(len(T) - 3)) < 3: out.add(i)
+    return out
+
+
 def date_of(ep):
     m = re.search(r'(20\d\d)(\d\d)(\d\d)', str(ep or '')); t = time.localtime()
     return (int(m.group(3)), int(m.group(2))) if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else (t.tm_mday, t.tm_mon)
 
 
 def long_clips(edl, script, name, ep, cache, intro=True, tick=None):
-    """План сборки + сценарий → {'hops': [{at — секунда плана, где стоял «Радар», gap, mov, wav, t0, title, place}], 'intro': (mov, wav) или None}.
+    """План сборки + сценарий → {'hops': [{at — секунда плана, где стоял «Радар», gap, mov, wav, t0, num, title, place}], 'intro': (mov, wav) или None, 'n': тем, 'skipped': [не прочитанные]}.
     t0 — секунда ролика, с которой кладём ролик: на вклейке тема закрывается ровно к её началу, новая речь идёт уже под открытием."""
     S = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') == 'stinger'), key=lambda i: float(i.get('at_ms') or 0))
     words = [(float(w['s'] if isinstance(w, dict) else w[0]) / 1000, float(w['e'] if isinstance(w, dict) else w[1]) / 1000, w['w'] if isinstance(w, dict) else w[2]) for w in edl.get('words') or []]
     tops = places.topics(script)
     if not tops: raise RuntimeError('в сценарии нет глав')
-    N = sum(1 for t in tops if t['kind'] != 'final'); at = [float(i.get('at_ms') or 0) / 1000 for i in S]; idx = match([a + (1.0 if i.get('gap') else 1.2) for a, i in zip(at, S)], words, tops); jobs, hops = [], []
+    at = [float(i.get('at_ms') or 0) / 1000 for i in S]; idx = match([a + (1.0 if i.get('gap') else 1.2) for a, i in zip(at, S)], words, tops); jobs, hops = [], []
+    skip = unread(tops, idx, at, words) if S else set(); live = [q for q in range(len(tops)) if q not in skip]; num = {q: n + 1 for n, q in enumerate(q for q in live if tops[q]['kind'] != 'final')}; N = len(num)
     for a, i, k in zip(at, S, idx):
-        t = tops[k]; prev = next((tops[q]['place'] for q in range(k - 1, -1, -1) if tops[q]['place']), None); j = Job(); j.total = T_LEN
+        t = tops[k]; was = [q for q in live if q < k]; prev = next((tops[q]['place'] for q in reversed(was) if tops[q]['place']), None); j = Job(); j.total = T_LEN
         if t['kind'] == 'final':
-            for q in tops:
+            for q in (tops[q] for q in live):
                 if q['place'] and not (j.T and j.T[-1].get('label') == q['place']['label']): j.topic(q['place'])
             if not j.T: j.topic(None)
             j.shot(0, 2, len(j.T) - 1, len(j.T) - 1, 'ИТОГ', 'Что из этого главное')
         else:
-            j.topic(prev if k and tops[k - 1]['place'] else dict(FAR, **({'lon': prev['lon'], 'lat': prev['lat'] * .8} if prev else {}))); p = t['place'] or dict(FAR, **({'lon': prev['lon'] + 6, 'lat': prev['lat'] * .8} if prev else {})); j.topic(p); j.shot(0, 1, 0, 1, '%d / %d' % (k + 1, N), t['title'])
-        jobs.append((j, k)); hops.append({'at': a, 'gap': bool(i.get('gap')), 't0': a - (PRE if i.get('gap') else PRE0) / FPS, 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
+            j.topic(prev if was and tops[was[-1]]['place'] else dict(FAR, **({'lon': prev['lon'], 'lat': prev['lat'] * .8} if prev else {}))); p = t['place'] or dict(FAR, **({'lon': prev['lon'] + 6, 'lat': prev['lat'] * .8} if prev else {})); j.topic(p); j.shot(0, 1, 0, 1, '%d / %d' % (num.get(k, k + 1), N), t['title'])
+        jobs.append((j, k)); hops.append({'at': a, 'gap': bool(i.get('gap')), 't0': a - (PRE if i.get('gap') else PRE0) / FPS, 'num': num.get(k), 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
     if intro:
-        j = Job(); j.total = INTRO_S; P = [t['place'] for t in tops if t['place']]
+        j = Job(); j.total = INTRO_S; P = [tops[q]['place'] for q in live if tops[q]['place']]
         for q, p in enumerate(P):
             if not q or P[q - 1]['label'] != p['label']: j.topic(p)
         if not j.T: j.topic(None)
         d, mo = date_of(ep); j.logo(re.split(r'\s+[—–-]\s+', str(name or 'Без сказок'))[0] or 'Без сказок', 'НОВОСТИ ЗА ДЕНЬ  ·  %d %s' % (d, MONTHS[mo - 1].upper())); j.shot(-T_INTRO, 0); jobs.append((j, 0))
     R = draw(jobs, cache, tick)
     for h, r in zip(hops, R): h['mov'], h['wav'] = r
-    return {'hops': hops, 'intro': R[len(hops)] if intro else None}
+    return {'hops': hops, 'intro': R[len(hops)] if intro else None, 'n': N, 'skipped': [tops[q]['title'] for q in sorted(skip)]}
 
 
 # ---------- короткие новости ----------
