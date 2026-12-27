@@ -26,6 +26,15 @@ def number(j, v, label, kick=None, pre=None, unit=None, suf='', dec=0, src=None)
     j.sound(.45 + TT, 'boom', g=.75); j.sound(.45 + TT, 'bell', n=81, g=.24)
 
 
+def tally(j, rows, kick=None, src=None, top=None):
+    """27. Сводка: чего и сколько — строка за строкой. rows = [(секунда, число, подпись, значок, «почти» или None, сбили?)], до четырёх."""
+    n = len(rows); st, z = {1: (400, .95), 2: (400, .88), 3: (320, .74)}.get(n, (252, .56)); y0 = max((top or 300) + 150, 800 - st * (n - 1) / 2 - 40); x0 = 320; j.f('ty', y0, st, z, 178, x0)
+    j.f('tt', *[r[0] for r in rows]); j.f('tv', *[r[1] for r in rows]); j.f('tk', *[1 if r[5] else 0 for r in rows]); j.f('tx', *[j.para('tl%d' % i, r[2], None, 50, 640, 2) for i, r in enumerate(rows)]); ids = {k: icon(k, 256) for k in {r[3] for r in rows}}; j.f('ts', *[(.70 if n < 4 else .55) * (1.0 if r[3] == 'missile' else .85) for r in rows])
+    for i, r in enumerate(rows): j.m('ic%d' % i, ids[r[3]], 0); r[4] and j.text('tp%d' % i, r[4], FS('SemiBold'), 52)
+    j.title(kick, None, src=src)
+    for i, r in enumerate(rows): j.sound(max(0, r[0] - .18), 'whoosh', d=.42, a=1600, b=320, p=.7, g=.4); j.sound(r[0] + .16, 'pop' if r[5] else 'boom', g=.45 if r[5] else .55); [j.sound(r[0] + .06 * k, 'tick', f=1100 + 90 * k, g=.08) for k in range(9)]
+
+
 def compare(j, a, b, na, nb, ratio, rcap, kick, title, dec=0, src=None):
     """8. Сравнение двух чисел: столбцы в одном масштабе."""
     j.f('a', a, dec); j.f('b', b); j.text('n0', na, FS('SemiBold'), 46); j.text('n1', nb, FS('SemiBold'), 46); j.text('ratio', ratio, XC, 170 if not j.v else 160); j.text('rcap', rcap, FS('SemiBold'), 50); j.title(kick, title, src=src, width=None if j.v else 760)

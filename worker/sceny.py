@@ -28,7 +28,7 @@ THING = WEAP + (('plane', re.compile(r'самол|истребит|рейс|\bf-
 DOWN = re.compile(r'сбил|сбит|перехвач|перехватил|уничтож|обезвре|подавлен|подавил', re.I)
 HIT = re.compile(r'попал|попадан|прилет|прилёт|достиг|поразил|взрыв|удар', re.I)
 FIRE = re.compile(r'выпуст|запуст|применил|атаков|летел|пустил|ударил|обстрел', re.I)
-PRE = (('почти', r'почти'), ('около', r'около|примерно|порядка|≈|~'), ('более', r'более|больше|свыше|>'), ('до', r'до'), ('не менее', r'не менее|минимум|как минимум'), ('меньше', r'меньше|менее|<'))
+PRE = (('почти', r'почти'), ('около', r'около|примерно|порядка|≈|~'), ('больше', r'более|больше|свыше|>'), ('до', r'до'), ('не менее', r'не менее|минимум|как минимум'), ('меньше', r'меньше|менее|<'))
 CUR = (('$', r'\$|долл\w*|usd'), ('€', r'€|евро|eur'), ('₴', r'₴|грн\.?|грив\w*|uah'))
 SCALE = (('тыс.', r'тыс\w*\.?'), ('млн', r'млн\.?|миллион\w*'), ('млрд', r'млрд\.?|миллиард\w*'), ('трлн', r'трлн\.?|триллион\w*'))
 
@@ -58,6 +58,15 @@ def facts(script, plan=None):
     return out
 
 
+def pre_of(t):
+    """«почти», «больше» перед числом — тем же словом, что в тексте; знак ≈ или > — словом."""
+    for k, p in PRE:
+        m = re.search(r'(?:^|\s)(%s)\s*$' % p, str(t).lower())
+        if m:
+            return m.group(1) if re.fullmatch(r'[а-яё ]+', m.group(1)) else k
+    return None
+
+
 def number(s):
     """«почти 30», «$1,6 млрд», «131,7%», «4200+», «129 км/ч» → из чего состоит число. Два числа и больше — не наше дело (None)."""
     t = ' ' + re.sub(r'[\u00a0\u202f\u2009]', ' ', str(s or '')).strip().lower() + ' '
@@ -70,10 +79,7 @@ def number(s):
     a, b = t.split(raw, 1)
     r['pct'], r['plus'] = bool(re.match(r'\s*(%|процент)', b)), bool(re.match(r'\s*\+', b))
     b = re.sub(r'^\s*(%|процент\w*|\+)', ' ', b)
-    for k, p in PRE:
-        if re.search(r'(^|\s)(%s)\s*$' % p, re.sub(r'[$€₴]', '', a)):
-            r['pre'] = k
-            break
+    r['pre'] = pre_of(re.sub(r'[$€₴]', '', a))
     for k, p in CUR:
         if re.search(r'(%s)' % p, a) or re.search(r'(^|\s)(%s)' % p, b):
             r['cur'] = k
@@ -119,12 +125,12 @@ class Said:
     def rx(s, p, frm=0):
         return next((i for i in range(frm, len(s.W)) if p.search(s.W[i][2])), None)
 
-    def num(s, raw):
-        """Где сказано число: (номер первого слова, номер последнего — вместе с «миллиарда долларов»)."""
+    def num(s, raw, frm=0):
+        """Где сказано число: (номер первого слова, номер последнего — вместе с «миллиарда долларов»). frm — искать с этого слова."""
         import ear as ME
         want = ME.tokens(str(raw).split()[0])
         T, R = ME.tokens_of([w for _, _, w in s.W])
-        k = next((R[i] for i, x in enumerate(T) if want and x == want[0]), None)
+        k = next((R[i] for i, x in enumerate(T) if want and x == want[0] and R[i] >= frm), None)
         if k is None:
             return None
         e = k
@@ -193,12 +199,63 @@ def flying(f):
     return None
 
 
+NOUN = re.compile(r'^(ракет(а|ы|у|ой|ами|ах)?|дрон\w*|беспилотник\w*|шахед\w*|бпла|авиабомб\w*)$', re.I)
+KIND = re.compile(r'^(баллистическ\w*|крылат\w*|ударн\w*|реактивн\w*)$', re.I)
+
+
+FORMS = (('ракет', ('ракета', 'ракеты', 'ракет')), ('дрон', ('дрон', 'дрона', 'дронов')), ('беспилотник', ('беспилотник', 'беспилотника', 'беспилотников')),
+         ('шахед', ('шахед', 'шахеда', 'шахедов')), ('авиабомб', ('авиабомба', 'авиабомбы', 'авиабомб')))
+
+
+def noun(w, n):
+    """«97 дронами» → «дронов»: на экране число и слово стоят сами по себе."""
+    for k, q in FORMS:
+        if w.lower().startswith(k):
+            return q[2] if n % 100 in range(11, 15) or n % 10 in (0, 5, 6, 7, 8, 9) else q[0] if n % 10 == 1 else q[1]
+    return 'БПЛА' if w.lower() == 'бпла' else re.sub(r'([иы])ми$', r'\1х', w)
+
+
+def attack(P):
+    """«36 баллистических, 40 крылатых ракет и больше 240 ударных дронов» → строки сводки [(число как сказано, подпись, значок, «почти», сбили ли)]."""
+    P, R, end, was = re.sub(r'(\d) (\d{3})', r'\1\2', P or ''), [], 0, False
+    N = list(re.finditer(r'(?<![\d-])\d{1,5}(?=\s)', P))
+    for q, m in enumerate(N):
+        n, after = int(m.group(0)), P[m.end():N[q + 1].start() if q + 1 < len(N) else len(P)]
+        W = re.match(r'\s*((?:[а-яё-]+\s*){0,6})', after, re.I).group(1).split()
+        k = next((i for i, w in enumerate(W[:5]) if NOUN.match(w)), None)
+        if k is None:
+            k = next((i for i, w in enumerate(W[:2]) if KIND.match(w)), None)
+        if k is None or n < 2:
+            continue
+        gap, prev = P[end:m.start()], re.findall(r'[а-яё]+', P[:m.start()].lower())[-1:]
+        d = DOWN.search(P)
+        ok = prev != ['из'] and (bool(DOWN.search(gap)) or was and re.fullmatch(r'(\s|,|и|ещё|почти|около|более|больше|свыше|примерно)*', gap) is not None)
+        if d and not ok and m.start() > d.start():
+            return []                    # «сбила 20 из 36 ракет и 200 дронов» — непонятно, что сбито, а что летело: не гадаем
+        lab = ' '.join(noun(w, n) for w in W[:k + 1])
+        pre = pre_of(P[:m.start()])
+        R.append((m.group(0), lab + (' сбили' if ok else ''), 'missile' if re.match(r'ракет|баллист|крылат|авиабомб', W[k], re.I) else 'drone', pre, ok))
+        end, was = m.end() + [x.end() for x in re.finditer(r'[а-яё-]+', after, re.I)][k], ok
+    return R[:4]
+
+
+def rows_of(f):
+    """Строки сводки удара: из фразы, а если там одна — вместе с предыдущей. Меньше двух — сводка не нужна."""
+    if f['kind'] != 'number':
+        return [], ''
+    a = attack(f.get('phrase'))
+    if len(a) >= 2:
+        return a, f['phrase']
+    b = attack(f.get('before')) if a else []
+    return (b + a, f['before'] + ' ' + f['phrase']) if b and len(b) + len(a) <= 4 else ([], '')
+
+
 def rockets(P):
     P = re.sub(r'(\d) (\d{3})', r'\1\2', P or '')
     m = re.search(r'(?:(почти|около|более|больше|свыше|до|примерно)\s+)?(?<![\d-])(\d{1,4})\s+((?:[а-яё-]+\s+){0,3}?)(ракет\w*|дрон\w*|беспилотник\w*|шахед\w*|бпла)', P, re.I)
     if not m:
         return None
-    pre = next((k for k, p in PRE if m.group(1) and re.fullmatch(p, m.group(1).lower())), None)
+    pre = pre_of(m.group(1) or '')
     return int(m.group(2)), 'missile' if m.group(4).lower().startswith('ракет') else 'drone', (m.group(3) + m.group(4)).strip(), pre, m.group(2)
 
 
@@ -211,6 +268,8 @@ def scene(f, said, top=None):
     """Данные вставки и слова → (имя сцены, что рисовать, какие моменты на какие секунды, с какой секунды сцены начать). None — оставить карточку."""
     if f['kind'] == 'quote':
         return quote_(f, said, top)
+    if rows_of(f)[0]:
+        return tally_(f, said, top)
     fly = flying(f)
     if fly:
         n, ic, cap, pre, raw = fly
@@ -255,6 +314,19 @@ def missiles_(f, said, c, n, ic, cap, pre, raw, orig=None):
             P += [(B['hit'], w[h][0] + .05)]
         return P
     return 'missiles', 3.4 + fly + 1.0, lambda j: _m().missiles(j, (c[1], c[2]), c[0], n, down, c[3] or 'UA', cap=tidy(cap), kick=kick_of(f), ic=ic, seq=True, pre=pre, origins=orig, fly=fly, py=.60), pins, 0.
+
+
+def tally_(f, said, top=None):
+    R, _ = rows_of(f)
+    n, T, frm = number(f.get('number')), [], 0
+    for i, (raw, lab, ic, pre, ok) in enumerate(R):
+        k = said.num(raw, frm)
+        t = max(.35, said.W[k[0]][0] - .05) if k else (T[-1][0] + .9 if T else .5)
+        if k:
+            frm = k[1] + 1
+        own = n and n['raw'].replace(' ', '') == raw and not ok and any(p.search(str(f.get('label') or '')) for _, p in WEAP)      # у этой цифры подпись уже есть
+        T.append((max(t, T[-1][0] + .35) if T else t, int(raw), tidy(f['label'], 48) if own else lab, ic, pre, ok))
+    return 'tally', said.L + .5, lambda j: _p().tally(j, T, kick_of(f), top=top), lambda j: [], 0.
 
 
 def count_(f, said, n, ic, cap, pre, raw):
@@ -446,6 +518,8 @@ def whole(f):
     """Что сцена показывает целиком: цитату или «Выпустили 10 ракет. Семь сбили» — если это несколько предложений."""
     if f['kind'] == 'quote':
         return str(f.get('quote') or '')
+    if f['kind'] == 'number':
+        return rows_of(f)[1]
     if f['kind'] == 'map' and f.get('before') and not rockets(f.get('phrase')) and rockets(f['before']):
         return f['before'] + ' ' + f['phrase']
     return ''

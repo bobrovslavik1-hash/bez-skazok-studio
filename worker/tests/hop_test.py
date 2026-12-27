@@ -170,7 +170,7 @@ check('проба на сервере: рисует и отвечает', q['ok'
 for v in (False, True):      # все сцены каталога — по кадру: ни одна не разучилась рисоваться
     q = app.do_hop_check({'scenes': True, 'vertical': v}); im = Image.open(io.BytesIO(base64.b64decode(q['jpg']))).convert('L'); w, h = im.width // 6, im.height // -(-q['n'] // 6)
     dark = [k + 1 for k in range(q['n']) if np.asarray(im.crop((k % 6 * w, k // 6 * h, k % 6 * w + w, k // 6 * h + h))).max() < 120]
-    check('все сцены рисуются (%s): %d, %s с' % ('9:16' if v else '16:9', q['n'], q['secs']), q['ok'] and q['n'] == 25 and not dark, (q['bad'], dark))
+    check('все сцены рисуются (%s): %d, %s с' % ('9:16' if v else '16:9', q['n'], q['secs']), q['ok'] and q['n'] == 26 and not dark, (q['bad'], dark))
     if KEEP:
         os.makedirs(KEEP, exist_ok=True); im.save(os.path.join(KEEP, 'scenes%d.jpg' % v))
 
