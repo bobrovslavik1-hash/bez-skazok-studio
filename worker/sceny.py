@@ -243,11 +243,11 @@ def rows_of(f):
     """Строки сводки удара: из фразы, а если там одна — вместе с предыдущей. Меньше двух — сводка не нужна."""
     if f['kind'] != 'number':
         return [], ''
-    a = attack(f.get('phrase'))
+    a, one = attack(f.get('phrase')), lambda t, r: t[re.search(r'(?<!\d)' + r[0][0][:3] + r'(?=\d* )', t).start():]      # с первого числа  # noqa: E731
     if len(a) >= 2:
-        return a, f['phrase']
+        return a, one(f['phrase'], a)
     b = attack(f.get('before')) if a else []
-    return (b + a, f['before'] + ' ' + f['phrase']) if b and len(b) + len(a) <= 4 else ([], '')
+    return (b + a, one(f['before'], b) + ' ' + f['phrase']) if b and len(b) + len(a) <= 4 else ([], '')
 
 
 def rockets(P):
@@ -526,13 +526,16 @@ def whole(f):
 
 
 def from_start(segs, i, f, words, least=2.0, most=9.0):
-    """Цитата из нескольких предложений: кадр начинался с последнего из них. Берём время у ведущего перед ней — и слышно, и видно её целиком."""
-    s, p = segs[i], segs[i - 1] if i else None
-    if not p or p.get('insert') or abs(float(p['t1']) - float(s['t0'])) > .02:
-        return
+    """Цитата из нескольких предложений, сводка: кадр начинался с последних слов. Берём время у ведущего перед ней (один-два его плана) — и слышно,
+    и видно её целиком. План ведущего короче least секунд не оставляем: делим поровну или отдаём кадру целиком. → номер кадра после правки."""
+    host = lambda k: k >= 0 and not segs[k].get('insert') and abs(float(segs[k]['t1']) - float(segs[k + 1]['t0'])) < .02  # noqa: E731
+    s = segs[i]
+    if not host(i - 1):
+        return i
     import ear as ME
-    t0, t1 = float(s['t0']), float(s['t1'])
-    W = [w for w in words if len(w) >= 3 and max(float(p['t0']), t1 - most) - .1 <= float(w[0]) < t1]
+    a0 = i - 2 if host(i - 2) else i - 1                      # откуда можно взять время
+    t0, t1, lo = float(s['t0']), float(s['t1']), float(segs[a0]['t0'])
+    W = [w for w in words if len(w) >= 3 and max(lo, t1 - most) - .1 <= float(w[0]) < t1]
     a, ra = ME.tokens_of(re.sub(r'[«»"“”]', ' ', whole(f)).split())
     b, rb = ME.tokens_of([w[2] for w in W])
     M = {}
@@ -540,32 +543,50 @@ def from_start(segs, i, f, words, least=2.0, most=9.0):
         if x >= 0 and y >= 0:
             M.setdefault(ra[x], rb[y])
     if len(M) < 4 or min(M) > 2 or len(M) < .6 * (max(M) + 1):
-        return
-    t = max(float(W[M[min(M)]][0]) - .3, t1 - most)
-    q = segs[i - 2] if i > 1 and not segs[i - 2].get('insert') and abs(float(segs[i - 2]['t1']) - float(p['t0'])) < .02 else None
-    if t - float(p['t0']) < least and q and t - float(q['t0']) >= 2 * least:        # ведущему перед сценой мало места — делим поровну с его прошлым планом
-        q['t1'] = p['t0'] = round((float(q['t0']) + t) / 2 * FPS) / FPS
-    t = round(max(t, float(p['t0']) + least) * FPS) / FPS
-    if t < t0 - .2:
-        p['t1'] = s['t0'] = t
+        return i
+    t = max(float(W[M[min(M)]][0]) - .3, t1 - most, lo + (0 if lo > .01 else least))      # с нуля ролик начинает ведущий
+    if t > t0 - .2:
+        return i
+    q, p, r = segs[a0], segs[i - 1], lambda x: round(x * FPS) / FPS
+    if t - float(p['t0']) >= least:                         # хватает прошлого плана
+        p['t1'] = s['t0'] = r(t)
+    elif a0 < i - 1 and t - lo >= 2 * least:                # два плана ведущего — поровну
+        q['t1'] = p['t0'] = r((lo + t) / 2)
+        p['t1'] = s['t0'] = r(t)
+    elif a0 < i - 1 and t - lo >= least:                    # второй план не помещается — остаётся один
+        q['t1'] = s['t0'] = r(t)
+        segs.pop(i - 1)
+        i -= 1
+    elif a0 < i - 1:
+        q['t1'] = s['t0'] = r(lo + least)
+        segs.pop(i - 1)
+        i -= 1
+    elif float(p['t0']) + least < t0 - .2:
+        p['t1'] = s['t0'] = r(float(p['t0']) + least)
+    return i
 
 
 def put(segs, plan, cache, check=None, plates=(), tick=None):
     """Кадры со своими вставками → сцены. segs правит на месте; check(segs) → план годится (лица ведущего хватает). plates — [(с, по, низ плашки)].
     Возвращает (звуки [{t0, wav}], итог)."""
     F, words, t_ = plan.get('facts') or {}, plan.get('words') or [], time.time()
-    for i, s in enumerate(segs):
+    i = 0
+    while i < len(segs):
+        s = segs[i]
         f = F.get(str((s.get('insert') or {}).get('marker') or ''))
         if f and whole(f) and s.get('layout') in ('card', 'window'):
-            was = [(x['t0'], x['t1']) for x in segs]
+            was = [(x, x['t0'], x['t1']) for x in segs]
             try:
-                from_start(segs, i, f, words)
+                i = from_start(segs, i, f, words)
                 bad = check and not check(segs)
             except Exception:  # noqa — кадр прежней длины
                 bad = True
             if bad:
-                for x, (p, q) in zip(segs, was):
+                segs[:] = [x for x, _, _ in was]
+                for x, p, q in was:
                     x['t0'], x['t1'] = p, q
+                i = segs.index(s)
+        i += 1
     os.makedirs(cache, exist_ok=True)
     jobs, skip = [], []
     with tempfile.TemporaryDirectory(prefix='sc_', dir=cache) as D:
