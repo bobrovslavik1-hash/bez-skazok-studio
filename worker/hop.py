@@ -16,6 +16,8 @@ VERSION, FPS = 'hop-1', 30
 T_SHUT, T_OPEN, T_LEN = .36, 2.30, 4.07          # тема закрылась; начинает открываться следующая; погас заголовок
 T_INTRO, INTRO_S = .46, 3.59                      # заставка в начале ролика — сразу с планеты: закрывать ещё нечего
 SPEED_V = 1.4
+PRE, PRE0 = 11, 6                                  # за сколько кадров до вклейки начинается переход (вклейки нет — до первого слова новой темы): целые кадры, иначе ролик дёргается
+EARLY = .008                                      # кадры перехода — на четверть кадра раньше сетки: округление времени не покажет один и тот же кадр дважды
 MONTHS = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()
 NOTE = [74, 77, 79, 81, 84, 86, 89, 91, 93, 96, 98, 101]       # ноты тем: каждая следующая выше
 FAR = {'label': '', 'lon': 24.0, 'lat': 38.0, 'cc': '', 'far': True}
@@ -179,7 +181,7 @@ def long_clips(edl, script, name, ep, cache, intro=True, tick=None):
             j.shot(0, 2, len(j.T) - 1, len(j.T) - 1, 'ИТОГ', 'Что из этого главное')
         else:
             j.topic(prev if k and tops[k - 1]['place'] else dict(FAR, **({'lon': prev['lon'], 'lat': prev['lat'] * .8} if prev else {}))); p = t['place'] or dict(FAR, **({'lon': prev['lon'] + 6, 'lat': prev['lat'] * .8} if prev else {})); j.topic(p); j.shot(0, 1, 0, 1, '%d / %d' % (k + 1, N), t['title'])
-        jobs.append((j, k)); hops.append({'at': a, 'gap': bool(i.get('gap')), 't0': a - (T_SHUT if i.get('gap') else .20), 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
+        jobs.append((j, k)); hops.append({'at': a, 'gap': bool(i.get('gap')), 't0': a - (PRE if i.get('gap') else PRE0) / FPS, 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
     if intro:
         j = Job(); j.total = INTRO_S; P = [t['place'] for t in tops if t['place']]
         for q, p in enumerate(P):

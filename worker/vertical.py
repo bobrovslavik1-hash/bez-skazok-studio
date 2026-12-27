@@ -1570,7 +1570,8 @@ def lay_hops(parts, lens, hops, work):
             for k, (f0, h) in enumerate(q):
                 x = (f0 - at) / FPS
                 inp += ['-threads', '1', '-i', h['mov']]
-                fc += [f'[{k + 1}:v]format=yuva420p,setpts=PTS-STARTPTS+{x:.4f}/TB[h{k}]',
+                x -= .008       # четверть кадра: округление времени не покажет один кадр перехода дважды
+                fc += [f'[{k + 1}:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+{x:.4f}/TB[h{k}]',
                        f"[b{k}][h{k}]overlay=eof_action=pass:enable='between(t,{x:.4f},{x + h['len']:.4f})'[b{k + 1}]"]
             g = os.path.join(work, 'hop_part_%03d.mp4' % i)
             sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[b{len(q)}]', '-frames:v', str(n), '-an', *VENC, g])

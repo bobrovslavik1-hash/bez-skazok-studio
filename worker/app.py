@@ -4559,7 +4559,7 @@ def hop_apply(ep, edl, out, bumpers):
         for i, h in zip(S, r['hops']):
             p = os.path.join(out, os.path.basename(h['mov']))
             take_file(h['mov'], p)
-            i.update(path=p, hop=round(h['at'] - h['t0'], 3), hop_wav=h['wav'])
+            i.update(path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'])
         near = [h['t0'] for h in r['hops']]
         edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or
                           not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + hop.T_LEN + 1.0 for t in near)]
@@ -5159,9 +5159,9 @@ def do_render(ep, edl):
             if T1 is not None and (h0 + hop.T_LEN < T0 - 0.5 or h0 > T1 + 0.5):
                 continue
             args += IN1 + ['-i', it['path']]
-            fl.append('[%d:v]format=yuva420p,setpts=PTS-STARTPTS+%.3f/TB[hp%d]' % (nin, h0, k))
+            fl.append('[%d:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+%.4f/TB[hp%d]' % (nin, h0 - hop.EARLY, k))
             nin += 1
-            fl.append("[%s][hp%d]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vh%d]" % (vlast, k, h0, h0 + hop.T_LEN, k))
+            fl.append("[%s][hp%d]overlay=eof_action=pass:enable='between(t,%.4f,%.4f)'[vh%d]" % (vlast, k, h0 - hop.EARLY, h0 + hop.T_LEN - hop.EARLY, k))
             vlast = 'vh%d' % k
         if 'cta' in ov and (T1 is None or (cta_v < T1 + 0.5 and cta_v + CTA_S > T0 - 0.5)):  # плашка «лайк и подписка» — под субтитрами
             args += IN1 + ['-i', ov['cta']]
@@ -5176,7 +5176,7 @@ def do_render(ep, edl):
         if has_bump:
             if z0 < INTRO_S:
                 args += IN1 + ['-i', ov['intro']]
-                fl.append('[%d:v]format=%s,setpts=PTS-STARTPTS[bi]' % (nin, 'yuva420p' if hop_intro else 'rgba'))
+                fl.append(('[%d:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS-' + '%.4f/TB[bi]' % hop.EARLY) % nin if hop_intro else '[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % nin)
                 nin += 1
                 fl.append("[%s][bi]overlay=eof_action=pass:enable='between(t,0,%.3f)'[vbi]" % (vlast, INTRO_S))
                 vlast = 'vbi'
