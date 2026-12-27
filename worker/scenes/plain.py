@@ -18,6 +18,14 @@ def count(j, n, ic, cap, kick, title=None, unit=None, per=1, per_t=None, src=Non
     j.sound(.45 + TT, 'boom', g=.75); j.sound(.45 + TT, 'bell', n=81, g=.24)
 
 
+def number(j, v, label, kick=None, pre=None, unit=None, suf='', dec=0, src=None):
+    """26. Большое число: огни расходятся волной, пока оно растёт. suf — знак вплотную (% или +), unit — слово под числом, pre — «почти», «около»."""
+    TT = 1.0 if v < 20 else 1.5; j.f('v', v, dec, TT); suf and j.f('suf', ord(suf)); pre and j.text('pre', pre, FS('SemiBold'), 58); unit and j.text('unit', unit, XB, 104 if j.v else 100)
+    [j.text('l%d' % i, l, FS('SemiBold'), 52) for i, l in enumerate(wrap(label, FS('SemiBold'), 900 if j.v else 1200, [52], 3)[0])] if label else None; j.title(kick, None, src=src); j.sound(.45, 'rise', d=TT, f0=150, f1=560, g=.26); j.sound(.35, 'whoosh', d=TT + .3, a=260, b=1500, p=.8, g=.34)
+    for i in range(18): j.sound(.45 + TT * (1 - (1 - i / 18) ** .6), 'tick', f=1300 + 70 * i, g=.10)
+    j.sound(.45 + TT, 'boom', g=.75); j.sound(.45 + TT, 'bell', n=81, g=.24)
+
+
 def compare(j, a, b, na, nb, ratio, rcap, kick, title, dec=0, src=None):
     """8. Сравнение двух чисел: столбцы в одном масштабе."""
     j.f('a', a, dec); j.f('b', b); j.text('n0', na, FS('SemiBold'), 46); j.text('n1', nb, FS('SemiBold'), 46); j.text('ratio', ratio, XC, 170 if not j.v else 160); j.text('rcap', rcap, FS('SemiBold'), 50); j.title(kick, title, src=src, width=None if j.v else 760)
