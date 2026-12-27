@@ -4576,10 +4576,17 @@ def hop_apply(ep, edl, out, bumpers):
 
 def do_hop_check(b):
     """Проба «Перелёта» на этом сервере (после выкладки): рисует один переход и говорит, сколько ушло секунд. Выпуски не трогает.
-    b: from, to — заголовки (места найдутся сами), vertical. Ответ: secs, size_mb, places, кадр с заголовком (jpg, base64)."""
+    b: from, to — заголовки (места найдутся сами), vertical. Ответ: secs, size_mb, places, кадр с заголовком (jpg, base64).
+    scenes: true — вместо перехода все сцены (scenes/demo.py) по одному кадру на листе; bad — какие не нарисовались."""
     if hop is None or not hop.ready():
         return {'ok': False, 'error': 'нет модуля hop' if hop is None else 'нет программ сцен'}
     t0, v = time.time(), bool(b.get('vertical'))
+    if b.get('scenes'):
+        import demo   # scenes/ — путь добавляет hop
+        im, bad = demo.sheet(v)
+        f = io.BytesIO()
+        im.save(f, 'JPEG', quality=72)
+        return {'ok': not bad, 'secs': round(time.time() - t0, 1), 'n': len(demo.A), 'bad': bad, 'cpu': os.cpu_count(), 'jpg': base64.b64encode(f.getvalue()).decode()}
     A, B = (hop.places.find([b.get(k) or d_]) for k, d_ in (('from', 'Киев: проба'), ('to', 'Финляндия: проба')))
     with tempfile.TemporaryDirectory(prefix='hopcheck_', dir=STATE) as d:
         j = hop.Job(v)

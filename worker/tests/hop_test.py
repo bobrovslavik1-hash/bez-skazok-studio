@@ -4,7 +4,7 @@
 видна, посередине — планета, звук перехода есть, заставка главы рядом убрана; выключено или не нарисовалось — «Радар»; 4) короткие: переход поверх речи,
 длина ролика та же, плашка сюжета не повторяется.
 Запуск: python3 worker/tests/hop_test.py [--keep папка] (нужны ffmpeg, gcc, numpy, Pillow; без сети и базы)."""
-import gzip, json, os, subprocess, sys, tempfile, types
+import base64, gzip, io, json, os, subprocess, sys, tempfile, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -26,6 +26,7 @@ except ImportError:
     fr.JSONResponse = dict
     sys.modules['fastapi'], sys.modules['fastapi.responses'] = fa, fr
 import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
 import app, hop, places, vertical  # noqa: E401,E402
 
 ok = True
@@ -156,6 +157,12 @@ if KEEP:
 
 q = app.do_hop_check({'from': 'Киев', 'to': 'Бельгия: 10 F-16', 'vertical': True})
 check('проба на сервере: рисует и отвечает', q['ok'] and q['places'] == ['КИЕВ', 'БЕЛЬГИЯ'] and len(q['jpg']) > 5000, {k: v for k, v in q.items() if k != 'jpg'})
+for v in (False, True):      # все сцены каталога — по кадру: ни одна не разучилась рисоваться
+    q = app.do_hop_check({'scenes': True, 'vertical': v}); im = Image.open(io.BytesIO(base64.b64decode(q['jpg']))).convert('L'); w, h = im.width // 6, im.height // 4
+    dark = [k + 1 for k in range(q['n']) if np.asarray(im.crop((k % 6 * w, k // 6 * h, k % 6 * w + w, k // 6 * h + h))).max() < 120]
+    check('все сцены рисуются (%s): %d, %s с' % ('9:16' if v else '16:9', q['n'], q['secs']), q['ok'] and q['n'] == 24 and not dark, (q['bad'], dark))
+    if KEEP:
+        os.makedirs(KEEP, exist_ok=True); im.save(os.path.join(KEEP, 'scenes%d.jpg' % v))
 
 # --- 4. короткие
 wk = tempfile.mkdtemp()

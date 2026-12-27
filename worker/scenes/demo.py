@@ -1,6 +1,7 @@
 """demo.py — образцы всех сцен: python3 demo.py папка [vert] [номера] → папка/NN (вертикальные NNv), дальше reel.py собирает из них ролик.
 19-я сцена — «Перелёт» (hop.c, ../hop.py). Цифры и цитаты — из сценария 25.12.2026; где придуманы, на кадре написано «Пример»."""
-import os, sys
+import os, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from plain import *
 from maps import *
 
@@ -39,6 +40,28 @@ A = {
  24: ('Разрез', 'cut', 5.0, lambda j: cutaway(j, [('Кора', '5–70 км'), ('Мантия', 'до глубины 2900 км'), ('Внешнее ядро', 'жидкий металл, ≈2200 км'), ('Внутреннее ядро', 'радиус 1220 км, ≈5200 °C')], 'Наука', 'Что внутри Земли')),
  25: ('Масштаб', 'scale', 6.0, lambda j: scale(j, [('Луна', 3474, '3 474 км в диаметре', 0), ('Земля', 12742, '12 742 км', 1), ('Нептун', 49244, '49 244 км', 2), ('Юпитер', 139820, '139 820 км', 3)], 'Наука', 'В одном масштабе')),
 }
+
+
+
+def sheet(vert=False, nums=None, w=240, cols=6):
+    """Каждая сцена — одним кадром на общем листе: целы ли на этом сервере программы, шрифты и планета. → (картинка, {номер: ошибка})"""
+    N = [n for n in sorted(A) if not nums or n in nums]; W, H = (1080, 1920) if vert else (1920, 1080); h = round(w * H / W); B = make.ready(); bad = {}
+    im = Image.new('RGB', (cols * w, -(-len(N) // cols) * h))
+    with tempfile.TemporaryDirectory(prefix='scenes_') as d:
+        def one(n):
+            nm, sc, dur, fn = A[n]; j = Job(sc, dur, vert, os.path.join(d, str(n)), n, nm); fn(j); j.save(); f = int(dur * 30 * .66)
+            r = subprocess.run([os.path.join(B, 'scenev' if vert else 'scene'), str(f), str(f + 1)], env={**os.environ, 'JOB': j.out, 'GEO': B}, capture_output=True, timeout=180)
+            if r.returncode or len(r.stdout) != W * H * 3: raise RuntimeError(r.stderr.decode('utf-8', 'replace')[-200:] or 'пустой кадр')
+            return Image.frombytes('RGB', (W, H), r.stdout).resize((w, h), Image.LANCZOS)
+
+        def safe(n):
+            try: return one(n)
+            except Exception as e: bad[n] = str(e)[:200]  # noqa
+        with ThreadPoolExecutor(max(1, os.cpu_count() or 1)) as ex:
+            for i, p in enumerate(ex.map(safe, N)):
+                if p: im.paste(p, (i % cols * w, i // cols * h))
+    return im, bad
+
 
 if __name__ == '__main__':
     out = sys.argv[1]; want = [int(a) for a in sys.argv[2:] if a.isdigit()] or sorted(A)
