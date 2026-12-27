@@ -813,6 +813,12 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_no_repeat TEXT NOT NUL
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_open_event TEXT NOT NULL DEFAULT 'FALSE';
 -- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
+-- 27.12 (задача 91) «Перелёт»: планета вместо «Радара» — в начале выпуска и между темами (сервер монтажа, worker/hop.py). «Да» Алекса 27.12 — на длинные
+-- и короткие: включено один раз; выключит человек — само не вернётся
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_hop TEXT NOT NULL DEFAULT 'FALSE';
+UPDATE studio_directions SET fx_hop = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'short_day') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:hop_2712');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:hop_2712', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

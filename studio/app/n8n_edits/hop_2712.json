@@ -1,0 +1,31 @@
+{
+ "about": "Правки живых процессов n8n 27.12 (задача 91, «Перелёт»): переключатель fx_hop доходит до сервера монтажа — у длинных в строке направления (план → сборка), у коротких в задании. Нет колонки или выключен — «Радар» и плашки, как раньше. Вносит Студия одной записью: n8n_edit_batch(процесс, этот файл), сначала dry_run. Откат — n8n_undo.",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_sub_fix', 'FALSE') AS fx_sub_fix",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_sub_fix', 'FALSE') AS fx_sub_fix, coalesce(to_jsonb(studio_directions)->>'fx_hop', 'FALSE') AS fx_hop"
+   }
+  ]
+ },
+ "КН3": {
+  "id": "76NV4wTnBHieZwh9",
+  "edits": [
+   {
+    "node": "Короткие: направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(d)->>'fx_ear', 'FALSE') AS fx_ear,",
+    "new": "coalesce(to_jsonb(d)->>'fx_ear', 'FALSE') AS fx_ear, coalesce(to_jsonb(d)->>'fx_hop', 'FALSE') AS fx_hop,"
+   },
+   {
+    "node": "Задание монтажа",
+    "field": "parameters.jsCode",
+    "old": "fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro') },",
+    "new": "fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro'), fx_hop: on('fx_hop') },"
+   }
+  ]
+ }
+}

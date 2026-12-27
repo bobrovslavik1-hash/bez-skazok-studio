@@ -1,11 +1,11 @@
-"""geo.py — планета для «Перелёта»: точки суши с номером страны, огни городов, границы, дороги, реки.
-Считается один раз; потом программа hop берёт готовые файлы. Данные — те же, что у карт студии (границы — с точки зрения Украины)."""
-import json, math, os, struct
+"""geo.py — планета для «Перелёта» и сцен: точки суши с номером страны, огни городов, границы, дороги, реки. python3 geo.py папка
+Считается один раз (make.py); потом программы берут готовые файлы. Данные — те же, что у карт студии (границы — с точки зрения Украины)."""
+import json, math, os, struct, sys
 import numpy as np
 from PIL import Image, ImageDraw
 
-DATA = os.environ.get('GEO_DATA', '/home/claude/tishina/worker/data')
-OUT = 'bin'; os.makedirs(OUT, exist_ok=True)
+DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
+OUT = sys.argv[1] if len(sys.argv) > 1 else 'bin'; os.makedirs(OUT, exist_ok=True)
 K = 20                                                       # точек растра на градус
 C = json.load(open(DATA + '/countries.json', encoding='utf-8'))
 HY = json.load(open(DATA + '/hydro.json', encoding='utf-8'))
@@ -106,4 +106,3 @@ for i, c in enumerate(C):
     p = xyz(*np.array(big, float).T); m = p.mean(0); m /= np.linalg.norm(m)
     meta[c['a2']] = {'id': i + 1, 'n': c['n'], 'r': round(float(math.acos(max(-1, float((p @ m).min())))), 4), 'c': [round(float(np.degrees(np.arctan2(m[1], m[0]))), 3), round(float(np.degrees(np.arcsin(m[2]))), 3)]}
 json.dump(meta, open(f'{OUT}/countries_meta.json', 'w', encoding='utf-8'), ensure_ascii=False)
-print({k: meta[k] for k in ('FI', 'UA', 'RU', 'BE', 'CN', 'US')})
