@@ -8,10 +8,16 @@ WORKDIR /app
 # 25.12 (задача 84): точные версии с отпечатками — requirements.lock (как обновить — в его шапке)
 COPY requirements.lock .
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
-COPY app.py gfx.py stinger.py multicam.py keyguard.py asr_local.py vertical.py plan.py steps.py ear.py ear_lab.py rehearse.py live.py subfix.py takes.py icons.json ./
+COPY app.py gfx.py stinger.py hop.py places.py multicam.py keyguard.py asr_local.py vertical.py plan.py steps.py ear.py ear_lab.py rehearse.py live.py subfix.py takes.py icons.json ./
 # короткие новости 9:16 (18.12): пресет по умолчанию
 COPY vertical_assets/ ./vertical_assets/
 COPY data/ ./data/
+# 27.12 (задача 91): «Перелёт» и сцены — свои программы на C и готовая планета. Собираются здесь, на этом же сервере (под его процессор);
+# компилятор ставится на время сборки и убирается ровно то, что было поставлено; в образе остаётся только итог (≈ 17 МБ)
+COPY scenes/ ./scenes/
+RUN set -e; dpkg-query -W -f '${Package}\n' | sort -u > /tmp/was; apt-get update; apt-get install -y --no-install-recommends gcc libc6-dev; \
+    python3 scenes/make.py /app/scenes/bin; dpkg-query -W -f '${Package}\n' | sort -u > /tmp/now; apt-get purge -y $(comm -13 /tmp/was /tmp/now); \
+    rm -rf /var/lib/apt/lists/* /tmp/was /tmp/now
 # детектор лиц для обложки (YuNet, MIT)
 COPY models/ ./models/
 ENV MEDIA_DIR=/data/media STATE_DIR=/data/state PYTHONUNBUFFERED=1

@@ -32,6 +32,9 @@ docker compose exec -T n8n sh -c 'wget -qO- http://127.0.0.1:5678/healthz || nod
   && ok "n8n отвечает" || no "n8n не отвечает (/healthz)"
 docker compose exec -T worker python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=5)" >/dev/null 2>&1 \
   && ok "сервер монтажа отвечает" || no "сервер монтажа не отвечает (/health)"
+# 27.12 (задача 91): «Перелёт» и 25 сцен собираются вместе с образом; нет их — монтаж идёт с «Радаром»
+docker compose exec -T worker python -c "import json,urllib.request;f=json.load(urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=10)).get('features') or [];raise SystemExit(0 if 'hop' in f else 1)" >/dev/null 2>&1 \
+  && ok "«Перелёт» и сцены на месте" || printf '⚠️ %s\n' "«Перелёт» не собрался — между темами будет «Радар»"
 docker compose exec -T studio python -c "
 import os,urllib.request
 k=os.environ.get('N8N_API_KEY','')

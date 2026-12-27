@@ -1398,6 +1398,7 @@ def overlays_fn(plan, preset, assets, plates_on=True):
     story_s = float((preset.get('plates') or {}).get('story_s', 2.6))
     sty = int((preset.get('plates') or {}).get('story_y', top + 12))
     stories = assets['stories']
+    plated = [s for s in stories if not s.get('hop')]      # 27.12: у сюжета с «Перелётом» номер и заголовок уже на переходе
 
     def story_at(t):
         cur = None
@@ -1410,7 +1411,7 @@ def overlays_fn(plan, preset, assets, plates_on=True):
     i_end = float(intro['end']) if intro else 0.0
 
     def in_plate(t):
-        return t < i_end or any(s['t0'] - 1e-6 <= t < s['t0'] + story_s for s in stories)
+        return t < i_end or any(s['t0'] - 1e-6 <= t < s['t0'] + story_s for s in plated)
 
     def fn(seg, L):
         out = []
@@ -1427,7 +1428,7 @@ def overlays_fn(plan, preset, assets, plates_on=True):
                     wn = (preset['layouts'].get('window') or {}).get('window') or {}
                     xy = (sx, top + 18 if lay != 'window' else int(wn.get('y', 304)) + int(wn.get('d', 400)) + 28)
             if lay == 'split' and plates_on:   # в сплите подпись под плашкой сюжета — пока висит плашка, подписи нет
-                cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L})
+                cuts = sorted({0.0, L} | {x for st in plated for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L})
                 for a, b in zip(cuts, cuts[1:]):
                     if b - a >= 1 / FPS and not in_plate(t0 + (a + b) / 2):
                         out.append({'png': sp, 'x': xy[0], 'y': xy[1], 'a': a, 'b': b})
@@ -1435,7 +1436,7 @@ def overlays_fn(plan, preset, assets, plates_on=True):
                 out.append({'png': sp, 'x': xy[0], 'y': xy[1], 'a': 0.0, 'b': L})
         if not plates_on:
             return out
-        for st in stories:
+        for st in plated:
             a, b = st['t0'] - t0, st['t0'] + story_s - t0
             if b > 0 and a < L:
                 if lay == 'window' or (lay == 'card' and ((preset['layouts'].get('card') or {}).get('window') or seg.get('window'))):
@@ -1500,8 +1501,9 @@ def tame_peak(mix, af, out, tp_max=-1.0, tries=3):
     return {'i_out': i, 'tp_out': tp, 'tp_fixes': fixes}
 
 
-def build_audio(plan, ctx, total, out):
-    """Звук ролика: голос ведущего целиком + звук чужих видео на foreign_db (−22 дБ) под голосом, −14 LUFS в два прохода."""
+def build_audio(plan, ctx, total, out, hops=()):
+    """Звук ролика: голос ведущего целиком + звук чужих видео на foreign_db (−22 дБ) под голосом, −14 LUFS в два прохода.
+    hops — «Перелёт» (27.12): его звук под голосом, тише голоса на HOP_DB."""
     p = ctx['preset']
     db = float((p.get('rules') or {}).get('foreign_db', -22))
     lufs = float((p.get('rules') or {}).get('lufs', -14))
@@ -1524,6 +1526,17 @@ def build_audio(plan, ctx, total, out):
                       f'volume={vdb}dB,adelay={ms}:all=1[f{k}]')
         labels.append(f'[f{k}]')
         k += 1
+    nf = k - 1
+    if hops:
+        try:
+            hdb = float((loudness(ctx['host']) or {}).get('input_i') or -16) + HOP_DB
+        except Exception:  # noqa
+            hdb = -16.0 + HOP_DB
+        for h in hops:
+            inputs += ['-i', h['wav']]
+            chains.append(f"[{k}:a]aresample={SR},aformat=channel_layouts=mono,volume={max(-60.0, min(0.0, hdb)):.1f}dB,adelay={int(round(float(h['t0']) * 1000))}:all=1[f{k}]")
+            labels.append(f'[f{k}]')
+            k += 1
     mix = os.path.join(ctx['work'], 'mix.wav')
     chains.append(''.join(labels) + (f'amix=inputs={len(labels)}:normalize=0:duration=first[a]' if len(labels) > 1 else 'anull[a]'))
     sh(['ffmpeg', '-y', '-v', 'error', *inputs, '-filter_complex', ';'.join(chains), '-map', '[a]', '-c:a', 'pcm_s16le', '-ar', str(SR), mix])
@@ -1534,12 +1547,38 @@ def build_audio(plan, ctx, total, out):
     else:
         af = f'loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample={SR}'
     sh(['ffmpeg', '-y', '-v', 'error', '-i', mix, '-af', af, '-c:a', 'aac', '-b:a', '160k', '-ar', str(SR), out])
-    info = {'measured_i': (m or {}).get('input_i'), 'foreign': k - 1}
+    info = {'measured_i': (m or {}).get('input_i'), 'foreign': nf}
     try:
         info.update(tame_peak(mix, af, out))
     except Exception as e:  # noqa — звук уже собран, это только поправка пика: не вышла — ролик как раньше
         info['tp_error'] = str(e)[:200]
     return info
+
+
+# ---------- «Перелёт» между сюжетами (27.12, задача 91; hop.py, переключатель fx_hop) ----------
+HOP_DB = 0.0     # пик перехода относительно громкости голоса (LUFS): после выравнивания голос −14 LUFS, переход — пиком около −14 dBFS
+
+
+def lay_hops(parts, lens, hops, work):
+    """Прозрачные ролики переходов поверх готовых кусков: заново собираются только куски, которые переход накрывает, кадр в кадр."""
+    out, at = [], 0
+    for i, (p, n) in enumerate(zip(parts, lens)):
+        q = [(frames(h['t0']), h) for h in hops]
+        q = [(f0, h) for f0, h in q if f0 < at + n and f0 + frames(h['len']) > at]
+        if q:
+            inp, fc = ['-i', p], [f'[0:v]fps={FPS},settb=1/{FPS},format=yuv420p[b0]']
+            for k, (f0, h) in enumerate(q):
+                x = (f0 - at) / FPS
+                inp += ['-threads', '1', '-i', h['mov']]
+                x -= .008       # четверть кадра: округление времени не покажет один кадр перехода дважды
+                fc += [f'[{k + 1}:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+{x:.4f}/TB[h{k}]',
+                       f"[b{k}][h{k}]overlay=eof_action=pass:enable='between(t,{x:.4f},{x + h['len']:.4f})'[b{k + 1}]"]
+            g = os.path.join(work, 'hop_part_%03d.mp4' % i)
+            sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[b{len(q)}]', '-frames:v', str(n), '-an', *VENC, g])
+            p = g
+        out.append(p)
+        at += n
+    return out
 
 
 # ---------- ролик целиком ----------
@@ -1583,6 +1622,20 @@ def render(plan, work, out, vf_pre='', progress=None):
             raise VerticalError(f'ролик ведущего {hd:.1f} с короче плана {total:.1f} с')
         trimmed, segs[-1]['t1'], total = round(total - end, 3), end, end   # весь голос на месте: отрезаем только то, чего в записи нет
     assets = build_assets(plan, preset, os.path.join(work, 'gfx'))
+    hops, hop_info = [], None
+    if on('fx_hop', False) and plan.get('audio') != 'host' and len(plan.get('stories') or []) > 1:
+        t_h = time.time()
+        try:      # 27.12: не вышло — сюжеты с плашкой, как раньше
+            import hop
+            hops = hop.short_clips(plan['stories'], os.path.join(work, 'hop'))
+            by_t = {round(float(plan['stories'][h['story']]['t0']), 3) for h in hops}
+            for s in assets['stories']:
+                s['hop'] = round(s['t0'], 3) in by_t
+            hop_info = {'n': len(hops), 'secs': round(time.time() - t_h, 1), 'places': [[h['title'][:60], h['place']] for h in hops]}
+            print('«Перелёт» коротких:', hop_info, flush=True)
+        except Exception as e:  # noqa
+            hops, hop_info = [], {'n': 0, 'error': str(e)[-300:]}
+            print('«Перелёт» коротких не вышел, ставлю плашки:', str(e)[-300:], flush=True)
     if on('fx_v_plates'):
         lower_cards(segs, preset, assets, infos, os.path.join(work, 'gfx'))
     ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
@@ -1635,6 +1688,8 @@ def render(plan, work, out, vf_pre='', progress=None):
         sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[{last}]', '-frames:v', str(n), '-an', *VENC, gf])
         parts.append(gf)
     # сегмент без хвоста в конце группы и одиночный — уже ровно своей длины; хвосты внутри групп съел xfade
+    if hops:
+        parts = lay_hops(parts, [sum(files[i][1] for i in g) for g in groups], hops, work)
     lst = os.path.join(work, 'concat.txt')
     with open(lst, 'w') as f:
         for pth in parts:
@@ -1645,7 +1700,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     if plan.get('audio') == 'host':     # звук уже собран (шортс из длинного: чистка, писк, громкость) — берём как есть
         audio, a_info = host, {'host': True}
     else:
-        a_info = build_audio(plan, ctx, total, audio)
+        a_info = build_audio(plan, ctx, total, audio, hops)
     ic = intro_cfg(plan, preset)
     intro_res = None
     max_total = float((preset.get('rules') or {}).get('max_total_s', 179))   # YouTube Shorts — до 3:00; запись 2:55 + обложка 1 с проходит
@@ -1690,7 +1745,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
             'len_ok': (abs(body - tgt) <= tol + 1e-6 and fin['duration'] <= max_total + 0.05) if on('fx_v_len_check') else None,
-            'face': ctx['face'], 'tail_trim': trimmed or None, 'intro': intro_res, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
+            'face': ctx['face'], 'tail_trim': trimmed or None, 'intro': intro_res, 'hop': hop_info, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
             'seconds': round(time.time() - t_start, 1)}
 
 
@@ -2178,7 +2233,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
         out[i]['t0'] = out[i - 1]['t1']
     out = [s for s in out if s['t1'] - s['t0'] > 1e-3]
     plan = {'segments': out, 'words': words, 'preset': p,
-            'stories': [dict({'t0': round(a, 3), 'title': segs_s[si].get('heading') or ''},
+            'stories': [dict({'t0': round(a, 3), 'title': segs_s[si].get('heading') or '', 'si': si},
                              **({'place': _story_place(script, segs_s[si])} if _story_place(script, segs_s[si]) else {})) for a, _, _, si in stories]}
     out = plan['segments'] = _break_foreign(out, fv_max, mins)
     # правила: чужое видео подряд, «голос» и лицо ≥ половины — чиним заменой шаблона (не выкидываем вставку)
@@ -2714,6 +2769,13 @@ def auto(job, work, out, vf_pre='', progress=None):
     ins, fails = inserts_from_long(job.get('script') or {}, job.get('long_inserts') or [], os.path.join(work, 'inserts'), p)
     plan = auto_plan(job.get('script') or {}, ed['words'], ins, ed['total'], p)
     fails += [dict(x, kind=(ins.get(x['marker']) or {}).get('kind') or '') for x in plan.get('missed') or []]
+    if (job.get('flags') or {}).get('fx_hop'):       # 27.12 «Перелёт»: где происходит каждый сюжет — в план, его и правит монтажный стол
+        try:
+            import hop
+            for s, g in zip(plan['stories'], hop.short_places(job.get('script') or {}, plan['stories'])):
+                s['geo'] = g
+        except Exception as e:  # noqa
+            print('места сюжетов для «Перелёта» не нашлись:', str(e)[:200], flush=True)
     prep = job.get('prepared') or {}
     plan.update({'keep': ed['keep'], 'prepared': prep, 'host': prep.get('proxy') or job.get('host'), 'face': prep.get('face'),
                  'flags': job.get('flags') or {}})

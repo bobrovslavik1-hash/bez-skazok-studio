@@ -12,6 +12,11 @@ try:  # заставка-переход «Радар» (05.12); нет моду�
     import stinger
 except Exception:  # noqa
     stinger = None
+try:  # 27.12 (задача 91) «Перелёт» — заставка и переход между темами; нет модуля — «Радар»
+    import hop
+except Exception as e:  # noqa
+    print('«Перелёт»: нет модуля —', e, flush=True)
+    hop = None
 try:
     import numpy as np
 except Exception:  # без numpy — без звуков и наездов, остальное как было
@@ -3602,6 +3607,7 @@ def srt_to_ass_wide(srt, path, shift_ms=None, span_ms=None):
     return True
 
 
+HOP_GAIN = .28      # «Перелёт» в тишине между темами: тише голоса
 INTRO_S, OUTRO_ANIM_S, OUTRO_EXT_S = 3.6, 1.45, 5.0  # заставка поверх первых секунд; энд-карта — 5 с после конца (минимум под конечную заставку YouTube)
 CTA_S = 5.0  # плашка «лайк и подписка» поверх видео
 
@@ -4518,8 +4524,91 @@ def captions(edl):
     return c
 
 
+# ---------- «Перелёт» (27.12, задача 91; hop.py, scenes/) ----------
+# Заставка выпуска и переход между темами вместо «Радара»: переключатель fx_hop у направления. План монтажа не меняется — места переходов те же, что у
+# «Радара» (вставки kind = stinger и вклейки 1,7 с), поэтому и длина ролика та же. Нет сценария, места, программы, любая ошибка — «Радар», как раньше.
+def hop_script(ep, edl):
+    """(сценарий, имя направления) — если у направления включён «Перелёт»; иначе None. Сценарий и переключатели — из входа плана (plan_in.json.gz)."""
+    if hop is None or np is None or not ep or edl.get('hop') is False or edl.get('_safe') or edl.get('only_shorts'):
+        return None
+    try:
+        with gzip.open(os.path.join(epdir(ep), PLAN_IN_FILE), 'rt', encoding='utf-8') as f:
+            b = json.load(f)
+        e = b.get('ep') or {}
+        d = next((x for x in b.get('dirs') or [] if isinstance(x, dict) and str(x.get('id')) == str(e.get('direction_id'))), {})
+        if str(d.get('fx_hop') or '').upper() != 'TRUE':
+            return None
+        sc = e.get('script')
+        sc = json.loads(sc) if isinstance(sc, str) else sc
+        return (sc, str(d.get('name') or '')) if isinstance(sc, dict) and sc.get('chapters') else None
+    except (OSError, ValueError):
+        return None
+
+
+def hop_apply(ep, edl, out, bumpers):
+    """Рисует переходы и заставку, ставит их в план сборки: вставкам «Радара» — свой ролик (hop — на сколько секунд раньше места начать), заставки глав рядом
+    с переходом убирает: заголовок темы уже на нём. Вернёт {'intro': (ролик, звук) | None, 'info': …} или None — тогда «Радар»."""
+    q = hop_script(ep, edl)
+    if q is None:
+        return None
+    t0, jid = time.time(), cur_job()
+    try:
+        prog(label='Рисую «Перелёт»: переходы между темами', pct=1)
+        r = hop.long_clips(edl, q[0], q[1], ep, cache_dir('hop', 1), intro=bool(bumpers and edl.get('stinger_intro')),
+                           tick=lambda i, n: prog(jid, label='Рисую «Перелёт»: %d из %d' % (i, n), pct=round(1 + 2.0 * i / n, 1)))
+        S = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') == 'stinger'), key=lambda i: float(i.get('at_ms') or 0))
+        for i, h in zip(S, r['hops']):
+            p = os.path.join(out, os.path.basename(h['mov']))
+            take_file(h['mov'], p)
+            i.update(path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'])
+        near = [h['t0'] for h in r['hops']]
+        edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or
+                          not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + hop.T_LEN + 1.0 for t in near)]
+        info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro']), 'skipped': r.get('skipped') or []}
+        print('«Перелёт»: переходов %d, заставка %s, %d с: %s' % (info['n'], 'есть' if r['intro'] else 'нет', info['secs'], '; '.join('%s — %s' % (a, b or 'вся планета') for a, b in info['places'])), flush=True)
+        return {'intro': r['intro'], 'info': info}
+    except Exception as e:  # noqa
+        print('«Перелёт» не вышел, ставлю «Радар»:', str(e)[:400], flush=True)
+        warn('«Перелёт» между темами не нарисовался — поставил «Радар»')
+        for i in edl['inserts']:
+            i.pop('hop', None)
+        return None
+
+
+def do_hop_check(b):
+    """Проба «Перелёта» на этом сервере (после выкладки): рисует один переход и говорит, сколько ушло секунд. Выпуски не трогает.
+    b: from, to — заголовки (места найдутся сами), vertical. Ответ: secs, size_mb, places, кадр с заголовком (jpg, base64).
+    scenes: true — вместо перехода все сцены (scenes/demo.py) по одному кадру на листе; bad — какие не нарисовались."""
+    if hop is None or not hop.ready():
+        return {'ok': False, 'error': 'нет модуля hop' if hop is None else 'нет программ сцен'}
+    t0, v = time.time(), bool(b.get('vertical'))
+    if b.get('scenes'):
+        import demo   # scenes/ — путь добавляет hop
+        im, bad = demo.sheet(v)
+        f = io.BytesIO()
+        im.save(f, 'JPEG', quality=72)
+        return {'ok': not bad, 'secs': round(time.time() - t0, 1), 'n': len(demo.A), 'bad': bad, 'cpu': os.cpu_count(), 'jpg': base64.b64encode(f.getvalue()).decode()}
+    A, B = (hop.places.find([b.get(k) or d_]) for k, d_ in (('from', 'Киев: проба'), ('to', 'Финляндия: проба')))
+    with tempfile.TemporaryDirectory(prefix='hopcheck_', dir=STATE) as d:
+        j = hop.Job(v)
+        j.total = hop.T_LEN / j.speed
+        j.topic(A), j.topic(B)
+        j.shot(0, 1, 0, 1, '2 / 2', b.get('to') or 'Финляндия: проба')
+        mov, _wav = hop.clip(j, d, 1)
+        secs = round(time.time() - t0, 1)
+        p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % (1.95 / j.speed), '-i', mov, '-frames:v', '1', '-vf', 'scale=%d:-2,format=yuvj420p' % (360 if v else 640), '-q:v', '5', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'],
+                           capture_output=True, timeout=60)
+        return {'ok': True, 'secs': secs, 'size_mb': round(os.path.getsize(mov) / 1e6, 1), 'places': [(x or {}).get('label') for x in (A, B)], 'cpu': os.cpu_count(), 'jpg': base64.b64encode(p.stdout).decode()}
+
+
+@app.post('/hop/check')
+async def hop_check(req: Request):
+    return await bg(do_hop_check, await req.json())
+
+
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
+    edl = dict(edl, inserts=[{k: v for k, v in i.items() if k not in ('hop', 'hop_wav')} for i in edl.get('inserts') or []])   # 27.12: своя копия — запасной заход начинает с исходного плана
     cap = captions(edl)
     raw = os.path.join(d, 'raw.mp4')
     if not os.path.exists(raw):
@@ -4549,7 +4638,9 @@ def do_render(ep, edl):
         acc += seg_len(k)
     # 05.12 заставка «Радар» между темами (вставки kind = stinger из К5, переключатель fx_stinger): ролик рисуется кодом один раз
     st_speed = 1.0   # «Радар» между темами короче полного (1,8 с) — та же анимация, сжатая по времени
-    if any(str(i.get('kind') or '') == 'stinger' for i in (edl.get('inserts') or [])):
+    bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
+    hop_r = hop_apply(ep, edl, out, bumpers)     # 27.12: «Перелёт» вместо «Радара»; None — «Радар»
+    if hop_r is None and any(str(i.get('kind') or '') == 'stinger' for i in (edl.get('inserts') or [])):
         try:
             if stinger is None:
                 raise RuntimeError('нет модуля stinger')
@@ -4564,7 +4655,6 @@ def do_render(ep, edl):
             warn('Заставка «Радар» не собралась — монтирую без неё')
             edl['inserts'] = [i for i in (edl.get('inserts') or []) if str(i.get('kind') or '') != 'stinger']
     ins = [dict(i) for i in (edl.get('inserts') or []) if i.get('path') and os.path.exists(i['path'])]
-    bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
     intro_s = INTRO_S if bumpers else 0.0
     if intro_s:  # вставка не должна прятаться под заставкой: начало сдвигаем за неё
         for it in ins:
@@ -4613,8 +4703,12 @@ def do_render(ep, edl):
             print('номера сюжетов не поправились, оставляю прежние заставки:', e, flush=True)
             warn('Номера сюжетов на заставках не поправились — остались прежние')
     # 05.12: заставка выпуска — «Радар» с названием выпуска вместо HTML-заставки (edl.stinger_intro, переключатель fx_stinger)
-    radar_intro = False
-    if 'intro' in ov and edl.get('stinger_intro') and stinger is not None:
+    radar_intro = hop_intro = False
+    if 'intro' in ov and hop_r and hop_r['intro']:       # 27.12: заставка «Перелёта»
+        ov['intro'] = os.path.join(out, os.path.basename(hop_r['intro'][0]))
+        take_file(hop_r['intro'][0], ov['intro'])
+        hop_intro = True
+    elif 'intro' in ov and edl.get('stinger_intro') and stinger is not None:
         try:
             if cuts:   # 10.12: готовая заставка с тем же названием — из общего кэша (байт в байт та же — первый кусок берётся готовым)
                 rp = stinger.radar(os.path.join(cache_dir('radar'), 'radar_intro.mp4'), INTRO_S, str(brand.get('title') or '').strip())
@@ -4705,7 +4799,9 @@ def do_render(ep, edl):
         at = grid(it.get('at_ms', 0) / 1000)
         kind = str(it.get('kind') or '')
         is_video = os.path.splitext(it['path'])[1].lower() in VIDEO_EXT
-        if kind == 'stinger':   # «Радар»: вжух на входе, писк на каждой точке, вжух на выходе
+        if it.get('hop') is not None:   # «Перелёт»: его звук — готовой дорожкой
+            sfx_ev.append((max(0.0, at - it['hop']), hop.load(it['hop_wav']), HOP_GAIN))
+        elif kind == 'stinger':   # «Радар»: вжух на входе, писк на каждой точке, вжух на выходе
             sfx_ev.append((at - .05, 'whoosh', .14))
             if stinger is not None:
                 sfx_ev += [(at + pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times(st_speed)]
@@ -4727,7 +4823,7 @@ def do_render(ep, edl):
         sfx_ev += [(cta_at + .08, 'pop', .14), (cta_at + .9, 'pop', .07), (cta_at + 1.48, 'click', .2), (cta_at + 2.18, 'click', .2),
                    (cta_at + 2.84, 'click', .2), (cta_at + 2.9, 'ding', .1)]
     if has_bump:
-        sfx_ev += [(INTRO_S - 1.0, 'whoosh', .13), (total - .1, 'whoosh', .12)]
+        sfx_ev += ([(0.0, hop.load(hop_r['intro'][1]), HOP_GAIN)] if hop_intro else [(INTRO_S - 1.0, 'whoosh', .13)]) + [(total - .1, 'whoosh', .12)]
         if radar_intro and stinger is not None:   # заставка выпуска — «Радар»: писк точек и вжух в начале
             sfx_ev += [(0.0, 'whoosh', .12)] + [(pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times()]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
@@ -4739,7 +4835,7 @@ def do_render(ep, edl):
         except Exception as e:  # noqa
             print('субтитры по вставкам не вышли, ставлю прежние:', str(e)[:200], flush=True)
     has_subs = bool(words_to_ass_wide(cap['words'], subs_ass, ass_color(brand.get('accent_color')), zones=czones) or srt_to_ass_wide(cap['srt'], subs_ass))
-    tmp_files = list(ov.values())
+    tmp_files = list(ov.values()) + [it['path'] for it in ins if it.get('hop') is not None]
     pip2 = None      # 23.12: новый вид окошка ведущего (edl.pip_look = 2); не вышло — прежнее окошко
     if str(edl.get('pip_look') or '') == '2' and not edl.get('only_shorts'):
         try:
@@ -4862,6 +4958,8 @@ def do_render(ep, edl):
         fl.append('[%s]null[base]' % bl)
         cur, pip_on, nin = 'base', [], (2 if use_ph else 1)  # nin — номер следующего входа ffmpeg (0 — исходник, 1 — телефон)
         for k, it in enumerate(ins_v, start=1):
+            if it.get('hop') is not None:      # «Перелёт» — ниже: поверх вставок и окошка ведущего
+                continue
             at, du = grid(it.get('at_ms', 0) / 1000), max(1.0, float(it.get('dur_ms', 6000)) / 1000)
             hold_s = float(it.get('_hold') or 0)      # следующая вставка вплотную: эта держится под ней, а не гаснет
             if T1 is not None and (at + du + hold_s < T0 - 0.5 or at > T1 + 0.5):
@@ -5066,11 +5164,22 @@ def do_render(ep, edl):
         else:
             fl += ['[%s]null[vbody]' % cur, '[pip]nullsink']
         vlast = 'vbody'
+        for k, it in enumerate(ins_v, start=1):   # 27.12 «Перелёт»: прозрачный ролик поверх записи, под субтитрами
+            if it.get('hop') is None:
+                continue
+            h0 = grid(it.get('at_ms', 0) / 1000) - it['hop']
+            if T1 is not None and (h0 + hop.T_LEN < T0 - 0.5 or h0 > T1 + 0.5):
+                continue
+            args += IN1 + ['-i', it['path']]
+            fl.append('[%d:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+%.4f/TB[hp%d]' % (nin, h0 - hop.EARLY, k))
+            nin += 1
+            fl.append("[%s][hp%d]overlay=eof_action=pass:enable='between(t,%.4f,%.4f)'[vh%d]" % (vlast, k, h0 - hop.EARLY, h0 + hop.T_LEN - hop.EARLY, k))
+            vlast = 'vh%d' % k
         if 'cta' in ov and (T1 is None or (cta_v < T1 + 0.5 and cta_v + CTA_S > T0 - 0.5)):  # плашка «лайк и подписка» — под субтитрами
             args += IN1 + ['-i', ov['cta']]
             fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[cta]' % (nin, cta_v))
             nin += 1
-            fl.append("[vbody][cta]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vcta]" % (cta_v, cta_v + CTA_S))
+            fl.append("[%s][cta]overlay=eof_action=pass:enable='between(t,%.3f,%.3f)'[vcta]" % (vlast, cta_v, cta_v + CTA_S))
             vlast = 'vcta'
         if subs_v:
             fl.append('[%s]subtitles=%s[vout]' % (vlast, subs_v))
@@ -5079,7 +5188,7 @@ def do_render(ep, edl):
         if has_bump:
             if z0 < INTRO_S:
                 args += IN1 + ['-i', ov['intro']]
-                fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % nin)
+                fl.append(('[%d:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS-' + '%.4f/TB[bi]' % hop.EARLY) % nin if hop_intro else '[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % nin)
                 nin += 1
                 fl.append("[%s][bi]overlay=eof_action=pass:enable='between(t,0,%.3f)'[vbi]" % (vlast, INTRO_S))
                 vlast = 'vbi'
@@ -5396,7 +5505,7 @@ def do_render(ep, edl):
             print('нарезка для проверки не собралась:', e, flush=True)
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
+            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'sub_fixes': cap['fixed'], 'misread': cap['misread'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None, 'par': par}}
@@ -6100,6 +6209,16 @@ def do_render_safe(ep, edl):
             except Exception as e2:
                 e = e2
                 edl = dict(edl, multicam=False)
+        if 'raw.mp4' not in str(e) and hop_script(ep, edl) is not None:   # 27.12: с «Перелётом» не собралось — с «Радаром», всё остальное как было
+            print('монтаж с «Перелётом» не собрался, собираю с «Радаром»:', e, flush=True)
+            warn('С «Перелётом» монтаж не собрался — собираю с «Радаром»')
+            try:
+                r = do_render(ep, dict(json.loads(json.dumps(edl)), hop=False))
+                r['hop_dropped'] = str(e)[:300]
+                return r
+            except Exception as e2:
+                e = e2
+                edl = dict(edl, hop=False)
         if edl.get('gaps') and 'raw.mp4' not in str(e):   # 05.12: с вклейками под «Радар» не собралось — без них, времена как раньше
             print('монтаж с вклейками не собрался, собираю без них:', e, flush=True)
             warn('Монтаж с вклейками «Радара» не собрался — собираю заново без них')
@@ -6155,7 +6274,7 @@ async def render(req: Request):
     ep = b.get('episode_id')
     if STEPS_ON and ep:   # тот же план, та же запись и те же файлы вставок — та же сборка («Радар» рисуется каждый раз сам — не в счёт)
         d = epdir(ep)
-        fp_ = steps.fp('r1', RENDER_CODE, edl, steps.sig(os.path.join(d, 'raw.mp4')),
+        fp_ = steps.fp('r1', RENDER_CODE, edl, hop_script(ep, edl) is not None, steps.sig(os.path.join(d, 'raw.mp4')),
                        [[i.get('path'), steps.sig(i['path'])] for i in edl.get('inserts') or [] if i.get('path') and i.get('kind') != 'stinger'])
         name = 'render_%s.json.gz' % fp_
         with gzip.open(os.path.join(d, name + '.tmp'), 'wt', encoding='utf-8', compresslevel=5) as f:
@@ -7079,6 +7198,7 @@ async def vertical_preset():
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
 FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'skip_story', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
+           (('hop',) if (hop is not None and hop.ready()) else ('hop_missing',)) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \
            (('keyguard',) if (keyguard is not None and shutil.which('tesseract')) else ('keyguard_missing',)) + \
            ('tg_post_only', 'stinger_quiet', 'asr_reuse', 'wm_retry', 'review_reel', 'audio_master') + \
@@ -7099,7 +7219,7 @@ def features():
 
 
 # ---------- «Ход выпуска» в Студии (05.12): что сервер делает с выпусками прямо сейчас ----------
-BRIEF = {'fetch': ('light',), 'render': ('safe_mode', 'gaps_dropped', 'file_check', 'chunks', 'duration_ms', 'inserts_used')}
+BRIEF = {'fetch': ('light',), 'render': ('safe_mode', 'gaps_dropped', 'hop_dropped', 'file_check', 'chunks', 'duration_ms', 'inserts_used')}
 
 
 @app.get('/progress')
