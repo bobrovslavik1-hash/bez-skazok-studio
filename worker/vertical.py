@@ -1298,8 +1298,11 @@ def seg_cmd(seg, ctx, L, out):
         af = (ctx.get('ass_by') or {}).get(seg.get('tone')) or ctx['ass_full']      # карточка на весь экран — субтитры под её фон
         sub = f",setpts=PTS-STARTPTS+{t0:.4f}/TB,ass='{af}'" + (f":fontsdir='{fonts}'" if fonts else '') + ',setpts=PTS-STARTPTS'
     else:
-        ass = out[:-4] + '.ass'
-        n_ev = seg_ass(ass, p, lay_key, ctx['cues'], t0, t0 + L, ctx['word_hl'])
+        ass, cs = out[:-4] + '.ass', ctx['cues']
+        if seg.get('nosub'):       # 27.12 «Сцены по словам»: слова цитаты горят в самой сцене — второй раз внизу их не пишем
+            qa, qb = seg['nosub']
+            cs = cues([w for w in ctx.get('words') or [] if not qa <= (float(w[0]) + float(w[1])) / 2 <= qb], **_cue_args(p))
+        n_ev = seg_ass(ass, p, lay_key, cs, t0, t0 + L, ctx['word_hl'])
         sub = f",ass='{ass}'" + (f":fontsdir='{fonts}'" if fonts else '') if n_ev else ''
     chains.append(f'[{cur}]format=yuv420p{sub},fps={FPS}[v]')
     return ['ffmpeg', '-y', '-v', 'error', *inputs, '-filter_complex', ';'.join(chains), '-map', '[v]',
@@ -1544,7 +1547,8 @@ def build_audio(plan, ctx, total, out, hops=()):
             hdb = -16.0 + HOP_DB
         for h in hops:
             inputs += ['-i', h['wav']]
-            chains.append(f"[{k}:a]aresample={SR},aformat=channel_layouts=mono,volume={max(-60.0, min(0.0, hdb)):.1f}dB,adelay={max(0, int(round(float(h['t0']) * 1000)))}:all=1[f{k}]")
+            hb = hdb - (SCENE_UNDER if h.get('scene') else 0)
+            chains.append(f"[{k}:a]aresample={SR},aformat=channel_layouts=mono,volume={max(-60.0, min(0.0, hb)):.1f}dB,adelay={max(0, int(round(float(h['t0']) * 1000)))}:all=1[f{k}]")
             labels.append(f'[f{k}]')
             k += 1
     mix = os.path.join(ctx['work'], 'mix.wav')
@@ -1566,6 +1570,7 @@ def build_audio(plan, ctx, total, out, hops=()):
 
 
 # ---------- «Перелёт» между сюжетами (27.12, задача 91; hop.py, переключатель fx_hop) ----------
+SCENE_UNDER = 14.0      # «Сцены по словам» без умного звука: сцена идёт под речью целиком — ровно на столько тише перехода
 HOP_DB = 0.0     # пик перехода относительно громкости голоса (LUFS): после выравнивания голос −14 LUFS, переход — пиком около −14 dBFS
 
 
@@ -1673,10 +1678,29 @@ def render(plan, work, out, vf_pre='', progress=None):
         except Exception as e:  # noqa
             hops, hop_info = [], {'n': 0, 'error': str(e)[-300:]}
             print('«Перелёт» коротких не вышел, ставлю плашки:', str(e)[-300:], flush=True)
+    snd, scene_info = [], None
+    if on('fx_scenes', False) and plan.get('facts') and plan.get('audio') != 'host':
+        try:      # 27.12 (задача 92): карта, цифра и цитата — живой сценой, её моменты на словах; не вышло — карточка, как раньше
+            import sceny
+            ss_ = float((preset.get('plates') or {}).get('story_s', 2.6))
+            sy_ = int((preset.get('plates') or {}).get('story_y', int((preset.get('safe') or {}).get('top', 288)) + 12))
+            new = [dict(s) for s in segs]
+            snd, scene_info = sceny.put(new, plan, os.path.join(work, 'scenes'), check=lambda q: check_plan(dict(plan, segments=q), preset)['ok'],
+                                        plates=[(s['t0'], s['t0'] + ss_, sy_ + s['ph']) for s in assets['stories'] if not s.get('hop')] if on('fx_v_plates') else ())
+            for s in new:
+                pth = (s.get('insert') or {}).get('path')
+                if pth and pth not in infos:
+                    infos[pth] = probe(pth)
+            segs = new
+            print('сцены по словам:', scene_info, flush=True)
+        except Exception as e:  # noqa
+            snd, scene_info = [], {'n': 0, 'error': str(e)[-300:]}
+            print('сцены по словам не вышли, стоят карточки:', str(e)[-300:], flush=True)
     if on('fx_v_plates'):
         lower_cards(segs, preset, assets, infos, os.path.join(work, 'gfx'))
     ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
            'size': (infos[host]['w'], infos[host]['h']) if plan.get('wide') and infos[host].get('w') else None, 'ass_full': plan.get('ass'), 'ass_by': plan.get('ass_by') or {},
+           'words': [w for w in plan.get('words') or [] if len(w) >= 3],
            'cues': cues([w for w in plan.get('words') or [] if len(w) >= 3], **_cue_args(preset)),
            'word_hl': on('fx_v_word_hl') and bool((preset.get('subs') or {}).get('word_hl', True)),
            'motion': True, 'overlays_for': overlays_fn(plan, preset, assets, on('fx_v_plates'))}
@@ -1737,7 +1761,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     if plan.get('audio') == 'host':     # звук уже собран (шортс из длинного: чистка, писк, громкость) — берём как есть
         audio, a_info = host, {'host': True}
     else:
-        a_info = build_audio(plan, ctx, total, audio, hops)
+        a_info = build_audio(plan, ctx, total, audio, list(hops) + snd)
     ic = intro_cfg(plan, preset)
     intro_res = None
     max_total = float((preset.get('rules') or {}).get('max_total_s', 179))   # YouTube Shorts — до 3:00; запись 2:55 + обложка 1 с проходит
@@ -1782,7 +1806,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
             'len_ok': (abs(body - tgt) <= tol + 1e-6 and fin['duration'] <= max_total + 0.05) if on('fx_v_len_check') else None,
-            'face': ctx['face'], 'tail_trim': trimmed or None, 'intro': intro_res, 'hop': hop_info, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
+            'face': ctx['face'], 'tail_trim': trimmed or None, 'intro': intro_res, 'hop': hop_info, 'scenes': scene_info, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
             'seconds': round(time.time() - t_start, 1)}
 
 
@@ -2627,6 +2651,20 @@ def inserts_from_long(script, rows, work, preset=None):
     return out, fails
 
 
+def map_cards(script, out, fails, work, preset):
+    """«Сцены по словам» рисуют карту сами: карта длинных не получилась — место в ролике всё равно держим (карточкой с названием места, её и заменит сцена)."""
+    left = []
+    for x in fails:
+        ins = next((i for i in script.get('inserts') or [] if str(i.get('marker') or '') == x.get('marker')), {})
+        if ins.get('kind') != 'map' or not ins.get('lat') or not ins.get('lon') or not str(ins.get('place') or '').strip():
+            left.append(x)
+            continue
+        path = os.path.join(work, f"card_{x['marker']}.png")
+        card_png(path, preset, 'text', {'title': str(ins['place']).split(',')[0].strip(), 'source': ''})
+        out[x['marker']] = {'path': path, 'kind': 'card', 'layout': 'card'}
+    return left
+
+
 def prepare_inserts(script, rows, work, preset=None, map_fn=None):
     """КН2 (шаг 5, 19.12): вставки коротких до записи — то же, что inserts_from_long делает в монтаже, но заранее, и карта
     сразу 9:16. map_fn(marker, spec) → путь ролика карты 9:16 (рисует сервер монтажа; не вышло — исключение, тогда остаётся
@@ -2768,6 +2806,9 @@ def retell(job, folder, step=None):
         return dict(job, takes={'error': str(e)[:200]})
 
 
+NEW_FX = ('fx_smart_sound', 'fx_scenes')      # переключатели, которые приходят одним объектом direction.fx (в процессе n8n их не перечисляем)
+
+
 def auto(job, work, out, vf_pre='', progress=None):
     """КН3 целиком на сервере монтажа: запись (уже скачана /vertical/fetch) + слова + сценарий коротких + вставки длинных →
     паузы и дубли → монтажный план → ролик. job: {prepared: {proxy, face}, words|transcript, script, long_inserts, preset, flags,
@@ -2804,6 +2845,11 @@ def auto(job, work, out, vf_pre='', progress=None):
     if ed is None:
         ed = edit_keep(raw_words, pause_cut=kw['pause_cut'] if kw['pauses'] else 99.0, pause_keep=kw['pause_keep'], retakes=kw['retakes'], dur=kw['dur'], **lt)
     ins, fails = inserts_from_long(job.get('script') or {}, job.get('long_inserts') or [], os.path.join(work, 'inserts'), p)
+    fx = d.get('fx') if isinstance(d.get('fx'), dict) else {}       # 27.12: все переключатели направления; новые берём отсюда, прежние — из flags
+    tryit = set(((job.get('script') or {}).get('v') or {}).get('try') or [])        # репетиция «с тем, что ещё выключено» (shorts_rehearsal, with_)
+    new_fx = {k: str(fx.get(k) or '').upper() == 'TRUE' or k in tryit for k in NEW_FX}
+    if new_fx['fx_scenes']:
+        fails = map_cards(job.get('script') or {}, ins, fails, os.path.join(work, 'inserts'), p)
     plan = auto_plan(job.get('script') or {}, ed['words'], ins, ed['total'], p)
     fails += [dict(x, kind=(ins.get(x['marker']) or {}).get('kind') or '') for x in plan.get('missed') or []]
     if (job.get('flags') or {}).get('fx_hop'):       # 27.12 «Перелёт»: где происходит каждый сюжет — в план, его и правит монтажный стол
@@ -2814,9 +2860,14 @@ def auto(job, work, out, vf_pre='', progress=None):
         except Exception as e:  # noqa
             print('места сюжетов для «Перелёта» не нашлись:', str(e)[:200], flush=True)
     prep = job.get('prepared') or {}
-    fx = d.get('fx') if isinstance(d.get('fx'), dict) else {}       # 27.12: все переключатели направления; новые берём отсюда, прежние — из flags
     plan.update({'keep': ed['keep'], 'prepared': prep, 'host': prep.get('proxy') or job.get('host'), 'face': prep.get('face'),
-                 'flags': dict({k: str(fx.get(k) or '').upper() == 'TRUE' for k in ('fx_smart_sound',)}, **(job.get('flags') or {}))})
+                 'flags': dict(new_fx, **(job.get('flags') or {}))})
+    if plan['flags'].get('fx_scenes'):       # 27.12 «Сцены по словам»: что известно о картах, цифрах и цитатах — в план; рисует render, ровно под длину кадра
+        try:
+            import sceny
+            plan['facts'] = sceny.facts(job.get('script') or {}, plan)
+        except Exception as e:  # noqa
+            print('данные для сцен не собрались:', str(e)[:200], flush=True)
     sv = (job.get('script') or {}).get('v') or {}
     if sv.get('cover'):   # строки обложки-заставки от КН1 (19.12)
         plan['cover_lines'] = [str(x) for x in sv['cover']][:2]
