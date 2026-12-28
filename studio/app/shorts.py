@@ -19,7 +19,7 @@ import os
 import re
 import time
 
-from . import config, db
+from . import filecheck, config, db
 
 PRESET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shorts_preset_news916.json')
 LAYOUTS = ('host', 'close', 'split', 'window', 'voice', 'card')
@@ -342,9 +342,9 @@ def overview(ws: str = config.WORKSPACE) -> dict:
         eps = [{'id': r['id'], 'direction_id': r['direction_id'], 'mode': r['mode'], 'status': r['status'], 'title': r.get('title') or '',
                 'created_at': r['created_at'].isoformat() if r.get('created_at') else None, 'preview_url': r.get('preview_url'),
                 'youtube_id': r.get('youtube_id'), 'v': r.get('v') or {}, 'social': r.get('social') or {}, 'kn2': r.get('kn2') or None,
-                'rehearsal': bool(r.get('reh')), 'quick': bool(r.get('quick'))}
+                'rehearsal': bool(r.get('reh')), 'quick': bool(r.get('quick')), 'stop': [str(q) for q in r.get('stop') or []]}
                for r in db.q("SELECT id, direction_id, mode, status, created_at, preview_url, youtube_id, coalesce(script->>'title', '') AS title, "
-                             "meta->'v_result' AS v, meta->'social' AS social, script->'v'->'kn2' AS kn2, script->'v'->'rehearsal' AS reh, meta->'quick' AS quick "
+                             "meta->'v_result' AS v, meta->'file_check'->'stop' AS stop, meta->'social' AS social, script->'v'->'kn2' AS kn2, script->'v'->'rehearsal' AS reh, meta->'quick' AS quick "
                              'FROM k_episodes WHERE direction_id = ANY(%s) ORDER BY created_at DESC LIMIT 20', ([d['id'] for d in dirs],))]
     nums = stats._nums(ws) if eps else {}     # (25.12) просмотры и досмотр — прямо в списке «Прошлые»
     for e in eps:
@@ -1301,7 +1301,8 @@ def desk_poll_once(ws: str = config.WORKSPACE) -> int:
             vr.update({k: res[k] for k in ('duration', 'len_ok', 'segments', 'soft_cuts', 'seconds') if k in res})
             if isinstance(res.get('check'), dict):
                 vr['check'] = {'warnings': res['check'].get('warnings') or [], 'stats': res['check'].get('stats') or {}}
-            patch = {'v_result': vr, 'v_desk_rev': int(time.time())}
+            fc = res.get('file_check') if isinstance(res.get('file_check'), dict) else {}      # 28.12 (задача 96): губы и голос новой сборки; прежний итог — уже не про этот ролик
+            patch = {'v_result': vr, 'v_desk_rev': int(time.time()), 'file_check': fc}
         db.x("UPDATE k_episodes SET status = CASE WHEN status IN ('rendering', 'error') THEN %s ELSE status END, "
              "meta = COALESCE(meta, '{}'::jsonb) || %s::jsonb, updated_at = now() WHERE id = %s", (prev, json.dumps(patch), eid))
         title = (db.q1("SELECT coalesce(script->>'yt_title', script->>'title', id) AS t FROM k_episodes WHERE id = %s", (eid,)) or {}).get('t') or eid
@@ -1309,7 +1310,7 @@ def desk_poll_once(ws: str = config.WORKSPACE) -> int:
             db.notify(('✅ Стол коротких: «%s» снова собран как было' if job.get('revert') else '✅ Стол коротких: «%s» пересобран с правками (%s)')
                       % ((title, job.get('changes') or 0) if not job.get('revert') else (title,))
                       + (f" · {int(res['duration'] // 60)}:{int(round(res['duration'] % 60)):02d}" if isinstance(res.get('duration'), (int, float)) else '')
-                      + '. Посмотри перед публикацией.', 'episode')
+                      + '. Посмотри перед публикацией.' + (('\n' + filecheck.summary(fc)) if fc.get('stop') or fc.get('warn') else ''), 'episode')
         else:
             db.notify(f'⚠️ Стол коротких: «{title}» не пересобрался — {job["error"][:200]}. Прежний ролик на месте.', 'episode')
         done += 1

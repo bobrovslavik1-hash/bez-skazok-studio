@@ -1939,7 +1939,7 @@
     const pa = (newPub && e.pub.all) || null, paLeft = (pa && pa.left) || [];
     const PLN = { youtube: 'YouTube', facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram', telegram: 'Telegram' };
     const paOn = v && pa && paLeft.length && !pa.busy && ((e.actions || []).includes('publish') || e.youtube_id);
-    const paAsk = paOn ? (paLeft.includes('youtube')
+    const paAsk = paOn ? stopAsk((v.file_check || {}).stop) + (paLeft.includes('youtube')
       ? `Опубликовать везде: ${paLeft.map(k => PLN[k]).join(', ')}?\nСначала YouTube (доступ — как в направлении), сразу после него остальное — для всех. Итог придёт в Telegram.`
       : `Опубликовать: ${paLeft.map(k => PLN[k]).join(', ')}?\nВыйдет сразу, для всех. Итог придёт в Telegram.`) : '';
     const paAll = paOn && paLeft.length === (pa.targets || []).length;   // ещё ничего не вышло — «везде», иначе «остальное»
@@ -2126,7 +2126,7 @@
     });
     box.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', async () => {
       const a = EP_ACT[b.dataset.act];
-      const askShort = short9 && b.dataset.act === 'publish' && shAsk(shTo().join(', '));
+      const askShort = short9 && b.dataset.act === 'publish' && stopAsk(((v || {}).file_check || {}).stop) + shAsk(shTo().join(', '));
       if (!confirm(e.kind === 'script' && a.askScript ? a.askScript : askShort || a.ask)) return;
       box.querySelectorAll('[data-act]').forEach(x => { x.disabled = true; });
       try {
@@ -3656,6 +3656,8 @@
   // (28.12) куда уходит короткий — словами, и на кнопке, и под ней: «Опубликовать» не говорило, где он выйдет
   const SH_TO = { youtube: 'YouTube Shorts', facebook: 'Facebook Reels', telegram: 'Telegram' };
   const shTo = x => Object.keys(SH_TO).filter(k => !x || x['publish_' + k]).map(k => SH_TO[k]);
+  // 28.12 (задача 96): сервер нашёл брак в готовом ролике — перед публикацией об этом спрашиваем, а не только пишем в превью
+  const stopAsk = xs => (xs || []).length ? '⛔ Сервер нашёл ошибку в ролике: ' + xs.join('; ') + '.\nПосмотри его, прежде чем публиковать.\n\n' : '';
   const shAsk = to => `Опубликовать короткий везде: ${to}?\n\nПодпись и хэштеги уже готовы — они в «Текстах». В Facebook и Telegram он выйдет сразу, для всех.${/YouTube/.test(to) ? ' На YouTube загрузится закрытым — откроешь сам, как длинный.' : ''}`;
   function shNowCard(e, x) {
     const v = e.v || {}, id = encodeURIComponent(e.id), rec = e.mode === 'vrec', busy = SH_BUSY.includes(e.status);
@@ -3668,8 +3670,8 @@
         : e.status === 'error' ? ['Не собрался', 'err', 'Открой — там видно, на чём остановилось.', `<button class="btn primary" data-open="${esc(e.id)}">Что случилось</button>`]
           : e.status === 'published' ? ['Опубликовано', 'ok', e.views ? `Уже ${ruN(e.views)} ${plural(e.views, 'просмотр', 'просмотра', 'просмотров')}.` : 'Числа появятся через час-два.',
             `${e.youtube_id ? `<a class="btn" href="https://youtu.be/${esc(e.youtube_id)}" target="_blank" rel="noopener">${I.yt}YouTube</a>` : ''}<a class="btn" href="#/stats?dir=${encodeURIComponent(e.direction_id)}">Числа</a>${tx}`]
-            : [e.status === 'partial' ? 'Вышло не везде' : 'Готов к проверке', 'warn', warn || (e.status === 'partial' ? 'Что-то не опубликовалось — нажми ещё раз, вышедшее второй раз не уйдёт.' : `${long ? 'Длина ' + long + '. ' : ''}Посмотри и опубликуй.`),
-              `<button class="btn primary" data-pub="${esc(e.id)}" data-to="${esc(shTo(x).join(', '))}">${e.status === 'partial' ? 'Опубликовать остальное' : '🚀 Опубликовать везде'}</button>${e.preview_url ? `<a class="btn" href="${esc(e.preview_url)}" target="_blank" rel="noopener">Смотреть</a>` : ''}
+            : [e.status === 'partial' ? 'Вышло не везде' : (e.stop || []).length ? 'Ошибка в ролике' : 'Готов к проверке', (e.stop || []).length ? 'err' : 'warn', (e.stop || []).length ? 'Сервер посмотрел готовый ролик: ' + e.stop.join('; ') + '. Не публикуй, пока не проверишь.' : warn || (e.status === 'partial' ? 'Что-то не опубликовалось — нажми ещё раз, вышедшее второй раз не уйдёт.' : `${long ? 'Длина ' + long + '. ' : ''}Посмотри и опубликуй.`),
+              `<button class="btn primary" data-pub="${esc(e.id)}" data-to="${esc(shTo(x).join(', '))}" data-stop="${esc((e.stop || []).join('; '))}">${e.status === 'partial' ? 'Опубликовать остальное' : '🚀 Опубликовать везде'}</button>${e.preview_url ? `<a class="btn" href="${esc(e.preview_url)}" target="_blank" rel="noopener">Смотреть</a>` : ''}
               ${v.plan ? `<a class="btn" href="#/shorts?tab=desk&ep=${id}">Поправить</a>` : ''}${tx}`];
     return `<section class="card sh-now" data-st="${esc(e.status)}"><div class="card-b"><div class="sh-now-h">${badge(st, tone)}<span class="faint">${esc(dt(e.created_at))}</span></div>
       <h2>${esc(e.title || 'Короткий без названия')}</h2><p>${esc(text)}</p>${busy ? `<div data-live-for="${esc(e.id)}"></div>` : ''}
@@ -3743,7 +3745,7 @@
       if (open) shTexts(box, b.dataset.tx);
     }));
     view.querySelectorAll('[data-pub]').forEach(b => b.addEventListener('click', async () => {
-      if (!confirm(shAsk(b.dataset.to || shTo().join(', ')))) return;
+      if (!confirm(stopAsk(b.dataset.stop ? [b.dataset.stop] : []) + shAsk(b.dataset.to || shTo().join(', ')))) return;
       b.disabled = true;
       try { await api('/api/shorts/episodes/' + encodeURIComponent(b.dataset.pub) + '/publish', { body: {} }); toast('В очереди на публикацию'); route(); }
       catch (e) { toast(e.message, true); b.disabled = false; }

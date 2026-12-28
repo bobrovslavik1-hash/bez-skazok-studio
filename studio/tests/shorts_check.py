@@ -486,12 +486,16 @@ check(calls[-1][1] == '/vertical/render' and calls[-1][2]['episode_id'] == DE, '
 check(not shorts.desk_view(DE)['can_edit'], 'пока собирается — править нельзя')
 JOBS_NOW = {'status': 'running'}
 check(shorts.desk_poll_once() == 0, 'задача ещё идёт — ждём')
-JOBS_NOW = {'status': 'done', 'result': {'duration': 13.1, 'len_ok': False, 'segments': 4, 'check': {'warnings': ['w2'], 'stats': {'host_share': .55}}}}
+JOBS_NOW = {'status': 'done', 'result': {'duration': 13.1, 'len_ok': False, 'segments': 4, 'check': {'warnings': ['w2'], 'stats': {'host_share': .55}},
+                                         'file_check': {'stop': ['губы мимо голоса: картинка раньше голоса на 0,4 с (0:05)'], 'warn': [], 'lips': {'ok': 6}}}}
 check(shorts.desk_poll_once() == 1, 'задача закончилась — стол это видит')
 e2 = db.q1('SELECT status, meta FROM k_episodes WHERE id = %s', (DE,))
 v = db.get_setting('vdesk:' + DE)
 check(e2['status'] == 'preview_ready' and e2['meta']['v_result']['duration'] == 13.1 and e2['meta']['v_result']['check']['warnings'] == ['w2'],
       'готово: прежний статус, новые длина и проверка', e2['meta']['v_result'])
+check(e2['meta']['file_check']['stop'] and 'губы мимо голоса' in (db.q1("SELECT text FROM studio_outbox WHERE text LIKE '%%Стол коротких%%' ORDER BY id DESC LIMIT 1") or {}).get('text', ''),
+      'сервер нашёл брак в новой сборке — в карточке и в сообщении', e2['meta'].get('file_check'))
+check([e['stop'] for e in shorts.overview()['episodes'] if e['id'] == DE] == [['губы мимо голоса: картинка раньше голоса на 0,4 с (0:05)']], 'и на экране «Короткие новости»: вместо «Готов к проверке» — причина')
 check(v['cur']['segments'][1]['layout'] == 'window' and v['next'] is None and v['job']['status'] == 'done', 'новый план — действующий')
 dv2 = shorts.desk_view(DE)
 check(dv2['edited'] and dv2['segments'][1]['layout'] == 'window' and dv2['stories'][0]['title'] == 'Мост снова горит', 'стол показывает план с правками и «с правками»')
