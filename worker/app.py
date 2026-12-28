@@ -4902,6 +4902,13 @@ def do_render(ep, edl):
         except Exception as e:  # не собралась — остаётся обычная заставка
             print('«Радар» в начале не собрался, оставляю обычную заставку:', e, flush=True)
             warn('«Радар» в начале не собрался — обычная заставка')
+    end_wav = None     # 28.12 (задача 94): «Финал» — планета вместо энд-карты; там же, где «Сцены по словам»
+    if scene_r is not None and 'outro' in ov and 'без сказок' in str(brand.get('channel') or '').lower():
+        try:
+            import sceny
+            ov['outro'], end_wav = sceny.outro(out, cache_dir('scenes', 1), OUTRO_EXT_S)
+        except Exception as e:  # noqa — не нарисовался: обычная энд-карта
+            print('«Финал» не нарисовался, ставлю обычную энд-карту:', str(e)[:300], flush=True)
     # наезды: edl.zoom = 'auto' (по умолчанию: камера или экран — определяем по кадрам), 'cuts', 'activity', 'off'
     zmode, zs, zinfo = str(edl.get('zoom', 'auto') or 'off'), [], None
     if zmode in ('auto', 'cuts', 'activity') and np is not None and not edl.get('only_shorts'):
@@ -5007,7 +5014,7 @@ def do_render(ep, edl):
         sfx_ev += [(cta_at + .08, 'pop', .14), (cta_at + .9, 'pop', .07), (cta_at + 1.48, 'click', .2), (cta_at + 2.18, 'click', .2),
                    (cta_at + 2.84, 'click', .2), (cta_at + 2.9, 'ding', .1)]
     if has_bump:
-        sfx_ev += ([(0.0, hop.load(hop_r['intro'][1]), HOP_GAIN)] if hop_intro else [(INTRO_S - 1.0, 'whoosh', .13)]) + [(total - .1, 'whoosh', .12)]
+        sfx_ev += ([(0.0, hop.load(hop_r['intro'][1]), HOP_GAIN)] if hop_intro else [(INTRO_S - 1.0, 'whoosh', .13)]) + ([(total, hop.load(end_wav), HOP_GAIN)] if end_wav and hop is not None else [(total - .1, 'whoosh', .12)])
         if radar_intro and stinger is not None:   # заставка выпуска — «Радар»: писк точек и вжух в начале
             sfx_ev += [(0.0, 'whoosh', .12)] + [(pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times()]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
@@ -5391,7 +5398,7 @@ def do_render(ep, edl):
                 fl.append('color=c=black:s=%dx%d:r=%d:d=%.3f,format=yuv420p%s[cv]'
                           % (W, H, FPS, vtotal_v - off / float(FPS), (',setpts=(N+%d)/%d/TB' % (off, FPS)) if off else ''))
                 fl.append('[cv][%s]overlay=eof_action=repeat[vx]' % vlast)
-                fl.append('[%d:v]format=rgba,setpts=PTS-STARTPTS+%.3f/TB[bo]' % (nin, total_v))
+                fl.append('[%d:v]format=%s,setpts=PTS-STARTPTS+%.3f/TB[bo]' % (nin, 'yuva420p,settb=AVTB' if end_wav else 'rgba', total_v))
                 nin += 1
                 fl.append("[vx][bo]overlay=eof_action=repeat:enable='gte(t,%.3f)'[vfin]" % total_v)
                 vlast = 'vfin'

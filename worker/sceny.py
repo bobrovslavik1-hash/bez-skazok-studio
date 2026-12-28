@@ -909,6 +909,25 @@ def long_put(edl, script, out, cache, tick=None, look=None):
     return {'n': len(done), 'scenes': done, 'skip': skip[:20], 'nosub': nosub, 'secs': round(time.time() - t_, 1)}
 
 
+def outro(out, cache, sec, lines=('Спасибо за просмотр', 'Новости каждый день — без сказок'), btn='Подписаться', nxt=None):
+    """«Финал» вместо энд-карты длинного (28.12, шаблон 20): планета, название, кнопка; справа пусто — под конечные заставки
+    YouTube (их Алекс ставит сам, поэтому рамок «следующее видео», nxt, нет). → (ролик, звук)."""
+    import lib
+    os.makedirs(cache, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='so_', dir=cache) as D:
+        j = lib.Job('outro', sec, False, os.path.join(D, 'o'))
+        _p().outro(j, list(lines), btn, nxt)
+        j.save()
+        mp4, wav = clip(j.out, sec, cache, vert=False)
+    p = os.path.join(out, 'ov_final.mp4')
+    os.path.exists(p) and os.remove(p)
+    try:
+        os.link(mp4, p)
+    except OSError:
+        shutil.copy(mp4, p)
+    return p, wav
+
+
 # ---------- проба до записи ----------
 STAY = {'source_media': 6, 'screenshot': 8, 'post': 9, 'card': 7, 'map': 6, 'quote': 8, 'number': 5, 'callout': 3, 'lower': 4, 'icon': 5}      # сколько обычно стоит вставка
 

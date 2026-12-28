@@ -261,5 +261,9 @@ def shot(after):
 q, w_ = shot(9.), shot(2.1)
 check('короткий: есть время — карта удара, нет — просто число', q[0] == 'strike' and q[1] > 5 and w_[0] == 'number', (q, w_))
 
+o_, w_ = S.outro(D, os.path.join(D, 'cache7'), 2.0)
+pr = subprocess.run(['ffprobe', '-v', 'error', '-count_frames', '-show_entries', 'stream=width,height,nb_read_frames', '-of', 'csv=p=0', o_], capture_output=True, text=True).stdout.strip()
+check('«Финал»: ролик 16:9 нужной длины и звук', pr == '1920,1080,60' and os.path.getsize(w_) > 1000, (pr, w_))
+
 print('ИТОГ: ' + ('всё хорошо' if ok else 'есть ошибки'))
 sys.exit(0 if ok else 1)
