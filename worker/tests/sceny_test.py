@@ -4,7 +4,7 @@
 слове «сбили», слова цитаты — по голосу; 4) кадр цитаты начинается с её первого слова; 5) сцена не нарисовалась, фото вместо карты, мало лица ведущего —
 как раньше; 6) настоящая сборка: сцена стоит в ролике, субтитры цитаты не двоятся, выключено — карточка.
 Запуск: python3 worker/tests/sceny_test.py (нужны ffmpeg, gcc, numpy, Pillow; без сети и базы)."""
-import json, os, subprocess, sys, tempfile, wave
+import json, os, re, subprocess, sys, tempfile, wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -179,7 +179,9 @@ br = lambda im: int((im[90:350, 15:240].min(axis=2) > 170).sum())  # noqa: E731
 n2 = frame(D + '/on.mp4', next(b for _, b, w in W if w.startswith('Финляндии»')) - .1)
 check('цитата загорается постепенно', br(n1) * 4 < br(n2), (br(n1), br(n2)))
 job['script']['v']['try'] = ['fx_scenes']
-check('репетиция «с тем, что ещё выключено»', V.NEW_FX == ('fx_smart_sound', 'fx_scenes'))
+TRY = re.search(r"^TRY = \(([^)]*)\)", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'studio', 'app', 'shorts.py'), encoding='utf-8').read(), re.M)
+TRY = set(re.findall(r"'(\w+)'", TRY.group(1)))      # что Студия просит попробовать — монтаж обязан знать каждое; писк (28.12) — в том же списке
+check('репетиция «с тем, что ещё выключено»', TRY and TRY <= set(V.NEW_FX) and {'fx_smart_sound', 'fx_scenes', 'fx_bleep'} == set(V.NEW_FX), (sorted(TRY), V.NEW_FX))
 os.environ.get('KEEP') and subprocess.run(['cp', D + '/on.mp4', D + '/off.mp4', D + '/w1/v_plan.json', os.environ['KEEP']])
 # ---------- 7. длинный (16:9): та же вставка на том же месте, но сценой ----------
 SEG = [('Финляндия', 'Обломки нашли в районе Пюхяярви, в центральной Финляндии. [1] Дальше разбираемся спокойно. Президент ответил так. «' + Q + '». [2] Запомним это.'),
@@ -187,7 +189,6 @@ SEG = [('Финляндия', 'Обломки нашли в районе Пюх�
 SC = {'segments': [{'heading': h, 'text': t} for h, t in SEG], 'chapters': [], 'inserts': [
     {'marker': '1', 'kind': 'map', 'place': 'Пюхяярви', 'region': 'Северная Остроботния', 'cc': 'FI', 'lat': '63.6833', 'lon': '25.9833'}, {'marker': '2', 'kind': 'quote', 'quote': Q, 'label': 'Александр Стубб, президент Финляндии'},
     {'marker': '3', 'kind': 'number', 'number': '$1,6 млрд', 'label': 'новые выплаты МВФ'}, {'marker': '4', 'kind': 'source_media', 'label': 'здание'}]}
-import re  # noqa: E402
 W7 = words(re.sub(r'\s*\[\d+\]', '', ' '.join(t for _, t in SEG)), 1.0)
 at = lambda w, n=0: [x[0] for x in W7 if x[2].lower().startswith(w)][n]  # noqa: E731
 qa, qb, m1, m4 = at('«в'), at('финляндии»'), at('международный'), at('фото') - .4
