@@ -4515,15 +4515,23 @@ def voice_segs(keep):
     return segs
 
 
-def tight_bleeps(ep, keep, spans):
-    """Писк ровно на слове (mat.tight): секунды склейки → место в записи. Не вышло — на всё слово, как в расшифровке."""
+def tight_bleeps(ep, keep, spans, real=None, gaps_a=()):
+    """Писк ровно на слове (mat.tight). Секунды плана — с вклейками «Радара»: real — в настоящее время ролика, минус вклейки до этого места —
+    место в склейке — место в записи. Не вышло — писк на всё слово, как в расшифровке."""
     try:
         src = next(p for p in (os.path.join(epdir(ep), 'audio.mp3'), os.path.join(epdir(ep), 'raw.mp4')) if os.path.isfile(p))
         segs = voice_segs(keep)
 
         def at(t):
-            x, r, _n, sp = next((s for s in reversed(segs) if s[1] <= t + 1e-6), segs[0])
-            return x + (t - r) * sp
+            t, acc = real(t) if real else t, 0.0
+            for h, d in sorted(gaps_a):
+                if t < h + acc:
+                    break
+                if t < h + acc + d:
+                    return -9e9                     # внутри вклейки голоса нет
+                acc += d
+            x, r, _n, sp = next((s for s in reversed(segs) if s[1] <= t - acc + 1e-6), segs[0])
+            return x + (t - acc - r) * sp
         return tight(spans, mix._pcm(src), mix.VSR, at)
     except Exception as e:  # noqa
         print('писк по голосу не уточнился:', str(e)[:200], flush=True)
@@ -4949,7 +4957,7 @@ def do_render(ep, edl):
             warn('Раскладка телефона не посчиталась — монтирую по записи ноутбука')
             mc_lay = None
     bleeps = mat_spans(edl.get('words')) if edl.get('bleep', True) else []  # мат — запикать
-    bleeps = bleeps and tight_bleeps(ep, keep, bleeps)      # 28.12: писк — пока слышно слово, а не до конца паузы за ним
+    bleeps = bleeps and tight_bleeps(ep, keep, bleeps, real, gaps_a)      # 28.12: писк — пока слышно слово, а не до конца паузы за ним
     quiet = []   # 14.12: под «Радаром» и заставкой в начале — без микрофона ведущего (edl.stinger_quiet, нет ключа — включено)
     if edl.get('stinger_quiet', True):
         try:
