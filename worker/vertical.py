@@ -2712,7 +2712,8 @@ def inserts_from_long(script, rows, work, preset=None):
         r = byrow.get(mk) or {}
         path = str(r.get('path') or '')
         if str(r.get('status') or 'ok') not in ('ok', 'done') or not path or not os.path.exists(path):
-            fails.append({'marker': mk, 'kind': kind, 'why': (r.get('note') or ('у длинных вставка ' + str(r.get('status') or 'не найдена')))[:160]})
+            gone = str(r.get('status') or '') in ('ok', 'done')      # вставка была хорошей, а файла нет: папку выпуска уже убрали (репетиция на прошлой записи)
+            fails.append({'marker': mk, 'kind': kind, 'why': ('файла уже нет на сервере' if gone else r.get('note') or ('у длинных вставка ' + str(r.get('status') or 'не найдена')))[:160]})
             continue
         info = probe(path)
         ext = os.path.splitext(path)[1].lower()
