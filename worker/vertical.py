@@ -955,6 +955,17 @@ def card_pal(preset, kind, theme=None):
             'glow': (ac, 70), 'grid': tuple(min(255, c + 10) for c in bg), 'box': (30, 30, 30), 'box_ink': (240, 240, 240), 'when': (160, 160, 160), 'dot': ac}
 
 
+def _card_sub(dr, d, x0, y, low, pal):
+    """Строка под главным: «200 МЛН ГРН» — «залог» (28.12: без неё непонятно, о чём число; у длинных она есть). Не влезает над субтитрами — не ставим."""
+    f = pil_font(50, 'semi')
+    for ln in _wrap(str(d.get('sub') or ''), f, W - 2 * x0, dr, 2) if str(d.get('sub') or '').strip() else []:
+        if y + 24 + 64 > low:
+            break
+        dr.text((x0, y + 24), ln, font=f, fill=pal['author'])
+        y += 64
+    return y
+
+
 def card_png(path, preset, kind, data, theme=None):
     """Карточка сразу 9:16 (шаблон «Карточка»): quote — цитата, number — цифра, post — пост канала, text — заголовок.
     Тёмный фон и красный акцент, как у длинных; текст в безопасной зоне (288…1248)."""
@@ -991,6 +1002,7 @@ def card_png(path, preset, kind, data, theme=None):
         for ln in _wrap(d.get('label') or '', fl, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.26))):
             dr.text((x0, y), ln, font=fl, fill=ink)
             y += int(size * 1.26)
+        y = _card_sub(dr, d, x0, y, low, pal)
     elif kind == 'quote':
         fq = pil_font(220, 'bold')
         dr.text((x0 - 10, top + 150), '«', font=fq, fill=ac, anchor='ls')
@@ -1045,6 +1057,7 @@ def card_png(path, preset, kind, data, theme=None):
         for ln in _wrap(title, ft, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.2))):
             dr.text((x0, y), ln, font=ft, fill=ink)
             y += int(size * 1.2)
+        _card_sub(dr, d, x0, y, low, pal)
     im.save(path)
     return path
 
@@ -2684,13 +2697,13 @@ def inserts_from_long(script, rows, work, preset=None):
         src = str(ins.get('source_name') or ins.get('channel') or '').strip()
         if kind in CARD_KINDS:
             if kind == 'number' and str(ins.get('number') or '').strip():
-                data = {'value': str(ins.get('number')), 'label': ins.get('label') or ins.get('sub') or '', 'source': src}
+                data = {'value': str(ins.get('number')), 'label': ins.get('label') or ins.get('sub') or '', 'sub': ins.get('sub') if ins.get('label') else '', 'source': src}
                 ck = 'number'
             elif str(ins.get('quote') or '').strip():
                 data = {'text': ins.get('quote'), 'author': ins.get('label') or ins.get('person') or '', 'source': src}
                 ck = 'quote'
             else:
-                data = {'title': ins.get('label') or ins.get('sub') or ins.get('anchor') or '', 'source': src}
+                data = {'title': ins.get('label') or ins.get('sub') or ins.get('anchor') or '', 'sub': ins.get('sub') if ins.get('label') else '', 'source': src}
                 ck = 'text'
             path = os.path.join(work, f'card_{mk}.png')
             card_png(path, p, ck, data)
