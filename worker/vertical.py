@@ -232,6 +232,61 @@ def detect_face(path, n=7, size=(540, 960)):
     return {'cx': med(0), 'ey': med(1), 'fh': med(2), 'fw': med(3), 'found': True, 'frames': len(found)}
 
 
+def faces_by_key(path, w=960, h=540):
+    """Лицо на каждом опорном кадре ролика: [(секунда, левый край, правый край, глаза, высота, ширина)] — доли кадра. Читаются только опорные кадры — это быстро."""
+    import cv2
+    import numpy as np
+    k = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', path], capture_output=True, text=True, timeout=120)
+    ts = [float(x.strip(', ')) for x in k.stdout.split() if x.strip(', ')]
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-skip_frame', 'nokey', '-i', path, '-fps_mode', 'passthrough', '-vf', 'scale=%d:%d' % (w, h), '-an', '-f', 'rawvideo', '-pix_fmt', 'bgr24', 'pipe:1'],
+                       capture_output=True, timeout=300)
+    n = min(len(ts), len(r.stdout) // (w * h * 3))
+    det, out = cv2.FaceDetectorYN.create(FACE_MODEL, '', (w, h), 0.7), []
+    for i in range(n):
+        _, F = det.detect(np.frombuffer(r.stdout, np.uint8, w * h * 3, i * w * h * 3).reshape(h, w, 3))
+        if F is None or not len(F):
+            continue
+        f = max(F, key=lambda x: x[2] * x[3])
+        x, y, fw, fh = [float(v) for v in f[:4]]
+        out.append((ts[i], x / w, (x + fw) / w, (float(f[5]) + float(f[7])) / 2 / h, fh / h, fw / w))
+    return out
+
+
+def seg_faces(segs, path, face, layouts, size):
+    """Шортс из записи 16:9: кадр 9:16 стоял по одному положению лица на всю запись, и лицо резалось, когда ведущий наклонялся к камере или вбок (28.12, проба на
+    выпуске 25.12). Смотрим каждый план: лицо не влезает с запасом — кадр этого плана ставим по лицу. Влезает — ничего не меняем. Меняет segs (face), → сколько планов."""
+    if not face or not os.path.exists(FACE_MODEL):
+        return 0
+    F, n, EDGE = faces_by_key(path), 0, .03
+
+    def lost(v, G):      # насколько лицо вылезает за край кадра, в долях ширины ролика
+        return max(max(v['x'] + EDGE * W - g[1] * v['w'], g[2] * v['w'] - (v['x'] + (1 - EDGE) * W), 0) for g in G) / W
+    for s in segs:
+        if s['layout'] not in ('host', 'close', 'split'):
+            continue
+        G = [g for g in F if float(s['t0']) - .05 <= g[0] < float(s['t1']) - .05]
+        if not G:
+            continue
+        lay = layouts[s['layout']]
+
+        def view(f):
+            if s['layout'] == 'split':
+                ic = lay.get('insert') or {}
+                return split_view(f, (lay.get('host') or {}).get('face_y') or [990, 1240], int(ic.get('y', 300)) + int(ic.get('h', 608)), *size)
+            return host_view(f, lay.get('zoom', 1.0), lay.get('eye_y', 700), *size)
+        med = lambda k: sorted(g[k] for g in G)[len(G) // 2]  # noqa: E731
+        was = lost(view(face), G)
+        if was <= 0:
+            continue
+        lo, hi = min(g[1] for g in G), max(g[2] for g in G)
+        for cx in ((lo + hi) / 2, (med(1) + med(2)) / 2):      # все движения плана в кадре; не влезают — по середине
+            f = dict(face, cx=cx, ey=med(3), fh=med(4), fw=med(5))
+            if lost(view(f), G) < was - .005:
+                s['face'], n = f, n + 1
+                break
+    return n
+
+
 def face_or_default(face):
     f = dict(DEFAULT_FACE)
     if isinstance(face, dict):
@@ -1231,7 +1286,7 @@ def seg_cmd(seg, ctx, L, out):
         info = ctx['infos'].get(ins['path']) or {}
         inputs += _insert_input(ins, Li, info)
         ii, idx = idx, idx + 1
-    face = ctx['face']
+    face = seg.get('face') or ctx['face']
     sw, shh = ctx.get('size') or (PROXY_W, PROXY_H)
     hs = f'[{hi}:v]fps={FPS},setpts=PTS-STARTPTS' if hi is not None else ''
     if lay_key in ('host', 'close'):

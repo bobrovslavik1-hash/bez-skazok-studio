@@ -3694,7 +3694,7 @@ def cta_time(srt, ins, total, intro_s):
     return None
 
 
-SHORT_LOOK_V = 'v2'      # вид шортса со вставками: поменялся — готовые шортсы при пересборке не берутся
+SHORT_LOOK_V = 'v3'      # вид шортса со вставками: поменялся — готовые шортсы при пересборке не берутся
 CARD_R, CARD_M = 30, 64  # карточка фото/вертикального видео: радиус скругления и поле под тень (px при 1080p)
 
 
@@ -3788,10 +3788,16 @@ def short_vertical(name, items, pool, words, face, base, assf, out, accent=None)
                 if tn not in by:
                     by[tn] = os.path.join(work, 'subs_%s.ass' % tn)
                     make_ass(words, by[tn], ass_color(accent), 1920 - vertical.SHORT_SUBS, tn)
+        moved = 0
+        try:
+            bp = probe(base)
+            moved = vertical.seg_faces(plan['segments'], base, face, plan['preset']['layouts'], (bp['width'], bp['height']))
+        except Exception as e:  # noqa — кадр один на весь шортс, как раньше
+            print('шортс %s: лицо по планам не посмотрелось — %s' % (name, str(e)[:200]), flush=True)
         plan.update(host_cut=base, wide=True, face=face, ass=assf, ass_by=by, audio='host')
         dst = os.path.join(out, name + '.v.mp4')
         r = vertical.render(plan, work, dst)
-        return dst, {'inserts': len(plan['used']), 'segments': r['segments'], 'secs': r['seconds'], 'host_share': r['check']['stats'].get('host_share')}
+        return dst, {'inserts': len(plan['used']), 'segments': r['segments'], 'secs': r['seconds'], 'faces': moved, 'host_share': r['check']['stats'].get('host_share')}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -5558,7 +5564,7 @@ def do_render(ep, edl):
                         g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
                     try:
                         sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % lo, '-t', '%.3f' % span, '-i', src] + extra +
-                           ['-filter_complex', g, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '30',
+                           ['-filter_complex', g, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '15',
                             '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', base], timeout=3600)
                         break
                     except Exception:
@@ -5570,7 +5576,7 @@ def do_render(ep, edl):
                     with open(path + '.sig', 'w', encoding='utf-8') as f:
                         f.write(ssig)
                 print('шортс %s со вставками:' % name, vi, flush=True)
-                shorts.append({'name': name, 'url': pub(path), 'inserts': vi['inserts']})
+                shorts.append({'name': name, 'url': pub(path), 'inserts': vi['inserts'], 'faces': vi.get('faces', 0)})
                 if extra and os.path.exists(bp):
                     os.remove(bp)
                 continue
