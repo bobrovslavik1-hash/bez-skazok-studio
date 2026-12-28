@@ -508,7 +508,7 @@
     0
    ],
    "parameters": {
-    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
+    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first(0).json.id }}",
     "authentication": "genericCredentialType",
     "genericAuthType": "httpHeaderAuth",
     "options": {
@@ -599,19 +599,6 @@
    }
   },
   {
-   "id": "3857e7c2-2c68-4b0e-845b-0b89a63a6e0a",
-   "name": "Ошибка: расшифровка",
-   "type": "n8n-nodes-base.stopAndError",
-   "typeVersion": 1,
-   "position": [
-    4400,
-    360
-   ],
-   "parameters": {
-    "errorMessage": "={{ 'Короткие: ' + String(($json.error && ($json.error.message || $json.error)) || 'запись не расшифрована').slice(0, 400) }}"
-   }
-  },
-  {
    "id": "a030dcbd-ec8f-4e6b-b7cb-0a379289b25e",
    "name": "Вставки длинных",
    "notes": "Файлы вставок длинного выпуска, из которого КН1 написал сценарий (script.v.from)",
@@ -650,7 +637,7 @@
     0
    ],
    "parameters": {
-    "jsCode": "// Всё для /vertical/auto: слова AssemblyAI (мс), сценарий коротких, вставки длинных, действующий пресет, переключатели\nconst e = $('Эпизод').first().json;\nconst d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {};\nlet script = {};\ntry { const s = $('Сценарий коротких').first().json.script; script = (typeof s === 'string' ? JSON.parse(s) : s) || {}; } catch (x) { script = {}; }\n// 28.12 (задача 96): AssemblyAI не ответил — слова от своего распознавателя (узел «Слова: свой распознаватель»)\nconst of = n => { try { return $(n).last().json || {}; } catch (x) { return {}; } };\nconst own = of('Слова: свой распознаватель'), alone = Array.isArray(own.words) && own.words.length > 0;\nconst a = alone ? own : of('AssemblyAI: статус');\nconst words = (a.words || []).map(w => ({ start: w.start, end: w.end, text: w.text }));\nconst rows = $('Вставки длинных').all().map(i => i.json).filter(r => r && r.marker);\nlet preset = d.preset;\nif (typeof preset === 'string') { try { preset = JSON.parse(preset); } catch (x) { preset = null; } }\nconst on = k => String(d[k] || '').toUpperCase() === 'TRUE';\nreturn [{ json: { words_n: words.length, alone, has_script: !!(script.segments || []).length, body: {\n  episode_id: e.episode_id, words, script, long_inserts: rows, preset: preset || null,\n  flags: { fx_v_word_hl: on('fx_v_word_hl'), fx_v_plates: on('fx_v_plates'), fx_v_transitions: on('fx_v_transitions'),\n           fx_v_len_check: on('fx_v_len_check'), fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro'), fx_hop: on('fx_hop') },\n  direction: { fx: d.fx || {}, cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, fx_script_align: d.fx_script_align, fx_ear: d.fx_ear, pause_cut_ms: d.pause_cut_ms, pause_keep_ms: d.pause_keep_ms } } } }];\n"
+    "jsCode": "// Всё для /vertical/auto: слова AssemblyAI (мс), сценарий коротких, вставки длинных, действующий пресет, переключатели\nconst e = $('Эпизод').first().json;\nconst d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {};\nlet script = {};\ntry { const s = $('Сценарий коротких').first().json.script; script = (typeof s === 'string' ? JSON.parse(s) : s) || {}; } catch (x) { script = {}; }\n// 28.12 (задача 96): «Точные слова» (fx_local_asr) — слова AssemblyAI, сверенные с GigaAM; AssemblyAI не ответил — слова целиком от GigaAM\nconst of = n => { try { return $(n).last(0).json || {}; } catch (x) { return {}; } };      // 0 — главный выход: у узлов AssemblyAI теперь есть и выход ошибки\nconst aai = of('AssemblyAI: статус'), own = of('Слова: свой распознаватель'), has = x => Array.isArray(x.words) && x.words.length > 0;\nconst exact = String((d.fx || {}).fx_local_asr || '').toUpperCase() === 'TRUE';\nconst a = has(own) && (exact || !has(aai)) ? own : aai, alone = (a.local_asr || {}).status === 'alone';\nif (!has(a)) throw new Error('Короткие: ' + String((own.error && (own.error.message || own.error)) || 'запись не расшифрована').slice(0, 400));\nconst words = (a.words || []).map(w => ({ start: w.start, end: w.end, text: w.text }));\nconst rows = $('Вставки длинных').all().map(i => i.json).filter(r => r && r.marker);\nlet preset = d.preset;\nif (typeof preset === 'string') { try { preset = JSON.parse(preset); } catch (x) { preset = null; } }\nconst on = k => String(d[k] || '').toUpperCase() === 'TRUE';\nreturn [{ json: { words_n: words.length, alone, exact: (a.local_asr || {}).status || '', has_script: !!(script.segments || []).length, body: {\n  episode_id: e.episode_id, words, script, long_inserts: rows, preset: preset || null,\n  flags: { fx_v_word_hl: on('fx_v_word_hl'), fx_v_plates: on('fx_v_plates'), fx_v_transitions: on('fx_v_transitions'),\n           fx_v_len_check: on('fx_v_len_check'), fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro'), fx_hop: on('fx_hop') },\n  direction: { fx: d.fx || {}, cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, fx_script_align: d.fx_script_align, fx_ear: d.fx_ear, pause_cut_ms: d.pause_cut_ms, pause_keep_ms: d.pause_keep_ms } } } }];\n"
    }
   },
   {
@@ -849,7 +836,7 @@
     0
    ],
    "parameters": {
-    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
+    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first(0).json.id }}",
     "authentication": "genericCredentialType",
     "genericAuthType": "httpHeaderAuth",
     "options": {
@@ -915,7 +902,7 @@
     "genericAuthType": "httpHeaderAuth",
     "sendBody": true,
     "specifyBody": "json",
-    "jsonBody": "={{ { episode_id: $('Эпизод').first().json.episode_id, wait_s: 300, transcript: { error: ($json.error && ($json.error.message || $json.error)) || 'дольше 6 минут' } } }}",
+    "jsonBody": "={{ (() => { const e = $('Эпизод').first().json, d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {}; const has = Array.isArray($json.words) && $json.words.length > 0, exact = String((d.fx || {}).fx_local_asr || '').toUpperCase() === 'TRUE'; return { episode_id: e.episode_id, wait_s: has && !exact ? 0 : 300, transcript: has ? $json : { error: ($json.error && ($json.error.message || $json.error)) || 'дольше 6 минут' } }; })() }}",
     "options": {
      "timeout": 660000
     }
@@ -926,11 +913,11 @@
      "name": "Конвейер — ключ сервера монтажа"
     }
    },
-   "onError": "continueErrorOutput",
-   "notes": "28.12 (задача 96): AssemblyAI не ответил — монтаж не стоит, слова распознаёт сервер монтажа (GigaAM)",
+   "onError": "continueRegularOutput",
+   "notes": "28.12 (задача 96): «Точные слова» и у коротких — время слов сверено с GigaAM; AssemblyAI не ответил — все слова от него, монтаж не стоит",
    "position": [
-    3780,
-    180
+    4290,
+    160
    ]
   }
  ],
@@ -1275,7 +1262,7 @@
    "main": [
     [
      {
-      "node": "Вставки длинных",
+      "node": "Слова: свой распознаватель",
       "type": "main",
       "index": 0
      }
@@ -1348,13 +1335,6 @@
     [
      {
       "node": "Вставки длинных",
-      "type": "main",
-      "index": 0
-     }
-    ],
-    [
-     {
-      "node": "Ошибка: расшифровка",
       "type": "main",
       "index": 0
      }

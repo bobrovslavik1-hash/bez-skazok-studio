@@ -352,14 +352,15 @@ def compare(words, G, W, beeps=(), add=0.0):
             if len(run) >= 4:
                 x, y = say[run[0]]['start'], say[run[-1]]['end']
                 if sum(1 for g in G if x - 100 <= (g['start'] + g['end']) / 2 <= y + 100) <= len(run) * .3:
-                    res.setdefault('mute', []).append([round(x / 1000 + add, 1), ' '.join(say[k]['text'] for k in run)[:60]])
+                    near = ' '.join(g['text'] for g in G if x - 1500 <= g['start'] <= y + 1500)      # что там слышно на самом деле — для разбора
+                    res.setdefault('mute', []).append([round(x / 1000 + add, 1), ' '.join(say[k]['text'] for k in run)[:60], near[:120]])
             run = [i] if a is not None and i not in m else []
     loud_mat = [g for g in G if is_mat(g['text'])]
     if loud_mat:
         res['mat'] = [round(g['start'] / 1000.0 + add, 1) for g in loud_mat]
         res['warn'].append('слышен мат: %s' % ', '.join(_mm(t) for t in res['mat'][:5]))
     if res.get('mute'):
-        res['warn'].append('в субтитрах слова, которых не слышно: %s' % '; '.join('%s «%s»' % (_mm(t), s) for t, s in res['mute'][:3]))
+        res['warn'].append('в субтитрах слова, которых не слышно: %s' % '; '.join('%s «%s»' % (_mm(q[0]), q[1]) for q in res['mute'][:3]))
     return res
 
 

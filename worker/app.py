@@ -7359,6 +7359,10 @@ def do_vertical_fetch(ep, file_id):
     # звук для расшифровки — сразу (AssemblyAI начнёт, пока сервер делает лёгкую копию; как /audio у длинных)
     mp3 = os.path.join(epdir(ep), 'audio.mp3')
     sh(['ffmpeg', '-y', '-v', 'error', '-i', raw] + vertical.audio_map(raw) + ['-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', mp3], timeout=1800)
+    try:      # 28.12 (задача 96): свои слова (GigaAM) — рядом с AssemblyAI, как у длинных: сверить время слов, а не ответит он — расшифровать самим
+        la_start(epdir(ep), mp3)
+    except Exception as e:  # noqa
+        print('GigaAM у короткого не запустился:', str(e)[:200], flush=True)
     prog(label='Лёгкая копия 1440×2560 и поиск лица', pct=60)
     res = vertical.prepare(raw, epdir(ep, 'v'), sdr_chain(p), made)
     res.update({'raw': raw, 'audio_url': pub(mp3), 'duration_ms': int(p['duration'] * 1000), 'secs': {'load': int(t1 - t0), 'copy': int(time.time() - t1)}})

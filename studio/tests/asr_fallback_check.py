@@ -25,7 +25,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
             if m == 'both':
                 code, out = 500, {'detail': 'запись не расшифрована: AssemblyAI — 503; свой распознаватель — модели нет'}
             elif (body.get('transcript') or {}).get('words'):
-                out = dict(body['transcript'], local_asr={'status': 'ok'})
+                out = dict(body['transcript'], words=[dict(w, end=w['end'] + 7) for w in body['transcript']['words']], local_asr={'status': 'ok'})      # «сверено»
             else:
                 out = {'status': 'completed', 'language_code': 'ru', 'words': [{'text': 'свои', 'start': 0, 'end': 300}, {'text': 'слова', 'start': 320, 'end': 700}],
                        'local_asr': {'status': 'alone', 'why': str((body.get('transcript') or {}).get('error'))[:200]}}
@@ -42,7 +42,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
-    do_GET = do_POST = _go
+    do_GET = do_POST = do_DELETE = _go
 
     def log_message(self, *a):
         pass
@@ -111,38 +111,58 @@ def go(fid, mode):
 
 
 # ---------- К5 ----------
-part('k5part', 'AZq1S2T4y61hvIFi', ['AssemblyAI: старт', 'Ждём расшифровку', 'AssemblyAI: статус', 'Расшифровано?', 'Сбой расшифровки?', 'Точные слова (GigaAM)', 'Расшифровка готова'],
+part('k5part', 'AZq1S2T4y61hvIFi', ['AssemblyAI: старт', 'Ждём расшифровку', 'AssemblyAI: статус', 'Расшифровано?', 'Сбой расшифровки?', 'Точные слова (GigaAM)', 'Расшифровка готова', 'AssemblyAI: удалить расшифровку'],
      {'Эпизод': {'episode_id': 'e1', 'language': 'ru'}, 'Новая запись': {'direction_id': 'news'}, 'Направления': {'id': 'news', 'mode': 'news'}, 'Найти сценарий': {'keyterms': []}, 'Звук для расшифровки': {'url': 'http://x/a.mp3'}},
      'AssemblyAI: старт', ())
 # ---------- КН3 ----------
-part('kn3part', '76NV4wTnBHieZwh9', ['AssemblyAI: старт', 'Ждём расшифровку', 'AssemblyAI: статус', 'Расшифровано?', 'Сбой расшифровки?', 'Слова: свой распознаватель', 'Ошибка: расшифровка', 'Задание монтажа'],
-     {'Эпизод': {'episode_id': 'v1', 'direction_id': 'short_day'}, 'Короткие: направления': {'id': 'short_day'}, 'Сценарий коротких': {'script': {'segments': [{'text': 'а'}]}}, 'Статус: загрузка': {'result': {'audio_url': 'http://x/a.mp3'}},
+part('kn3part', '76NV4wTnBHieZwh9', ['AssemblyAI: старт', 'Ждём расшифровку', 'AssemblyAI: статус', 'Расшифровано?', 'Сбой расшифровки?', 'Слова: свой распознаватель', 'Задание монтажа', 'AssemblyAI: удалить расшифровку'],
+     {'Эпизод': {'episode_id': 'v1', 'direction_id': 'short_day'}, 'Короткие: направления': {'id': 'short_day', 'fx': {'fx_local_asr': 'TRUE'}}, 'Сценарий коротких': {'script': {'segments': [{'text': 'а'}]}}, 'Статус: загрузка': {'result': {'audio_url': 'http://x/a.mp3'}},
       'Вставки длинных': {'marker': '1', 'status': 'ok'}}, 'AssemblyAI: старт', ('Вставки длинных',))
-runs._flows['kn3part'] = engine.Flow(dict(runs._flows['kn3part'].raw, connections=dict(runs._flows['kn3part'].raw['connections'], **{'Вставки длинных': {'main': [[{'node': 'Задание монтажа', 'type': 'main', 'index': 0}]]}})))
+def also(fid, **links):      # что в процессе стоит между ними — не важно для проверки
+    g = runs._flows[fid].raw
+    runs._flows[fid] = engine.Flow(dict(g, connections=dict(g['connections'], **{a: {'main': [[{'node': b, 'type': 'main', 'index': 0}]]} for a, b in links.items()})))
 
 
-def result(r):
-    """(чем кончился запуск, данные последнего узла, ошибка)."""
+also('k5part', **{'Расшифровка готова': 'AssemblyAI: удалить расшифровку'})
+also('kn3part', **{'Вставки длинных': 'Задание монтажа', 'Задание монтажа': 'AssemblyAI: удалить расшифровку'})
+END = {'k5part': 'Расшифровка готова', 'kn3part': 'Задание монтажа', 'kn3off': 'Задание монтажа'}
+
+
+def result(r, fid):
+    """(чем кончился запуск, данные узла END, ошибка)."""
     row = db.q1('SELECT status, error FROM studio_flow_runs WHERE id = %s', (r.id,)) or {}
-    q = [x['out'] for x in r.out.get(r.last) or []]
+    q = [x['out'] for x in r.out.get(END[fid]) or []]
     return row.get('status'), next((b for b in (q[-1] if q else []) if b), []), str(row.get('error') or '')
 
 
 for fid, what in (('k5part', 'длинный'), ('kn3part', 'короткий')):
     for mode, why in (('ok', 'AssemblyAI ответил — его слова'), ('down', 'не принимает запись'), ('error', 'ответил ошибкой'), ('slow', 'думает вечно'), ('lost', 'перестал отвечать')):
         r = go(fid, mode)
-        s, out, err = result(r)
+        s, out, err = result(r, fid)
         j = ((out or [{}])[0] or {}).get('json') or {}
         w = [x['text'] for x in ((j.get('body') or {}).get('words') or j.get('words') or [])]
         own = [h for h in HITS if h[1] == '/worker/asr_local' and not (h[2].get('transcript') or {}).get('words')]
+        gone = [h[1] for h in HITS if h[0] == 'DELETE']
         if mode == 'ok':
-            check(s == 'success' and w == ['слово'] and not own, '%s: %s' % (what, why), (s, err, w))
+            check(gone == ['/aai/transcript/t1'], '%s: расшифровка у AssemblyAI потом удаляется' % what, gone)
+            e = [x['end'] for x in ((j.get('body') or {}).get('words') or j.get('words') or [])]
+            check(s == 'success' and w == ['слово'] and e == [407] and not own, '%s: %s, время сверено со своим распознавателем' % (what, why), (s, err, w, e))
         else:
             check(s == 'success' and w == ['свои', 'слова'] and len(own) == 1, '%s: %s — слова распознал сам, монтаж идёт дальше' % (what, why), (s, err, w, HITS[-3:]))
             check((j.get('alone') is True) if fid == 'kn3part' else (j.get('local_asr') or {}).get('status') == 'alone', '%s: %s — в превью будет строка' % (what, why), j)
     r = go(fid, 'both')
-    s, out, err = result(r)
+    s, out, err = result(r, fid)
     check(s == 'error' and 'не расшифрован' in err, '%s: не справился и свой — встаёт с понятной причиной' % what, (s, err))
+
+# «Точные слова» выключены у направления — слова AssemblyAI как есть
+g = copy.deepcopy(runs._flows['kn3part'].raw)
+for n in g['nodes']:
+    if n['name'] == 'Короткие: направления':
+        n['parameters']['jsCode'] = n['parameters']['jsCode'].replace('TRUE', 'FALSE')
+runs._flows['kn3off'] = engine.Flow(dict(g, id='kn3off'))
+s, out, err = result(go('kn3off', 'ok'), 'kn3off')
+e = [x['end'] for x in ((((out or [{}])[0] or {}).get('json') or {}).get('body') or {}).get('words') or []]
+check(s == 'success' and e == [400], 'короткий, «Точные слова» выключены: время слов — как у AssemblyAI', (s, err, e))
 
 # ---------- циклы ожидания: предел — в минутах ----------
 for wid, w, bad, lo, hi in (('AZq1S2T4y61hvIFi', 'Ждём: загрузка', 'Сбой: загрузка?', 120, 200), ('AZq1S2T4y61hvIFi', 'Ждём расшифровку', 'Сбой расшифровки?', 6, 35), ('AZq1S2T4y61hvIFi', 'Ждём: монтаж', 'Сбой: монтаж?', 120, 200),

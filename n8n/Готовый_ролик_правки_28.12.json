@@ -1,5 +1,5 @@
 {
- "about": "28.12 (задача 96): 1) готовый ролик сервер смотрит и слушает сам (lips.py) — КН3 и К5 пишут итог в превью: ⛔ — не публикуй, 🔎 — проверь, ✅ — губы с голосом сошлись; у коротких итог ложится и в meta.file_check. 2) Опрос сервера раз в 5–10 с вместо 15–30; предел оборотов у «Сбой…?» поднят во столько же раз — он считает опросы, а не минуты. 3) AssemblyAI не ответил (6 минут у коротких, 10 у длинных) — слова распознаёт сервер монтажа (GigaAM), монтаж не встаёт. Вносит Студия: n8n_edit_node(field=\"__file__\", new=\"look_2812.json\"), сначала old=\"dry\". Откат — n8n_undo.",
+ "about": "28.12 (задача 96): 1) готовый ролик сервер смотрит и слушает сам (lips.py) — КН3 и К5 пишут итог в превью: ⛔ — не публикуй, 🔎 — проверь, ✅ — губы с голосом сошлись; у коротких итог ложится и в meta.file_check. 2) Опрос сервера раз в 5–10 с вместо 15–30; предел оборотов у «Сбой…?» поднят во столько же раз — он считает опросы, а не минуты. 3) AssemblyAI не ответил (6 минут у коротких, 10 у длинных) — слова распознаёт сервер монтажа (GigaAM), монтаж не встаёт; у коротких и время слов сверяется с GigaAM, как у длинных (fx_local_asr). Вносит Студия: n8n_edit_node(field=\"__file__\", new=\"look_2812.json\"), сначала old=\"dry\". Откат — n8n_undo.",
  "КН3": {
   "id": "76NV4wTnBHieZwh9",
   "edits": [
@@ -62,19 +62,14 @@
     "new": "{\"onError\": \"continueErrorOutput\"}"
    },
    {
-    "node": "AssemblyAI: старт",
+    "node": "Расшифровано?",
     "field": "__insert__",
-    "new": "{\"output\": 1, \"before\": \"\", \"node\": {\"id\": \"kn3-own-words\", \"name\": \"Слова: свой распознаватель\", \"type\": \"n8n-nodes-base.httpRequest\", \"typeVersion\": 4.4, \"parameters\": {\"method\": \"POST\", \"url\": \"http://worker:8080/asr_local\", \"authentication\": \"genericCredentialType\", \"genericAuthType\": \"httpHeaderAuth\", \"sendBody\": true, \"specifyBody\": \"json\", \"jsonBody\": \"={{ { episode_id: $('Эпизод').first().json.episode_id, wait_s: 300, transcript: { error: ($json.error && ($json.error.message || $json.error)) || 'дольше 6 минут' } } }}\", \"options\": {\"timeout\": 660000}}, \"credentials\": {\"httpHeaderAuth\": {\"id\": \"iIalyrDIP0hwQiM2\", \"name\": \"Конвейер — ключ сервера монтажа\"}}, \"onError\": \"continueErrorOutput\", \"notes\": \"28.12 (задача 96): AssemblyAI не ответил — монтаж не стоит, слова распознаёт сервер монтажа (GigaAM)\"}}"
+    "new": "{\"node\": {\"id\": \"kn3-own-words\", \"name\": \"Слова: свой распознаватель\", \"type\": \"n8n-nodes-base.httpRequest\", \"typeVersion\": 4.4, \"parameters\": {\"method\": \"POST\", \"url\": \"http://worker:8080/asr_local\", \"authentication\": \"genericCredentialType\", \"genericAuthType\": \"httpHeaderAuth\", \"sendBody\": true, \"specifyBody\": \"json\", \"jsonBody\": \"={{ (() => { const e = $('Эпизод').first().json, d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {}; const has = Array.isArray($json.words) && $json.words.length > 0, exact = String((d.fx || {}).fx_local_asr || '').toUpperCase() === 'TRUE'; return { episode_id: e.episode_id, wait_s: has && !exact ? 0 : 300, transcript: has ? $json : { error: ($json.error && ($json.error.message || $json.error)) || 'дольше 6 минут' } }; })() }}\", \"options\": {\"timeout\": 660000}}, \"credentials\": {\"httpHeaderAuth\": {\"id\": \"iIalyrDIP0hwQiM2\", \"name\": \"Конвейер — ключ сервера монтажа\"}}, \"onError\": \"continueRegularOutput\", \"notes\": \"28.12 (задача 96): «Точные слова» и у коротких — время слов сверено с GigaAM; AssemblyAI не ответил — все слова от него, монтаж не стоит\"}, \"before\": \"Вставки длинных\", \"output\": 0}"
    },
    {
-    "node": "Слова: свой распознаватель",
+    "node": "AssemblyAI: старт",
     "field": "__link__",
-    "new": "{\"to\": \"Вставки длинных\", \"output\": 0}"
-   },
-   {
-    "node": "Слова: свой распознаватель",
-    "field": "__link__",
-    "new": "{\"to\": \"Ошибка: расшифровка\", \"output\": 1}"
+    "new": "{\"to\": \"Слова: свой распознаватель\", \"output\": 1}"
    },
    {
     "node": "AssemblyAI: статус",
@@ -93,20 +88,32 @@
    },
    {
     "node": "Ошибка: расшифровка",
-    "field": "parameters.errorMessage",
-    "new": "={{ 'Короткие: ' + String(($json.error && ($json.error.message || $json.error)) || 'запись не расшифрована').slice(0, 400) }}"
+    "field": "__remove__",
+    "new": "{}"
    },
    {
     "node": "Задание монтажа",
     "field": "parameters.jsCode",
     "old": "const a = $('AssemblyAI: статус').last().json || {};\n",
-    "new": "// 28.12 (задача 96): AssemblyAI не ответил — слова от своего распознавателя (узел «Слова: свой распознаватель»)\nconst of = n => { try { return $(n).last().json || {}; } catch (x) { return {}; } };\nconst own = of('Слова: свой распознаватель'), alone = Array.isArray(own.words) && own.words.length > 0;\nconst a = alone ? own : of('AssemblyAI: статус');\n"
+    "new": "// 28.12 (задача 96): «Точные слова» (fx_local_asr) — слова AssemblyAI, сверенные с GigaAM; AssemblyAI не ответил — слова целиком от GigaAM\nconst of = n => { try { return $(n).last(0).json || {}; } catch (x) { return {}; } };      // 0 — главный выход: у узлов AssemblyAI теперь есть и выход ошибки\nconst aai = of('AssemblyAI: статус'), own = of('Слова: свой распознаватель'), has = x => Array.isArray(x.words) && x.words.length > 0;\nconst exact = String((d.fx || {}).fx_local_asr || '').toUpperCase() === 'TRUE';\nconst a = has(own) && (exact || !has(aai)) ? own : aai, alone = (a.local_asr || {}).status === 'alone';\nif (!has(a)) throw new Error('Короткие: ' + String((own.error && (own.error.message || own.error)) || 'запись не расшифрована').slice(0, 400));\n"
    },
    {
     "node": "Задание монтажа",
     "field": "parameters.jsCode",
     "old": "return [{ json: { words_n: words.length,",
-    "new": "return [{ json: { words_n: words.length, alone,"
+    "new": "return [{ json: { words_n: words.length, alone, exact: (a.local_asr || {}).status || '',"
+   },
+   {
+    "node": "AssemblyAI: статус",
+    "field": "parameters.url",
+    "old": "$('AssemblyAI: старт').first().json.id",
+    "new": "$('AssemblyAI: старт').first(0).json.id"
+   },
+   {
+    "node": "AssemblyAI: удалить расшифровку",
+    "field": "parameters.url",
+    "old": "$('AssemblyAI: старт').first().json.id",
+    "new": "$('AssemblyAI: старт').first(0).json.id"
    }
   ]
  },
@@ -195,6 +202,30 @@
     "field": "parameters.jsCode",
     "old": ".slice(0, 300) } }) }];\nreturn $input.all();\n",
     "new": ".slice(0, 300) } }) }];\n// 28.12 (задача 96): AssemblyAI не ответил, и свой распознаватель не справился — встать здесь с понятной причиной, а не на плане\nthrow new Error(String((cur && cur.error && (cur.error.message || cur.error)) || 'запись не расшифрована: нет ни слов AssemblyAI, ни своих').slice(0, 500));\n"
+   },
+   {
+    "node": "AssemblyAI: статус",
+    "field": "parameters.url",
+    "old": "$('AssemblyAI: старт').first().json.id",
+    "new": "$('AssemblyAI: старт').first(0).json.id"
+   },
+   {
+    "node": "AssemblyAI: удалить расшифровку",
+    "field": "parameters.url",
+    "old": "$('AssemblyAI: старт').first().json.id",
+    "new": "$('AssemblyAI: старт').first(0).json.id"
+   },
+   {
+    "node": "Расшифровка готова",
+    "field": "parameters.jsCode",
+    "old": "for (const r of [undefined, ...Array.from({ length: 60 }, (_, k) => 59 - k)]) {",
+    "new": "for (const r of [undefined, ...Array.from({ length: 400 }, (_, k) => 399 - k)]) {"
+   },
+   {
+    "node": "Расшифровка готова",
+    "field": "parameters.jsCode",
+    "old": "r === undefined ? $('AssemblyAI: статус').all() :",
+    "new": "r === undefined ? $('AssemblyAI: статус').all(0) :"
    }
   ]
  },

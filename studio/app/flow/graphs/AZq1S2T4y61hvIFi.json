@@ -561,7 +561,7 @@
     0
    ],
    "parameters": {
-    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
+    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first(0).json.id }}",
     "authentication": "genericCredentialType",
     "genericAuthType": "httpHeaderAuth",
     "options": {
@@ -661,7 +661,7 @@
     -32
    ],
    "parameters": {
-    "jsCode": "// Точка, на которую удобно ссылаться: ответ AssemblyAI идёт дальше как есть.\n// 14.12 (задача 47): «Пересобрать» той же записи — сюда приходит ответ сервера монтажа /audio с asr_reuse (расшифровка прошлого\n// номера, переключатель «Расшифровка у прошлого номера», fx_asr_reuse). AssemblyAI не зовём: слова те же → план тот же, кроме\n// правки → кэш кусков берёт готовые куски (14.12 новая расшифровка сдвинула всё: из 7 кусков готовым взят 1, 20 мин).\n// 15.12 (задача 50): перед этим узлом — «Точные слова (GigaAM)» (сервер монтажа /asr_local): тот же ответ AssemblyAI, слова сверены\n// с GigaAM, отчёт — local_asr. Узел упал (нет ответа сервера) — сюда приходит ошибка без слов: берём ответ AssemblyAI как есть.\nconst cur = $input.first() && $input.first().json;\nif (cur && cur.asr_reuse && Array.isArray(cur.asr_reuse.words) && cur.asr_reuse.words.length) return [{ json: cur.asr_reuse }];\nif (cur && Array.isArray(cur.words) && cur.words.length) return $input.all();\nconst fromAai = () => {   // последний ответ «AssemblyAI: статус» со словами (узел крутится в цикле ожидания)\n  for (const r of [undefined, ...Array.from({ length: 60 }, (_, k) => 59 - k)]) {\n    try { const it = r === undefined ? $('AssemblyAI: статус').all() : $('AssemblyAI: статус').all(0, r); const a = it && it.length && it[it.length - 1].json; if (a && Array.isArray(a.words) && a.words.length) return a; } catch (e) { /* такого запуска нет */ }\n  }\n  return null;\n};\nconst a = fromAai();\nif (a) return [{ json: Object.assign({}, a, { local_asr: { status: 'error', error: String((cur && cur.error && (cur.error.message || cur.error)) || 'нет ответа сервера монтажа').slice(0, 300) } }) }];\n// 28.12 (задача 96): AssemblyAI не ответил, и свой распознаватель не справился — встать здесь с понятной причиной, а не на плане\nthrow new Error(String((cur && cur.error && (cur.error.message || cur.error)) || 'запись не расшифрована: нет ни слов AssemblyAI, ни своих').slice(0, 500));\n"
+    "jsCode": "// Точка, на которую удобно ссылаться: ответ AssemblyAI идёт дальше как есть.\n// 14.12 (задача 47): «Пересобрать» той же записи — сюда приходит ответ сервера монтажа /audio с asr_reuse (расшифровка прошлого\n// номера, переключатель «Расшифровка у прошлого номера», fx_asr_reuse). AssemblyAI не зовём: слова те же → план тот же, кроме\n// правки → кэш кусков берёт готовые куски (14.12 новая расшифровка сдвинула всё: из 7 кусков готовым взят 1, 20 мин).\n// 15.12 (задача 50): перед этим узлом — «Точные слова (GigaAM)» (сервер монтажа /asr_local): тот же ответ AssemblyAI, слова сверены\n// с GigaAM, отчёт — local_asr. Узел упал (нет ответа сервера) — сюда приходит ошибка без слов: берём ответ AssemblyAI как есть.\nconst cur = $input.first() && $input.first().json;\nif (cur && cur.asr_reuse && Array.isArray(cur.asr_reuse.words) && cur.asr_reuse.words.length) return [{ json: cur.asr_reuse }];\nif (cur && Array.isArray(cur.words) && cur.words.length) return $input.all();\nconst fromAai = () => {   // последний ответ «AssemblyAI: статус» со словами (узел крутится в цикле ожидания)\n  for (const r of [undefined, ...Array.from({ length: 400 }, (_, k) => 399 - k)]) {\n    try { const it = r === undefined ? $('AssemblyAI: статус').all(0) : $('AssemblyAI: статус').all(0, r); const a = it && it.length && it[it.length - 1].json; if (a && Array.isArray(a.words) && a.words.length) return a; } catch (e) { /* такого запуска нет */ }\n  }\n  return null;\n};\nconst a = fromAai();\nif (a) return [{ json: Object.assign({}, a, { local_asr: { status: 'error', error: String((cur && cur.error && (cur.error.message || cur.error)) || 'нет ответа сервера монтажа').slice(0, 300) } }) }];\n// 28.12 (задача 96): AssemblyAI не ответил, и свой распознаватель не справился — встать здесь с понятной причиной, а не на плане\nthrow new Error(String((cur && cur.error && (cur.error.message || cur.error)) || 'запись не расшифрована: нет ни слов AssemblyAI, ни своих').slice(0, 500));\n"
    }
   },
   {
@@ -1664,7 +1664,7 @@
    ],
    "parameters": {
     "method": "DELETE",
-    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first().json.id }}",
+    "url": "=https://api.assemblyai.com/v2/transcript/{{ $('AssemblyAI: старт').first(0).json.id }}",
     "authentication": "genericCredentialType",
     "genericAuthType": "httpHeaderAuth",
     "options": {
