@@ -834,6 +834,8 @@ INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:smar
 -- 27.12 (задача 92) «Сцены по словам» (короткие): карта, цифра и цитата — живой сценой, её моменты на словах ведущего (сервер монтажа, worker/sceny.py).
 -- Выключено: включает Алекс, когда посмотрит пример
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_scenes TEXT NOT NULL DEFAULT 'FALSE';
+-- 28.12 (задача 94) «Режиссёр сцен» (scenedir.py): после сценария Студия сама предлагает и ставит живые сцены — хроника, схема, сравнение, опрос, точки на карте
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_scene_dir TEXT NOT NULL DEFAULT 'FALSE';
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

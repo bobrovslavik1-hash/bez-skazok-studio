@@ -4763,6 +4763,23 @@ def do_hop_check(b):
         return {'ok': True, 'secs': secs, 'size_mb': round(os.path.getsize(mov) / 1e6, 1), 'places': [(x or {}).get('label') for x in (A, B)], 'cpu': os.cpu_count(), 'jpg': base64.b64encode(p.stdout).decode()}
 
 
+def do_scenes_check(b):
+    """Проба живых сцен до записи (28.12, задача 94): b — script, markers, vertical. Координаты картам — как при сборке. → {метка: ok, сцена, секунд или почему нет}."""
+    import sceny
+    sc = b.get('script') or {}
+    if not isinstance(sc, dict) or not sc.get('segments'):
+        return {'error': 'нет сценария'}
+    geo_fill(sc)
+    return {'ok': True, 'markers': sceny.rehearse(sc, b.get('markers') or [], bool(b.get('vertical')))}
+
+
+@app.post('/scenes/check')
+async def scenes_check(req: Request):
+    b = await req.json()
+    r = await bg(do_scenes_check, b)
+    return JSONResponse(r, status_code=400) if r.get('error') else r
+
+
 @app.post('/hop/check')
 async def hop_check(req: Request):
     return await bg(do_hop_check, await req.json())

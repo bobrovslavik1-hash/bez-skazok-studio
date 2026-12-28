@@ -798,10 +798,11 @@ SHUT = 2.2           # «Перелёт»: через сколько секун�
 FREE = ('stinger', 'chapter', 'lower', 'callout')      # поверх ведущего или своя: сцене не мешают
 
 
-def long_put(edl, script, out, cache, tick=None):
+def long_put(edl, script, out, cache, tick=None, look=None):
     """Длинный (28.12, задача 93, переключатель fx_scenes у направления): свои карточки — карта, цифра, цитата — сценами 16:9, моменты на словах ведущего. План
     сборки не меняется: та же вставка, на том же месте, только стоит столько, сколько её читать, и не заходит на следующую. Правит edl['inserts'] на месте.
-    → {'n', 'scenes': [[метка, сцена, было секунд, стало]], 'skip'}; не вышла — остаётся карточка."""
+    → {'n', 'scenes': [[метка, сцена, было секунд, стало]], 'skip'}; не вышла — остаётся карточка. look(задание, имя, вставка) — проба до записи (rehearse):
+    ничего не рисуем, только смотрим; вернула строку — сцена не годится."""
     t_ = time.time()
     W = [(float(w['s'] if isinstance(w, dict) else w[0]) / 1000, float(w['e'] if isinstance(w, dict) else w[1]) / 1000, w['w'] if isinstance(w, dict) else w[2]) for w in edl.get('words') or []]
     F, skip, jobs, quiet = facts(script), [], [], {}
@@ -866,6 +867,9 @@ def long_put(edl, script, out, cache, tick=None):
                 if sec < max(2.2, want - 1.0):       # следующая вставка слишком близко — не успеть прочитать: карточка проще
                     skip.append([it.get('marker'), 'мало времени: %.1f из %.1f с' % (sec, want)])
                     continue
+                bad = look(r[0], r[1], it) if look else None
+                if bad:
+                    raise ValueError(bad)
                 jobs.append((it, os.path.join(D, '%03d' % n), a, round(sec * FPS) / FPS, r[1], round(float(it.get('dur_ms') or 0) / 1000, 1), quiet.get(n)))
             except Exception as e:  # noqa — эта вставка остаётся карточкой
                 skip.append([it.get('marker'), str(e)[:140]])
@@ -878,6 +882,8 @@ def long_put(edl, script, out, cache, tick=None):
                 return None
             tick and tick()
             return r
+        if look:
+            return {'n': len(jobs), 'scenes': [[q[0].get('marker'), q[4], q[5], round(q[3], 1)] for q in jobs], 'skip': skip}
         with ThreadPoolExecutor(max(1, min(len(jobs) or 1, os.cpu_count() or 2))) as ex:
             R = list(ex.map(one, jobs))
     done, nosub = [], []
@@ -893,3 +899,72 @@ def long_put(edl, script, out, cache, tick=None):
         done.append([it.get('marker'), name, was, round(sec, 1)])
         q and nosub.append(q)      # слова цитаты горят в самой сцене — внизу их второй раз не пишем
     return {'n': len(done), 'scenes': done, 'skip': skip[:20], 'nosub': nosub, 'secs': round(time.time() - t_, 1)}
+
+
+# ---------- проба до записи ----------
+STAY = {'source_media': 6, 'screenshot': 8, 'post': 9, 'card': 7, 'map': 6, 'quote': 8, 'number': 5, 'callout': 3, 'lower': 4, 'icon': 5}      # сколько обычно стоит вставка
+
+
+def speech(script):
+    """Сценарий вслух, пока записи нет: слова с расчётным временем и метки на них. → ([[с, по, слово]] мс, {метка: мс}, [начало сюжета мс])."""
+    W, M, G, t = [], {}, [], 1.0
+    for g in script.get('segments') or []:
+        G.append(int(t * 1000))
+        for w in re.findall(r'\[\d+\]|[^\s\[\]]+', str(g.get('text') or '')):
+            m = re.fullmatch(r'\[(\d+)\]', w)
+            if m:
+                M[m.group(1)] = int(t * 1000)
+                continue
+            if not re.search(r'\w', w):               # «.» после метки — конец фразы
+                if W and w[0] in '.!?…':
+                    W[-1][2] += w
+                    t += .42
+                continue
+            d = .10 + .052 * len(w)
+            W.append([int(t * 1000), int((t + d) * 1000), w])
+            t += d + .045 + (.42 if re.search(r'[.!?…»]$', w) else .14 if w[-1] in ',:;' else 0)
+        t += 1.6
+    return W, M, G
+
+
+def rehearse(script, marks, vertical=False):
+    """Встанет ли сцена на этих метках и успеет ли зритель её прочитать — по тексту, до съёмки (28.12, задача 94; спрашивает Студия, scenedir.py).
+    → {метка: {'ok', 'scene', 'secs'} | {'ok': False, 'why'}}. Ничего не рисует: пара секунд на весь сценарий."""
+    import times
+    W, M, G = speech(script)
+    marks, out = [str(m) for m in marks], {}
+    kinds = {str(i.get('marker') or ''): str(i.get('kind') or '') for i in script.get('inserts') or [] if isinstance(i, dict)}
+
+    def crook(j, name, it=None):
+        if it is not None and str(it.get('marker')) not in marks:
+            return None
+        c = times.crooked(j, area=(40, 284, 1040, 1432) if vertical else (40, 50, 1880, 1060), subs=name != 'quote')
+        return 'надписи: ' + '; '.join(c[:2]) if c else None
+    if vertical:
+        F, w = facts(script), [[a / 1000, b / 1000, x] for a, b, x in W]
+        with tempfile.TemporaryDirectory(prefix='sv_') as D:
+            for m in marks:
+                try:
+                    if m not in F or m not in M:
+                        raise ValueError('нечего показать')
+                    t = max(0., M[m] / 1000 - 2.2)
+                    r = job(F[m], w, t, t + 4.9, os.path.join(D, m), 330)
+                    if not r:
+                        raise ValueError('карточка подходит больше')
+                    n = need(r[0], r[1], F[m])
+                    bad = crook(r[0], r[1]) or ('не успеть прочитать: %.1f с' % n if n > 6.6 and r[1] != 'quote' else None)
+                    if bad:
+                        raise ValueError(bad)
+                    out[m] = {'ok': True, 'scene': r[1], 'secs': round(n, 1)}
+                except Exception as e:  # noqa — эта сцена не годится
+                    out[m] = {'ok': False, 'why': str(e)[:160]}
+        return out
+    I = [{'marker': 'R%d' % k, 'kind': 'stinger', 'at_ms': a - 400, 'dur_ms': 1700, 'hop': .37, 'hop_len': 4.07} for k, a in enumerate(G) if k]
+    T = sorted((t, m) for m, t in M.items() if kinds.get(m) and kinds[m] != 'lower')      # вставка стоит не дольше, чем до следующей — как в монтажном плане
+    I += [{'marker': m, 'kind': kinds[m], 'at_ms': t, 'dur_ms': max(1500, min(STAY.get(kinds[m], 6) * 1000, T[k + 1][0] - t - 200 if k + 1 < len(T) else 9e9)), 'path': ''} for k, (t, m) in enumerate(T)]
+    with tempfile.TemporaryDirectory(prefix='sr_') as D:
+        r = long_put({'words': W, 'inserts': I}, script, D, D, look=crook)
+    done, why = {str(x[0]): x for x in r['scenes']}, {str(x[0]): x[1] for x in r['skip']}
+    for m in marks:
+        out[m] = {'ok': True, 'scene': done[m][1], 'secs': done[m][3]} if m in done else {'ok': False, 'why': why.get(m) or 'нечего показать'}
+    return out

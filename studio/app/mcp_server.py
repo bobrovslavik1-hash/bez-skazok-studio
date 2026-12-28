@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, scenedir, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -575,6 +575,29 @@ async def quick_short(action: str = 'status', again: bool = False) -> dict:
             except quickshort.QuickError as e:
                 return {'error': str(e)}
         return {**quickshort.view(), 'last': quickshort.state()}
+    return await _run(_go)
+
+
+@mcp.tool()
+async def scenes_tool(action: str = 'status', episode_id: str = '') -> dict:
+    """Живые сцены сценария (28.12, scenedir.py, «Режиссёр сцен» — fx_scene_dir у направления). episode_id — номер СЦЕНАРИЯ (длинного или короткого).
+    suggest — предложить сцены, ничего не меняя: что, где, проходит ли пробу на сервере монтажа (один запрос Claude, ≈ 5 центов); apply — предложить и поставить
+    (слова текста не меняются); undo — убрать всё, что поставил режиссёр; status — что стоит и что не прошло. После записи не работает."""
+    def _go():
+        eid = episode_id.strip()
+        try:
+            if action == 'undo':
+                return scenedir.undo(eid)
+            if action in ('suggest', 'apply'):
+                r = scenedir.suggest(eid)
+                if action == 'apply':
+                    return {'ok': True, **scenedir.apply(r)}
+                return {'scenes': [{'marker': m, 'what': scenedir.title(o), 'story': o['si'], 'secs': o.get('secs'), 'label': o.get('label'), 'sub': o.get('sub'), 'scene': o.get('scene'), 'after': o.get('anchor')} for m, o in r['own'].items()],
+                        'pics': r['pics'], 'no': r['no']}
+            e = db.q1("SELECT id, status, script->>'title' AS title, meta->'scene_dir' AS scenes FROM k_episodes WHERE id = %s", (eid,)) if eid else None
+            return e or {'last': db.q("SELECT id, status, meta->'scene_dir' AS scenes FROM k_episodes WHERE meta ? 'scene_dir' ORDER BY created_at DESC LIMIT 4")}
+        except scenedir.SceneError as x:
+            return {'error': str(x)}
     return await _run(_go)
 
 

@@ -56,6 +56,7 @@ STUDIO = [
     ('social_deep_check', 'pg', [[PY, T + 'social_deep_check.py']]),
     ('tg_stats_check', 'pg', [[PY, T + 'tg_stats_check.py']]),
     ('tidy_check', 'pg', [[PY, T + 'tidy_check.py']]),
+    ('scenedir_check', 'pg', [[PY, T + 'scenedir_check.py']]),   # 28.12 задача 94: «Режиссёр сцен» — предложения Claude, проверка по тексту, метки, откат
     ('insfix_check', 'pg', [[PY, T + 'insfix_check.py']]),   # 14.12 задача 47: ремонт вставок до записи
     ('livevideo_check', 'pg', [[PY, T + 'livevideo_check.py']]),   # 23.12 задача 76: живое видео по сюжетам — каналы, отбор, замена фото, откат
     ('whois_check', 'pg', [[PY, T + 'whois_check.py']]),   # 23.12 задача 78: карточка «кто это» — место, Викиданные, однофамильцы, фото, повторы
