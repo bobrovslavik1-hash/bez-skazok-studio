@@ -427,7 +427,7 @@ def map_(f, said):
 def gap_(f, said):
     """«277 км — от границы»: карта удара с линейкой до границы (28.12). Только если место удара известно, а расстояние по карте сходится со сказанным (5 %)."""
     n = number(f.get('number'))
-    if not n or not re.match(r'(км|километр)', n['unit'] or '') or 'границ' not in (str(f.get('label')) + ' ' + str(f.get('phrase'))).lower():
+    if f.get('plain') or not n or not re.match(r'(км|километр)', n['unit'] or '') or 'границ' not in (str(f.get('label')) + ' ' + str(f.get('phrase'))).lower():
         return None
     for name, lon, lat, cc in f.get('spots') or []:
         other = {'RU': 'UA', 'UA': 'RU'}.get(cc)
@@ -734,6 +734,14 @@ def put(segs, plan, cache, check=None, plates=(), tick=None):
                 n = need(r[0], r[1], f) if r else 0
                 if r and right_len(segs, i, n, edges) and check and not check(segs):
                     raise ValueError('правила кадра')
+                if r and r[1] == 'strike' and n > float(s['t1']) - float(s['t0']) + 1.5:      # карту с линейкой не успеть прочитать, а место взять негде — просто число (28.12)
+                    f['plain'] = True
+                    for x, p, q in was:
+                        x['t0'], x['t1'] = p, q
+                    r = job(f, words, a, b, os.path.join(D, 'n%03d' % i), top_of(a, b), tail=0.)
+                    n = need(r[0], r[1], f) if r else 0
+                    if r and right_len(segs, i, n, edges) and check and not check(segs):
+                        raise ValueError('правила кадра')
                 if r:
                     times_.append([str(s['insert'].get('marker')), r[1], round(b - a, 1), round(n, 1), round(float(s['t1']) - float(s['t0']), 1)])
             except Exception:  # noqa — кадр прежней длины
