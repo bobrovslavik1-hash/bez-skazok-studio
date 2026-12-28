@@ -5927,7 +5927,8 @@ def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0)
     if p['video'] and p['audio'] and dur > 1:
         g = ('[0:v]fps=5,scale=320:-2,blackdetect=d=1.5:pix_th=0.10,freezedetect=n=0.003:d=20[v];'
              '[0:a]silencedetect=n=-45dB:d=4,ebur128=peak=true:framelog=verbose[a]')
-        r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-v', 'info', '-i', final, '-filter_complex', g,
+        # 28.12 (задача 96): смотрим 5 кадров в секунду — кадры, которые никому из соседей не нужны, и сглаживание блоков не распаковываем: вдвое дешевле
+        r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-v', 'info', '-skip_frame', 'noref', '-skip_loop_filter', 'all', '-i', final, '-filter_complex', g,
                             '-map', '[v]', '-map', '[a]', '-f', 'null', '-'], capture_output=True, text=True, timeout=1800)
         log = r.stderr or ''
         if r.returncode:

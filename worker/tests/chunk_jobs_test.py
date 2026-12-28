@@ -84,7 +84,8 @@ def main():
     assert c1['mode'] == 'cuts' and n >= 3 and c1['reused'] == 0 and 'jobs' not in c1, c1
     assert r1['audio_master'].get('i_out') is not None and r1['timing']['par'] is False, (r1['audio_master'], r1['timing'])
     a1 = md5(f1, 'a')
-    fc1, rv1 = dict(r1['file_check'], secs=0), dict(r1['review'], secs=0, url='')
+    same = lambda fc: dict(fc, secs=0, look=dict(fc.get('look') or {}, secs=0))      # noqa: E731 — время проверки у каждого своё
+    fc1, rv1 = same(r1['file_check']), dict(r1['review'], secs=0, url='')
     assert fc1['info']['lufs'] and rv1['n'] == 3 and len(r1['shorts']) == 1, (fc1, rv1, r1['shorts'])
     assert [(x['said'], x['script']) for x in r1['misread']] == [('436', '346')], r1['misread']
 
@@ -104,7 +105,7 @@ def main():
     assert same_picture(f1, f2), 'картинка другая'
     assert md5(f2, 'a') == a1, 'звук другой'
     # проверка файла и нарезка мест шли рядом с шортсом — ответ тот же
-    assert dict(r2['file_check'], secs=0) == fc1 and dict(r2['review'], secs=0, url='') == rv1 and r2['timing']['par'] is True, (r2['file_check'], fc1, r2['review'], rv1)
+    assert same(r2['file_check']) == fc1 and dict(r2['review'], secs=0, url='') == rv1 and r2['timing']['par'] is True, (r2['file_check'], fc1, r2['review'], rv1)
     sh_ = [os.path.join(os.path.dirname(f), 'short_1.mp4') for f in (f1, f2)]
     assert same_picture(*sh_)
     print('1) по одному %.0f с → по два и звук рядом %.0f с; картинка и звук те же' % (t1, t2))
@@ -170,7 +171,7 @@ def main():
         app.sh, app.file_check = sh0, fc0
     assert fails and r4['chunks']['sound'] == 'после', r4['chunks']
     assert same_picture(f1, f4) and md5(f4, 'a') == a1
-    assert bad and dict(r4['file_check'], secs=0) == fc1, r4['file_check']
+    assert bad and same(r4['file_check']) == fc1, r4['file_check']
     print('4) звук и проверка файла рядом не вышли — сделали после, ролик и ответ те же')
 
     # 5) упало всё: и по кускам, и одним заходом — в фоне ничего не работает

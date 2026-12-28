@@ -24,19 +24,16 @@
    {
     "node": "Ждём: загрузка",
     "field": "parameters.amount",
-    "old": 20,
     "new": 7
    },
    {
     "node": "Ждём расшифровку",
     "field": "parameters.amount",
-    "old": 15,
     "new": 5
    },
    {
     "node": "Ждём: монтаж",
     "field": "parameters.amount",
-    "old": 30,
     "new": 8
    }
   ]
@@ -53,19 +50,16 @@
    {
     "node": "Ждём: загрузка",
     "field": "parameters.amount",
-    "old": 30,
     "new": 10
    },
    {
     "node": "Ждём расшифровку",
     "field": "parameters.amount",
-    "old": 20,
     "new": 5
    },
    {
     "node": "Ждём: монтаж",
     "field": "parameters.amount",
-    "old": 30,
     "new": 10
    }
   ]
@@ -76,7 +70,6 @@
    {
     "node": "Ждём КН2",
     "field": "parameters.amount",
-    "old": 20,
     "new": 7
    }
   ]
