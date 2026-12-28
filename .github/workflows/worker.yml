@@ -43,8 +43,14 @@ jobs:
           cache-dependency-path: worker/requirements.lock
       - name: ffmpeg, tesseract, шрифты
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core fonts-noto-core
+          # 28.12: у одной машины из восьми склад Ubuntu не ответил — и вся проверка красная; три попытки, со второй — ещё и прямой адрес склада
+          P="ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core fonts-noto-core"
+          for i in 1 2 3; do
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends $P && exit 0
+            echo "программы не поставились, попытка $i"; sleep 15
+            echo "deb http://archive.ubuntu.com/ubuntu noble main universe" | sudo tee /etc/apt/sources.list.d/zapas.list
+          done
+          exit 1
       - name: Зависимости сервера монтажа
         run: |
           pip install -q --require-hashes -r worker/requirements.lock && pip install -q pyflakes scikit-image   # scikit-image — только образцы фото для cover_templates_test
