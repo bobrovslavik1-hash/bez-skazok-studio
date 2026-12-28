@@ -179,6 +179,18 @@ try:
         s['geo'] = g
     m = len(hop.short_clips(S, D))
     check(n == m and was and len(drawn) == was, 'короткий: всё нарисовано до записи, монтаж берёт готовое', (n, m, was, len(drawn)))
+    # длинный: выпуск с обещания («…Начинаем с Киева») — переход есть и у первой темы, готов и он
+    LG = dict(SC, cold_open_end='Начинаем с Киева.', chapters=[dict(c, heading=c['title']) for c in SC['chapters']])
+    n, was = hop.ahead(LG, 'Без сказок', 'news-20261228-1', D), len(drawn)
+    ins, words, t = [], [[int(i * 400), int(i * 400) + 300, w] for i, w in enumerate('Сегодня много новостей, обо всём по порядку. Начинаем с Киева.'.split())], 7.3
+    for g in LG['segments']:
+        ins.append({'kind': 'stinger', 'gap': True, 'at_ms': int(t * 1000)})
+        for w in g['text'].split():
+            words.append([int((t + 1.9) * 1000), int((t + 2.2) * 1000), w])
+            t += .43
+        t += 21.0
+    r = hop.long_clips({'inserts': ins, 'words': words}, LG, 'Без сказок', 'news-20261228-1', D)
+    check(len(r['hops']) == 3 and n == 4 and len(drawn) == was, 'длинный: переходы и заставка готовы до записи, у первой темы — тоже', (n, len(r['hops']), was, len(drawn), [h['title'] for h in r['hops']]))
 finally:
     hop.clip = real
 print('ИТОГ: ' + ('всё хорошо' if not fails else 'ошибок %d' % fails))

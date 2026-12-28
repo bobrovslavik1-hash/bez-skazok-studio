@@ -278,9 +278,10 @@ def ahead(script, name, ep, cache, vert=False, tick=None):
         S = [{'t0': 20.0 * i, 'title': s.get('heading'), 'si': s.get('n')} for i, s in enumerate((script.get('v') or {}).get('stories') or [])]
         for s, g in zip(S, short_places(script, S)): s['geo'] = g
         return len(short_clips(S, cache, tick))
-    ins, words, t = [], [], 0.0
+    ins, words, t = [], [], 20.0
     for i, x in enumerate(places.topics(script)):
-        if i: ins.append({'kind': 'stinger', 'gap': True, 'at_ms': int(t * 1000)}); t += 1.7
+        # у первой темы переход бывает, когда выпуск начинается с обещания («…Начинаем с ночной атаки»): он стоит сразу после него
+        if i or script.get('cold_open_end'): ins.append({'kind': 'stinger', 'gap': True, 'at_ms': int(t * 1000)}); t += 1.7
         for w in re.sub(r'\[\d+\]', ' ', str(x.get('text') or x.get('title') or '')).split(): words.append([int(t * 1000), int(t * 1000) + 300, w]); t += .4
         t += 1.0
     r = long_clips({'inserts': ins, 'words': words}, script, name, ep, cache, True, tick)
