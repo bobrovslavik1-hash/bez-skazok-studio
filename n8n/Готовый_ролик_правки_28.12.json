@@ -1,0 +1,84 @@
+{
+ "about": "28.12 (задача 96): готовый ролик сервер смотрит и слушает сам (lips.py) — КН3 и К5 пишут итог в превью: ⛔ — не публикуй, 🔎 — проверь, ✅ — губы с голосом сошлись; у коротких итог ложится и в meta.file_check. Ожидания между вопросами серверу короче: 20–30 с → 5–10 с. Вносит Студия: n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "КН3": {
+  "id": "76NV4wTnBHieZwh9",
+  "edits": [
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "let t = (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')",
+    "new": "// 28.12 (задача 96): готовый ролик сервер посмотрел и послушал сам — губы против записи, субтитры против слов\nconst fc = r.file_check || {};\nconst stop = fc.stop || [];\nlet t = (stop.length ? '⛔ Файл с ошибкой — не публикуй, пока не посмотришь: ' + stop.join('; ') + '\\n' : '') + (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "const LK = { red:",
+    "new": "if ((fc.warn || []).length) t += '🔎 Проверь: ' + fc.warn.slice(0, 4).join('; ') + '\\n';\nelse if (!stop.length && ((fc.lips || {}).ok || 0) >= 3) t += '✅ Губы с голосом сошлись — сверил сам\\n';\nconst LK = { red:"
+   },
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "skipped: r.intro.skipped, error: r.intro.error } : null }, final_url: r.final_url || r.url || '' } } }];",
+    "new": "skipped: r.intro.skipped, error: r.intro.error } : null }, ...(r.file_check ? { file_check: r.file_check } : {}), final_url: r.final_url || r.url || '' } } }];"
+   },
+   {
+    "node": "Ждём: загрузка",
+    "field": "parameters.amount",
+    "old": 20,
+    "new": 7
+   },
+   {
+    "node": "Ждём расшифровку",
+    "field": "parameters.amount",
+    "old": 15,
+    "new": 5
+   },
+   {
+    "node": "Ждём: монтаж",
+    "field": "parameters.amount",
+    "old": 30,
+    "new": 8
+   }
+  ]
+ },
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "(fc.info && fc.info.lufs != null ? ' (громкость ' + fc.info.lufs + ' LUFS)' : '') + '\\n';",
+    "new": "(fc.info && fc.info.lufs != null ? ' (громкость ' + fc.info.lufs + ' LUFS)' : '') + (((fc.look || {}).lips || {}).ok >= 3 ? ', губы с голосом сошлись' : '') + '\\n';"
+   },
+   {
+    "node": "Ждём: загрузка",
+    "field": "parameters.amount",
+    "old": 30,
+    "new": 10
+   },
+   {
+    "node": "Ждём расшифровку",
+    "field": "parameters.amount",
+    "old": 20,
+    "new": 5
+   },
+   {
+    "node": "Ждём: монтаж",
+    "field": "parameters.amount",
+    "old": 30,
+    "new": 10
+   }
+  ]
+ },
+ "КН2": {
+  "id": "74cAgRYoBgtdcdnj",
+  "edits": [
+   {
+    "node": "Ждём КН2",
+    "field": "parameters.amount",
+    "old": 20,
+    "new": 7
+   }
+  ]
+ }
+}

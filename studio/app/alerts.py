@@ -14,7 +14,8 @@ fire(rule, key, text, urgent) — одно правило по одному кл
   1  not_published  — выпуск ушёл на публикацию, прошло 15 мин, а ссылки на какую-то площадку нет;
   2  collect_broken — n8n-сбор (К8, К8-Р, К8-Б) упал 2 раза подряд; нет свежих чисел 26 ч; отчёт CTR не приходил 72 ч
                       (только если раньше приходил); ошибка токена Facebook / Threads / Instagram держится 2 ч;
-  3  yt_quota       — оценка расхода квоты YouTube Data API за сутки (по Тихоокеанскому времени) больше 80 % из 10 000;
+  3  yt_quota       — квота YouTube Data API за сутки (по Тихоокеанскому времени) больше 80 %: загрузки — 100 в день отдельным счётом
+                      (с 06.2026; раньше ролик стоил 1600 единиц из 10 000), всё остальное — 10 000 единиц;
   14 montage_bad    — после сборки не встало больше 20 % вставок (до публикации, ссылка на экран сомнительных).
      Сомнительные места отдельно не шлём: их число уже есть в сообщении превью К5 (у новостей обычно 5–10 — был бы спам).
   15 pulse_preview / pulse_publish — «пульс» выпуска (18.12, Главный план 3, переключатель fx_pulse, вкл. у новостей):
@@ -50,7 +51,7 @@ DEFAULTS = {
     'collect_wfs': ['Ap1dkyGC7V8tSNRu', 'MZ4I9BOoHeBnYWk7', 'DHw51MX7j19PgNND'],   # К8, К8-Р, К8-Б (ранние просмотры)
     'early_wf': '',
     'daily_stale_h': 26, 'reach_stale_h': 72, 'token_err_h': 2,
-    'quota_units': 10000, 'quota_share': 0.8, 'quota_upload': 1600, 'quota_thumb': 50, 'quota_captions': 400, 'quota_reads': 300,
+    'quota_units': 10000, 'quota_share': 0.8, 'quota_uploads': 100, 'quota_thumb': 50, 'quota_captions': 400, 'quota_reads': 300,
     'missed_share': 0.2, 'missed_min_total': 5,
     'pulse_preview_h': 16, 'pulse_publish_h': 17, 'pulse_until_h': 22,   # «пульс»: часы по Софии; позже pulse_until_h не шлём
     'pulse_grace_min': 60,   # запись монтируется меньше часа и без ошибки — это норма, «пульс» ждёт, а не шлёт
@@ -313,7 +314,8 @@ def rule_collect_broken(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
 # ---------- правило 3: квота YouTube ----------
 def quota_estimate(now: dt.datetime, c: dict, ws: str = config.WORKSPACE) -> dict:
     """Оценка расхода квоты YouTube Data API за текущие сутки (по Тихоокеанскому времени), отдельно на каждый вход YouTube
-    (у каждого свой проект Google и свои 10 000 единиц). Загрузка ролика ≈ 1600, обложка 50, субтитры 400, чтения статистики ≈ 300."""
+    (у каждого свой проект Google). 28.12 (задача 96): загрузки YouTube считает отдельно — 100 роликов в день, а не 1600 единиц за каждый: день с двумя
+    выпусками и шортсами давал ложное «8800 из 10 000». Единицы — на остальное: обложка 50, субтитры 400, чтения статистики ≈ 300."""
     if not db.table_exists('k_episodes') or not db.table_exists('studio_directions'):
         return {}
     start = now.astimezone(PT).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
@@ -330,23 +332,24 @@ def quota_estimate(now: dt.datetime, c: dict, ws: str = config.WORKSPACE) -> dic
         d = dirs.get(r.get('direction_id') or 'news') or {}
         cred = d.get('cred') or 'news'
         shorts = len([v for v in (m.get('yt_shorts') or {}).values() if v])
-        units = int(c['quota_upload']) * (1 + shorts) + int(c['quota_thumb'])
+        units = int(c['quota_thumb'])
         if str(d.get('caps') or '').upper() == 'TRUE':
             units += int(c['quota_captions'])
-        o = out.setdefault(cred, {'units': int(c['quota_reads']), 'episodes': []})
+        o = out.setdefault(cred, {'units': int(c['quota_reads']), 'uploads': 0, 'episodes': []})
         o['units'] += units
+        o['uploads'] += 1 + shorts
         o['episodes'].append(r['id'])
     return out
 
 
 def rule_quota(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
     out = 0
-    lim = int(c['quota_units']) * float(c['quota_share'])
+    lim, ups = int(c['quota_units']) * float(c['quota_share']), int(c['quota_uploads']) * float(c['quota_share'])
     day = now.astimezone(PT).date().isoformat()
     for cred, o in quota_estimate(now, c, ws).items():
-        if o['units'] > lim:
-            txt = (f"⚠️ Квота YouTube: сегодня потрачено примерно {o['units']} из {int(c['quota_units'])} единиц "
-                   f"({len(o['episodes'])} выпуск(а) с шортсами). Ещё одна загрузка может не пройти до 10:00 по Софии "
+        if o['units'] > lim or o['uploads'] > ups:
+            much = f"загружено {o['uploads']} роликов из {int(c['quota_uploads'])}" if o['uploads'] > ups else f"потрачено примерно {o['units']} из {int(c['quota_units'])} единиц"
+            txt = (f"⚠️ Квота YouTube: сегодня {much} ({len(o['episodes'])} выпуск(а) с шортсами). Ещё одна загрузка может не пройти до 10:00 по Софии "
                    "(сброс квоты). Если нужно — публикуй главное, шортсы позже.")
             out += fire('yt_quota', f'{cred}:{day}', txt, True, '', o, now, ws) == 'sent'
     return out

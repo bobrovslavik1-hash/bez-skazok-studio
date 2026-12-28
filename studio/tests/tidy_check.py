@@ -117,6 +117,34 @@ def after_checks():
           'короткие опубликованы → папка сценария длинных убрана, выпуск отмечен')
 
 
+def trial_checks():
+    """28.12: папки репетиций — через два часа после «убрать», забытые — через сутки; отменённая запись — через двое."""
+    psql("""INSERT INTO k_episodes (id, direction_id, mode, status, meta, updated_at) VALUES
+      ('sd-t-1-reh', 'auto', 'sources', 'cancelled', '{}', now() - interval '3 hours'),
+      ('sd-t-m1', 'auto', 'vrec', 'cancelled', '{"script_id": "sd-t-1-reh"}', now() - interval '3 hours'),
+      ('sd-t-2-reh', 'auto', 'sources', 'cancelled', '{}', now() - interval '1 hours'),
+      ('sd-t-m2', 'auto', 'vrec', 'cancelled', '{"script_id": "sd-t-2-reh"}', now() - interval '1 hours'),
+      ('sd-t-3-reh', 'auto', 'sources', 'used', '{}', now() - interval '30 hours'),
+      ('sd-t-m3', 'auto', 'vrec', 'preview_ready', '{"script_id": "sd-t-3-reh"}', now() - interval '30 hours'),
+      ('sd-t-m4', 'auto', 'vrec', 'rendering', '{"script_id": "sd-t-3-reh"}', now() - interval '30 hours'),
+      ('news-t-cold', 'news', 'rec', 'cancelled', '{}', now() - interval '50 hours'),
+      ('news-t-cnew', 'news', 'rec', 'cancelled', '{}', now() - interval '20 hours'),
+      ('auto-t-cold', 'auto', 'rec', 'cancelled', '{}', now() - interval '50 hours'),
+      ('news-t-live', 'news', 'rec', 'preview_ready', '{}', now() - interval '50 hours')""")
+    A = ('sd-t-1-reh', 'sd-t-m1', 'sd-t-2-reh', 'sd-t-m2', 'sd-t-3-reh', 'sd-t-m3', 'sd-t-m4', 'news-t-cold', 'news-t-cnew', 'auto-t-cold', 'news-t-live')
+    for e in A:
+        folder(e)
+    fail['on'] = True
+    check(tidy.run_trials() == [] and all(has(e) for e in A), 'сервер монтажа не ответил — в следующий проход')
+    fail['on'] = False
+    tidy.run_trials()
+    left = [e for e in A if has(e)]
+    check(not has('sd-t-1-reh') and not has('sd-t-m1') and has('sd-t-2-reh') and has('sd-t-m2'), 'репетиция убрана 3 часа назад — папок нет; час назад — ещё лежит: %s' % left)
+    check(not has('sd-t-3-reh') and not has('sd-t-m3') and has('sd-t-m4'), 'забытая репетиция — через сутки; идущий монтаж не трогаем: %s' % left)
+    check(not has('news-t-cold') and has('news-t-cnew') and has('auto-t-cold') and has('news-t-live'), 'отменённая запись — через двое суток; свежая, с выключенной уборкой и готовое превью — на месте: %s' % left)
+    check(lc.q1("SELECT count(*)::int AS n FROM k_episodes WHERE id = 'sd-t-m1'")['n'] == 1, 'строка репетиции в базе осталась')
+
+
 def main():
     psql("""DELETE FROM k_episodes WHERE id LIKE '%-t-%';
     INSERT INTO studio_directions (workspace_id, id, name, fx_tidy) VALUES ('main', 'news', 'Новости', 'TRUE'), ('main', 'auto', 'Автоматизация', 'FALSE')
@@ -155,6 +183,7 @@ def main():
     CALLS.clear()
     check(tidy.run_once() == [] and not CALLS, 'второй проход ничего не делает')
     after_checks()
+    trial_checks()
     psql("DELETE FROM k_episodes WHERE id LIKE '%-t-%'")
     psql("DELETE FROM k_episodes WHERE id LIKE 'sd-t-%'")
     shutil.rmtree(MEDIA, ignore_errors=True)

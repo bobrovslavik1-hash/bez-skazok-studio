@@ -80,7 +80,7 @@ quiet = [e for e in of('k5') if e['stoppedAt'] and (dt.datetime.fromisoformat(e[
 check(180 <= len(quiet) <= 182, f'пустые проверки — только за последние 6 часов ({len(quiet)})')
 check(len([e for e in of('k5') if e['status'] == 'error']) == 1 and len(of('k5')) == len(quiet) + 4, 'монтаж и ошибка на месте')
 check(len(of('lichnyj')) == 12 and len(of('redkij')) == 10, 'личный и редкий процессы не тронуты', (len(of('lichnyj')), len(of('redkij'))))
-check(len(of('C8kXFSVvCkAlO0lt')) == 6 and [e for e in of('C8kXFSVvCkAlO0lt') if e['status'] == 'error'], 'публикации старше трёх суток убраны, последние пять и ошибка — нет', len(of('C8kXFSVvCkAlO0lt')))
+check(len(of('C8kXFSVvCkAlO0lt')) == 3 and [e for e in of('C8kXFSVvCkAlO0lt') if e['status'] == 'error'], 'публикации старше суток убраны (ролики в истории n8n), последние две и ошибка — нет', len(of('C8kXFSVvCkAlO0lt')))
 db.set_setting('host:inventory', {'at': NOW.isoformat(), 'n8n': {'version': '2.49.5'}})
 check(r3['total'] == r1['deleted'] + r2['deleted'] and inventory.report('n8n').get('prune', {}).get('total') == r3['total'], 'счёт виден в server_inventory(section=n8n)', r3)
 check(pr.victims([], NOW) == [] and pr.victims([{'id': '1', 'workflowId': 'x', 'status': 'running', 'startedAt': NOW.isoformat(), 'stoppedAt': None}], NOW) == [], 'пусто и идущий запуск — ничего')

@@ -6,7 +6,7 @@
 Раз в час удаляем через API n8n:
   • пустые проверки (logs.is_quiet) старше QUIET_H часов — только у процессов, которые ходят не реже раза в час;
   • успешные запуски публикации и копий старше HEAVY_H часов: они держат в истории сами файлы — ролики и копии, полгигабайта на выпуск.
-Последние KEEP_LAST запусков каждого процесса не трогаем никогда: по ним журнал и алерты видят, что процесс жив. Ошибки и запуски с работой остаются —
+Последние KEEP_LAST запусков каждого процесса (у публикаций и копий — KEEP_HEAVY) не трогаем никогда: по ним журнал и алерты видят, что процесс жив. Ошибки и запуски с работой остаются —
 n8n хранит их 14 дней. Место внутри файла базы возвращает диску сжатие при обновлении n8n (deploy/stack.py)."""
 import collections
 import datetime as dt
@@ -17,7 +17,8 @@ from . import config, db, logs, n8n
 
 log = logging.getLogger('studio.n8nprune')
 STATE = 'n8n:prune'
-QUIET_H, HEAVY_H, KEEP_LAST, PER_PASS, PAGES = 6, 72, 5, 1500, 80
+KEEP_HEAVY = 2          # у публикаций и копий каждый запуск — это файл до полугигабайта: пять последних держали 2,5 ГБ
+QUIET_H, HEAVY_H, KEEP_LAST, PER_PASS, PAGES = 6, 24, 5, 1500, 80      # 28.12: публикации — сутки, а не трое: ролик и так лежит в папке выпуска 7 дней
 HEAVY = {'C8kXFSVvCkAlO0lt', '84jjGV8HeP78q1di', 'LcDnVcnPfyMWHcAV', 'hGyuecmiAXxE3X3p', '0aWz0CSfFBY6NWZ7'}      # К6, К6-А, КН4, копии на Диск и базы
 
 
@@ -35,7 +36,7 @@ def victims(rows: list, now: dt.datetime) -> list:
     for e in rows:
         wid, end = str(e.get('workflowId')), _t(e.get('stoppedAt'))
         seen[wid] += 1
-        if seen[wid] <= KEEP_LAST or not end or e.get('status') != 'success':
+        if seen[wid] <= (KEEP_HEAVY if wid in HEAVY else KEEP_LAST) or not end or e.get('status') != 'success':
             continue
         age = now - end
         if (age > dt.timedelta(hours=QUIET_H) and day[wid] >= 24 and logs.is_quiet(e)) or (wid in HEAVY and age > dt.timedelta(hours=HEAVY_H)):

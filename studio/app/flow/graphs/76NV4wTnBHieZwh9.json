@@ -332,7 +332,7 @@
     0
    ],
    "parameters": {
-    "amount": 20
+    "amount": 7
    }
   },
   {
@@ -491,7 +491,7 @@
     0
    ],
    "parameters": {
-    "amount": 15
+    "amount": 5
    }
   },
   {
@@ -718,7 +718,7 @@
     0
    ],
    "parameters": {
-    "amount": 30
+    "amount": 8
    }
   },
   {
@@ -872,7 +872,7 @@
     0
    ],
    "parameters": {
-    "jsCode": "// Сообщение с превью: длина, что вырезано, правила кадра, какие вставки не встали — всё, что проверить до публикации\nconst e = $('Эпизод').first().json;\nconst r = $('Статус: монтаж (задача)').last().json.result || {};\nconst c = r.check || {};\nconst mm = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');\nconst STUDIO = 'https://studio.194.146.12.84.sslip.io';\nlet t = (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')\n  + '📱 Короткие новости: превью готово · ' + e.episode_id + '\\n'\n  + '⏱ ' + mm(r.duration || 0) + ' (вырезано ' + mm(r.cut_s || 0) + ': паузы и дубли' + (r.retakes ? ', дублей ' + r.retakes : '') + ')\\n'\n  + 'Кадров: ' + (r.segments || 0) + ' · лицо в кадре ' + Math.round(((c.stats || {}).host_share || 0) * 100) + '% · вставок: ' + ((r.inserts_used || []).length)\n  + ' · сборка ' + Math.round(r.seconds || 0) + ' с\\n';\n// 22.12 (задача 72): дубли — по сценарию, как у длинных; «слух» — сервер сам прослушал склейки\nif (r.ear && r.ear.joints != null) t += '👂 Склейки на слух: чистых ' + r.ear.clean + ' из ' + r.ear.joints + (r.ear.cut ? ', вырезал оговорок: ' + r.ear.cut : '') + (r.ear.restored ? ', вернул слова: ' + r.ear.restored : '') + '\\n';\nif (r.cuts_note) t += '✂️ Дубли искал по-старому: ' + r.cuts_note + ' — глянь ролик целиком\\n';\nif (!e.has_script) t += '⚠️ Без сценария коротких: только ведущий и субтитры\\n';\nif ((r.insert_fails || []).length) t += '🖼 Не встали (на их месте ведущий): ' + r.insert_fails.map(f => '[' + f.marker + '] ' + f.why).slice(0, 4).join('; ') + '\\n';\nif ((c.warnings || []).length) t += '👀 ' + c.warnings.slice(0, 4).join('\\n👀 ') + '\\n';\nconst LK = { red: 'красные', white: 'белые', dark: 'тёмные', photo: 'фото сюжета', brand: 'фирменная' };\nif (r.look) t += '🎨 Плашки: ' + (LK[r.look.plates] || r.look.plates || '—') + ' · заставка: ' + (r.intro && r.intro.skipped ? 'нет (длина)' : (LK[r.look.intro] || r.look.intro || '—')) + '\\n';\nt += '▶️ ' + (r.final_url || r.url || '') + '\\n🎛 ' + STUDIO + '/#/shorts';\nreturn [{ json: { text: t, url: r.final_url || r.url || '', meta: { v_result: { duration: r.duration, len_ok: r.len_ok, cut_s: r.cut_s, retakes: r.retakes,\n  segments: r.segments, soft_cuts: r.soft_cuts, cuts_by: r.cuts_by || null, cuts_note: r.cuts_note || null, ear: r.ear || null, inserts_used: r.inserts_used, insert_fails: r.insert_fails, aligned: r.aligned,\n  check: { warnings: c.warnings || [], stats: c.stats || {} }, seconds: r.seconds, plan: r.plan, look: r.look || null,\n  intro: r.intro ? { style: r.intro.style, variant: r.intro.variant, seconds: r.intro.seconds, skipped: r.intro.skipped, error: r.intro.error } : null }, final_url: r.final_url || r.url || '' } } }];\n"
+    "jsCode": "// Сообщение с превью: длина, что вырезано, правила кадра, какие вставки не встали — всё, что проверить до публикации\nconst e = $('Эпизод').first().json;\nconst r = $('Статус: монтаж (задача)').last().json.result || {};\nconst c = r.check || {};\nconst mm = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');\nconst STUDIO = 'https://studio.194.146.12.84.sslip.io';\n// 28.12 (задача 96): готовый ролик сервер посмотрел и послушал сам — губы против записи, субтитры против слов\nconst fc = r.file_check || {};\nconst stop = fc.stop || [];\nlet t = (stop.length ? '⛔ Файл с ошибкой — не публикуй, пока не посмотришь: ' + stop.join('; ') + '\\n' : '') + (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')\n  + '📱 Короткие новости: превью готово · ' + e.episode_id + '\\n'\n  + '⏱ ' + mm(r.duration || 0) + ' (вырезано ' + mm(r.cut_s || 0) + ': паузы и дубли' + (r.retakes ? ', дублей ' + r.retakes : '') + ')\\n'\n  + 'Кадров: ' + (r.segments || 0) + ' · лицо в кадре ' + Math.round(((c.stats || {}).host_share || 0) * 100) + '% · вставок: ' + ((r.inserts_used || []).length)\n  + ' · сборка ' + Math.round(r.seconds || 0) + ' с\\n';\n// 22.12 (задача 72): дубли — по сценарию, как у длинных; «слух» — сервер сам прослушал склейки\nif (r.ear && r.ear.joints != null) t += '👂 Склейки на слух: чистых ' + r.ear.clean + ' из ' + r.ear.joints + (r.ear.cut ? ', вырезал оговорок: ' + r.ear.cut : '') + (r.ear.restored ? ', вернул слова: ' + r.ear.restored : '') + '\\n';\nif (r.cuts_note) t += '✂️ Дубли искал по-старому: ' + r.cuts_note + ' — глянь ролик целиком\\n';\nif (!e.has_script) t += '⚠️ Без сценария коротких: только ведущий и субтитры\\n';\nif ((r.insert_fails || []).length) t += '🖼 Не встали (на их месте ведущий): ' + r.insert_fails.map(f => '[' + f.marker + '] ' + f.why).slice(0, 4).join('; ') + '\\n';\nif ((c.warnings || []).length) t += '👀 ' + c.warnings.slice(0, 4).join('\\n👀 ') + '\\n';\nif ((fc.warn || []).length) t += '🔎 Проверь: ' + fc.warn.slice(0, 4).join('; ') + '\\n';\nelse if (!stop.length && ((fc.lips || {}).ok || 0) >= 3) t += '✅ Губы с голосом сошлись — сверил сам\\n';\nconst LK = { red: 'красные', white: 'белые', dark: 'тёмные', photo: 'фото сюжета', brand: 'фирменная' };\nif (r.look) t += '🎨 Плашки: ' + (LK[r.look.plates] || r.look.plates || '—') + ' · заставка: ' + (r.intro && r.intro.skipped ? 'нет (длина)' : (LK[r.look.intro] || r.look.intro || '—')) + '\\n';\nt += '▶️ ' + (r.final_url || r.url || '') + '\\n🎛 ' + STUDIO + '/#/shorts';\nreturn [{ json: { text: t, url: r.final_url || r.url || '', meta: { v_result: { duration: r.duration, len_ok: r.len_ok, cut_s: r.cut_s, retakes: r.retakes,\n  segments: r.segments, soft_cuts: r.soft_cuts, cuts_by: r.cuts_by || null, cuts_note: r.cuts_note || null, ear: r.ear || null, inserts_used: r.inserts_used, insert_fails: r.insert_fails, aligned: r.aligned,\n  check: { warnings: c.warnings || [], stats: c.stats || {} }, seconds: r.seconds, plan: r.plan, look: r.look || null,\n  intro: r.intro ? { style: r.intro.style, variant: r.intro.variant, seconds: r.intro.seconds, skipped: r.intro.skipped, error: r.intro.error } : null }, ...(r.file_check ? { file_check: r.file_check } : {}), final_url: r.final_url || r.url || '' } } }];\n"
    }
   },
   {

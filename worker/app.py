@@ -1,7 +1,7 @@
 """«Без сказок» — сервер монтажа (worker) для конвейера n8n.
 Контракт API — в README конвейера. Тяжёлое (скачивание записи, рендер, доработка) выполняется строго по одному.
 Доступ: заголовок X-Worker-Key. Внешние адреса: только http(s), внутренние/частные сети запрещены (защита от SSRF)."""
-import io, os, re, sys, gzip, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
+import contextlib, io, os, re, sys, gzip, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
 import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -63,6 +63,9 @@ try:  # 18.12 задача 68: короткие новости 9:16 (vertical.py
     import vertical
 except Exception:  # noqa
     vertical = None
+else:
+    vertical.EARS = lambda: ears_state()                  # 28.12: готовую дорожку коротких слушает та же модель, что и запись
+    vertical.HOP_CACHE = lambda: cache_dir('hop', 1)      # 28.12: «Перелёт» рисуется заранее, до записи (/hop/ahead) — короткие берут его оттуда же
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -4764,6 +4767,27 @@ async def scenes_check(req: Request):
     return JSONResponse(r, status_code=400) if r.get('error') else r
 
 
+def do_hop_ahead(b):
+    """«Перелёт» к темам сценария — заранее, пока записи ещё нет (Студия, ahead.py). Ролики ложатся в тот же кэш, откуда их берёт монтаж."""
+    if hop is None or not hop.ready():
+        raise RuntimeError('«Перелёта» на сервере монтажа нет')
+    t0, jid = time.time(), cur_job()
+    n = hop.ahead(b.get('script') or {}, str(b.get('name') or ''), str(b.get('episode_id') or ''), cache_dir('hop', 1), bool(b.get('vertical')),
+                  tick=lambda i, k: prog(jid, label='Рисую «Перелёт» заранее: %d из %d' % (i, k), pct=round(100.0 * i / max(1, k), 1)))
+    return {'ok': True, 'n': n, 'secs': int(time.time() - t0)}
+
+
+@app.post('/hop/ahead')
+async def hop_ahead(req: Request):
+    b = await req.json()
+    return submit(do_hop_ahead, b, ep=b.get('episode_id'), kind='ahead')
+
+
+@app.post('/final/look')
+async def final_look_ep(req: Request):
+    return await bg(do_final_look, await req.json())
+
+
 @app.post('/hop/check')
 async def hop_check(req: Request):
     return await bg(do_hop_check, await req.json())
@@ -5511,16 +5535,33 @@ def do_render(ep, edl):
         r_['secs'] = int(time.time() - t0)
         return r_
 
+    def look_final():
+        sp, gs = [], sorted(gaps_a)
+        for a, r_, n_, x in voice_segs(keep):      # куски без ускорения; вклейка внутри куска делит его надвое
+            cuts_ = [r_] + [h for h, _d in gs if r_ + 1e-6 < h < r_ + n_ - 1e-6] + [r_ + n_]
+            sp += [(gapped(p, gs), a + p - r_, q - p) for p, q in zip(cuts_, cuts_[1:])] if x == 1 else []
+        bz = []
+        for i in ins:
+            a_ = float(i.get('at_ms') or 0) / 1000 - (i.get('hop') or 0)
+            n_ = float(i.get('dur_ms') or 6000) / 1000 if i.get('hop') is None else float(i.get('hop_len') or hop.T_LEN)
+            bz.append((real(max(0.0, a_)) - .3, real(a_ + n_) + .3))
+        bz += [(0.0, intro_s + .5)] + ([(cta_at, cta_at + CTA_S)] if cta_at is not None and 'cta' in ov else []) + [(a_, b_) for a_, b_, _x in speed_win]
+        W_ = [(real(x_[0] / 1000.0), real(x_[1] / 1000.0), x_[2]) for x_ in cap['words'] or [] if isinstance(x_, (list, tuple)) and len(x_) >= 3]
+        return final_look(ep, final, raw, sp, bz, [(a_, b_, mask_mat(t_)) for a_, b_, t_ in W_], [tuple(x_) for x_ in bleeps], total, os.path.join(d, 'orig.mp4'))
+
     def cut_review():
         return make_review_reel(final, out, list(edl.get('review') or []) + [{'at_ms': a * 1000, 'why': 'мат — запикан', 'prio': 4} for a, _b in bleeps] +
                                 [{'at_ms': x['at_ms'], 'why': 'число: сказал «%s», в сценарии «%s»' % (x['said'], x['script']), 'prio': 1} for x in cap['misread']])
     # 25.12: готовый ролик уже есть — проверяем файл и режем места для проверки, пока собираются шортсы; не вышло рядом — после них, как раньше
     want_fc, want_rv = bool(edl.get('file_check')) and not edl.get('only_shorts'), bool(edl.get('review_reel') and (edl.get('review') or cap['misread'])) and not edl.get('only_shorts')
     post = {}
+    want_lk = want_fc and FINAL_LOOK and np is not None and not (zinfo is not None and zinfo > .25) and not mc_lay      # запись экрана и две камеры — без губ
     if par and sh_all and (want_fc or want_rv):
         side_ = ThreadPoolExecutor(max_workers=2, thread_name_prefix='post')
         if want_fc:
             post['fc'] = side_.submit(check_final)
+        if want_lk:
+            post['lk'] = side_.submit(look_final)
         if want_rv:
             post['rv'] = side_.submit(cut_review)
         side_.shutdown(wait=False)      # новых работ не будет; эти две доделаются сами
@@ -5676,6 +5717,15 @@ def do_render(ep, edl):
             lag_ = (chunk_info or {}).get('lag_ms') or 0
             if abs(lag_) >= 100:   # 24.12: губы файл не выдаёт — ни чёрного кадра, ни тишины; считаем кадры
                 fc['warn'].append('губы расходятся с голосом до %.1f с (к %s) — посмотри это место' % (abs(lag_) / 1000.0, _mmss(chunk_info.get('lag_at_s') or 0)))
+            if want_lk:
+                prog(label='Смотрю губы и слушаю готовый ролик', pct=98)
+                try:
+                    lk = ready('lk', look_final)
+                    fc['stop'] += lk.pop('stop')
+                    fc['warn'] += lk.pop('warn')
+                    fc['look'] = lk
+                except Exception as e:  # noqa — не вышло: остальная проверка в силе
+                    print('готовый ролик глазами и ушами не проверился:', str(e)[:300], flush=True)
             for q in (chunk_info or {}).get('mended') or []:
                 if q[4] == 'дотянут последним кадром' and q[2] - q[1] >= FPS // 2:      # собрать заново не помогло: видно, что картинка стоит
                     fc['warn'].append('кусок %d вышел короче голоса на %.1f с — в его конце стоит последний кадр' % (q[0], (q[2] - q[1]) / float(FPS)))
@@ -5925,6 +5975,73 @@ def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0)
             if peak > -0.1:
                 warn.append('пики звука до %.1f dBFS — может хрипеть' % peak)
     return {'stop': stop, 'warn': warn + shorts_check(shorts), 'info': info}
+
+
+# ---------- готовый ролик — глазами и ушами (28.12, задача 96; lips.py) ----------
+FINAL_LOOK = os.environ.get('FINAL_LOOK', '1') != '0'      # worker.env: FINAL_LOOK=0 — без этой проверки
+
+
+def ears_state():
+    """Папка состояния, если GigaAM здесь есть и памяти хватит; иначе '' — ролик не слушаем."""
+    if not LOCAL_ASR_ON or not os.path.isdir(asr_local.model_dir(STATE)):
+        return ''
+    m = mem_info()
+    return '' if m.get('limit_gb') and m.get('used_gb') is not None and m['limit_gb'] - m['used_gb'] < 1.2 else STATE
+
+
+def final_look(ep, final, rec, spans, busy, words, beeps, total, orig=''):
+    """Длинный: губы в девяти местах, где ведущий один в кадре, — против записи; дорожка — в двенадцати местах и у каждого писка — против субтитров.
+    spans — [(секунда ролика, секунда записи, длина)], busy — где поверх ведущего что-то стоит. rec — лёгкая копия, orig — сама запись (если копию делали):
+    сдвиг губ мог появиться и в копии. → {'stop', 'warn', 'lips', 'ears', 'secs'}; что-то не вышло — без этой части, ролик как был."""
+    import lips
+    t0, res = time.time(), {'stop': [], 'warn': []}
+    # всё, из чего считалось: повторить проверку позже — /final/look (пробы порогов на настоящих выпусках)
+    with contextlib.suppress(OSError, TypeError, ValueError), open(os.path.join(epdir(ep, 'out'), 'look_in.json'), 'w', encoding='utf-8') as f:
+        json.dump({'spans': spans, 'busy': busy, 'words': words, 'beeps': beeps, 'total': total}, f, ensure_ascii=False, default=float)
+    try:
+        size = lambda x: (lambda q: lips.small(q['width'], q['height']))(probe(x))      # noqa: E731
+        amap = lambda x: tuple(vertical.audio_map(x)[:2]) if vertical is not None else ()      # noqa: E731
+        sr, copy = size(rec), None
+        if orig and os.path.isfile(orig):
+            Q = lips.choose([(t, t, n) for _T, t, n in spans], 3)
+            copy = lips.copy_lag(rec, orig, (sr, size(orig)), 0, amap(orig) or ('-map', '0:a:0'), spots=Q)
+        P = lips.lips(final, rec, lips.choose(lips.subtract(spans, list(busy) + list(beeps)), 9), (size(final), sr), amap=amap(rec) or ('-map', '0:a:0'))
+        v = lips.verdict(P, (copy or {}).get('lag') or 0)
+        res['stop'] += v.pop('stop')
+        res['warn'] += v.pop('warn')
+        res['lips'] = dict(v, copy=copy, spots=P)
+    except Exception as e:  # noqa
+        print('губы не сверились:', str(e)[:300], flush=True)
+        res['lips'] = {'error': str(e)[-200:]}
+    st = ears_state()
+    if st and words:
+        try:
+            work = tempfile.mkdtemp(prefix='ears_', dir=epdir(ep))
+            try:
+                e = lips.ears(final, words, total, work, st, beeps)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            res['stop'] += e.pop('stop', [])
+            res['warn'] += e.pop('warn', [])
+            res['ears'] = e
+        except Exception as e:  # noqa
+            print('готовый ролик не послушался:', str(e)[:300], flush=True)
+            res['ears'] = {'error': str(e)[-200:]}
+    print('готовый ролик глазами и ушами: %s' % json.dumps({k: res[k] for k in ('stop', 'warn')}, ensure_ascii=False), flush=True)
+    return dict(res, secs=int(time.time() - t0))
+
+
+def do_final_look(b):
+    """/final/look {episode_id, final?, …}: та же проверка ещё раз — по готовому ролику на диске, без Claude и без пересборки; короткий — по итогу его сборки."""
+    ep, d = b.get('episode_id'), epdir(b.get('episode_id'))
+    q = _read_json(os.path.join(d, 'out', 'look_in.json'))
+    q.update({k: b[k] for k in ('spans', 'busy', 'words', 'beeps', 'total') if b.get(k) is not None})
+    final = os.path.join(d, 'out', os.path.basename(str(b.get('final') or 'final.mp4')))
+    rec = os.path.join(d, 'raw.mp4')
+    if not os.path.isfile(final) or not os.path.isfile(rec) or not q.get('spans'):
+        raise RuntimeError('нет готового ролика, записи или кусков плана')
+    return final_look(ep, final, rec, q['spans'], q.get('busy') or [], q.get('words') or [], q.get('beeps') or [], float(q.get('total') or probe(final)['duration']),
+                      os.path.join(d, 'orig.mp4'))
 
 
 def shorts_check(shorts):
@@ -7143,6 +7260,50 @@ def _vplan(ep, plan):
     return plan
 
 
+def vertical_stream(ep, url, token, jid=None):
+    """Запись короткого качается — и тут же, по той же ссылке, делается лёгкая копия 1440×2560 (28.12, задача 96; как у длинных): не ждём конца
+    скачивания. Вернёт путь готовой копии или None — тогда её сделает vertical.prepare из скачанного файла, как раньше."""
+    raw, out = os.path.join(epdir(ep), 'v_raw.mp4'), os.path.join(epdir(ep, 'v'), 'proxy_stream.mp4')
+    hdr, got, made = ['-headers', 'Authorization: Bearer %s\r\n' % token], {}, None
+
+    def dl():
+        try:
+            drive_download(url, token, raw, jid=jid)
+        except Exception as e:  # noqa
+            got['err'] = e
+    th = threading.Thread(target=dl, daemon=True)
+    th.start()
+    try:
+        p = probe(url, hdr)
+        w, h = (p['height'], p['width']) if abs(int(p.get('rotation') or 0)) % 180 == 90 else (p['width'], p['height'])
+        if not p['video'] or not p['audio'] or w * 16 > h * 9 * 1.02:        # лежал набок: кадр режется по лицу — для этого нужен весь файл
+            raise RuntimeError('кадр не 9:16 — копия после скачивания')
+        net = ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '30', '-rw_timeout', '120000000'] + hdr
+        inp, v = net + ['-i', url], vertical.probe(url, hdr)
+        prog(jid, label='Скачиваю запись и сразу делаю лёгкую копию', expect=['dl', 'light'], rule='min', media_s=round(p['duration'], 1), src='%dx%d' % (w, h))
+        skip = vertical.spare_frames(inp, v.get('fps'), v.get('duration'))
+        t0 = time.time()
+        for sk in ([skip, ()] if skip else [()]):
+            try:
+                sh(vertical.proxy_cmd(inp, v, vertical.audio_map(url, hdr), out, sdr_chain(p), None, sk), timeout=6 * 3600, track=(p['duration'], light_bar(jid, p['duration'], 'Лёгкая копия 1440×2560')))
+                break
+            except Exception:  # noqa — без пропуска кадров ещё раз
+                if not sk:
+                    raise
+        if abs(probe(out)['duration'] - p['duration']) > 1.0:
+            raise RuntimeError('копия вышла другой длины')
+        prog(jid, bar={'k': 'light', 'label': 'Лёгкая копия 1440×2560', 'pct': 100.0, 'eta': 0, 'took': int(time.time() - t0)})
+        print('лёгкая копия короткого во время скачивания: %d с%s' % (time.time() - t0, ', лишние кадры 60 к/с пропущены' if skip else ''), flush=True)
+        made = out
+    except Exception as e:  # noqa
+        print('лёгкая копия короткого по ссылке не вышла, сделаю из файла:', str(e)[:300], flush=True)
+        prog(jid, label='Скачиваю вертикальную запись с Диска', expect=['dl'], rule='min')
+    th.join()
+    if got.get('err'):
+        raise got['err']
+    return made
+
+
 def do_vertical_fetch(ep, file_id):
     """Вертикальная запись с Диска целиком (без лёгкой копии 1080p длинных) → лёгкая копия 1440×2560 и где лицо."""
     if vertical is None:
@@ -7150,24 +7311,30 @@ def do_vertical_fetch(ep, file_id):
     raw = os.path.join(epdir(ep), 'v_raw.mp4')
     url = 'https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(file_id, 120)
     prog(label='Скачиваю вертикальную запись с Диска', expect=['dl'], rule='min', bars=[])
+    made, t0 = None, time.time()
     if str(file_id or '').startswith('rehearse_'):      # репетиция: файл уже здесь — забираем, из списка папки он пропадает
         base = os.path.join(MEDIA, '_rehearse', clean(str(file_id)[len('rehearse_'):]))
         os.replace(base + '.mov', raw)
         if os.path.isfile(base + '.json'):
             os.remove(base + '.json')
+    elif LIGHT_STREAM:
+        made = vertical_stream(ep, url, gtoken(), cur_job())
     else:
         drive_download(url, gtoken(), raw, jid=cur_job())
     p = probe(raw)
     if not p['video'] or not p['audio']:
         raise RuntimeError('в файле нет видео или звука')
+    t1 = time.time()
     # звук для расшифровки — сразу (AssemblyAI начнёт, пока сервер делает лёгкую копию; как /audio у длинных)
     mp3 = os.path.join(epdir(ep), 'audio.mp3')
     sh(['ffmpeg', '-y', '-v', 'error', '-i', raw] + vertical.audio_map(raw) + ['-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', mp3], timeout=1800)
     prog(label='Лёгкая копия 1440×2560 и поиск лица', pct=60)
-    res = vertical.prepare(raw, epdir(ep, 'v'), sdr_chain(p))
-    res.update({'raw': raw, 'audio_url': pub(mp3), 'duration_ms': int(p['duration'] * 1000)})
+    res = vertical.prepare(raw, epdir(ep, 'v'), sdr_chain(p), made)
+    res.update({'raw': raw, 'audio_url': pub(mp3), 'duration_ms': int(p['duration'] * 1000), 'secs': {'load': int(t1 - t0), 'copy': int(time.time() - t1)}})
     with open(os.path.join(epdir(ep, 'v'), 'prep.json'), 'w', encoding='utf-8') as f:   # /vertical/auto найдёт сам
         json.dump(res, f, ensure_ascii=False)
+    if vertical.LOOK:      # губы в копии сверяем сейчас: расшифровка думает 20–60 с, сервер свободен
+        threading.Thread(target=vertical.copy_look, args=(raw, res['proxy'], res['source']), daemon=True).start()
     return res
 
 

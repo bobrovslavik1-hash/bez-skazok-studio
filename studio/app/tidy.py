@@ -14,7 +14,11 @@ Telegram и перезаливка), дальше — ночная уборка 
 - все записи сценария опубликованы или заменены (ни одна не ждёт монтажа/публикации) → папку сценария целиком;
 - заменённый новым сценарий (status superseded) — папку целиком через сутки.
 Готовое видео (final.mp4) и шортсы остаются 7 дней: из видео «Разбор видео по смыслу» берёт кадры на 2-й день, шортсы — Instagram.
-Итог — meta.tidy2_at / meta.tidy2."""
+Итог — meta.tidy2_at / meta.tidy2.
+
+28.12 (задача 96, «не забывай все удалять с диска старое»): репетиции Claude лежали по гигабайту неделю — десять штук за три дня. Теперь run_trials():
+репетиция убрана (rehearse_done) или закончилась больше TRIAL_H часов назад — её папки целиком; «Отменён» у обычной записи — через CANCEL_H часов.
+Строки в базе остаются, запись на Диске не трогаем: понадобится — скачается заново."""
 import datetime as dt
 import logging
 import os
@@ -32,6 +36,7 @@ FRESH_DAYS = 8                                        # опубликованн
 SCRIPT_MODES = ('sources', 'topic')                   # сценарии (у них папка — только вставки)
 SCRIPT_BUSY = ('published', 'superseded', 'error', 'cancelled', 'deleted')   # записи сценария, которым вставки уже не нужны
 OLD_SCRIPT_H = 24                                     # заменённый сценарий — убрать через сутки
+TRIAL_H, TRIAL_MAX_H, CANCEL_H = 2, 24, 48            # репетиция убрана — через 2 ч (успеть разобрать), забыли убрать — через сутки; отменённая запись — через двое
 _FEAT = {'at': 0.0, 'set': None}
 
 
@@ -151,6 +156,30 @@ def run_after() -> list:
     return done
 
 
+def run_trials() -> list:
+    """28.12: папки репетиций и отменённых записей."""
+    if not (config.WORKER_KEY and db.table_exists('k_episodes')):
+        return []
+    done = []
+    rows = db.q("""SELECT e.id, e.status, e.direction_id, (coalesce(s.id, e.id) ~ '-reh$') AS trial FROM k_episodes e LEFT JOIN k_episodes s ON s.id = e.meta->>'script_id'
+        WHERE e.created_at > now() - interval '9 days' AND (
+          (coalesce(s.id, e.id) ~ '-reh$' AND ((e.status = 'cancelled' AND e.updated_at < now() - make_interval(hours => %s))
+             OR (e.status NOT IN ('recording', 'rendering', 'publishing') AND e.updated_at < now() - make_interval(hours => %s))))
+          OR (e.status = 'cancelled' AND e.mode NOT IN ('sources', 'topic') AND e.updated_at < now() - make_interval(hours => %s)))""",
+                (TRIAL_H, TRIAL_MAX_H, CANCEL_H))
+    for r in rows:
+        if not _exists(r['id']) or (not r['trial'] and not _on(r['direction_id'])):
+            continue
+        try:
+            freed = _trim({'episode_id': r['id'], 'delete_all': True})
+        except (httpx.HTTPError, RuntimeError, ValueError) as e:
+            log.warning('уборка %s: %s', r['id'], e)
+            continue
+        db.audit('studio', 'tidy_trial' if r['trial'] else 'tidy_cancelled', {'id': r['id'], 'freed_mb': freed})
+        done.append({'id': r['id'], 'freed_mb': freed})
+    return done
+
+
 def run_once() -> list:
     """Один проход: что убрали (для журнала и проверки)."""
     if not (config.WORKER_KEY and db.table_exists('k_episodes')):
@@ -191,6 +220,7 @@ def loop() -> None:
         try:
             run_once()
             run_after()
+            run_trials()
         except Exception as e:  # уборка не должна ронять Студию
             log.warning('уборка после публикации: %s', e)
         time.sleep(EVERY_SEC)

@@ -582,7 +582,7 @@ def rehearse_status(ws: str = config.WORKSPACE) -> dict:
 
 
 def rehearse_done(ws: str = config.WORKSPACE, actor: str = 'claude') -> dict:
-    """Убрать репетицию из работы: сценарий и монтаж — «Отменён» (файлы уберёт обычная уборка через 7 дней)."""
+    """Убрать репетицию из работы: сценарий и монтаж — «Отменён» (файлы уберёт tidy.run_trials через 2 часа)."""
     st = db.get_setting(REH, None, ws)
     if not st:
         return {'status': 'none'}

@@ -267,3 +267,21 @@ def short_clips(stories, cache, tick=None):
         j = Job(True); j.hold = stay(stories[k]['title'], True, .8); j.total = T_LEN * Q + j.hold; j.topic(stories[k - 1].get('geo')); j.topic(stories[k].get('geo')); j.shot(0, 1, 0, 1, '%d / %d' % (k + 1, len(stories)), stories[k]['title']); jobs.append((j, k)); out.append({'t0': max(0.0, float(stories[k]['t0']) - (T_SHUT + .04) * Q), 'len': round(j.total * FPS) / FPS, 'story': k, 'title': stories[k]['title'], 'place': (stories[k].get('geo') or {}).get('label') or ''})
     for h, r in zip(out, draw(jobs, cache, tick)): h['mov'], h['wav'] = r
     return out
+
+
+# ---------- заранее, до записи ----------
+def ahead(script, name, ep, cache, vert=False, tick=None):
+    """Те же переходы по одному сценарию, пока записи ещё нет (28.12, задача 96): монтаж потом находит их готовыми в том же кэше — у выпуска 28.12
+    так встали бы все 13 из 13, а это 160 секунд сборки. Темы — все и по порядку; пропустил тему или вставка стоит вплотную к заголовку — такой
+    переход монтаж дорисует сам. Вернёт, сколько роликов готово."""
+    if vert:
+        S = [{'t0': 20.0 * i, 'title': s.get('heading'), 'si': s.get('n')} for i, s in enumerate((script.get('v') or {}).get('stories') or [])]
+        for s, g in zip(S, short_places(script, S)): s['geo'] = g
+        return len(short_clips(S, cache, tick))
+    ins, words, t = [], [], 0.0
+    for i, x in enumerate(places.topics(script)):
+        if i: ins.append({'kind': 'stinger', 'gap': True, 'at_ms': int(t * 1000)}); t += 1.7
+        for w in re.sub(r'\[\d+\]', ' ', str(x.get('text') or x.get('title') or '')).split(): words.append([int(t * 1000), int(t * 1000) + 300, w]); t += .4
+        t += 1.0
+    r = long_clips({'inserts': ins, 'words': words}, script, name, ep, cache, True, tick)
+    return len(r['hops']) + bool(r['intro'])

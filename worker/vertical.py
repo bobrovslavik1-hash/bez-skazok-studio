@@ -31,6 +31,7 @@ import os
 import re
 import subprocess
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, 'vertical_assets')
@@ -40,10 +41,17 @@ LAYOUTS = ('host', 'close', 'split', 'window', 'voice', 'card')
 HOST_SEEN = ('host', 'close', 'split', 'window')      # шаблоны, где лицо ведущего в кадре (card — если у неё окно)
 VENC = ['-c:v', 'libx264', '-preset', os.environ.get('VERTICAL_PRESET', 'veryfast'), '-crf', os.environ.get('VERTICAL_CRF', '20'),
         '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-g', '60', '-r', str(FPS)]
+# Промежуточные файлы (копия записи, склейка ведущего, кадры под растворение и «Перелёт») соберут ещё раз: важны скорость и точность, а не размер.
+# 28.12 (задача 96): veryfast здесь съедал почти половину сборки короткого, а картинка у ultrafast 15 ближе к записи, чем у veryfast 17.
+VMID = ['-c:v', 'libx264', '-preset', os.environ.get('VERTICAL_MID_PRESET', 'ultrafast'), '-crf', os.environ.get('VERTICAL_MID_CRF', '15'), '-pix_fmt', 'yuv420p']
+JOBS = max(1, min(3, int(os.environ.get('VERTICAL_JOBS') or (2 if (os.cpu_count() or 2) >= 4 else 1))))      # сколько кадров короткого собирать сразу
 FONT_DIRS = [d for d in (os.environ.get('VERTICAL_FONTS', ''), '/usr/share/fonts/truetype/bez', os.path.join(HERE, 'fonts')) if d]
 FACE_MODEL = os.path.join(HERE, 'models', 'face_yunet.onnx')
 DEFAULT_FACE = {'cx': 0.5, 'ey': 0.34, 'fh': 0.15, 'found': False}   # глаза на трети высоты, лицо ~15 % кадра (iPhone, 1–1,5 м)
 SR = 48000
+HOP_CACHE = None      # общий кэш «Перелёта» (app.cache_dir): переходы нарисованы ещё до записи — здесь берутся готовыми
+EARS = None           # app: () → папка состояния с моделью GigaAM или '' (нет распознавателя, мало памяти) — слушать готовую дорожку
+LOOK = os.environ.get('FINAL_LOOK', '1') != '0'      # 28.12 (задача 96): готовый ролик — глазами и ушами (lips.py)
 
 
 class VerticalError(RuntimeError):
@@ -78,8 +86,9 @@ def sh(cmd, timeout=1800):
     return r
 
 
-def probe(path) -> dict:
-    r = sh(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=index,codec_type,width,height,r_frame_rate,color_transfer:stream_tags=rotate:stream_side_data=rotation',
+def probe(path, pre=()) -> dict:
+    """pre — параметры перед входом (ссылка на Диск — с заголовком)."""
+    r = sh(['ffprobe', '-v', 'error', *pre, '-show_entries', 'format=duration:stream=index,codec_type,width,height,r_frame_rate,color_transfer:stream_tags=rotate:stream_side_data=rotation',
             '-of', 'json', path], timeout=120)
     js = json.loads(r.stdout or '{}')
     try:
@@ -145,43 +154,127 @@ def soft_cut_chain(bounds, s=0.015):
     return "asetnsamples=n=48:p=0,volume=volume='%s':eval=frame," % '*'.join('min(1,abs(t-%.4f)/%.3f)' % (b, s) for b in bs)
 
 
+# 28.12 (задача 96): раньше запись сначала склеивали в один ролик ведущего (host_cut.mkv, 1440×2560) — почти половина сборки и лишнее сжатие.
+# Теперь склеивается только звук, а кадры каждый план берёт прямо из лёгкой копии — те же самые, по той же сетке. VERTICAL_DIRECT=0 — как раньше.
+DIRECT = os.environ.get('VERTICAL_DIRECT', '1') != '0'
+
+
+def host_map(keep):
+    """Склейка → копия записи: [(кадр склейки, кадр копии, сколько кадров)] — ровно те кадры, что оставляет cut()."""
+    out, at = [], 0
+    for a, b in keep:
+        n = frames(b) - frames(a)
+        if n > 0:
+            out.append((at, frames(a), n))
+            at += n
+    return out
+
+
+def host_pieces(hmap, f0, n):
+    """Кадры склейки f0…f0+n−1 → куски копии [(кадр копии, сколько)]; дальше конца записи — ничего."""
+    out = []
+    for at, src, m in hmap:
+        a, b = max(f0, at), min(f0 + n, at + m)
+        if b > a:
+            if out and out[-1][0] + out[-1][1] == src + a - at:      # соседние куски без вырезки — один вход
+                out[-1] = (out[-1][0], out[-1][1] + b - a)
+            else:
+                out.append((src + a - at, b - a))
+    return out
+
+
+def video_frames(path):
+    """Сколько кадров в картинке (по длине дорожки видео, а не файла: звук бывает длиннее)."""
+    r = sh(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=nb_frames,duration', '-of', 'json', path], timeout=120)
+    st = (json.loads(r.stdout or '{}').get('streams') or [{}])[0]
+    try:
+        return int(st.get('nb_frames') or 0) or int(float(st.get('duration') or 0) * FPS + .5)
+    except ValueError:
+        return int(float(st.get('duration') or 0) * FPS + .5)
+
+
 # ---------- подготовка записи ----------
-def audio_map(path) -> list:
+def audio_map(path, pre=()) -> list:
     """Какую звуковую дорожку брать: ['-map', '0:N'] первой, которую ffmpeg умеет читать; звука нет — []. 24.12 (задача 83, стенд):
     iPhone 16 и новее со «Пространственным аудио» пишет две — обычную AAC и apac, которую ffmpeg не читает («no decoder found for: none»):
     «-map 0:a» на таком файле падает. Порядок дорожек у телефонов разный, поэтому смотрим на формат, а не на номер.
     Звук в файле начинается позже видео или прерывается — на этом месте тишина (aresample first_pts): дальше монтаж считает его от нуля, и без
     неё голос уезжал от губ ровно на эту пустоту, а слова расшифровки — от голоса."""
-    r = sh(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index,codec_name,channels:stream_disposition=default', '-of', 'json', path], timeout=120)
+    r = sh(['ffprobe', '-v', 'error', *pre, '-select_streams', 'a', '-show_entries', 'stream=index,codec_name,channels:stream_disposition=default', '-of', 'json', path], timeout=120)
     st = [x for x in json.loads(r.stdout or '{}').get('streams') or [] if str(x.get('codec_name') or 'unknown') not in ('unknown', 'none') and int(x.get('channels') or 0) > 0]
     st.sort(key=lambda x: (-int((x.get('disposition') or {}).get('default') or 0), int(x['index'])))
     return ['-map', '0:%d' % int(st[0]['index']), '-af', 'aresample=async=1:first_pts=0'] if st else []
 
 
-def prepare(src, work, vf_pre=''):
+def spare_frames(inp, fps, dur):
+    """60 кадров/с, а ролику нужно 30: у телефона каждый второй кадр обычно ни одному соседу не нужен (не опорный), и декодер может его не
+    распаковывать — это до трети времени копии (28.12, задача 96). Верим не слову, а пробе: в трёх местах записи по секунде без
+    таких кадров — и между оставшимися нигде нет дырки больше 1/30. inp — вход ffmpeg. Вернёт ['-skip_frame', 'noref'] или []."""
+    if not fps or fps < 45 or not dur:
+        return []
+    skip, left, need = ['-skip_frame', 'noref'], 0, 0
+    try:
+        for at in sorted({0.0, round(max(0.0, dur * .5 - 1), 2), round(max(0.0, dur - 4), 2)}):
+            r = subprocess.run(['ffmpeg', '-v', 'error', *skip, '-ss', '%.2f' % at, *inp, '-map', '0:v:0', '-t', '1', '-an', '-fps_mode', 'passthrough', '-f', 'framecrc', '-'],
+                               capture_output=True, text=True, timeout=120)
+            tb = re.search(r'#tb 0: (\d+)/(\d+)', r.stdout or '')
+            ts = sorted(int(x.split(',')[2]) for x in (r.stdout or '').splitlines() if x.startswith('0,'))
+            span = min(1.0, max(0.0, dur - at))
+            if r.returncode or not tb or len(ts) < 10:
+                return []
+            k = int(tb.group(1)) / float(tb.group(2))
+            if max((b - a) * k for a, b in zip(ts, ts[1:])) > 1.0 / FPS + .004 or (ts[-1] - ts[0]) * k < span - .15:
+                return []
+            left, need = left + len(ts), need + span * fps
+    except Exception:  # noqa — не проверилось: распаковываем всё, как раньше
+        return []
+    return skip if left < .75 * need else []      # пропускать почти нечего — и не начинаем
+
+
+def proxy_cmd(inp, info, amap, out, vf_pre='', box=None, skip=()):
+    """Команда лёгкой копии 1440×2560. Частота — раньше размера: у записи 60 кадров/с уменьшались и те кадры, которые тут же выбрасывались."""
+    pre = (vf_pre.rstrip(',') + ',') if vf_pre else ''
+    if box:
+        pre = f"crop={box['w']}:{box['h']}:{box['x']}:0,{pre}"      # сначала вырезать: перевод HDR считает втрое меньше точек
+    head, fps = ['ffmpeg', '-y', '-v', 'error', *skip, *inp], f'fps={FPS}:start_time=0'
+    if box or info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
+        cmd = head + ['-vf', f'{fps},{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,setsar=1', '-map', '0:v:0'] + amap
+    else:
+        fc = (f'[0:v]{fps},{pre}split=2[a][b];[a]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=12:2,scale={PROXY_W}:{PROXY_H}[bg];'
+              f'[b]scale={PROXY_W}:{PROXY_H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]')
+        cmd = head + ['-filter_complex', fc, '-map', '[v]'] + amap
+    return cmd + VMID + ['-g', '30', '-c:a', 'aac', '-b:a', '192k', '-ar', str(SR), '-movflags', '+faststart', out]
+
+
+def prepare(src, work, vf_pre='', made=None):
     """Запись 4K → лёгкая копия 1440×2560 30 к/с (дальше всё с неё), звук 48 кГц. vf_pre — перевод HDR в SDR (app.sdr_chain).
     Телефон лежал набок (24.12, задача 83) — вырезаем кадр 9:16 вокруг лица: ведущий на весь экран, как при обычной съёмке.
-    Лицо не нашлось или кадр другой формы — вписываем по высоте на размытом фоне (ролик всё равно соберётся)."""
+    Лицо не нашлось или кадр другой формы — вписываем по высоте на размытом фоне (ролик всё равно соберётся).
+    made — копия уже сделана, пока запись качалась (app.do_vertical_fetch): проверяем длину и ищем лицо."""
     os.makedirs(work, exist_ok=True)
     info = probe(src)
     if not info.get('video'):
         raise VerticalError('в записи нет видео')
     out = os.path.join(work, 'proxy.mp4')
-    pre = (vf_pre.rstrip(',') + ',') if vf_pre else ''
+    if made and os.path.isfile(made):
+        try:
+            if abs(probe(made)['duration'] - info['duration']) < 1.0:
+                os.replace(made, out)
+                return {'proxy': out, 'source': info, 'face': detect_face(out), 'copy': 'во время скачивания'}
+        except Exception as e:  # noqa — готовая копия не читается: делаем из скачанного файла
+            print('копия, сделанная во время скачивания, не подошла:', str(e)[:200], flush=True)
     box = turned_box(src, info)
     if box:
         info = dict(info, crop=box)
-        pre = f"crop={box['w']}:{box['h']}:{box['x']}:0,{pre}"      # сначала вырезать: перевод HDR считает втрое меньше точек
-    if box or info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
-        vf = f'{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,fps={FPS}:start_time=0,setsar=1'
-        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf', vf, '-map', '0:v:0'] + audio_map(src)
-    else:
-        fc = (f'[0:v]{pre}split=2[a][b];[a]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=12:2,scale={PROXY_W}:{PROXY_H}[bg];'
-              f'[b]scale={PROXY_W}:{PROXY_H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS}:start_time=0,setsar=1[v]')
-        cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-filter_complex', fc, '-map', '[v]'] + audio_map(src)
-    sh(cmd + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-g', '30',
-              '-c:a', 'aac', '-b:a', '192k', '-ar', str(SR), '-movflags', '+faststart', out], timeout=7200)
-    return {'proxy': out, 'source': info, 'face': detect_face(out)}
+    skip = spare_frames(['-i', src], info.get('fps'), info.get('duration'))
+    cmd = proxy_cmd(['-i', src], info, audio_map(src), out, vf_pre, box, skip)
+    try:
+        sh(cmd, timeout=7200)
+    except VerticalError:
+        if not skip:
+            raise
+        sh(proxy_cmd(['-i', src], info, audio_map(src), out, vf_pre, box), timeout=7200)
+    return {'proxy': out, 'source': info, 'face': detect_face(out), 'skip': bool(skip)}
 
 
 def turned_box(src, info):
@@ -298,19 +391,23 @@ def face_or_default(face):
 
 
 def cut(proxy, keep, out):
-    """Куски записи → один непрерывный ролик ведущего (видео + звук), мягкие склейки звука."""
+    """Куски записи → один непрерывный ролик ведущего (видео + звук), мягкие склейки звука. out — .wav: только звук (кадры — host_map)."""
     expr = sel_expr(keep)
     if not expr:
         raise VerticalError('план: в keep нет ни одного куска')
     info = probe(proxy)
-    bounds = cut_bounds(keep)
-    cmd = ['ffmpeg', '-y', '-v', 'error', '-i', proxy, '-vf', f"select='{expr}',setpts=N/{FPS}/TB"]
+    bounds, only = cut_bounds(keep), out.endswith('.wav')
+    cmd = ['ffmpeg', '-y', '-v', 'error', '-i', proxy]
+    if not only:
+        cmd += ['-vf', f"select='{expr}',setpts=N/{FPS}/TB"]
     if info.get('audio'):
         cmd += ['-af', f"aresample={SR},asetnsamples=n=1600:p=0,aselect='{expr}',asetpts=N/SR/TB,{soft_cut_chain(bounds)}aresample={SR}",
                 '-c:a', 'pcm_s16le']
+    elif only:
+        raise VerticalError('в записи нет звука')
     else:
         cmd += ['-an']
-    sh(cmd + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-g', '15', '-f', 'matroska', out], timeout=7200)
+    sh(cmd + (['-vn', out] if only else VMID + ['-g', '15', '-f', 'matroska', out]), timeout=7200)
     return out
 
 
@@ -868,7 +965,8 @@ def _cover_photo(plan, host, work, host_ok=True):
         return None
     out = os.path.join(work, 'cover_host.jpg')
     try:
-        sh(['ffmpeg', '-y', '-v', 'error', '-ss', '1.0', '-i', host, '-frames:v', '1', '-q:v', '3', out], timeout=120)
+        at = 1.0 + (float((plan.get('keep') or [[0]])[0][0]) if host.endswith('.mp4') and not plan.get('host_cut') else 0.0)      # кадр из копии записи — после её начала
+        sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % at, '-i', host, '-frames:v', '1', '-q:v', '3', out], timeout=120)
         return out
     except Exception:  # noqa
         return None
@@ -1283,8 +1381,9 @@ def _insert_chain(ins, info, w, h, L, motion=True):
             f"zoompan=z='1+{z}*on/{n}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={w}x{h}:fps={FPS},setsar=1")
 
 
-def seg_cmd(seg, ctx, L, out):
-    """Команда ffmpeg одного сегмента. ctx — общее: host (ролик ведущего после cut), face, preset, cues, overlays, work."""
+def seg_cmd(seg, ctx, L, out, enc=None):
+    """Команда ffmpeg одного сегмента. ctx — общее: host (ролик ведущего после cut), face, preset, cues, overlays, work. enc — чем сжимать:
+    кадры, которые ещё пойдут в растворение или под «Перелёт», — VMID, остальные — сразу начисто (VENC)."""
     p, lay_key = ctx['preset'], seg['layout']
     lay = p['layouts'][lay_key]
     t0 = float(seg['t0'])
@@ -1292,18 +1391,28 @@ def seg_cmd(seg, ctx, L, out):
     inputs, chains, idx = [], [], 0
     Li = L + 0.2   # входы чуть длиннее сегмента: точную длину держит -frames:v (иначе -ss/-t на стыке теряет кадр)
     need_host = lay_key in ('host', 'close', 'split', 'window') or (lay_key == 'card' and (lay.get('window') or seg.get('window')))
-    hi = ii = None
+    ii = None
+    hs = ''
     if need_host:
         # на 5 мс раньше: «0,6667» после округления позже самого кадра 0,66667 — и план начинался со следующего
-        inputs += ['-ss', '%.4f' % max(0.0, t0 - 0.005), '-t', '%.4f' % Li, '-i', ctx['host']]
-        hi, idx = idx, idx + 1
+        P = host_pieces(ctx['host_map'][1], frames(t0), frames(L) + 3) if ctx.get('host_map') else []
+        if P:
+            for m, (f_, n_) in enumerate(P):
+                inputs += ['-ss', '%.4f' % max(0.0, f_ / FPS - 0.005), '-t', '%.4f' % (n_ / FPS + 0.2), '-i', ctx['host_map'][0]]
+                chains.append(f'[{idx}:v]fps={FPS},trim=end_frame={n_},setpts=PTS-STARTPTS[hc{m}]')
+                idx += 1
+            if len(P) > 1:
+                chains.append(''.join(f'[hc{m}]' for m in range(len(P))) + f'concat=n={len(P)}:v=1:a=0,settb=1/{FPS},setpts=N[hc]')
+            hs = f"[{'hc' if len(P) > 1 else 'hc0'}]fps={FPS}"
+        else:
+            inputs += ['-ss', '%.4f' % max(0.0, t0 - 0.005), '-t', '%.4f' % Li, '-i', ctx['host']]
+            hs, idx = f'[{idx}:v]fps={FPS},setpts=PTS-STARTPTS', idx + 1
     if ins.get('path'):
         info = ctx['infos'].get(ins['path']) or {}
         inputs += _insert_input(ins, Li, info)
         ii, idx = idx, idx + 1
     face = seg.get('face') or ctx['face']
     sw, shh = ctx.get('size') or (PROXY_W, PROXY_H)
-    hs = f'[{hi}:v]fps={FPS},setpts=PTS-STARTPTS' if hi is not None else ''
     if lay_key in ('host', 'close'):
         v = host_view(face, lay.get('zoom', 1.0), lay.get('eye_y', 700), sw, shh)
         chains.append(f"{hs},scale={v['w']}:{v['h']}:flags=bicubic,crop={W}:{H}:{v['x']}:{v['y']},setsar=1[base]")
@@ -1376,7 +1485,7 @@ def seg_cmd(seg, ctx, L, out):
         sub = f",ass='{ass}'" + (f":fontsdir='{fonts}'" if fonts else '') if n_ev else ''
     chains.append(f'[{cur}]format=yuv420p{sub},fps={FPS}[v]')
     return ['ffmpeg', '-y', '-v', 'error', *inputs, '-filter_complex', ';'.join(chains), '-map', '[v]',
-            '-frames:v', str(frames(L)), '-an', *VENC, out]
+            '-frames:v', str(frames(L)), '-an', *(enc or VENC), out]
 
 
 # ---------- плашки на весь ролик ----------
@@ -1710,26 +1819,25 @@ def smart_hops(plan, ctx, total, hops):
     return p, vo.info()
 
 
-def lay_hops(parts, lens, hops, work):
-    """Прозрачные ролики переходов поверх готовых кусков: заново собираются только куски, которые переход накрывает, кадр в кадр."""
-    out, at = [], 0
-    for i, (p, n) in enumerate(zip(parts, lens)):
-        q = [(frames(h['t0']), h) for h in hops]
-        q = [(f0, h) for f0, h in q if f0 < at + n and f0 + frames(h['len']) > at]
-        if q:
-            inp, fc = ['-i', p], [f'[0:v]fps={FPS},settb=1/{FPS},format=yuv420p[b0]']
-            for k, (f0, h) in enumerate(q):
-                x = (f0 - at) / FPS
-                inp += ['-threads', '1', '-i', h['mov']]
-                x -= .008       # четверть кадра: округление времени не покажет один кадр перехода дважды
-                fc += [f'[{k + 1}:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+{x:.4f}/TB[h{k}]',
-                       f"[b{k}][h{k}]overlay=eof_action=pass:enable='between(t,{x:.4f},{x + h['len']:.4f})'[b{k + 1}]"]
-            g = os.path.join(work, 'hop_part_%03d.mp4' % i)
-            sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[b{len(q)}]', '-frames:v', str(n), '-an', *VENC, g])
-            p = g
-        out.append(p)
-        at += n
-    return out
+def group_cmd(files, g, d, q, at, n, out):
+    """Группа кадров — одним чистовым проходом (28.12, задача 96): растворения внутри неё и прозрачные ролики «Перелёта» поверх. Раньше было
+    до трёх сжатий подряд: кадр, потом группа, потом переход. files — [(файл, кадров, хвост)], g — номера кадров группы, q — [(с какого кадра
+    ролика, переход)], at — с какого кадра ролика начинается группа, n — сколько в ней кадров. Кадр в кадр."""
+    inp, fc, off, last = [], [], 0.0, 's0'
+    for j, i in enumerate(g):
+        inp += ['-i', files[i][0]]
+        fc.append(f'[{j}:v]fps={FPS},settb=1/{FPS},format=yuv420p[s{j}]')
+    for j in range(1, len(g)):
+        off += files[g[j - 1]][1] / FPS
+        fc.append(f'[{last}][s{j}]xfade=transition=fade:duration={d:.3f}:offset={off:.4f}[x{j}]')
+        last = f'x{j}'
+    for k, (f0, h) in enumerate(q):
+        x = (f0 - at) / FPS - .008       # четверть кадра: округление времени не покажет один кадр перехода дважды
+        inp += ['-threads', '1', '-i', h['mov']]
+        fc += [f'[{len(g) + k}:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+{x:.4f}/TB[h{k}]',
+               f"[{last}][h{k}]overlay=eof_action=pass:enable='between(t,{x:.4f},{x + h['len']:.4f})'[o{k}]"]
+        last = f'o{k}'
+    return ['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[{last}]', '-frames:v', str(n), '-an', *VENC, out]
 
 
 # ---------- ролик целиком ----------
@@ -1756,6 +1864,51 @@ def _pic_was(work):
         return ''
 
 
+def copy_look(src, proxy, info):
+    """Губы в лёгкой копии — сразу после неё, пока расшифровка думает (сервер свободен): сам ролик потом сверяется с копией. Итог — copy_lips.json рядом с копией."""
+    out = os.path.join(os.path.dirname(proxy), 'copy_lips.json')
+    with contextlib.suppress(OSError):
+        os.remove(out)
+    try:
+        import lips
+        r = lips.copy_lag(proxy, src, (lips.small(PROXY_W, PROXY_H), lips.small(info['w'], info['h'])), info['duration'], audio_map(src)[:2] or ('-map', '0:a:0'),
+                          spare_frames(['-i', src], info.get('fps'), info.get('duration')))
+        with open(out, 'w', encoding='utf-8') as f:
+            json.dump(r, f, ensure_ascii=False)
+        print('губы в копии записи: сдвиг %d мс, мест %d из %d' % (r['lag'], r['ok'], r['n']), flush=True)
+    except Exception as e:  # noqa — не посчиталось: ролик сверится с копией как есть
+        print('губы в копии записи не сверились:', str(e)[:200], flush=True)
+
+
+def final_look(out, segs, hmap, add, busy, ear_job):
+    """Готовый ролик — глазами и ушами: губы в местах, где ведущий один в кадре; дорожку уже послушали рядом с картинкой. add — сколько ролика до первого слова (обложка).
+    → {'stop', 'warn', 'lips', 'ears', 'secs'}."""
+    import time
+
+    import lips
+    t0, res = time.time(), {'stop': [], 'warn': []}
+    if hmap:
+        spans = [(a / FPS + add, f / FPS, n / FPS) for a, f, n in hmap[1]]
+        free = [q for s in segs if s['layout'] in ('host', 'close') and not s.get('insert') for q in lips.inside(spans, float(s['t0']) + add, float(s['t1']) + add)]
+        P = lips.lips(out, hmap[0], lips.choose(lips.subtract(free, busy), 8), (lips.small(W, H), lips.small(PROXY_W, PROXY_H)), box=(.08, .2, .92, .6))
+        base = 0
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError), open(os.path.join(os.path.dirname(hmap[0]), 'copy_lips.json'), encoding='utf-8') as f:
+            base = int(json.load(f)['lag'])
+        v = lips.verdict(P, base)
+        res['stop'] += v.pop('stop')
+        res['warn'] += v.pop('warn')
+        res['lips'] = dict(v, copy_ms=base, spots=P)
+    if ear_job is not None:
+        try:
+            e = ear_job.result()
+            res['stop'] += e.pop('stop', [])
+            res['warn'] += e.pop('warn', [])
+            res['ears'] = e
+        except Exception as e:  # noqa — не послушалось: ролик как был
+            res['ears'] = {'error': str(e)[-200:]}
+    return dict(res, secs=round(time.time() - t0, 1))
+
+
 def render(plan, work, out, vf_pre='', progress=None):
     """Монтажный план → готовый ролик 1080×1920. Возвращает итог: длина, проверка плана, сколько сегментов, время сборки."""
     import time
@@ -1775,19 +1928,30 @@ def render(plan, work, out, vf_pre='', progress=None):
     face = plan.get('face')
     # 28.12 (задача 95): картинка та же, меняется только звук — готовая картинка прошлой сборки, минута вместо двенадцати. Нет её или другой длины — собираем всё
     video, kept = os.path.join(work, 'video.mp4'), False
-    if plan.get('sound_only') and not host and plan.get('audio') != 'host' and os.path.isfile(video) and os.path.isfile(os.path.join(work, 'host_cut.mkv')):
+    was = next((q for q in (os.path.join(work, 'host_cut.wav'), os.path.join(work, 'host_cut.mkv')) if os.path.isfile(q)), None)
+    if plan.get('sound_only') and not host and plan.get('audio') != 'host' and os.path.isfile(video) and was:
         kept = abs(round(probe(video)['duration'] * FPS) - frames(total)) <= 1 and _pic_was(work) in ('', _pic_sig(plan))
     if not kept:
         with contextlib.suppress(OSError):
             os.remove(os.path.join(work, 'video.sig'))
+    hmap, pic = None, None      # откуда план берёт кадры ведущего: прямо из копии записи; сколько кадров там есть
     if kept:
-        host = os.path.join(work, 'host_cut.mkv')
+        host = was
         face = face or ((plan.get('prepared') or {}).get('face') if on('fx_v_face') else None)
     if not host:
         src = plan['host']
         prep = plan.get('prepared') or prepare(src, work, vf_pre)
         face = face or (prep.get('face') if on('fx_v_face') else None)
-        host = cut(prep['proxy'], plan.get('keep') or [[0, probe(prep['proxy'])['duration']]], os.path.join(work, 'host_cut.mkv'))
+        keep = plan.get('keep') or [[0, probe(prep['proxy'])['duration']]]
+        for old in ('host_cut.wav', 'host_cut.mkv'):
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(work, old))
+        if DIRECT and probe(prep['proxy']).get('audio'):
+            hmap, have = host_map(keep), video_frames(prep['proxy'])
+            pic = sum(max(0, min(n, have - f_)) for _a, f_, n in hmap)
+            host, hmap = cut(prep['proxy'], keep, os.path.join(work, 'host_cut.wav')), (prep['proxy'], hmap)
+        else:
+            host = cut(prep['proxy'], keep, os.path.join(work, 'host_cut.mkv'))
     infos = {host: probe(host)}
     for s in segs:
         pth = (s.get('insert') or {}).get('path')
@@ -1795,7 +1959,7 @@ def render(plan, work, out, vf_pre='', progress=None):
             if not os.path.exists(pth):
                 raise VerticalError(f'нет файла вставки: {pth}')
             infos[pth] = probe(pth)
-    hd = infos[host].get('duration') or 0
+    hd = pic / FPS if pic is not None else infos[host].get('duration') or 0      # звук короче — в конце тишина, а кадров взять негде
     trimmed = 0.0
     if hd and hd + 0.2 < total:
         end = int(hd * FPS) / FPS
@@ -1808,7 +1972,7 @@ def render(plan, work, out, vf_pre='', progress=None):
         t_h = time.time()
         try:      # 27.12: не вышло — сюжеты с плашкой, как раньше
             import hop
-            hops = hop.short_clips(plan['stories'], os.path.join(work, 'hop'))
+            hops = hop.short_clips(plan['stories'], HOP_CACHE() if HOP_CACHE else os.path.join(work, 'hop'))
             by_t = {round(float(plan['stories'][h['story']]['t0']), 3) for h in hops}
             for s in assets['stories']:
                 s['hop'] = round(s['t0'], 3) in by_t
@@ -1852,7 +2016,7 @@ def render(plan, work, out, vf_pre='', progress=None):
             said = [[w[0], w[1], mat.mask_mat(w[2])] + list(w[3:]) for w in said]
         except Exception as e:  # noqa — не вышло: ролик без писка, но собран
             print('мат не запикался:', str(e)[:300], flush=True)
-    ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
+    ctx = {'preset': preset, 'host': host, 'host_map': hmap, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
            'size': (infos[host]['w'], infos[host]['h']) if plan.get('wide') and infos[host].get('w') else None, 'ass_full': plan.get('ass'), 'ass_by': plan.get('ass_by') or {},
            'words': said, 'bleeps': bleeps,
            'cues': cues(said, **_cue_args(preset)),
@@ -1863,6 +2027,22 @@ def render(plan, work, out, vf_pre='', progress=None):
     soft = [i > 0 and trans_on and (s.get('trans') or ('fade' if s.get('insert') and s['layout'] != segs[i - 1]['layout'] and
                                                          (preset.get('transitions') or {}).get('insert_in') == 'fade' else 'cut')) != 'cut'
             for i, s in enumerate(segs)]
+    # 28.12 (задача 96): звук — рядом с картинкой, как у длинных: он считается на одном ядре, и остальные три его ждали
+    audio, snd_job, ear_job, side = os.path.join(work, 'audio.m4a'), None, None, None
+    if plan.get('audio') != 'host':
+        side = ThreadPoolExecutor(1, thread_name_prefix='sound')
+        snd_job = side.submit(build_audio, plan, ctx, total, audio, list(hops) + snd)
+        state = EARS() if EARS and LOOK and said else ''
+        if state:
+            ic_ = intro_cfg(plan, preset) or {}
+            add_ = frames(float(ic_.get('cover_s' if ic_.get('style') == 'cover' else 'stamp_s') or .8)) / FPS if ic_.get('style') in ('cover', 'stamp') else 0.0
+
+            def listen(snd_=snd_job, a=audio):
+                import lips
+                snd_.result()
+                return lips.ears(a, said, total, work, state, bleeps, add_)
+            ear_job = side.submit(listen)
+        side.shutdown(wait=False)
     # хвост растворения не должен выходить за конец ролика ведущего и быть длиннее следующего сегмента
     files, groups = [], []
     if not kept:
@@ -1871,13 +2051,9 @@ def render(plan, work, out, vf_pre='', progress=None):
             tail = d if (i + 1 < len(segs) and soft[i + 1] and float(segs[i + 1]['t1']) - float(segs[i + 1]['t0']) > d + 0.1) else 0.0
             if i + 1 < len(segs) and soft[i + 1] and not tail:
                 soft[i + 1] = False
-            f = os.path.join(work, 'seg_%03d.mp4' % i)
-            sh(seg_cmd(s, ctx, frames(L + tail) / FPS, f))
-            files.append((f, frames(L), frames(tail)))
-            if progress:
-                progress(i + 1, len(segs))
+            files.append((os.path.join(work, 'seg_%03d.mp4' % i), frames(L), frames(tail), frames(L + tail)))
         # группы по растворениям → xfade; между группами — склейка без пережатия
-        groups, cur = [], [0]
+        cur = [0]
         for i in range(1, len(segs)):
             if soft[i]:
                 cur.append(i)
@@ -1885,27 +2061,27 @@ def render(plan, work, out, vf_pre='', progress=None):
                 groups.append(cur)
                 cur = [i]
         groups.append(cur)
+        todo, at = [], 0
+        for g in groups:        # какие переходы накрывают группу: сегмент без хвоста в конце группы и одиночный — ровно своей длины, хвосты внутри съест xfade
+            n = sum(files[i][1] for i in g)
+            todo.append((g, at, n, [(frames(h['t0']), h) for h in hops if frames(h['t0']) < at + n and frames(h['t0']) + frames(h['len']) > at]))
+            at += n
+        again, left = {i for g, _a, _n, q in todo if len(g) > 1 or q for i in g}, [len(segs)]
+
+        def shoot(i):
+            sh(seg_cmd(segs[i], ctx, files[i][3] / FPS, files[i][0], VMID + ['-g', '60', '-r', str(FPS)] if i in again else None))
+            left[0] -= 1
+            if progress:
+                progress(len(segs) - left[0], len(segs))
+        with ThreadPoolExecutor(JOBS, thread_name_prefix='seg') as ex:
+            list(ex.map(shoot, range(len(segs))))
         parts = []
-        for gi, g in enumerate(groups):
-            if len(g) == 1:
+        for gi, (g, at, n, q) in enumerate(todo):
+            if len(g) == 1 and not q:
                 parts.append(files[g[0]][0])
                 continue
-            inp, fc, off, last = [], [], 0.0, '0:v'
-            for j, i in enumerate(g):
-                inp += ['-i', files[i][0]]
-                fc.append(f'[{j}:v]fps={FPS},settb=1/{FPS},format=yuv420p[s{j}]')
-            last = 's0'
-            for j in range(1, len(g)):
-                off += files[g[j - 1]][1] / FPS
-                fc.append(f'[{last}][s{j}]xfade=transition=fade:duration={d:.3f}:offset={off:.4f}[x{j}]')
-                last = f'x{j}'
-            n = sum(files[i][1] for i in g)
-            gf = os.path.join(work, 'grp_%03d.mp4' % gi)
-            sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[{last}]', '-frames:v', str(n), '-an', *VENC, gf])
-            parts.append(gf)
-        # сегмент без хвоста в конце группы и одиночный — уже ровно своей длины; хвосты внутри групп съел xfade
-        if hops:
-            parts = lay_hops(parts, [sum(files[i][1] for i in g) for g in groups], hops, work)
+            parts.append(os.path.join(work, 'grp_%03d.mp4' % gi))
+            sh(group_cmd(files, g, d, q, at, n, parts[-1]))
         lst = os.path.join(work, 'concat.txt')
         with open(lst, 'w') as f:
             for pth in parts:
@@ -1913,11 +2089,14 @@ def render(plan, work, out, vf_pre='', progress=None):
         sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', video])
         with open(os.path.join(work, 'video.sig'), 'w', encoding='utf-8') as f:
             f.write(_pic_sig(plan))
-    audio = os.path.join(work, 'audio.m4a')
     if plan.get('audio') == 'host':     # звук уже собран (шортс из длинного: чистка, писк, громкость) — берём как есть
         audio, a_info = host, {'host': True}
     else:
-        a_info = build_audio(plan, ctx, total, audio, list(hops) + snd)
+        try:
+            a_info = snd_job.result()
+        except Exception as e:  # noqa — рядом с картинкой не вышло: считаем сейчас, как раньше
+            print('звук рядом с картинкой не собрался, считаю после неё:', str(e)[:300], flush=True)
+            a_info = build_audio(plan, ctx, total, audio, list(hops) + snd)
     ic = intro_cfg(plan, preset)
     intro_res = None
     max_total = float((preset.get('rules') or {}).get('max_total_s', 179))   # YouTube Shorts — до 3:00; запись 2:55 + обложка 1 с проходит
@@ -1929,7 +2108,7 @@ def render(plan, work, out, vf_pre='', progress=None):
         try:
             png = os.path.join(work, 'gfx', 'intro_stamp.png')
             if ic['style'] == 'cover':
-                ph = None if ic.get('variant') == 'brand' else _cover_photo(plan, host, os.path.join(work, 'gfx'),
+                ph = None if ic.get('variant') == 'brand' else _cover_photo(plan, hmap[0] if hmap else host, os.path.join(work, 'gfx'),
                                                                             host_ok=(preset.get('intro') or {}).get('badge') != 'pill')
                 cover_png(png, preset, ic, _cover_lines(plan, ic), ph)
                 ic['variant'] = 'photo' if ph else 'brand'
@@ -1956,12 +2135,24 @@ def render(plan, work, out, vf_pre='', progress=None):
     sh(['ffmpeg', '-y', '-v', 'error', '-i', video, '-i', audio, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', '%.3f' % total,
         '-movflags', '+faststart', out])
     fin = probe(out)
+    seen = None
+    if LOOK and plan.get('audio') != 'host':
+        try:
+            add = float((intro_res or {}).get('seconds') or 0) if (intro_res or {}).get('style') in ('stamp', 'cover') else 0.0
+            ps = float((preset.get('plates') or {}).get('story_s', 2.6))
+            busy = [(s['t0'] + add, s['t0'] + ps + add) for s in assets.get('stories') or []] + [(h['t0'] + add, h['t0'] + h['len'] + add) for h in hops] + \
+                   [(a + add, b + add) for a, b in bleeps] + [(0.0, float((assets.get('intro') or {}).get('end') or 0) + .3)]
+            seen = final_look(out, segs, hmap, add, busy, ear_job)
+            print('готовый ролик глазами и ушами:', json.dumps({k: v for k, v in seen.items() if k in ('stop', 'warn', 'secs')}, ensure_ascii=False), flush=True)
+        except Exception as e:  # noqa — не вышло: ролик как был
+            print('готовый ролик не проверился:', str(e)[:300], flush=True)
+            seen = {'error': str(e)[:300]}
     tgt = float((preset.get('rules') or {}).get('target_s', 170))
     tol = float((preset.get('rules') or {}).get('tolerance_s', 5))
     body = fin['duration'] - float((intro_res or {}).get('seconds') or 0 if (intro_res or {}).get('style') in ('stamp', 'cover') else 0)   # длину сюжетов судим без заставки
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
-            'sound_only': kept or None,
+            'sound_only': kept or None, 'file_check': seen,
             'len_ok': (abs(body - tgt) <= tol + 1e-6 and fin['duration'] <= max_total + 0.05) if on('fx_v_len_check') else None,
             'face': ctx['face'], 'tail_trim': trimmed or None, 'intro': intro_res, 'hop': hop_info, 'scenes': scene_info, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
             'seconds': round(time.time() - t_start, 1)}

@@ -158,11 +158,14 @@ clean()
 # ---------- 5. правило 3: квота YouTube ----------
 sh = {'yt_shorts': {'s1': 'A', 's2': 'B', 's3': 'C'}}
 ep(P + 'q1', 'published', 60, sh)
-check(alerts.rule_quota(dirs, NOON, c, 'main') == 0, 'один выпуск + 3 шортса (~6 700 единиц) — тишина')
+check(alerts.rule_quota(dirs, NOON, c, 'main') == 0, 'один выпуск + 3 шортса — тишина')
 ep(P + 'q2', 'published', 30, sh)
 est = alerts.quota_estimate(NOON, c)
+check(alerts.rule_quota(dirs, NOON, c, 'main') == 0 and est['news']['uploads'] == 8 and est['news']['units'] < 1500,
+      f"два выпуска с шортсами: {est['news']['uploads']} загрузок из 100 — тишина (28.12 было ложное «8800 из 10 000»)")
+ep(P + 'q3', 'published', 20, {'yt_shorts': {f's{i}': 'V' for i in range(80)}})
 n = alerts.rule_quota(dirs, NOON, c, 'main')
-check(n == 1 and 'Квота YouTube' in outbox()[-1] and est['news']['units'] > 8000, f"два выпуска с шортсами ({est['news']['units']} единиц) — больше 80 % — срочно")
+check(n == 1 and 'Квота YouTube' in outbox()[-1] and 'роликов из 100' in outbox()[-1], 'больше 80 загрузок за сутки — срочно')
 clean()
 
 # ---------- 6. правило 14: брак монтажа ----------

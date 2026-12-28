@@ -57,6 +57,7 @@ STUDIO = [
     ('social_deep_check', 'pg', [[PY, T + 'social_deep_check.py']]),
     ('tg_stats_check', 'pg', [[PY, T + 'tg_stats_check.py']]),
     ('tidy_check', 'pg', [[PY, T + 'tidy_check.py']]),
+    ('ahead_check', 'pg', [[PY, T + 'ahead_check.py']]),   # 28.12 задача 96: «Перелёт» рисуется заранее, до записи
     ('scenedir_check', 'pg', [[PY, T + 'scenedir_check.py']]),   # 28.12 задача 94: «Режиссёр сцен» — предложения Claude, проверка по тексту, метки, откат
     ('insfix_check', 'pg', [[PY, T + 'insfix_check.py']]),   # 14.12 задача 47: ремонт вставок до записи
     ('livevideo_check', 'pg', [[PY, T + 'livevideo_check.py']]),   # 23.12 задача 76: живое видео по сюжетам — каналы, отбор, замена фото, откат
@@ -155,6 +156,9 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'vertical_phone_test',   # 24.12 задача 83: файл с телефона — две звуковые дорожки (iPhone 16), порядок дорожек
     'vertical_look_test',   # 24.12 задача 83: заголовок сюжета не ложится на лицо и карточку, длинный — мельче, режется по словам
     'vertical_chat_test',   # 24.12 задача 83: «раз, два, поехали» и «всё, стоп, выключай» в ролик не попадают
+    'fast_short_test',      # 28.12 задача 96: короткий быстрее, а ролик кадр в кадр тот же — кадры из копии, 60 к/с, копия во время скачивания, «Перелёт» заранее
+    'lips_test',            # 28.12 задача 96: губы и голос готового ролика против записи, субтитры против услышанного (lips.py)
+    'final_look_test',      # 28.12 задача 96: то же в настоящей сборке длинного и короткого — запись, где телефон начал картинку на 2 с позже звука
     'vertical_sync_test',   # 24.12 задача 83: картинка не отстаёт от звука, сколько бы планов ни было (границы планов на сетке кадров)
     'vertical_takes_test',  # 24.12 задача 83: прочитал дважды, перечитал кусок в конце — каждая фраза один раз, по порядку (takes.py)
     'folder_pair_test',      # 24.12 задача 83: перепутал папку — запись идёт в свой монтаж (/drive/pair, by_kind)
@@ -178,7 +182,7 @@ LINT = [
 
 SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}
 # сколько секунд идёт тест на GitHub (28.12) — чтобы разложить сервер монтажа по машинам поровну (--part 2/8); новых здесь нет — считаем за 20
-LONG = {'long_sync_test': 545, 'multicam_test + multicam_render_test': 357, 'hop_test': 323, 'chunk_jobs_test': 304, 'scene_times_test': 265,
+LONG = {'final_look_test': 100, 'fast_short_test': 60, 'lips_test': 65, 'long_sync_test': 545, 'multicam_test + multicam_render_test': 357, 'hop_test': 323, 'chunk_jobs_test': 304, 'scene_times_test': 265,
         'vertical_intro_test': 191, 'chunk_cuts_test': 189, 'progress_test': 185, 'hop_frames_test': 172, 'sceny_test': 142, 'short_look_test': 130,
         'steps_test': 96, 'live_video_test': 95, 'vertical_sync_test': 89, 'vertical_test': 72, 'vertical_tail_test': 65, 'vertical_bleep_test': 61,
         'vertical_phone_test': 56, 'vertical_sound_test': 46, 'cover_templates_test': 46, 'ins_look_test': 40, 'plan_ear_test': 37, 'corner_layout_test': 35,
