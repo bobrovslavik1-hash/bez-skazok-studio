@@ -75,14 +75,21 @@ def missiles(j, target, name, n, down=0, a2='UA', word='ракет', cap=None, o
     j.title(kick, None, src=src); j.mark((lon, lat), .75, 1.1, 1); j.lab((lon, lat), name.upper(), None, 0, .8, 99, 1, 58)
 
 
-def strike(j, a, name, a2='UA', b=None, bname='граница', other='RU', what=None, kick='Удар рядом с границей', src=None, cap='до границы с Россией'):
+def gap(a, other='RU'):
+    """Ближайшая точка границы страны other и сколько до неё километров."""
+    R = max(country(other)['p'], key=len); P = np.array(R, float); q = []
+    for p0, p1 in zip(P[:-1], P[1:]):
+        if abs(p0[0] - a[0]) < 9 and abs(p0[1] - a[1]) < 6:
+            for u in np.linspace(0, 1, 12): q.append(p0 + (p1 - p0) * u)
+    if not q: return None, 1e9
+    b = tuple(min(q, key=lambda p: km(p, a)))
+    return b, km(a, b)
+
+
+def strike(j, a, name, a2='UA', b=None, bname='граница', other='RU', what=None, kick='Удар рядом с границей', src=None, cap='до границы с Россией', say=None):
     """4. Карта удара с расстоянием: место, волна, линейка до границы или города."""
     if b is None:
-        R = max(country(other)['p'], key=len); P = np.array(R, float); q = []
-        for p0, p1 in zip(P[:-1], P[1:]):
-            if abs(p0[0] - a[0]) < 6 and abs(p0[1] - a[1]) < 4:
-                for u in np.linspace(0, 1, 12): q.append(p0 + (p1 - p0) * u)
-        b = tuple(min(q, key=lambda p: km(p, a)))
+        b = gap(a, other)[0]
     d = km(a, b); D = max(.020, d / 6371 * 5.2); mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
     j.kf(0, a[0] - 1, a[1] - 1, .75, .15, -.2, .5, .5); j.kf(1.45, a[0], a[1], D * 1.35, .72, -.06, .5 if j.v else .66, .55); j.kf(3.0, mid[0], mid[1], D * 1.12, .80, .07, .5 if j.v else .66, .55); j.f('drift', .03, .012); j.f('ap', 6); j.f('wo', 1, 0, 1, 1, 4, 3)
     near(j, a[0], a[1], max(130, d * 7), max(1.5, d * .052), L=.75, r=.000026 * max(1, d / 30), t0=.95); O = country(other)
@@ -94,7 +101,7 @@ def strike(j, a, name, a2='UA', b=None, bname='граница', other='RU', what
     j.mark(a, 1.15, 1.35, 1); j.lab(a, name.upper(), what, None, 1.3, 99, 1, 62); u = np.linspace(0, 1, 40)[:, None]; j.pol(np.array(a) + (np.array(b) - np.array(a)) * u, 0, 2.05, .8); j.mark(b, 2.75, .9, 2); j.lab(b, bname, None, None, 2.8, 99, 1, 42, 'SemiBold')
     T = sorted((t for t in data('towns') if 8 < km(a, (float(t[1]), float(t[2]))) < d * 3.4), key=lambda t: -float(t[3] or 0))[:4]
     for t in T: j.mark((float(t[1]), float(t[2])), 1.7, .5, 2); j.lab((float(t[1]), float(t[2])), t[0], None, None, 1.8, 99, .8, 40, 'Regular')
-    j.f('cnt', 0, round(d), 2.05, 2.85, 1, 0, 1, 0); j.text('unit', 'км', XB, 130); j.text('cap', cap, FS('SemiBold'), 50); j.tw, j.hb = 520, 500
+    j.f('cnt', 0, say or round(d), 2.05, 2.85, 1, 0, 1, 0); j.text('unit', 'км', XB, 130); j.text('cap', cap, FS('SemiBold'), 50); j.tw, j.hb = 520, 500
     j.title(kick, None, src=src); j.sound(0, 'whoosh', d=1.4, a=900, b=260, p=.6, g=.5); j.sound(1.15, 'boom', g=.9); j.sound(2.05, 'zip', d=.8, g=.3); j.sound(2.8, 'bell', n=79, g=.24)
 
 

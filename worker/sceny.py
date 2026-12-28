@@ -40,8 +40,24 @@ def sentences(t):
     return [x.strip() for x in re.split(r'(?<=[.!?…])["»”]?\s+(?=[«"A-ZА-ЯЁ0-9$€])', t) if x.strip()]
 
 
+def as_number(x):
+    """Выноска («1% в месяц» — «за бронь 100%», «32 бомбы» — «по Кубе», «165 из 197» — «сбиты») — та же цифра: число в ней, подпись под ней (28.12, задача 93).
+    Год, порядковое («5-я встреча») и выноска без подписи остаются выноской → None."""
+    lab, sub = re.sub(r'\s+', ' ', str(x.get('label') or '')).strip(), str(x.get('sub') or '').strip()
+    m = re.fullmatch(r'(\d[\d ]*) из (\d[\d ]*)', lab)
+    if m and sub:
+        a, b = (int(v.replace(' ', '')) for v in m.groups())
+        return dict(x, kind='number', number=lab, label=sub, sub='', of=[a, b]) if 1 < a <= b else None
+    n = number(lab)
+    if not n or not sub or (n['unit'] or '').startswith('-') or not (n['unit'] or n['pct'] or n['cur'] or n['scale']) and 1900 <= n['v'] <= 2100:
+        return None
+    if n['pct']:
+        return dict(x, kind='number', number=(n['pre'] + ' ' if n['pre'] else '') + n['raw'] + '%', label=((n['unit'] or '') + ' ' + sub).strip(), sub='')
+    return dict(x, kind='number', number=lab, label=sub, sub='')
+
+
 def facts(script, plan=None):
-    """Метка → данные вставки, её фраза и место сюжета. Только карта, цифра и цитата."""
+    """Метка → данные вставки, её фраза и место сюжета. Карта, цифра, цитата и выноска с числом."""
     out, geo = {}, {}
     for s in (plan or {}).get('stories') or []:
         if isinstance(s.get('si'), int):
@@ -51,12 +67,23 @@ def facts(script, plan=None):
         t = str(g.get('text') or '')
         for m in re.finditer(r'\[(\d+)\]', t):
             x = ins.get(m.group(1))
+            if x and x.get('kind') == 'callout':
+                x = as_number(x)
             if not x or x.get('kind') not in KINDS:
                 continue
             S = sentences(re.sub(r'\s*\[\d+\]', '', t[:m.start()]))
             f = {k: x.get(k) for k in ('kind', 'place', 'region', 'country', 'cc', 'lat', 'lon', 'from_place', 'from_lat', 'from_lon', 'strike', 'number', 'label', 'sub',
                                        'quote', 'person', 'kicker') if x.get(k) not in (None, '', [], False)}
-            out[m.group(1)] = dict(f, si=si, phrase=S[-1] if S else '', before=S[-2] if len(S) > 1 else '', head=str(g.get('heading') or ''), geo=geo.get(si))
+            f = dict(f, si=si, phrase=S[-1] if S else '', before=S[-2] if len(S) > 1 else '', head=str(g.get('heading') or ''), geo=geo.get(si))
+            if x.get('of'):                      # «165 из 197»: кого было 197 — из этого же сюжета («197 ударных дронов»); не сказано — остаётся выноска
+                R = next((r for q in reversed(S) for r in attack(q) if int(r[0]) == x['of'][1]), None)
+                if not R:
+                    continue
+                f['rows'] = [(str(x['of'][1]), R[1].replace(' сбили', ''), R[2], None, False), (str(x['of'][0]), f['label'], R[2], None, bool(DOWN.search(f['label'])))]
+            if f['kind'] == 'number':            # места ударов этого сюжета: «277 км от границы» — линейкой на карте, если расстояние сходится
+                f['spots'] = [(str(q.get('place')).split(',')[0].strip(), float(q['lon']), float(q['lat']), str(q.get('cc') or '').upper()) for q in
+                              [x] + [ins.get(z) or {} for z in re.findall(r'\[(\d+)\]', t)] if (q is x or q.get('kind') == 'map') and q.get('lat') and q.get('lon') and q.get('place')]
+            out[m.group(1)] = f
     return out
 
 
@@ -245,6 +272,8 @@ def rows_of(f):
     """Строки сводки удара: из фразы, а если там одна — вместе с предыдущей. Меньше двух — сводка не нужна."""
     if f['kind'] != 'number':
         return [], ''
+    if f.get('rows'):
+        return f['rows'], str(f.get('phrase') or '')
     a, one = attack(f.get('phrase')), lambda t, r: t[re.search(r'(?<!\d)' + r[0][0][:3] + r'(?=\d* )', t).start():]      # с первого числа  # noqa: E731
     if len(a) >= 2:
         return a, one(f['phrase'], a)
@@ -283,7 +312,7 @@ def scene(f, said, top=None):
             return count_(f, said, n, ic, cap, pre, raw)
     if f['kind'] == 'map':
         return map_(f, said)
-    return number_(f, said)
+    return gap_(f, said) or number_(f, said)
 
 
 def tidy(t, n=64):
@@ -377,6 +406,20 @@ def map_(f, said):
     return 'flyto', 5.6, lambda j: _m().flyto(j, lon, lat, city, a2, reg, land or None, small=small), pins, start
 
 
+def gap_(f, said):
+    """«277 км — от границы»: карта удара с линейкой до границы (28.12). Только если место удара известно, а расстояние по карте сходится со сказанным (5 %)."""
+    n = number(f.get('number'))
+    if not n or not re.match(r'(км|километр)', n['unit'] or '') or 'границ' not in (str(f.get('label')) + ' ' + str(f.get('phrase'))).lower():
+        return None
+    for name, lon, lat, cc in f.get('spots') or []:
+        other = {'RU': 'UA', 'UA': 'RU'}.get(cc)
+        if other and abs(_m().gap((lon, lat), other)[1] - n['v']) <= max(6, n['v'] * .05):
+            e = at_num(said, n['raw'])
+            return 'strike', 5.6, lambda j: _m().strike(j, (lon, lat), name, cc, other=other, kick=kick_of(f) or 'Расстояние удара', cap='от границы с ' + ('Украиной' if other == 'UA' else 'Россией'),
+                                                        say=round(n['v'])), lambda j: [(2.85, max(1.9, e))] if e else [], 0.
+    return None
+
+
 def number_(f, said):
     n = number(f.get('number'))
     if not n:
@@ -386,8 +429,9 @@ def number_(f, said):
         return None
     one = lambda j: [(j.beat(), e)] if e else []  # noqa: E731
     if n['cur'] and not n['plus'] and not n['unit'] and n['v'] < 100000:
-        big = len(n['raw']) + (4 if n['scale'] else 0)
-        return 'money', 5.2, lambda j: (_p().money(j, n['v'], n['cur'], n['scale'], lab, dec=n['dec'], kick=kick_of(f), before=n['cur'] != '₴', pre=pre), j.f('sc', min(1., 7.6 / max(1, big)))), one, 0.
+        uah = n['cur'] == '₴'                                        # «5 млрд грн», а не «5 ₴ млрд» (28.12)
+        big, unit = len(n['raw']) + (4 if n['scale'] else 0) + (3 if uah else 0), ' '.join(x for x in (n['scale'], 'грн' if uah else None) if x) or None
+        return 'money', 5.2, lambda j: (_p().money(j, n['v'], '' if uah else n['cur'], unit, lab, dec=n['dec'], kick=kick_of(f), before=not uah, pre=pre), j.f('sc', min(1., 7.6 / max(1, big)))), one, 0.
     if n['cur']:
         return None
     if n['pct'] and 0 < n['v'] <= 100 and not n['plus'] and not pre:
@@ -463,7 +507,7 @@ def job(f, words, t0, t1, d, top=None, tail=.5, vert=True):
         return None
     name, dur, draw, pins, start = r[:5]
     out = t1 - t0 + tail
-    kinds = {'missiles': 'map', 'flyto': 'map', 'route': 'map', 'number': 'num'}
+    kinds = {'missiles': 'map', 'flyto': 'map', 'route': 'map', 'strike': 'map', 'number': 'num'}
     if dur is None:
         q = str(f.get('quote'))
         dur = 1.2 + (max(1.5, min(3.2, len(q.split()) * .15)) if vert else max(1.5, len(q) / 16)) + 1.2
@@ -739,18 +783,27 @@ def long_put(edl, script, out, cache, tick=None):
     t_ = time.time()
     W = [(float(w['s'] if isinstance(w, dict) else w[0]) / 1000, float(w['e'] if isinstance(w, dict) else w[1]) / 1000, w['w'] if isinstance(w, dict) else w[2]) for w in edl.get('words') or []]
     F, skip, jobs, quiet = facts(script), [], [], {}
-    ins = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') not in FREE or i.get('hop') is not None), key=lambda i: float(i.get('at_ms') or 0))
+    ins = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') not in FREE or i.get('hop') is not None]
+    for c in [i for i in edl.get('inserts') or [] if i.get('kind') == 'callout' and i.get('hop') is None and str(i.get('marker') or '') in F]:
+        t = float(c.get('at_ms') or 0)
+        if any(float(i.get('at_ms') or 0) <= t < float(i.get('at_ms') or 0) + float(i.get('dur_ms') or 0) - 50 for i in ins if i.get('kind') != 'callout'):
+            skip.append([c.get('marker'), 'поверх другой вставки'])          # там выноской и остаётся
+        else:
+            ins.append(c)
+    ins.sort(key=lambda i: float(i.get('at_ms') or 0))
     os.makedirs(cache, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='sl_', dir=cache) as D:
         for n, it in enumerate(ins):
             f = F.get(str(it.get('marker') or ''))
-            if not f or str(it.get('kind') or '') not in KINDS or not W:
+            if not f or str(it.get('kind') or '') not in KINDS + ('callout',) or not W:
                 continue
             a, was = float(it['at_ms']) / 1000, float(it.get('dur_ms') or 5000) / 1000
             end = lambda x: (float(x['at_ms']) / 1000 - x['hop'] + (x.get('hop_len') or 4.07)) if x.get('hop') is not None else (float(x['at_ms']) + float(x.get('dur_ms') or 0)) / 1000  # noqa: E731
             lo = max([end(x) for x in ins[:n]] or [0.])                                        # раньше нельзя: там прошлая вставка
             hi = min([float(x['at_ms']) / 1000 - (x.get('hop') or 0) for x in ins[n + 1:] if float(x['at_ms']) / 1000 > a + .5] or [1e9]) - .1
             shut = max([float(x['at_ms']) / 1000 - x['hop'] + SHUT for x in ins[:n] if x.get('hop') is not None] or [0.])      # тему ещё закрывает планета перехода: сцена начинается, когда она раскроется
+            if it.get('kind') == 'callout' and a < lo:             # прошлая сцена стала длиннее — выноска ждёт её конца
+                a = lo + .05
             if a < shut:
                 a, was = shut, max(2.5, was - (shut - a))
             try:

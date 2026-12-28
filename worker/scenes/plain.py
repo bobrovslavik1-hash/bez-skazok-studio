@@ -43,14 +43,14 @@ def compare(j, a, b, na, nb, ratio, rcap, kick, title, dec=0, src=None):
 
 def money(j, v, cur, unit, cap, conv=(), dec=1, kick='Деньги', before=True, src=None, pre=None):
     """12. Деньги: монеты ложатся в стопки, сумма и во что она переводится."""
-    j.f('v', v, dec, ord({'$': '$', '€': 'e', '₴': 'h'}[cur]), 1 if before else 0); unit and j.text('unit', unit, XB, 120); j.para('cap', cap, None, 52); pre and j.text('pre', pre, FS('SemiBold'), 58); [j.text('c%d' % i, c, FS('Medium'), 46) for i, c in enumerate(conv)]; j.title(kick, None, src=src); j.f('acc', 1, .42, .08, 1, .78, .42); rng = np.random.default_rng(3)
+    j.f('v', v, dec, ord({'$': '$', '€': 'e', '₴': 'h'}[cur]) if cur else 0, 1 if before else 0); unit and j.text('unit', unit, XB, 120); j.para('cap', cap, None, 52); pre and j.text('pre', pre, FS('SemiBold'), 58); [j.text('c%d' % i, c, FS('Medium'), 46) for i, c in enumerate(conv)]; j.title(kick, None, src=src); j.f('acc', 1, .42, .08, 1, .78, .42); rng = np.random.default_rng(3)
     for i in range(26): j.sound(.35 + .2 + 2.1 * i / 26, 'coin', g=float(rng.uniform(.10, .20)), pan=float(rng.uniform(-.6, .6)), f=float(rng.uniform(.9, 1.25)))
     j.sound(2.55, 'boom', g=.6); j.sound(2.55, 'bell', n=79, g=.24)
 
 
 def percent(j, p, cap, opts, kick, title, src=None, dec=0):
     """17. Процент или опрос: сто делений, горит столько, сколько есть; рядом остальные ответы."""
-    j.f('p', p, dec); far = font(FS('SemiBold'), 44).getlength(cap) > (330 if j.v and opts else 470); j.para('cap', cap, None, 48, 860 if j.v else 760, 3 if j.v else 2, True) if far else j.text('cap', cap, FS('SemiBold'), 44); far and j.f('capy', 420 if j.v else 352); j.f('ov', *[v for _, v in opts]); [j.text('o%d' % i, n, FS('Medium'), 44) for i, (n, _) in enumerate(opts)]; j.title(kick, title, src=src, width=None if j.v else 700); j.sound(.45, 'rise', d=1.85, f0=160, f1=620, g=.22)
+    j.f('p', p, dec); opts or title or j.v or j.f('cx', .5); far = font(FS('SemiBold'), 44).getlength(cap) > (330 if j.v and opts else 470); j.para('cap', cap, None, 48, 860 if j.v else 760, 3 if j.v else 2, True) if far else j.text('cap', cap, FS('SemiBold'), 44); far and j.f('capy', 420 if j.v else 352); j.f('ov', *[v for _, v in opts]); [j.text('o%d' % i, n, FS('Medium'), 44) for i, (n, _) in enumerate(opts)]; j.title(kick, title, src=src, width=None if j.v else 700); j.sound(.45, 'rise', d=1.85, f0=160, f1=620, g=.22)
     for i in range(24): j.sound(.45 + 1.85 * (1 - (1 - i / 24) ** .5), 'tick', f=1500 + 60 * i, g=.10)
     j.sound(2.28, 'boom', g=.7); j.sound(2.28, 'bell', n=81, g=.24)
 
