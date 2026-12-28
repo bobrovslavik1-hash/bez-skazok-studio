@@ -386,6 +386,36 @@ def suggest(eid: str, ws: str = config.WORKSPACE, call=None, worker=None, ready:
     return {'id': eid, 'direction_id': e['direction_id'], 'vertical': v, 'was': script, 'script': new, 'own': own, 'pics': pics, 'no': no, 'answer': j}
 
 
+def view(r: dict) -> dict:
+    """Предложенное — коротко, для чата: что, где, сколько секунд стоит и что не прошло."""
+    return {'scenes': [{'marker': m, 'what': title(o), 'story': o['si'], 'secs': o.get('secs'), 'label': o.get('label'), 'sub': o.get('sub'), 'scene': o.get('scene'), 'after': o.get('anchor')}
+                       for m, o in r['own'].items()], 'pics': r['pics'], 'no': r['no']}
+
+
+TRY = 'scene_dir:try'
+
+
+def try_bg(eid: str = '', ws: str = config.WORKSPACE, call=None, worker=None, wait: bool = False) -> dict:
+    """Проба в фоне: что режиссёр поставил бы в сценарий eid — ничего не меняя. Claude читает сценарий, сервер монтажа пробует каждую сцену:
+    1–4 минуты, чат столько не ждёт. eid пусто — чем кончилась последняя проба."""
+    if not eid:
+        return db.get_setting(TRY, None, ws) or {'status': 'проб ещё не было'}
+    st = {'id': eid, 'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'status': 'running'}
+    db.set_setting(TRY, st, ws)
+
+    def go():
+        try:
+            out = dict(st, status='done', **view(suggest(eid, ws, call, worker)))
+        except Exception as x:  # noqa — итог пробы, а не поломка
+            out = dict(st, status='error', error=str(x)[:300])
+        db.set_setting(TRY, out, ws)
+    t = threading.Thread(target=go, name='scene-try-' + eid, daemon=True)
+    t.start()
+    if wait:
+        t.join()
+    return dict(st, note='идёт в фоне 1–4 минуты; итог — тот же вызов без episode_id')
+
+
 def _check(body: dict) -> dict:
     from . import insfix
     return insfix._worker('/scenes/check', body, timeout=180)
@@ -447,7 +477,7 @@ def undo(eid: str, ws: str = config.WORKSPACE) -> dict:
     return {'ok': True, 'removed': marks}
 
 
-NEW_SQL = """SELECT e.id, e.script->>'title' AS title, (d.format = 'vertical') AS v, coalesce((e.meta->'scene_dir'->>'tries')::int, 0) AS tries, e.meta->'scene_dir'->'answer' AS answer
+NEW_SQL = """SELECT e.id, e.script->>'title' AS title, (d.format = 'vertical') AS v, coalesce(e.meta->>'rehearsal', '') = 'true' AS reh, coalesce((e.meta->'scene_dir'->>'tries')::int, 0) AS tries, e.meta->'scene_dir'->'answer' AS answer
 FROM k_episodes e JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id
 WHERE upper(to_jsonb(d)->>'fx_scene_dir') = 'TRUE' AND upper(to_jsonb(d)->>'fx_scenes') = 'TRUE' AND e.mode IN ('sources', 'topic')
   AND e.status = ANY(CASE WHEN d.format = 'vertical' THEN ARRAY['script_ready', 'inserts_ready'] ELSE ARRAY['inserts_ready'] END)
@@ -477,7 +507,7 @@ def run_once(ws: str = config.WORKSPACE, call=None, worker=None, make=None) -> d
         return {'id': e['id'], 'error': str(x)[:300]}
     finally:
         _LOCK.release()
-    if info['n'] or info['pics']:
+    if (info['n'] or info['pics']) and not e['reh']:        # репетиция — для Claude, Алексу о ней не пишем
         L = list(info['own'].values()) + (['картинки тем на «Дальше в выпуске»: %d' % len(info['pics'])] if info['pics'] else [])
         db.notify('🎬 Живые сцены в %s: %s\nСлова текста те же. Не нравится — напиши Claude «убери сцены».' % ('короткий' if e['v'] else 'длинный', '; '.join(L)), 'episode')
     return dict(info, id=e['id'])

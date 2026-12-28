@@ -188,6 +188,20 @@ made = []
 r = S.run_once(call=ask, worker=server, make=lambda *a: made.append(a))
 check(r and r['id'] == 'sd-4' and W[-1]['vertical'] is True and not made and not r['pics'] and r['n'] == 3 and 'короткий' in NOTES[-1][0], 'короткий: карточки 9:16 рисует монтаж, фото тем не ставим', r)
 
+# проба в фоне: ничего не меняет, итог — вторым вызовом; репетиция — без сообщения Алексу
+put('sd-8')
+r = S.try_bg('sd-8', call=ask, worker=server, wait=True)
+t = S.try_bg()
+check(r['status'] == 'running' and t['status'] == 'done' and t['id'] == 'sd-8' and {x['marker'] for x in t['scenes']} == {'201', '12', '202'} and len(t['no']) == 8, 'проба в фоне: сцены и отказы с причиной', t)
+check(db.q1("SELECT script FROM k_episodes WHERE id = 'sd-8'")['script'] == SC, 'проба сценарий не трогает')
+check('сценария' in S.try_bg('sd-нет', wait=True).get('note', 'сценария') + str(S.try_bg().get('error')), 'нет такого сценария — причина, а не сбой', S.try_bg())
+db.x("DELETE FROM k_episodes WHERE id = 'sd-8'")
+put('sd-9', status='script_ready')
+db.x("UPDATE k_episodes SET direction_id = 'sd_v', meta = '{\"rehearsal\": true}' WHERE id = 'sd-9'")
+n = len(NOTES)
+r = S.run_once(call=ask, worker=server, make=draw)
+check(r and r['id'] == 'sd-9' and r['n'] == 3 and len(NOTES) == n, 'репетиция: сцены ставятся, сообщения нет', (r, NOTES[n:]))
+
 # ---------- 3. настоящая проба сцен ----------
 W_ = os.path.join(HERE, '..', '..', 'worker')
 try:

@@ -592,8 +592,7 @@ async def scenes_tool(action: str = 'status', episode_id: str = '') -> dict:
                 r = scenedir.suggest(eid)
                 if action == 'apply':
                     return {'ok': True, **scenedir.apply(r)}
-                return {'scenes': [{'marker': m, 'what': scenedir.title(o), 'story': o['si'], 'secs': o.get('secs'), 'label': o.get('label'), 'sub': o.get('sub'), 'scene': o.get('scene'), 'after': o.get('anchor')} for m, o in r['own'].items()],
-                        'pics': r['pics'], 'no': r['no']}
+                return scenedir.view(r)
             e = db.q1("SELECT id, status, script->>'title' AS title, meta->'scene_dir' AS scenes FROM k_episodes WHERE id = %s", (eid,)) if eid else None
             return e or {'last': db.q("SELECT id, status, meta->'scene_dir' AS scenes FROM k_episodes WHERE meta ? 'scene_dir' ORDER BY created_at DESC LIMIT 4")}
         except scenedir.SceneError as x:
@@ -769,7 +768,7 @@ async def live_video_tool(action: str = 'state', episode_id: str = '', settings:
     """Живое видео в выпуске (23.12, livevideo.py): после вставок сценария Студия ищет видео событий в каналах и ленте, Claude смотрит кадры
     и берёт 3 самых сильных на выпуск, по 8–15 с, вместо фото. action: state — где включено, последние прогоны, медиатека, последняя
     репетиция; rehearse — репетиция на сценарии episode_id (в фоне 3–6 минут, в выпуске ничего не меняет, нарезка — ссылкой в бот, ~8 центов);
-    run — подобрать и поставить сейчас; undo — вернуть прежние вставки; settings — показать или поменять настройки (settings={'total': 4}). who — карточки «кто это» (whois.py): кого показало бы в сценарии episode_id и какой строкой; в выпуске ничего не меняет."""
+    run — подобрать и поставить сейчас; undo — вернуть прежние вставки; settings — показать или поменять настройки (settings={'total': 4}). scenes — что предложил бы «Режиссёр сцен» (в фоне, без episode_id — итог), scenes_undo — убрать его сцены. who — карточки «кто это» (whois.py): кого показало бы в сценарии episode_id и какой строкой; в выпуске ничего не меняет."""
     if action == 'rehearse':
         return await _run(livevideo.run_bg, episode_id, True)
     if action == 'run':
@@ -778,6 +777,10 @@ async def live_video_tool(action: str = 'state', episode_id: str = '', settings:
         return {'back': await _run(livevideo.restore, episode_id)}
     if action == 'who':
         return await _run(livevideo.who_try, episode_id)
+    if action == 'scenes':              # 28.12: чат, открытый до выкладки, новых инструментов не видит — проба режиссёра сцен и отсюда
+        return await _run(scenedir.try_bg, episode_id.strip())
+    if action == 'scenes_undo':
+        return await _run(scenedir.undo, episode_id.strip())
     if action == 'settings':
         return await _run(livevideo.set_cfg, settings or {})
     return await _run(livevideo.state)
