@@ -78,6 +78,9 @@ fi
 HS=$DIR/.host-storage-at
 if [ ! -f "$HS" ] || [ $(( $(date +%s) - $(stat -c %Y "$HS" 2>/dev/null || echo 0) )) -ge 3600 ]; then
   touch "$HS"
+  # 28.12 (задача 96): в день с шестью выкладками кэш сборки доходил до 13 ГБ и ждал суток. Сверх слоёв, что стоят в работающих образах, держим не больше 4 ГБ;
+  # старое уходит первым, следующая сборка берёт apt и pip из готового образа, как раньше. Не понял ключ (другой Docker) — ничего не делаем.
+  docker builder prune -f --max-used-space 4GB >/dev/null 2>&1 || true
   (
     cd "$DIR" || exit 0
     DF=$(df -B1 --output=size,used,avail / 2>/dev/null | tail -n 1 | awk '{printf "{\"total\":%s,\"used\":%s,\"free\":%s}", $1, $2, $3}')
