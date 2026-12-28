@@ -4650,16 +4650,18 @@ def clear_lower(ins, near):
     return out
 
 
-CORNER_FACE = .04      # карточка в углу закрывает больше этой доли лица — переносим
+CORNER_FACE = .025      # карточка в углу закрывает больше этой доли головы — переносим
 
 
 def corner_faces(raw, ins, keep, gaps):
-    """Карточка в углу не закрывает лицо (28.12, проба на выпуске 25.12: ведущий наклонился к камере, карточка легла на щёку). Смотрим три кадра записи под
-    каждой карточкой: мешает справа — ставим слева, мешает и там — обычная карточка с ведущим в окошке. Меняет ins; → [[метка, куда]]."""
+    """Карточка в углу не закрывает голову (28.12, пробы на выпуске 25.12: ведущий сидит правее середины и наклоняется к камере — карточка ложилась на волосы и щёку).
+    Смотрим пять кадров записи под каждой карточкой. Мешает справа — все карточки выпуска ставим слева: сторона одна на выпуск; мешает и там — обычная карточка с
+    ведущим в окошке. Меняет ins; → [[метка, куда]]."""
     C, out = [it for it in ins if it.get('layout') == 'corner'], []
     if not C or not os.path.isfile(FACE_MODEL):
         return out
     import cv2
+    U = (.08, .3, .5, .7, .92)
 
     def look(q):
         it, u = q
@@ -4672,27 +4674,33 @@ def corner_faces(raw, ins, keep, gaps):
         if f is None or not len(f):
             return None
         x, y, fw, fh = (float(v) * W / 640 for v in max(f, key=lambda r: r[2] * r[3])[:4])
-        return (x - fw * .08, y - fh * .10, x + fw * 1.08, y + fh)
+        return (x - fw * .12, y - fh * .35, x + fw * 1.12, y + fh)      # с волосами
     with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1)), thread_name_prefix='corner') as ex:
-        F = list(ex.map(look, [(it, u) for it in C for u in (.12, .5, .88)]))
+        F = list(ex.map(look, [(it, u) for it in C for u in U]))
+    R, L, ok_ = [], [], []
     for n, it in enumerate(C):
         try:
             pr = probe(it['path'])
             cw, ch, cx, cy = corner_geom(pr['width'], pr['height'])
         except Exception:  # noqa — размера нет: как раньше
             continue
-        B = [b for b in F[n * 3:n * 3 + 3] if b]
+        B = [b for b in F[n * len(U):(n + 1) * len(U)] if b]
 
         def over(x0):
             return max([max(0, min(b[2], x0 + cw) - max(b[0], x0)) * max(0, min(b[3], cy + ch) - max(b[1], cy)) / max(1, (b[2] - b[0]) * (b[3] - b[1])) for b in B] or [0])
-        if over(cx) <= CORNER_FACE:
-            continue
-        if over(CORNER_PAD) <= CORNER_FACE:
-            it['corner_x'] = CORNER_PAD
-            out.append([it.get('marker'), 'слева'])
-        else:
+        ok_.append(it)
+        R.append(over(cx))
+        L.append(over(CORNER_PAD))
+    if not ok_ or max(R) <= CORNER_FACE:
+        return out
+    left = sum(L) < sum(R)
+    for it, r, l in zip(ok_, R, L):
+        if (l if left else r) > .06:
             it['layout'] = 'full_pip'
             out.append([it.get('marker'), 'с окошком'])
+        elif left:
+            it['corner_x'] = CORNER_PAD
+            out.append([it.get('marker'), 'слева'])
     return out
 
 

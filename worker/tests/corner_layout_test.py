@@ -117,6 +117,11 @@ for what, f, res, where in (('лицо по центру — карточка н
     got = app.corner_faces(raw, I, keep_, [])
     check('угол: ' + what, got == res and (I[0]['layout'], I[0].get('corner_x')) == where and I[1]['layout'] == 'full', (got, I[0]))
 face[:] = [430, 20, 120, 160]
+I = [dict(edl['inserts'][0], marker=m) for m in 'аб']
+check('угол: сторона одна на выпуск', app.corner_faces(raw, I, keep_, []) == [['а', 'слева'], ['б', 'слева']] and all(i['corner_x'] == app.CORNER_PAD for i in I), I)
+face[:] = [321, 95, 80, 110]          # волосы у самой карточки: меньше 2,5 % — не трогаем
+check('угол: чуть задела волосы — на месте', app.corner_faces(raw, [dict(edl['inserts'][0])], keep_, []) == [], 0)
+face[:] = [430, 20, 120, 160]
 r = app.do_render_safe(ep, dict(edl))
 f3 = frame(fin, 4.0, os.path.join(tmp, 'f3.png'))
 left = tuple(int(v) for v in (app.CORNER_PAD * sx + 60, cy * sy + 60, (app.CORNER_PAD + cw) * sx - 60, (cy + ch) * sy - 60))

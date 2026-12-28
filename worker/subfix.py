@@ -131,16 +131,24 @@ ONE = set('аивскоуябж')      # слова из одной буквы
 CYR = str.maketrans('abcehkmoptxy', 'авсенкмортху')
 
 
-def stutter(ws):
-    """Запинка перед словом: «Ф Финляндия», «П Президент», «И Итак», «А А» — на экране её нет (голос не трогаем). → (слова, сколько)"""
+def stutter(ws, say=()):
+    """Запинка перед словом: «Ф Финляндия», «П Президент», «И Итак», «А А» — на экране её нет (голос не трогаем). То же с началом фразы заново:
+    «говорит: настоящее… «В настоящее время» — если в сценарии стоит «в настоящее», а такого повтора нет («день в день» остаётся). → (слова, сколько)"""
     core = lambda t: re.sub(r'^\W+|\W+$', '', t).lower().translate(CYR)  # noqa: E731
+    S = [norm(t) for t in tokens(say or [])]
+    two, three = set(zip(S, S[1:])), set(zip(S, S[1:], S[2:]))
     out, n, start = [], 0, None
     for i, (a, b, t) in enumerate(ws):
         c, x = core(t), core(ws[i + 1][2]) if i + 1 < len(ws) else ''
+        gap = ws[i + 1][0] - b if i + 1 < len(ws) else 9e9
         # «О Обломки» — тоже запинка: перед «о» говорят «об»
-        if (len(c) == 1 and c.isalpha() and x[:1] == c and (c not in ONE or c == 'о' or x == c or (c, x) == ('и', 'итак'))
-                and ws[i + 1][0] - b < 1500):
-            n, start = n + 1, a if start is None else start
+        one = len(c) == 1 and c.isalpha() and x[:1] == c and (c not in ONE or c == 'о' or x == c or (c, x) == ('и', 'итак')) and gap < 4000
+        again = False
+        if i + 2 < len(ws) and ws[i + 2][0] - a < 1600:
+            q = [norm(w[2]) for w in ws[i:i + 3]]
+            again = q[0] == q[2] and len(q[0]) >= 4 and 0 < len(q[1]) <= 2 and (q[1], q[2]) in two and tuple(q) not in three
+        if one or again:
+            n, start = n + 1, (a if start is None else start) if gap < 700 else None      # после паузы (переход между темами) слово — со своего места
             continue
         out.append([a if start is None else start, b, t])
         start = None
@@ -189,7 +197,7 @@ def fix(words, say, max_run=4):
             n += 1
         else:
             out += run
-    out, m = stutter(polish(out, say))
+    out, m = stutter(polish(out, say), say)
     return out, n + m
 
 
