@@ -10,7 +10,8 @@ clean(q) → заказ с проверенными полями или None;  s
 import re
 
 NAMES = {'poll': 'percent', 'compare': 'compare', 'time': 'time', 'steps': 'steps', 'points': 'map', 'weather': 'map', 'energy': 'map', 'border': 'map', 'growth': 'growth',
-         'scale': 'scale', 'orbit': 'orbit', 'atom': 'atom', 'cut': 'cut'}
+         'scale': 'scale', 'orbit': 'orbit', 'atom': 'atom', 'cut': 'cut', 'person': 'person', 'doc': 'doc', 'before': 'ba'}
+PICS = {'person': ('photo',), 'doc': ('photo',), 'before': ('a', 'b')}      # чьи картинки нужны сцене: метки вставок этого же выпуска (файлы подставит sceny, готовит pics.py)
 PLANETS = {'луна': 0, 'земля': 1, 'нептун': 2, 'юпитер': 3}
 
 
@@ -55,6 +56,13 @@ def region(name, a2='UA'):
     if len(k) < 4 or len(R) != 1:
         raise ValueError('область: %s' % name)
     return R[0]
+
+
+def mark(v):
+    m = re.fullmatch(r'\[?(\d{1,4})\]?', str(v if v is not None else '').strip())
+    if not m:
+        raise ValueError('метка: %s' % v)
+    return m.group(1)
 
 
 def pairs(q, lo, hi, key='items'):
@@ -117,6 +125,13 @@ def clean(q):
             return dict(r, name=line(q.get('name'), 14), p=p, n=n, shells=sh) if sum(sh) == p and len(sh) <= 7 else None
         if t == 'cut':
             return dict(r, items=[(line(a, 22), line(b, 26)) for a, b, *_ in pairs(q, 2, 4)])
+        if t == 'person':
+            I = [line(x, 44) for x in q.get('items') or []]
+            return dict(r, photo=mark(q.get('photo')), name=line(q.get('name'), 30), role=line(q.get('role'), 64), items=I) if len(I) <= 3 else None
+        if t == 'doc':
+            return dict(r, photo=mark(q.get('photo')), cap=line(q.get('cap'), 40, False))
+        if t == 'before':
+            return dict(r, a=mark(q.get('a')), b=mark(q.get('b')), la=line(q.get('la') or 'Было', 12), lb=line(q.get('lb') or 'Стало', 12), la2=line(q.get('la2'), 26), lb2=line(q.get('lb2'), 26)) if mark(q.get('a')) != mark(q.get('b')) else None
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, StopIteration):
         pass
     return None
@@ -214,13 +229,15 @@ def keys(q):
         return [('%.*f' % (q['dec'], v)).replace('.', ',') for v in (q['a'], q['b'])]
     if t == 'time':
         return [a if re.search(r'\d', a) else b for a, b in I]
+    if t == 'person':
+        return I
     return list(q['states']) if t == 'energy' else [str(q['km'])] if t == 'border' and q['km'] else [x[0] for x in I] if t in ('steps', 'points', 'weather') else []
 
 
 def span(q, W):
     """Слова выпуска вокруг метки → (секунда первого названного, конец последнего) — или None, если названо меньше двух строк."""
     import sceny
-    if not W:
+    if not W or q['t'] in PICS:
         return None
     said, frm, T = sceny.Said(W, W[0][0], W[-1][1]), 0, []
     for k in keys(q):
@@ -275,4 +292,14 @@ def scene(q, said, kick=None):
         return 'orbit', 6.0, lambda j: P.orbit(j, q['items'], k or 'Космос', q['title'], r=1 + min(.35, max(.05, q['h'] / 6371))), lambda j: [], 0.
     if t == 'atom':
         return 'atom', 5.5, lambda j: P.atom(j, q['name'], q['p'], q['n'], q['shells'], k or 'Из чего это'), lambda j: [], 0.
+    if t in PICS:
+        import pics
+        F = [(q.get('files') or {}).get(q[x]) for x in PICS[t]]
+        if t == 'person':
+            ph = pics.portrait(F[0])
+            return 'person', 2.6 + .28 * n + 1.4, lambda j: P.person(j, ph, q['name'], q['role'], q['items'], k or 'Кто это'), lambda j: on(said, keys(q), [1.35 + .28 * i for i in range(n)]), 0.
+        if t == 'doc':
+            im, box, letters = pics.sheet(F[0])
+            return 'doc', 2.7 + max(1.6, letters / 15), lambda j: (P.doc(j, im, box, k or 'Документ', q['title'], q['cap']), setattr(j, 'more', letters)), lambda j: [], 0.
+        return 'ba', 5.4, lambda j: P.before(j, pics.wide(F[0], j.W, j.H), pics.wide(F[1], j.W, j.H), q['la'], q['la2'], q['lb'], q['lb2'], k or 'Было и стало', q['title']), lambda j: [], 0.
     return 'cut', 5.5, lambda j: P.cutaway(j, q['items'], k or 'Что внутри', q['title']), lambda j: [], 0.

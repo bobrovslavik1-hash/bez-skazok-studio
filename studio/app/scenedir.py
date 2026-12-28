@@ -17,6 +17,7 @@ import logging
 import re
 import threading
 import time
+import urllib.parse
 
 from psycopg.types.json import Jsonb
 
@@ -29,8 +30,10 @@ FIRST = 201                      # 101–140 — заставки сюжетов
 OWN = ('callout', 'number', 'map', 'quote', 'card', 'icon')                     # своя графика: на её месте может стоять сцена
 PIC = ('source_media', 'screenshot', 'wikimedia', 'post', 'video')              # чужое: не трогаем и вплотную не ставим
 DATA = ('steps', 'time', 'compare', 'poll', 'points', 'weather', 'energy', 'growth')
+PICT = {'person': ('photo',), 'doc': (), 'before': ('a', 'b')}                  # сцены с настоящей картинкой этого же сюжета — только в длинном; в скобках — поля с номерами меток
 NAME = {'steps': 'схема', 'time': 'хроника', 'compare': 'сравнение', 'percent': 'проценты', 'poll': 'опрос', 'points': 'точки на карте', 'weather': 'погода', 'energy': 'карта без света', 'growth': 'график',
-        'number': 'число', 'count': 'счётчик', 'money': 'деньги', 'tally': 'сводка', 'strike': 'удар с расстоянием', 'flyto': 'полёт к месту', 'missiles': 'ракеты', 'route': 'маршрут', 'quote': 'цитата', 'border': 'граница'}
+        'number': 'число', 'count': 'счётчик', 'money': 'деньги', 'tally': 'сводка', 'strike': 'удар с расстоянием', 'flyto': 'полёт к месту', 'missiles': 'ракеты', 'route': 'маршрут', 'quote': 'цитата', 'border': 'граница',
+        'person': 'персона', 'doc': 'документ', 'before': 'было — стало', 'ba': 'было — стало'}
 SYSTEM = 'Ты — режиссёр монтажа новостного выпуска. Отвечаешь только одним объектом JSON, без пояснений.'
 RULES = """Ведущий читает текст в камеру, поверх стоят вставки: метка [N] — место, где вставка начинается. Выбери места для ЖИВЫХ СЦЕН — анимации, которую программа рисует по данным из текста, а моменты ставит на слова ведущего.
 
@@ -44,12 +47,17 @@ RULES = """Ведущий читает текст в камеру, поверх 
 - {"t":"growth","title":"до 28 знаков","unit":"грн","items":[["сен",41.2],["окт",41.5],["ноя",42.1],["дек",43]]} — ряд из четырёх и больше чисел по датам.
 - без scene — одно сильное число: label — число с единицей до 14 знаков («15 локаций», «12%», «5 млрд грн», «165 из 197»), sub — подпись до 36 знаков («с попаданиями»).
 
+{pict}
 ПРАВИЛА:
 1. Только то, что сказано в ЭТОМ ЖЕ сюжете. Ни одного числа, имени или факта от себя; считать и округлять нельзя.
 2. after — от трёх до восьми слов подряд, дословно из текста (без меток), после которых сцена начинается: последнее слово — то, на котором показывать (само число, последний шаг, вторая дата). В тексте такое место должно быть одно.
 3. Сцене нужно время: число — 3 с, хроника и схема — 8–10 с. Не ставь её вплотную к метке «чужое» (фото, видео, скрин): между ними не меньше девяти слов. На метку «своя карточка» сцену можно поставить вместо неё: тогда marker — её номер, after не нужен.
 4. Сначала — самое сильное место ПЕРВОГО сюжета{first}, потом остальные. Всего — не больше {n}. Нет хороших мест — меньше, пустой список тоже годится. Не больше двух сцен одного шаблона.
 5. Убитые и раненые — спокойно: число или хроника, без восклицаний. Подписи — по-русски, коротко, без точки в конце."""
+PICTURES = """- {"t":"person","photo":"9","name":"Имя Фамилия","role":"должность, до 60 знаков","items":["факт до 40 знаков", …]} — «Кто это»: человек, о котором сюжет, и до трёх фактов о нём из текста; photo — номер чужой метки этого же сюжета, на которой его фото (видно по подписи).
+- {"t":"doc","title":"до 28 знаков"} — «Документ»: скрин статьи оживает, камера сама находит в нём выделенную фразу. Ставится только на метку «скрин»: marker — её номер, after не нужен. Не больше двух — там, где важен сам текст документа.
+- {"t":"before","a":"21","b":"22","la":"Было","la2":"24 декабря","lb":"Стало","lb2":"28 декабря","title":"до 28 знаков"} — два снимка одного места, до и после; a и b — номера чужих меток этого сюжета. Только если по подписям ясно, что место одно.
+"""
 TEASE = """
 6. teaser: в первом сюжете есть перечисление «Дальше в выпуске…» — на каждую названную тему (до трёх) поставь картинку этой темы из списка ФОТО: after — слова этой темы в перечислении, marker — номер фото. Нет перечисления или подходящего фото — пустой список."""
 FORM = '{"scenes":[{"story":0,"after":"…","marker":"","label":"…","sub":"…","scene":{…},"why":"до 8 слов"}]TEASER}'
@@ -79,7 +87,7 @@ def prompt(script: dict, vertical: bool, c: dict, photos: dict | None = None) ->
     ins, L = by_marker(script), []
     n = c['short' if vertical else 'long']
     tease = TEASE if photos else ''
-    L.append(RULES.replace('{n}', str(n)).replace('{first}', '' if vertical else ' (в нём — две, если есть где)') + tease)
+    L.append(RULES.replace('{n}', str(n)).replace('{first}', '' if vertical else ' (в нём — две, если есть где)').replace('{pict}', '' if vertical else PICTURES) + tease)
     if vertical:
         L.append('Ролик вертикальный, 2:50: сцена стоит не дольше 5 с — схема и хроника не подходят, лучше числа, проценты и сравнение.')
     for si, g in enumerate(script.get('segments') or []):
@@ -92,7 +100,9 @@ def prompt(script: dict, vertical: bool, c: dict, photos: dict | None = None) ->
             if k in OWN:
                 has.append('[%s] своя карточка: %s' % (m, ' · '.join(str(x[q])[:70] for q in ('number', 'label', 'sub', 'place', 'quote') if x.get(q)) or k))
             elif k:
-                has.append('[%s] чужое' % m if k in PIC else '[%s] надпись' % m)
+                cap = str(x.get('source_title') or x.get('anchor') or '').strip()[:90]
+                has.append('[%s] чужое%s%s' % (m, ', скрин' if k == 'screenshot' else ', фото' if k in ('source_media', 'wikimedia') else '', ': «%s»' % cap if cap and not vertical else '') if k in PIC else
+                           '[%s] надпись%s' % (m, ': %s — %s' % (x.get('label'), x.get('sub')) if x.get('label') and x.get('sub') and not vertical else ''))
         L.append('Стоит: ' + ('; '.join(has) or 'ничего'))
     if photos:
         L.append('\nФОТО: ' + '; '.join('[%s] сюжет «%s»' % (m, w) for m, w in photos.items()))
@@ -175,16 +185,58 @@ def said(order: dict, text: str) -> str | None:
     return None
 
 
+# как фамилия пишется в адресе снимка: где латиница не буква в букву
+LATIN = {'трамп': 'trump', 'фицо': 'fico', 'макрон': 'macron', 'мерц': 'merz', 'байден': 'biden', 'вэнс': 'vance', 'рубио': 'rubio', 'маск': 'musk', 'рютте': 'rutte', 'вучич': 'vucic', 'туск': 'tusk', 'навроцкий': 'nawrock', 'ермак': 'yermak',
+         'уиткофф': 'witkoff', 'виткофф': 'witkoff', 'келлог': 'kellogg', 'хегсет': 'hegseth', 'кушнер': 'kushner', 'нетаньяху': 'netanyahu', 'маккейн': 'mccain', 'фон дер ляйен': 'leyen', 'каллас': 'kallas', 'мелони': 'meloni', 'санчес': 'sanchez'}
+ABC = dict(zip('абвгдежзийклмнопрстуфхцчшщъыьэюяіїєґ', 'a b v g d e zh z i i k l m n o p r s t u f kh ts ch sh shch _ y _ e yu ya i i e g'.replace('_', '').split(' ')))
+
+
+def named(name: str, x: dict) -> bool:
+    """Сам снимок подписан этой фамилией: она в адресе файла. Заголовка статьи мало — на фото в ней может быть кто угодно, а чужое лицо под именем хуже, чем никакого."""
+    w = name.lower().replace('ё', 'е').split()[-1]
+    lat = LATIN.get(w) or ''.join(ABC.get(q, q) for q in w)
+    u = re.sub(r'[^a-zа-я]', '', urllib.parse.unquote(str(x.get('media_url') or '').rsplit('?', 1)[0].rsplit('/', 1)[-1]).lower())
+    return any(len(q) >= 4 and q[:max(4, len(q) - 2)] in u for q in (lat, w))
+
+
+def near_text(t: str, text: str) -> bool:
+    """Подпись — своими словами, но о том же: больше половины длинных слов есть в сюжете."""
+    low, W = text.lower().replace('ё', 'е'), re.findall(r'[а-яa-z]{5,}', t.lower().replace('ё', 'е'))
+    return not W or sum(w[:5] in low for w in W) >= .55 * len(W)
+
+
+def picture(sc: dict, si: int, S: list, ins: dict) -> dict:
+    """Сцена с настоящим фото: снимки — из этого же сюжета, имя — как подписан сам снимок, должность — как в надписи сюжета."""
+    t, here = str(S[si].get('text') or ''), re.findall(r'\[(\d+)\]', str(S[si].get('text') or ''))
+    for k in PICT[sc['t']]:
+        m = re.sub(r'\D', '', str(sc.get(k) or ''))
+        if m not in here or str((ins.get(m) or {}).get('kind') or '') not in ('source_media', 'wikimedia'):
+            raise SceneError('нет такого фото в сюжете: %s' % (m or '?'))
+        sc = dict(sc, **{k: m})
+    if sc['t'] == 'person':
+        nm = str(sc.get('name') or '').strip()
+        if len(nm.split()) < 2 or not named(nm, ins[sc['photo']]):
+            raise SceneError('на снимке [%s] не подписано, что это %s' % (sc['photo'], nm[:30]))
+        low = next((x for x in (ins.get(m) or {} for m in here) if x.get('kind') == 'lower' and x.get('sub') and str(x.get('label') or '').split()[-1:] == nm.split()[-1:]), None)
+        sc = dict(sc, items=[str(q) for q in sc.get('items') or []][:3], **({'role': str(low['sub'])} if low else {}))
+        for q in [sc.get('role') if not low else '', *sc['items']]:
+            if not near_text(str(q or ''), t):
+                raise SceneError('в сюжете не сказано: «%s»' % str(q)[:50])
+    return sc
+
+
 def order_of(o: dict, script: dict, vertical: bool, c: dict) -> dict:
     """Предложение Claude → {'si', 'pos' | 'marker', 'label', 'sub', 'scene'}; не годится — SceneError с причиной."""
     S, ins = script.get('segments') or [], by_marker(script)
     sc = o.get('scene') if isinstance(o.get('scene'), dict) and o['scene'].get('t') else None
-    if sc and sc['t'] not in DATA:
+    if sc and sc['t'] not in DATA and (vertical or sc['t'] not in PICT):
         raise SceneError('нет шаблона ' + str(sc['t'])[:20])
     lab, sub, mk = (re.sub(r'\s+', ' ', str(o.get(k) or '')).strip(' .') for k in ('label', 'sub', 'marker'))
+    if sc and sc['t'] == 'doc' and not mk:
+        raise SceneError('«Документ» ставится только на скрин')
     if mk:
         x = ins.get(re.sub(r'\D', '', mk)) or {}
-        if str(x.get('kind') or '') not in OWN or not sc:
+        if str(x.get('kind') or '') not in (OWN if not sc or sc['t'] != 'doc' else ('screenshot',)) or not sc or sc['t'] in ('person', 'before'):
             raise SceneError('на метке %s сцену не поставить' % mk[:6])
         mk = str(x['marker'])
         si = next((i for i, g in enumerate(S) if '[%s]' % mk in str(g.get('text') or '')), None)
@@ -205,7 +257,11 @@ def order_of(o: dict, script: dict, vertical: bool, c: dict) -> dict:
         if not sc:
             raise SceneError('подпись: «%s» — «%s»' % (lab[:24], sub[:44]))
         lab, sub = brief(sc.get('kick') or sc.get('title') or NAME[sc['t']], 16), ''
-    bad = said({'label': lab, 'sub': sub, 'scene': sc or {}}, t)
+    if sc and sc['t'] in PICT:
+        sc = picture(sc, si, S, ins)
+        if sc['t'] == 'person':                    # запасная карточка — имя и должность
+            lab, sub = sc['name'] if len(sc['name']) <= 16 else brief(sc['name'].split()[-1], 16), brief(sc['role'], 36)
+    bad = said({'label': lab, 'sub': sub, 'scene': {k: v for k, v in (sc or {}).items() if k not in PICT.get((sc or {}).get('t'), ())}}, t + ' ' + ' '.join(str((ins.get(m) or {}).get('sub') or '') for m in re.findall(r'\[(\d+)\]', t)))
     if bad:
         raise SceneError('в сюжете не сказано: ' + bad)
     a, b = words_to(t, pos, ins)
@@ -319,7 +375,8 @@ def suggest(eid: str, ws: str = config.WORKSPACE, call=None, worker=None, ready:
             tease.append({'from': m, 'pos': pos, 'anchor': str(o.get('after') or '')[:120]})
     new, own, pics = build(script, orders, tease)
     if own:                         # проба на сервере монтажа: встаёт ли, успевают ли прочитать, ровно ли надписи
-        r = (worker or _check)({'script': new, 'markers': list(own), 'vertical': v}).get('markers') or {}
+        files = {} if v else {str(q['marker']): q['path'] for q in db.q("SELECT marker, path FROM k_inserts WHERE episode_id = %s AND status = 'ok' AND coalesce(path, '') <> ''", (eid,))}
+        r = (worker or _check)({'script': new, 'markers': list(own), 'vertical': v, 'files': files}).get('markers') or {}
         bad = [m for m in own if not (r.get(m) or {}).get('ok')]
         for m in bad:
             no.append([str((own[m].get('scene') or {}).get('t') or own[m].get('label')), str((r.get(m) or {}).get('why') or 'сервер монтажа не проверил')[:120]])

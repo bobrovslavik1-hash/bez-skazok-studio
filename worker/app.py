@@ -4764,13 +4764,15 @@ def do_hop_check(b):
 
 
 def do_scenes_check(b):
-    """Проба живых сцен до записи (28.12, задача 94): b — script, markers, vertical. Координаты картам — как при сборке. → {метка: ok, сцена, секунд или почему нет}."""
+    """Проба живых сцен до записи (28.12, задача 94): b — script, markers, vertical, files {метка: файл вставки}. Координаты картам — как при сборке. → {метка: ok, сцена, секунд или почему нет}."""
     import sceny
     sc = b.get('script') or {}
     if not isinstance(sc, dict) or not sc.get('segments'):
         return {'error': 'нет сценария'}
     geo_fill(sc)
-    return {'ok': True, 'markers': sceny.rehearse(sc, b.get('markers') or [], bool(b.get('vertical')))}
+    home = os.path.realpath(MEDIA) + os.sep
+    files = {str(k): str(p) for k, p in (b.get('files') or {}).items() if os.path.realpath(str(p)).startswith(home)}
+    return {'ok': True, 'markers': sceny.rehearse(sc, b.get('markers') or [], bool(b.get('vertical')), files)}
 
 
 @app.post('/scenes/check')

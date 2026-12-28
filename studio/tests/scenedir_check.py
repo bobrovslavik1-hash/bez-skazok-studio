@@ -64,6 +64,40 @@ check(S.without(new, ['201', '12', '202', '203']) == dict(copy.deepcopy(SC)), '�
 p = S.prompt(SC, False, S.CFG, {'11': 'Бронь 100%'})
 check('[1] чужое' in p and '[12] своя карточка: 1% в месяц · за бронь 100%' in p and 'ФОТО: [11]' in p and '{n}' not in p and '{first}' not in p and 'TEASER' not in p and 'не больше 6' in p and 'teaser' in p and 'teaser' not in S.prompt(SC, True, S.CFG), 'запрос: что стоит, чужое не трогать, фото тем — только длинному')
 
+# сцены с настоящей картинкой: персона, документ, было — стало (28.12)
+PT = ('Сергей Лавров дал интервью ТАСС [6]. На постоянное прекращение огня Москва не пойдёт, пишет Киев индепендент [7]. Это пересказывает и РБК-Украина [9]. Он говорит о «прочном» мире, и на это ссылаются все [10]. '
+      'Слова министра прозвучали за сутки до встречи в Женеве, а сам он туда не поедет и отправит заместителя, об этом объявили вечером в Москве.')
+PS = {'title': 'Лавров', 'segments': [{'heading': 'Лавров', 'text': PT}], 'inserts': [
+    {'marker': '6', 'kind': 'lower', 'label': 'Сергей Лавров', 'sub': 'глава МИД России'}, {'marker': '7', 'kind': 'screenshot', 'source_title': 'Лавров сказал'},
+    {'marker': '9', 'kind': 'source_media', 'source_title': 'Росія не піде, - Лавров', 'media_url': 'https://www.rbc.ua/static/img/_/l/_lavrov_gettyimages_2193343020_1300x820.jpg?w=1'},
+    {'marker': '10', 'kind': 'source_media', 'source_title': 'Лавров и мир', 'media_url': 'https://cdn4.telesco.pe/file/WGYelEj8LIUky.jpg'}]}
+WHO = {'story': 0, 'after': 'прозвучали за сутки до встречи в Женеве', 'scene': {'t': 'person', 'photo': '[9]', 'name': 'Сергей Лавров', 'role': 'министр', 'items': ['в Женеву не поедет', 'отправит заместителя']}}
+
+
+def why(o, vert=False):
+    try:
+        S.order_of(o, PS, vert, S.CFG)
+    except S.SceneError as x:
+        return str(x)
+    return ''
+
+
+who = lambda **k: dict(WHO, scene=dict(WHO['scene'], **k))  # noqa: E731
+o = S.order_of(WHO, PS, False, S.CFG)
+check(o['scene']['photo'] == '9' and o['scene']['role'] == 'глава МИД России' and (o['label'], o['sub']) == ('Сергей Лавров', 'глава МИД России'), 'персона: должность — из надписи сюжета, запасная карточка — имя и должность', o)
+check('не подписано' in why(who(photo='10')) and 'не подписано' in why(who(name='Иван Петров')) and 'нет такого фото' in why(who(photo='7')) and 'не сказано' in why(who(items=['родился в Тбилиси, окончил институт'])) and 'нет шаблона' in why(WHO, True),
+      'чужое фото, чужое имя, выдуманный факт, короткий — нет', [why(who(photo='10')), why(who(name='Иван Петров')), why(who(photo='7')), why(who(items=['родился в Тбилиси, окончил институт'])), why(WHO, True)])
+check([S.named(n, {'media_url': u}) for n, u in (('Дональд Трамп', 'https://x.org/a/donald-trump-2.jpg'), ('Роберт Фицо', 'https://x.org/Robert_Fico_2024.jpg?x=1'), ('Владимир Зеленский', 'https://x.org/zelenskyy.webp'), ('Ангела Меркель', 'https://x.org/merz.jpg'), ('Ким', 'https://x.org/kim.jpg'))]
+      == [True, True, True, False, False], 'фамилия в адресе снимка: латиницей и как принято писать')
+doc = {'marker': '7', 'scene': {'t': 'doc', 'title': 'Москва не пойдёт'}}
+check(S.order_of(doc, PS, False, S.CFG)['marker'] == '7' and 'только на скрин' in why({'story': 0, 'after': WHO['after'], 'scene': {'t': 'doc'}}) and 'не поставить' in why(dict(doc, marker='9')) and 'нет шаблона' in why(doc, True), 'документ — только на своём скрине', why(dict(doc, marker='9')))
+two = {'story': 0, 'after': WHO['after'], 'scene': {'t': 'before', 'a': '9', 'b': '10', 'la2': 'вчера', 'lb2': 'сегодня', 'title': 'Москва'}}
+check(S.order_of(two, PS, False, S.CFG)['scene']['b'] == '10' and 'нет такого фото' in why(dict(two, scene=dict(two['scene'], a='7'))), 'было — стало: два фото этого сюжета')
+new, own, _ = S.build(PS, [S.order_of(doc, PS, False, S.CFG), S.order_of(WHO, PS, False, S.CFG)], [])
+check(S.by_marker(new)['7']['scene']['t'] == 'doc' and S.by_marker(new)['7']['kind'] == 'screenshot' and own['201']['scene']['t'] == 'person' and S.without(new, list(own)) == PS, 'скрин остаётся скрином, убрать — как было', own)
+p, q = S.prompt(PS, False, S.CFG), S.prompt(PS, True, S.CFG)
+check('[7] чужое, скрин: «Лавров сказал»' in p and '[9] чужое, фото: «Росія' in p and '[6] надпись: Сергей Лавров — глава МИД России' in p and '"t":"person"' in p and '"t":"person"' not in q and '{pict}' not in p + q and '[9] чужое, фото;' in q, 'подсказка: что на каждой чужой метке', p[-900:])
+
 # ---------- 2. с базой ----------
 db.x("DELETE FROM k_inserts WHERE episode_id LIKE 'sd-%'")
 db.x("DELETE FROM k_episodes WHERE id LIKE 'sd-%'")
@@ -104,7 +138,7 @@ I = {x['marker']: x for x in db.q("SELECT marker, kind, path, status FROM k_inse
 check(r and r['n'] == 3 and set(r['own']) == {'201', '12', '202'} and r['pics'] == {'203': '11'} and e['status'] == 'inserts_ready', 'поставил три сцены и картинку темы', r)
 check(len(r['no']) == 8, 'восемь негодных — с причиной', r['no'])
 check(I['201']['path'].endswith('ins_201.mov') and I['202']['kind'] == 'callout' and I['203']['path'] == '/x/ins_11.jpg' and I['12']['path'] == '/x/ins_12.jpg', 'файлы: запасные карточки нарисованы, фото — то же', I)
-check('[201]' in e['script']['segments'][0]['text'] and e['meta']['scene_dir']['own']['202'].startswith('число') and len(W) == 1 and W[0]['vertical'] is False and CALLS[0][1] == 'scene-dir', 'сценарий и итог записаны', e['meta'])
+check('[201]' in e['script']['segments'][0]['text'] and e['meta']['scene_dir']['own']['202'].startswith('число') and len(W) == 1 and W[0]['vertical'] is False and W[0]['files']['11'] == '/x/ins_11.jpg' and CALLS[0][1] == 'scene-dir', 'сценарий и итог записаны', e['meta'])
 check(len(NOTES) == 1 and NOTES[0][0].startswith('🎬 Живые сцены в длинный') and 'картинки тем' in NOTES[0][0], 'одно сообщение', NOTES)
 check(S.run_once(call=ask, worker=server, make=draw) is None and len(CALLS) == 1, 'второй раз тот же сценарий не трогает')
 check(S.undo('sd-1')['removed'] and db.q1("SELECT script FROM k_episodes WHERE id = 'sd-1'")['script'] == SC and not db.q("SELECT 1 FROM k_inserts WHERE episode_id = 'sd-1' AND marker LIKE '20%%'"), 'undo: сценарий и список вставок прежние')

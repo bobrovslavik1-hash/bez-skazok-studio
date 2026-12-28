@@ -62,7 +62,10 @@ def order(x=None, f=None, after=''):
     try:
         import spec
         if x is not None:
-            return spec.clean(x.get('scene') or (spec.versus(x) if x.get('kind') == 'callout' else None)) if x.get('kind') in KINDS + OWN else None
+            q = x.get('scene')
+            if x.get('kind') == 'screenshot' and isinstance(q, dict) and q.get('t') == 'doc':      # тот же скрин на своём месте, только живой: камера находит выделенную строку
+                return spec.clean(dict(q, photo=q.get('photo') or x.get('marker')))
+            return spec.clean(q or (spec.versus(x) if x.get('kind') == 'callout' else None)) if x.get('kind') in KINDS + OWN else None
         return spec.clean(spec.auto(f, after)) if f else None
     except Exception as e:  # noqa — без шаблона: прежняя сцена или карточка
         print('заказ сцены не разобран:', str(e)[:200], flush=True)
@@ -100,6 +103,21 @@ def facts(script, plan=None):
             f['spec'] = o or order(None, f, re.sub(r'\s*\[\d+\]', '', t[m.end():m.end() + 400]).lstrip(' .,;:!?'))
             out[m.group(1)] = f
     return out
+
+
+def give(F, files):
+    """Сценам с картинкой («Персона», «Документ», «Было — стало») — файлы вставок этого же выпуска: files = {метка: путь}. Метки в плане нет — ищем рядом по имени (ins_09.jpg)."""
+    import glob
+
+    import spec
+    files = {str(k): str(p) for k, p in (files or {}).items() if p}
+    home = next((os.path.dirname(p) for p in files.values()), '')
+    for f in F.values():
+        q = f.get('spec')
+        if q and q['t'] in spec.PICS:
+            f['spec'] = dict(q, files={m: files.get(m) or next(iter(sorted(glob.glob(os.path.join(glob.escape(home), 'ins_%02d*.*' % int(m))), reverse=True)), '') if home or m in files else ''
+                                       for m in (q[k] for k in spec.PICS[q['t']])})
+    return F
 
 
 def pre_of(t):
@@ -554,7 +572,7 @@ def need(j, name, f):
         return max(end, min(end + (1.2 if j.W_[0][1] > .01 else .4), (len(str(f.get('quote') or '')) + len(str(f.get('label') or ''))) / RATE)) + HOLD
     import times
     L = [r for r in times.items(j) if not (r['name'] == 'место' and r['text'] in j.ctx)] if getattr(j, 'ctx', None) else None
-    return max(times.read(j, L, cps=RATE)[1], j.at(min(j.done(), j.dur))) + HOLD
+    return max(times.read(j, L, cps=RATE)[1], j.at(min(j.done(), j.dur)) + getattr(j, 'more', 0) / RATE) + HOLD      # more — буквы, которых в надписях нет: строка документа
 
 
 def key(d, n):
@@ -692,6 +710,7 @@ def put(segs, plan, cache, check=None, plates=(), tick=None):
     """Кадры со своими вставками → сцены. segs правит на месте; check(segs) → план годится (лица ведущего хватает). plates — [(с, по, низ плашки)].
     Возвращает (звуки [{t0, wav}], итог)."""
     F, words, t_ = plan.get('facts') or {}, plan.get('words') or [], time.time()
+    give(F, {(s.get('insert') or {}).get('marker'): (s.get('insert') or {}).get('path') for s in segs})
     i = 0
     while i < len(segs):
         s = segs[i]
@@ -814,7 +833,7 @@ def long_put(edl, script, out, cache, tick=None, look=None):
     ничего не рисуем, только смотрим; вернула строку — сцена не годится."""
     t_ = time.time()
     W = [(float(w['s'] if isinstance(w, dict) else w[0]) / 1000, float(w['e'] if isinstance(w, dict) else w[1]) / 1000, w['w'] if isinstance(w, dict) else w[2]) for w in edl.get('words') or []]
-    F, skip, jobs, quiet = facts(script), [], [], {}
+    F, skip, jobs, quiet = give(facts(script), {i.get('marker'): i.get('path') for i in edl.get('inserts') or []}), [], [], {}
     ins = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') not in FREE or i.get('hop') is not None]
     for c in [i for i in edl.get('inserts') or [] if i.get('kind') == 'callout' and i.get('hop') is None and str(i.get('marker') or '') in F]:
         t = float(c.get('at_ms') or 0)
@@ -827,7 +846,7 @@ def long_put(edl, script, out, cache, tick=None, look=None):
     with tempfile.TemporaryDirectory(prefix='sl_', dir=cache) as D:
         for n, it in enumerate(ins):
             f = F.get(str(it.get('marker') or ''))
-            if not f or str(it.get('kind') or '') not in KINDS + (OWN if f.get('spec') else ('callout',)) or not W:
+            if not f or not W or str(it.get('kind') or '') not in KINDS + (OWN if f.get('spec') else ('callout',)) + (('screenshot',) if (f.get('spec') or {}).get('t') == 'doc' else ()):
                 continue
             a, was = float(it['at_ms']) / 1000, float(it.get('dur_ms') or 5000) / 1000
             end = lambda x: (float(x['at_ms']) / 1000 - x['hop'] + (x.get('hop_len') or 4.07)) if x.get('hop') is not None else (float(x['at_ms']) + float(x.get('dur_ms') or 0)) / 1000  # noqa: E731
@@ -955,8 +974,9 @@ def speech(script):
     return W, M, G
 
 
-def rehearse(script, marks, vertical=False):
+def rehearse(script, marks, vertical=False, files=None):
     """Встанет ли сцена на этих метках и успеет ли зритель её прочитать — по тексту, до съёмки (28.12, задача 94; спрашивает Студия, scenedir.py).
+    files — {метка: файл вставки}: картинки для «Персоны», «Документа» и «Было — стало».
     → {метка: {'ok', 'scene', 'secs'} | {'ok': False, 'why'}}. Ничего не рисует: пара секунд на весь сценарий."""
     import times
     W, M, G = speech(script)
@@ -969,7 +989,7 @@ def rehearse(script, marks, vertical=False):
         c = times.crooked(j, area=(40, 284, 1040, 1432) if vertical else (40, 50, 1880, 1060), subs=name != 'quote')
         return 'надписи: ' + '; '.join(c[:2]) if c else None
     if vertical:
-        F, w = facts(script), [[a / 1000, b / 1000, x] for a, b, x in W]
+        F, w = give(facts(script), files), [[a / 1000, b / 1000, x] for a, b, x in W]
         with tempfile.TemporaryDirectory(prefix='sv_') as D:
             for m in marks:
                 try:
@@ -989,7 +1009,7 @@ def rehearse(script, marks, vertical=False):
         return out
     I = [{'marker': 'R%d' % k, 'kind': 'stinger', 'at_ms': a - 400, 'dur_ms': 1700, 'hop': .37, 'hop_len': 4.07} for k, a in enumerate(G) if k]
     T = sorted((t, m) for m, t in M.items() if kinds.get(m) and kinds[m] != 'lower')      # вставка стоит не дольше, чем до следующей — как в монтажном плане
-    I += [{'marker': m, 'kind': kinds[m], 'at_ms': t, 'dur_ms': max(1500, min(STAY.get(kinds[m], 6) * 1000, T[k + 1][0] - t - 200 if k + 1 < len(T) else 9e9)), 'path': ''} for k, (t, m) in enumerate(T)]
+    I += [{'marker': m, 'kind': kinds[m], 'at_ms': t, 'dur_ms': max(1500, min(STAY.get(kinds[m], 6) * 1000, T[k + 1][0] - t - 200 if k + 1 < len(T) else 9e9)), 'path': str((files or {}).get(m) or '')} for k, (t, m) in enumerate(T)]
     with tempfile.TemporaryDirectory(prefix='sr_') as D:
         r = long_put({'words': W, 'inserts': I}, script, D, D, look=crook)
     done, why = {str(x[0]): x for x in r['scenes']}, {str(x[0]): x[1] for x in r['skip']}
