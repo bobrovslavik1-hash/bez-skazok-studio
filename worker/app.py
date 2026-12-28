@@ -8,7 +8,7 @@ import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 import gfx
-from mat import bleep_tone, mask_mat, mask_text, mat_spans, mute_expr
+from mat import bleep_tone, mask_mat, mask_text, mat_spans, mute_expr, tight
 try:  # заставка-переход «Радар» (05.12); нет модуля — монтаж без неё
     import stinger
 except Exception:  # noqa
@@ -4502,6 +4502,34 @@ def dir_flag(ep, key):
         return False
 
 
+def voice_segs(keep):
+    """Куски плана для звука: [(секунда записи, секунда склейки, длина в склейке, скорость)]."""
+    segs, r = [], 0.0
+    for k in keep:
+        a, b, sp = seg(k)
+        n = max(0, int(round(grid(b) * FPS)) - int(round(grid(a) * FPS)))
+        n = (n + sp - 1) // sp
+        if n:
+            segs.append((grid(a), r, n / float(FPS), sp))
+            r += n / float(FPS)
+    return segs
+
+
+def tight_bleeps(ep, keep, spans):
+    """Писк ровно на слове (mat.tight): секунды склейки → место в записи. Не вышло — на всё слово, как в расшифровке."""
+    try:
+        src = next(p for p in (os.path.join(epdir(ep), 'audio.mp3'), os.path.join(epdir(ep), 'raw.mp4')) if os.path.isfile(p))
+        segs = voice_segs(keep)
+
+        def at(t):
+            x, r, _n, sp = next((s for s in reversed(segs) if s[1] <= t + 1e-6), segs[0])
+            return x + (t - r) * sp
+        return tight(spans, mix._pcm(src), mix.VSR, at)
+    except Exception as e:  # noqa
+        print('писк по голосу не уточнился:', str(e)[:200], flush=True)
+        return spans
+
+
 def smart_sound(ep, edl, keep, gaps_a, real, total, track, mute):
     """«Умный звук» (mix.py, fx_smart_sound): звуки монтажа под речью тише голоса, в паузах — громче. track — [(секунда, звук, громкость)].
     Вернёт (дорожка с готовыми громкостями, итог) — или исходную дорожку и None: выключено, нет голоса, не вышло."""
@@ -4510,14 +4538,7 @@ def smart_sound(ep, edl, keep, gaps_a, real, total, track, mute):
     try:
         t0, d = time.time(), epdir(ep)
         src = next((p for p in (os.path.join(d, 'audio.mp3'), os.path.join(d, 'raw.mp4')) if os.path.isfile(p)), '')
-        segs, r = [], 0.0
-        for k in keep:
-            a, b, sp = seg(k)
-            n = max(0, int(round(grid(b) * FPS)) - int(round(grid(a) * FPS)))
-            n = (n + sp - 1) // sp
-            if n:
-                segs.append((grid(a), r, n / float(FPS), sp))
-                r += n / float(FPS)
+        segs = voice_segs(keep)
         vo = mix.Voice.cut(src, segs, gaps_a, total, words=[(real(a), real(b)) for a, b in word_secs(edl.get('words'))], mute=[(real(x[0]), real(x[1])) for x in mute])
         if vo.on.sum() < 5 * mix.HZ:
             raise RuntimeError('голоса в записи не слышно')
@@ -4928,6 +4949,7 @@ def do_render(ep, edl):
             warn('Раскладка телефона не посчиталась — монтирую по записи ноутбука')
             mc_lay = None
     bleeps = mat_spans(edl.get('words')) if edl.get('bleep', True) else []  # мат — запикать
+    bleeps = bleeps and tight_bleeps(ep, keep, bleeps)      # 28.12: писк — пока слышно слово, а не до конца паузы за ним
     quiet = []   # 14.12: под «Радаром» и заставкой в начале — без микрофона ведущего (edl.stinger_quiet, нет ключа — включено)
     if edl.get('stinger_quiet', True):
         try:

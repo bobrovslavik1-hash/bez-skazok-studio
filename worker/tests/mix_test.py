@@ -134,6 +134,10 @@ f = mix.loud(y) + 14.0
 check('в готовой дорожке: пауза между темами слышна, слова после неё чистые', f[840:950].max() > -2.0 and f[968:1180].max() < -12.0, (round(f[840:950].max(), 1), round(f[968:1180].max(), 1)))
 bank = app.sfx_bank()
 check('старые звуки не громче прежнего', all(np.abs(a[1]).max() <= b[2] * np.abs(bank[b[1]]).max() + 1e-6 for a, b in zip(r, track) if isinstance(b[1], str)))
+B = [[7.6, 8.55], [9.0, 9.5], [8.4, 8.9]]        # мат: конец слова растянут в паузу; среди речи; через склейку
+b = app.tight_bleeps(ep, [(1.0, 9.6, 1), (12.0, 20.0, 1)], B)
+check('длинный: писк кончается вместе со словом, а не с паузой', 8.0 <= b[0][1] <= 8.12 and abs(b[0][0] - 7.6) < .02 and b[1:] == B[1:], b)
+check('длинный: записи нет — писк на всё слово', app.tight_bleeps('news-20261227-1500-net', keep, B) == B)
 os.remove(os.path.join(app.epdir(ep), 'audio.mp3'))
 save(os.path.join(app.epdir(ep), 'audio.mp3.wav'), np.zeros(30 * SR, np.float32))
 subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', os.path.join(app.epdir(ep), 'audio.mp3.wav'), os.path.join(app.epdir(ep), 'audio.mp3')], check=True)

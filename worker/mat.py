@@ -63,3 +63,29 @@ def bleep_tone(sec):
     t = np.arange(max(1, int(sec * SR))) / SR
     x = np.sin(2 * np.pi * 1000 * t) * np.minimum(1, np.minimum(t, sec - t) / .004).clip(0, 1)
     return np.stack([x, x], 1).astype(np.float32)
+
+
+def tight(spans, pcm, sr, at=None, drop=28.0, pad=.06):
+    """Писк ровно на слове. Расшифровка тянет последнее слово фразы в паузу за ним: «п****.» звучало 0,35 с, а отмечено было 1,1 —
+    писк висел бы в тишине (28.12, КР12). Ужимаем отрезок до того места, где голос и правда слышен: тише самого громкого в слове на drop дБ —
+    уже не слово. Только короче, длиннее — никогда. pcm — голос (int16, моно, sr), at(секунда) — где это место в записи (нет — там же)."""
+    if np is None:
+        return spans
+    res, h = [], sr // 100
+    for a, b in spans:
+        x, y = (at(a), at(b)) if at else (a, b)
+        v = pcm[max(0, int(round(x * sr))):max(0, int(round(y * sr)))].astype(np.float32)
+        n = len(v) // h
+        if n >= 8 and abs((y - x) - (b - a)) < .03:           # слово через склейку или на «×3» — место не то, не трогаем
+            db = 10 * np.log10((v[:n * h].reshape(n, h) ** 2).mean(1) + 1.0)
+            top = db[6:-6].max() if n > 30 else db.max()        # по краям — запас mat_spans: там уже может звучать соседнее слово
+            on = np.concatenate([[0], (db > max(20.0, float(top) - drop)).astype(np.int8), [0]])
+            runs = list(zip(np.flatnonzero(np.diff(on) == 1), np.flatnonzero(np.diff(on) == -1)))
+            while len(runs) > 1 and runs[-1][1] >= n - 1 and runs[-1][1] - runs[-1][0] <= 8 and runs[-1][0] - runs[-2][1] >= 12:
+                runs.pop()                                        # крошка следующего слова после паузы
+            while len(runs) > 1 and runs[0][0] <= 1 and runs[0][1] - runs[0][0] <= 8 and runs[1][0] - runs[0][1] >= 12:
+                runs.pop(0)                                       # хвостик предыдущего
+            if runs:
+                a, b = max(a, a + float(runs[0][0]) * .01 - pad), min(b, a + float(runs[-1][1]) * .01 + pad)
+        res.append([a, b])
+    return res

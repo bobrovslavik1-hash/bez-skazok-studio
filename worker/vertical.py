@@ -1843,6 +1843,12 @@ def render(plan, work, out, vf_pre='', progress=None):
         try:
             import mat
             bleeps = mat.mat_spans([[float(w[0]) * 1000, float(w[1]) * 1000, w[2]] for w in said])
+            if bleeps:
+                try:      # слово в расшифровке бывает длиннее, чем звучит: писк — только пока слышен голос
+                    import mix
+                    bleeps = mat.tight(bleeps, mix._pcm(host), mix.VSR)
+                except Exception as e:  # noqa — не прочиталось: писк на всё слово, как в расшифровке
+                    print('писк по голосу не уточнился:', str(e)[:200], flush=True)
             said = [[w[0], w[1], mat.mask_mat(w[2])] + list(w[3:]) for w in said]
         except Exception as e:  # noqa — не вышло: ролик без писка, но собран
             print('мат не запикался:', str(e)[:300], flush=True)
