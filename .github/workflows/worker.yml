@@ -25,9 +25,15 @@ permissions:
 
 jobs:
   worker:
-    name: Сервер монтажа
+    # 28.12: восемь машин сразу, у каждой своя доля тестов (ci/run_tests.py --part) — 6–9 минут вместо 25–36. Набор тестов тот же;
+    # Студия подписывает код, только когда зелёные все восемь
+    name: Сервер монтажа ${{ matrix.part }}/8
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -46,4 +52,4 @@ jobs:
       - name: Тесты
         env:
           ONLY: ${{ inputs.only }}
-        run: python ci/run_tests.py worker --jobs 3 ${ONLY:+--only "$ONLY"}
+        run: python ci/run_tests.py worker --jobs 2 --part ${{ matrix.part }}/8 ${ONLY:+--only "$ONLY"}

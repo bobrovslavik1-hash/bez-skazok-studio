@@ -22,7 +22,9 @@ card — карточка 9:16. Субтитры по шаблону и нико
 на −22 дБ, громкость −14 LUFS (два прохода loudnorm, пик ≤ −1,5 dBTP). Модуль без FastAPI: его зовёт app.py (/vertical/*),
 тесты и макеты — напрямую.
 """
+import contextlib
 import copy
+import hashlib
 import json
 import math
 import os
@@ -1572,6 +1574,32 @@ def tame_peak(mix, af, out, tp_max=-1.0, tries=3):
     return {'i_out': i, 'tp_out': tp, 'tp_fixes': fixes}
 
 
+def beep_wav(ctx, total):
+    """Писк одной дорожкой на местах мата (ctx['bleeps']) — по громкости ровно как голос."""
+    import wave
+
+    import mat
+    import numpy as np
+    try:
+        lufs = float((loudness(ctx['host']) or {}).get('input_i') or -16)
+    except Exception:  # noqa
+        lufs = -16.0
+    amp = min(0.5, 10 ** ((max(-40.0, lufs) + 3) / 20))        # синус: пик на 3 дБ выше своей громкости
+    buf = np.zeros(int(total * SR) + 1, np.float32)
+    for a, b in ctx['bleeps']:
+        x, i = mat.bleep_tone(b - a)[:, 0] * amp, int(a * SR)
+        n = min(len(x), len(buf) - i)
+        if n > 0:
+            buf[i:i + n] = x[:n]
+    p = os.path.join(ctx['work'], 'beep.wav')
+    with wave.open(p, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes((np.clip(buf, -1, 1) * 32767).astype('<i2').tobytes())
+    return p
+
+
 def build_audio(plan, ctx, total, out, hops=()):
     """Звук ролика: голос ведущего целиком + звук чужих видео на foreign_db (−22 дБ) под голосом, −14 LUFS в два прохода.
     hops — «Перелёт» (27.12): его звук; «Умный звук» (fx_smart_sound, mix.py) — под словами тихо, в паузе громче, иначе ровно на HOP_DB от голоса."""
@@ -1580,8 +1608,21 @@ def build_audio(plan, ctx, total, out, hops=()):
     lufs = float((p.get('rules') or {}).get('lufs', -14))
     hinfo = ctx['infos'].get(ctx['host']) or probe(ctx['host'])
     inputs = ['-i', ctx['host']] if hinfo.get('audio') else ['-f', 'lavfi', '-t', '%.3f' % total, '-i', f'anullsrc=r={SR}:cl=mono']
-    chains, labels = [f'[0:a]aresample={SR},aformat=channel_layouts=mono,apad,atrim=0:{total:.4f}[h]'], ['[h]']
+    mute, beep = '', None
+    if ctx.get('bleeps'):       # 28.12 (задача 95): на мате голос молчит, вместо него писк — как у длинных
+        import mat
+        mute = mat.mute_expr(ctx['bleeps'])
+        try:
+            beep = beep_wav(ctx, total)
+        except Exception as e:  # noqa — без писка: на мате просто тишина
+            print('писк не вышел, на мате тишина:', str(e)[:300], flush=True)
+    chains, labels = [f'[0:a]aresample={SR},aformat=channel_layouts=mono,apad,atrim=0:{total:.4f}{mute}[h]'], ['[h]']
     k = 1
+    if beep:
+        inputs += ['-i', beep]
+        chains.append(f'[{k}:a]aresample={SR},aformat=channel_layouts=mono[f{k}]')
+        labels.append(f'[f{k}]')
+        k += 1
     for s in plan.get('segments') or []:
         ins = s.get('insert') or {}
         if ins.get('kind') != 'video' or ins.get('mute'):
@@ -1597,7 +1638,7 @@ def build_audio(plan, ctx, total, out, hops=()):
                       f'volume={vdb}dB,adelay={ms}:all=1[f{k}]')
         labels.append(f'[f{k}]')
         k += 1
-    nf, sound = k - 1, None
+    nf, sound = k - 1 - (1 if beep else 0), None
     if hops and (plan.get('flags') or {}).get('fx_smart_sound'):
         try:
             fx, sound = smart_hops(plan, ctx, total, hops)
@@ -1629,7 +1670,7 @@ def build_audio(plan, ctx, total, out, hops=()):
     else:
         af = f'loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample={SR}'
     sh(['ffmpeg', '-y', '-v', 'error', '-i', mix, '-af', af, '-c:a', 'aac', '-b:a', '160k', '-ar', str(SR), out])
-    info = {'measured_i': (m or {}).get('input_i'), 'foreign': nf, 'sound': sound}
+    info = {'measured_i': (m or {}).get('input_i'), 'foreign': nf, 'sound': sound, 'bleeps': len(ctx.get('bleeps') or [])}
     try:
         info.update(tame_peak(mix, af, out))
     except Exception as e:  # noqa — звук уже собран, это только поправка пика: не вышла — ролик как раньше
@@ -1695,6 +1736,26 @@ def lay_hops(parts, lens, hops, work):
 TAIL_MAX = 1.5   # на сколько секунд план может быть длиннее записи: столько тишины в конце просто не будет (24.12)
 
 
+def _pic_sig(plan):
+    """Отпечаток всего, что видно в кадре: по нему `sound_only` понимает, что готовая картинка — от этого же плана."""
+    try:
+        from mat import mask_mat
+    except Exception:  # noqa
+        mask_mat = str
+    see = {k: plan.get(k) for k in ('segments', 'stories', 'preset', 'facts', 'keep', 'cover_lines', 'look', 'face')}
+    see['words'] = [[w[0], w[1], mask_mat(w[2])] for w in plan.get('words') or [] if len(w) >= 3]
+    see['flags'] = {k: v for k, v in (plan.get('flags') or {}).items() if k not in ('fx_bleep', 'fx_smart_sound')}
+    return hashlib.sha1(json.dumps(see, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _pic_was(work):
+    try:
+        with open(os.path.join(work, 'video.sig'), encoding='utf-8') as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
 def render(plan, work, out, vf_pre='', progress=None):
     """Монтажный план → готовый ролик 1080×1920. Возвращает итог: длина, проверка плана, сколько сегментов, время сборки."""
     import time
@@ -1712,6 +1773,16 @@ def render(plan, work, out, vf_pre='', progress=None):
     total = float(segs[-1]['t1'])
     host = plan.get('host_cut')
     face = plan.get('face')
+    # 28.12 (задача 95): картинка та же, меняется только звук — готовая картинка прошлой сборки, минута вместо двенадцати. Нет её или другой длины — собираем всё
+    video, kept = os.path.join(work, 'video.mp4'), False
+    if plan.get('sound_only') and not host and plan.get('audio') != 'host' and os.path.isfile(video) and os.path.isfile(os.path.join(work, 'host_cut.mkv')):
+        kept = abs(round(probe(video)['duration'] * FPS) - frames(total)) <= 1 and _pic_was(work) in ('', _pic_sig(plan))
+    if not kept:
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(work, 'video.sig'))
+    if kept:
+        host = os.path.join(work, 'host_cut.mkv')
+        face = face or ((plan.get('prepared') or {}).get('face') if on('fx_v_face') else None)
     if not host:
         src = plan['host']
         prep = plan.get('prepared') or prepare(src, work, vf_pre)
@@ -1766,10 +1837,19 @@ def render(plan, work, out, vf_pre='', progress=None):
             print('сцены по словам не вышли, стоят карточки:', str(e)[-300:], flush=True)
     if on('fx_v_plates'):
         lower_cards(segs, preset, assets, infos, os.path.join(work, 'gfx'))
+    said = [w for w in plan.get('words') or [] if len(w) >= 3]
+    bleeps = []
+    if on('fx_bleep', False) and plan.get('audio') != 'host':      # 28.12 (задача 95): мат — как у длинных: в звуке писк, в субтитрах звёздочки
+        try:
+            import mat
+            bleeps = mat.mat_spans([[float(w[0]) * 1000, float(w[1]) * 1000, w[2]] for w in said])
+            said = [[w[0], w[1], mat.mask_mat(w[2])] + list(w[3:]) for w in said]
+        except Exception as e:  # noqa — не вышло: ролик без писка, но собран
+            print('мат не запикался:', str(e)[:300], flush=True)
     ctx = {'preset': preset, 'host': host, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
            'size': (infos[host]['w'], infos[host]['h']) if plan.get('wide') and infos[host].get('w') else None, 'ass_full': plan.get('ass'), 'ass_by': plan.get('ass_by') or {},
-           'words': [w for w in plan.get('words') or [] if len(w) >= 3],
-           'cues': cues([w for w in plan.get('words') or [] if len(w) >= 3], **_cue_args(preset)),
+           'words': said, 'bleeps': bleeps,
+           'cues': cues(said, **_cue_args(preset)),
            'word_hl': on('fx_v_word_hl') and bool((preset.get('subs') or {}).get('word_hl', True)),
            'motion': True, 'overlays_for': overlays_fn(plan, preset, assets, on('fx_v_plates'))}
     trans_on = on('fx_v_transitions')
@@ -1778,53 +1858,55 @@ def render(plan, work, out, vf_pre='', progress=None):
                                                          (preset.get('transitions') or {}).get('insert_in') == 'fade' else 'cut')) != 'cut'
             for i, s in enumerate(segs)]
     # хвост растворения не должен выходить за конец ролика ведущего и быть длиннее следующего сегмента
-    files = []
-    for i, s in enumerate(segs):
-        L = float(s['t1']) - float(s['t0'])
-        tail = d if (i + 1 < len(segs) and soft[i + 1] and float(segs[i + 1]['t1']) - float(segs[i + 1]['t0']) > d + 0.1) else 0.0
-        if i + 1 < len(segs) and soft[i + 1] and not tail:
-            soft[i + 1] = False
-        f = os.path.join(work, 'seg_%03d.mp4' % i)
-        sh(seg_cmd(s, ctx, frames(L + tail) / FPS, f))
-        files.append((f, frames(L), frames(tail)))
-        if progress:
-            progress(i + 1, len(segs))
-    # группы по растворениям → xfade; между группами — склейка без пережатия
-    groups, cur = [], [0]
-    for i in range(1, len(segs)):
-        if soft[i]:
-            cur.append(i)
-        else:
-            groups.append(cur)
-            cur = [i]
-    groups.append(cur)
-    parts = []
-    for gi, g in enumerate(groups):
-        if len(g) == 1:
-            parts.append(files[g[0]][0])
-            continue
-        inp, fc, off, last = [], [], 0.0, '0:v'
-        for j, i in enumerate(g):
-            inp += ['-i', files[i][0]]
-            fc.append(f'[{j}:v]fps={FPS},settb=1/{FPS},format=yuv420p[s{j}]')
-        last = 's0'
-        for j in range(1, len(g)):
-            off += files[g[j - 1]][1] / FPS
-            fc.append(f'[{last}][s{j}]xfade=transition=fade:duration={d:.3f}:offset={off:.4f}[x{j}]')
-            last = f'x{j}'
-        n = sum(files[i][1] for i in g)
-        gf = os.path.join(work, 'grp_%03d.mp4' % gi)
-        sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[{last}]', '-frames:v', str(n), '-an', *VENC, gf])
-        parts.append(gf)
-    # сегмент без хвоста в конце группы и одиночный — уже ровно своей длины; хвосты внутри групп съел xfade
-    if hops:
-        parts = lay_hops(parts, [sum(files[i][1] for i in g) for g in groups], hops, work)
-    lst = os.path.join(work, 'concat.txt')
-    with open(lst, 'w') as f:
-        for pth in parts:
-            f.write("file '%s'\n" % pth.replace("'", "'\\''"))
-    video = os.path.join(work, 'video.mp4')
-    sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', video])
+    files, groups = [], []
+    if not kept:
+        for i, s in enumerate(segs):
+            L = float(s['t1']) - float(s['t0'])
+            tail = d if (i + 1 < len(segs) and soft[i + 1] and float(segs[i + 1]['t1']) - float(segs[i + 1]['t0']) > d + 0.1) else 0.0
+            if i + 1 < len(segs) and soft[i + 1] and not tail:
+                soft[i + 1] = False
+            f = os.path.join(work, 'seg_%03d.mp4' % i)
+            sh(seg_cmd(s, ctx, frames(L + tail) / FPS, f))
+            files.append((f, frames(L), frames(tail)))
+            if progress:
+                progress(i + 1, len(segs))
+        # группы по растворениям → xfade; между группами — склейка без пережатия
+        groups, cur = [], [0]
+        for i in range(1, len(segs)):
+            if soft[i]:
+                cur.append(i)
+            else:
+                groups.append(cur)
+                cur = [i]
+        groups.append(cur)
+        parts = []
+        for gi, g in enumerate(groups):
+            if len(g) == 1:
+                parts.append(files[g[0]][0])
+                continue
+            inp, fc, off, last = [], [], 0.0, '0:v'
+            for j, i in enumerate(g):
+                inp += ['-i', files[i][0]]
+                fc.append(f'[{j}:v]fps={FPS},settb=1/{FPS},format=yuv420p[s{j}]')
+            last = 's0'
+            for j in range(1, len(g)):
+                off += files[g[j - 1]][1] / FPS
+                fc.append(f'[{last}][s{j}]xfade=transition=fade:duration={d:.3f}:offset={off:.4f}[x{j}]')
+                last = f'x{j}'
+            n = sum(files[i][1] for i in g)
+            gf = os.path.join(work, 'grp_%03d.mp4' % gi)
+            sh(['ffmpeg', '-y', '-v', 'error', *inp, '-filter_complex', ';'.join(fc), '-map', f'[{last}]', '-frames:v', str(n), '-an', *VENC, gf])
+            parts.append(gf)
+        # сегмент без хвоста в конце группы и одиночный — уже ровно своей длины; хвосты внутри групп съел xfade
+        if hops:
+            parts = lay_hops(parts, [sum(files[i][1] for i in g) for g in groups], hops, work)
+        lst = os.path.join(work, 'concat.txt')
+        with open(lst, 'w') as f:
+            for pth in parts:
+                f.write("file '%s'\n" % pth.replace("'", "'\\''"))
+        sh(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', video])
+        with open(os.path.join(work, 'video.sig'), 'w', encoding='utf-8') as f:
+            f.write(_pic_sig(plan))
     audio = os.path.join(work, 'audio.m4a')
     if plan.get('audio') == 'host':     # звук уже собран (шортс из длинного: чистка, писк, громкость) — берём как есть
         audio, a_info = host, {'host': True}
@@ -1873,6 +1955,7 @@ def render(plan, work, out, vf_pre='', progress=None):
     body = fin['duration'] - float((intro_res or {}).get('seconds') or 0 if (intro_res or {}).get('style') in ('stamp', 'cover') else 0)   # длину сюжетов судим без заставки
     return {'ok': True, 'out': out, 'duration': round(fin['duration'], 3), 'segments': len(segs), 'groups': len(groups),
             'soft_cuts': sum(1 for x in soft if x), 'check': chk, 'audio': a_info,
+            'sound_only': kept or None,
             'len_ok': (abs(body - tgt) <= tol + 1e-6 and fin['duration'] <= max_total + 0.05) if on('fx_v_len_check') else None,
             'face': ctx['face'], 'tail_trim': trimmed or None, 'intro': intro_res, 'hop': hop_info, 'scenes': scene_info, 'look': dict(look(plan, preset), **({'intro': intro_res.get('variant')} if (intro_res or {}).get('variant') else {})),
             'seconds': round(time.time() - t_start, 1)}
@@ -2881,7 +2964,7 @@ def retell(job, folder, step=None):
         return dict(job, takes={'error': str(e)[:200]})
 
 
-NEW_FX = ('fx_smart_sound', 'fx_scenes')      # переключатели, которые приходят одним объектом direction.fx (в процессе n8n их не перечисляем)
+NEW_FX = ('fx_smart_sound', 'fx_scenes', 'fx_bleep')      # переключатели, которые приходят одним объектом direction.fx (в процессе n8n их не перечисляем)
 
 
 def auto(job, work, out, vf_pre='', progress=None):

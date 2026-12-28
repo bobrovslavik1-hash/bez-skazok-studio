@@ -8,6 +8,7 @@
     python3 ci/run_tests.py all         # всё подряд
     ... --only monthpack_check,k8r_check   # только эти
     ... --jobs 4                            # сколько тестов сразу (по умолчанию — по числу ядер)
+    ... --part 2/8                          # одна доля из восьми — так сервер монтажа проверяют восемь машин GitHub сразу
 
 Postgres: PGHOST / PGPORT / PGUSER (по умолчанию /tmp, 54329, postgres). Каждый тест Студии получает свою
 чистую базу ci_<имя> «как на сервере» (worker/schema.sql + миграции Студии) — тесты не мешают друг другу,
@@ -143,6 +144,7 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
     'vertical_test',   # 18.12 задача 68: короткие новости 9:16 — правила кадра, субтитры не на лице, эталонный ролик 24 с, кадры шаблонов
     'short_cuts_test',      # 22.12 задача 72 (Л1): короткие — дубли и титры по сценарию, репетиция из длинной записи
     'rehearse_test',        # 22.12 задача 72 (Л1): репетиция коротких на сервере монтажа — план, запись, «файл в папке», скачивание
+    'vertical_bleep_test',   # 28.12 задача 95: короткие — писк вместо мата, звёздочки в субтитрах, «только звук»
     'vertical_sound_test',   # 22.12 задача 74: пик звука коротких после AAC не выше −1 dBTP
     'vertical_auto_test',   # 19.12 задача 68, шаг 7: паузы и дубли, вставки из длинных, монтажный план из сценария КН1
     'vertical_tail_test',   # 24.12 задача 82: запись кончилась сразу после последнего слова — монтаж не встаёт
@@ -171,6 +173,21 @@ LINT = [
 ]
 
 SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}
+# сколько секунд идёт тест на GitHub (28.12) — чтобы разложить сервер монтажа по машинам поровну (--part 2/8); новых здесь нет — считаем за 20
+LONG = {'chunk_jobs_test': 463, 'hop_test': 450, 'multicam_test + multicam_render_test': 282, 'chunk_cuts_test': 240, 'progress_test': 217, 'hop_frames_test': 217, 'long_sync_test': 210,
+        'vertical_intro_test': 205, 'short_look_test': 176, 'scene_times_test': 173, 'sceny_test': 129, 'steps_test': 125, 'vertical_sync_test': 107, 'live_video_test': 84, 'vertical_tail_test': 83,
+        'vertical_phone_test': 81, 'ins_look_test': 71, 'vertical_test': 51, 'vertical_sound_test': 48, 'cover_templates_test': 45, 'plan_ear_test': 44, 'corner_layout_test': 43, 'audio_master_test': 38,
+        'long_cuts_test': 31, 'vertical_bleep_test': 30}
+
+
+def share(items, k, n):
+    """Доля k из n: самые долгие — первыми, каждый — туда, где пока меньше работы. Все доли вместе — все тесты, каждый один раз."""
+    bags = [[0, []] for _ in range(n)]
+    for it in sorted(items, key=lambda x: (-LONG.get(x[0], 20), x[0])):
+        b = min(bags, key=lambda x: x[0])
+        b[0] += LONG.get(it[0], 20)
+        b[1].append(it)
+    return bags[k - 1][1]
 TIMEOUT = int(os.environ.get('CI_TEST_TIMEOUT', '900'))
 
 
@@ -250,6 +267,7 @@ def main():
     ap.add_argument('sets', nargs='+', choices=[*SETS, 'all'])
     ap.add_argument('--only', default='', help='имена через запятую')
     ap.add_argument('--jobs', type=int, default=0)
+    ap.add_argument('--part', default='', help='доля тестов: 2/8 — вторая из восьми')
     a = ap.parse_args()
     hooks()
     names = list(SETS) if 'all' in a.sets else a.sets
@@ -257,6 +275,10 @@ def main():
     if a.only:
         want = {x.strip() for x in a.only.split(',') if x.strip()}
         items = [it for it in items if want & {p.strip() for p in it[0].split('+')}]
+    if a.part:
+        k, n = (int(x) for x in a.part.split('/'))
+        assert sorted(x[0] for i in range(1, n + 1) for x in share(items, i, n)) == sorted(x[0] for x in items), 'доли теряют тесты'
+        items = share(items, k, n)
     jobs = a.jobs or max(2, os.cpu_count() or 2)
     print(f'Тестов: {len(items)}, сразу по {jobs}', flush=True)
     results = []
