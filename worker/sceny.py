@@ -22,6 +22,7 @@ sys.path[:0] = [p for p in (HERE, os.path.join(HERE, 'scenes')) if p not in sys.
 
 FPS = 30
 KINDS = ('map', 'number', 'quote')
+OWN = ('callout', 'card', 'icon')      # своя графика: на её месте может стоять заказанный шаблон (scenes/spec.py)
 HOLD, SLOW, RATE = .45, 1.5, 17.       # прочитал — сцена стоит ещё HOLD; больше SLOW лишнего не стоит: ведущий возвращается; букв в секунду (субтитры — 15–17)
 SAD = re.compile(r'погиб|убит|ранен|жертв|смерт|умер|трагед|похорон|казн|пытк|изнасил|детей|ребен|ребён', re.I)      # о людях и беде — без звона и щелчков
 WEAP = (('missile', re.compile(r'\bракет|баллист|искандер|кинжал|циркон|калибр|томагавк', re.I)), ('drone', re.compile(r'дрон|беспилотн|шахед|бпла|геран', re.I)))
@@ -56,6 +57,18 @@ def as_number(x):
     return dict(x, kind='number', number=lab, label=sub, sub='')
 
 
+def order(x=None, f=None, after=''):
+    """Заказ шаблона (scenes/spec.py, 28.12): поле scene у своей вставки, выноска «50 → 465» или то, что сказано вокруг метки. Не годится — None."""
+    try:
+        import spec
+        if x is not None:
+            return spec.clean(x.get('scene') or (spec.versus(x) if x.get('kind') == 'callout' else None)) if x.get('kind') in KINDS + OWN else None
+        return spec.clean(spec.auto(f, after)) if f else None
+    except Exception as e:  # noqa — без шаблона: прежняя сцена или карточка
+        print('заказ сцены не разобран:', str(e)[:200], flush=True)
+        return None
+
+
 def facts(script, plan=None):
     """Метка → данные вставки, её фраза и место сюжета. Карта, цифра, цитата и выноска с числом."""
     out, geo = {}, {}
@@ -67,9 +80,10 @@ def facts(script, plan=None):
         t = str(g.get('text') or '')
         for m in re.finditer(r'\[(\d+)\]', t):
             x = ins.get(m.group(1))
-            if x and x.get('kind') == 'callout':
+            o = order(x)
+            if x and x.get('kind') == 'callout' and not o:
                 x = as_number(x)
-            if not x or x.get('kind') not in KINDS:
+            if not x or x.get('kind') not in KINDS and not o:
                 continue
             S = sentences(re.sub(r'\s*\[\d+\]', '', t[:m.start()]))
             f = {k: x.get(k) for k in ('kind', 'place', 'region', 'country', 'cc', 'lat', 'lon', 'from_place', 'from_lat', 'from_lon', 'strike', 'number', 'label', 'sub',
@@ -83,6 +97,7 @@ def facts(script, plan=None):
             if f['kind'] == 'number':            # места ударов этого сюжета: «277 км от границы» — линейкой на карте, если расстояние сходится
                 f['spots'] = [(str(q.get('place')).split(',')[0].strip(), float(q['lon']), float(q['lat']), str(q.get('cc') or '').upper()) for q in
                               [x] + [ins.get(z) or {} for z in re.findall(r'\[(\d+)\]', t)] if (q is x or q.get('kind') == 'map') and q.get('lat') and q.get('lon') and q.get('place')]
+            f['spec'] = o or order(None, f, re.sub(r'\s*\[\d+\]', '', t[m.end():m.end() + 400]).lstrip(' .,;:!?'))
             out[m.group(1)] = f
     return out
 
@@ -297,6 +312,9 @@ def kick_of(f):
 
 def scene(f, said, top=None):
     """Данные вставки и слова → (имя сцены, что рисовать, какие моменты на какие секунды, с какой секунды сцены начать). None — оставить карточку."""
+    if f.get('spec'):
+        import spec
+        return spec.scene(f['spec'], said, kick_of(f))
     if f['kind'] == 'quote':
         return quote_(f, said, top)
     if rows_of(f)[0]:
@@ -507,7 +525,7 @@ def job(f, words, t0, t1, d, top=None, tail=.5, vert=True):
         return None
     name, dur, draw, pins, start = r[:5]
     out = t1 - t0 + tail
-    kinds = {'missiles': 'map', 'flyto': 'map', 'route': 'map', 'strike': 'map', 'number': 'num'}
+    kinds = {'missiles': 'map', 'flyto': 'map', 'route': 'map', 'strike': 'map', 'number': 'num', 'points': 'map', 'weather': 'map', 'energy': 'map', 'border': 'map'}
     if dur is None:
         q = str(f.get('quote'))
         dur = 1.2 + (max(1.5, min(3.2, len(q.split()) * .15)) if vert else max(1.5, len(q) / 16)) + 1.2
@@ -524,7 +542,7 @@ def job(f, words, t0, t1, d, top=None, tail=.5, vert=True):
         j.sound(0, 'whoosh', d=.8, a=300, b=900, p=.5, g=.35)
     if SAD.search(' '.join(str(f.get(k) or '') for k in ('label', 'phrase', 'sub'))) or f.get('strike') and name == 'flyto':
         j.ev = [dict(e, g=round(e.get('g', .3) * .7, 3)) for e in j.ev if e['k'] in ('boom', 'whoosh', 'launch', 'pop')]
-    j.pin(out, pins(j), start=start(j) if callable(start) else start, **({'lo': .12, 'hi': 6.} if name == 'quote' else {}))
+    j.pin(out, pins(j), start=start(j) if callable(start) else start, **({'lo': .12, 'hi': 6.} if name == 'quote' else {'lo': .10} if f.get('spec') else {}))
     j.save()
     return j, name, (r[5] if len(r) > 5 else None)
 
@@ -574,6 +592,8 @@ def clip(d, sec, cache, vert=True):
 
 def whole(f):
     """Что сцена показывает целиком: цитату или «Выпустили 10 ракет. Семь сбили» — если это несколько предложений."""
+    if f.get('spec'):
+        return ''
     if f['kind'] == 'quote':
         return str(f.get('quote') or '')
     if f['kind'] == 'number':
@@ -729,6 +749,8 @@ def put(segs, plan, cache, check=None, plates=(), tick=None):
             try:
                 d = os.path.join(D, '%03d' % i)
                 r = job(f, words, a, b, d, top)
+                if r and f.get('spec') and need(r[0], r[1], f) > b - a + 1.2:
+                    raise ValueError('мало времени: %.1f с' % (b - a))
             except Exception as e:  # noqa — эта вставка остаётся карточкой
                 r = None
                 skip.append([mk, str(e)[:140]])
@@ -795,7 +817,7 @@ def long_put(edl, script, out, cache, tick=None):
     with tempfile.TemporaryDirectory(prefix='sl_', dir=cache) as D:
         for n, it in enumerate(ins):
             f = F.get(str(it.get('marker') or ''))
-            if not f or str(it.get('kind') or '') not in KINDS + ('callout',) or not W:
+            if not f or str(it.get('kind') or '') not in KINDS + (OWN if f.get('spec') else ('callout',)) or not W:
                 continue
             a, was = float(it['at_ms']) / 1000, float(it.get('dur_ms') or 5000) / 1000
             end = lambda x: (float(x['at_ms']) / 1000 - x['hop'] + (x.get('hop_len') or 4.07)) if x.get('hop') is not None else (float(x['at_ms']) + float(x.get('dur_ms') or 0)) / 1000  # noqa: E731
@@ -823,6 +845,12 @@ def long_put(edl, script, out, cache, tick=None):
                         was = max(was, V[M[max(M)]][1] - a)
                         if f['kind'] == 'quote':
                             quiet[n] = [int(V[M[min(M)]][0] * 1000), int(V[M[max(M)]][1] * 1000)]
+                if f.get('spec'):                    # хроника, схема, опрос: от первого названного до последнего
+                    import spec
+                    q = spec.span(f['spec'], [w for w in W if a - 9 < w[0] < a + LONG_MAX])
+                    if q:
+                        a = max(lo + .1, shut, min(a, q[0] - .35))
+                        was = max(was, q[1] + .6 - a)
                 a = round(a * FPS) / FPS
                 sec = min(LONG_MAX, max(2.5, min(was, hi - a)))
                 for _ in range(3):
