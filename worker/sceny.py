@@ -539,6 +539,21 @@ def whole(f):
     return ''
 
 
+def tight_match(M, T, V):
+    """{номер слова текста: номер слова речи} без случайных краёв: «в» из прошлой фразы — не начало цитаты «В настоящее время…» (28.12). T, V — слова текста и речи."""
+    K, eq = sorted(M), lambda a, b: re.sub(r'\W', '', str(a).lower()) == re.sub(r'\W', '', str(b).lower())  # noqa: E731
+    while len(K) > 4 and M[K[1]] - M[K[0]] > (K[1] - K[0]) * 2 + 2:
+        K.pop(0)
+    while len(K) > 4 and M[K[-1]] - M[K[-2]] > (K[-1] - K[-2]) * 2 + 2:
+        K.pop()
+    M = {k: M[k] for k in K}
+    while K and min(M) > 0 and M[min(M)] > 0 and eq(T[min(M) - 1], V[M[min(M)] - 1]):      # само первое слово — вплотную перед найденным
+        M[min(M) - 1] = M[min(M)] - 1
+    while K and max(M) + 1 < len(T) and M[max(M)] + 1 < len(V) and eq(T[max(M) + 1], V[M[max(M)] + 1]):
+        M[max(M) + 1] = M[max(M)] + 1
+    return M
+
+
 def from_start(segs, i, f, words, least=2.0, most=9.0):
     """Цитата из нескольких предложений, сводка: кадр начинался с последних слов. Берём время у ведущего перед ней (один-два его плана) — и слышно,
     и видно её целиком. План ведущего короче least секунд не оставляем: делим поровну или отдаём кадру целиком. → номер кадра после правки."""
@@ -550,12 +565,14 @@ def from_start(segs, i, f, words, least=2.0, most=9.0):
     a0 = i - 2 if host(i - 2) else i - 1                      # откуда можно взять время
     t0, t1, lo = float(s['t0']), float(s['t1']), float(segs[a0]['t0'])
     W = [w for w in words if len(w) >= 3 and max(lo, t1 - most) - .1 <= float(w[0]) < t1]
-    a, ra = ME.tokens_of(re.sub(r'[«»"“”]', ' ', whole(f)).split())
+    T = re.sub(r'[«»"“”]', ' ', whole(f)).split()
+    a, ra = ME.tokens_of(T)
     b, rb = ME.tokens_of([w[2] for w in W])
     M = {}
     for x, y in ME.pair(a, b, free=False) if a and b else []:
         if x >= 0 and y >= 0:
             M.setdefault(ra[x], rb[y])
+    M = tight_match(M, T, [w[2] for w in W])
     if len(M) < 4 or min(M) > 2 or len(M) < .6 * (max(M) + 1):
         return i
     t = max(float(W[M[min(M)]][0]) - .3, t1 - most, lo + (0 if lo > .01 else least))      # с нуля ролик начинает ведущий
@@ -711,6 +728,7 @@ def put(segs, plan, cache, check=None, plates=(), tick=None):
 
 # ---------- длинный выпуск (16:9) ----------
 LONG_MAX = 11.0      # дольше сцена не стоит: зритель хочет видеть ведущего
+SHUT = 2.2           # «Перелёт»: через сколько секунд от начала перехода планета раскрывается (hop.T_OPEN)
 FREE = ('stinger', 'chapter', 'lower', 'callout')      # поверх ведущего или своя: сцене не мешают
 
 
@@ -720,7 +738,7 @@ def long_put(edl, script, out, cache, tick=None):
     → {'n', 'scenes': [[метка, сцена, было секунд, стало]], 'skip'}; не вышла — остаётся карточка."""
     t_ = time.time()
     W = [(float(w['s'] if isinstance(w, dict) else w[0]) / 1000, float(w['e'] if isinstance(w, dict) else w[1]) / 1000, w['w'] if isinstance(w, dict) else w[2]) for w in edl.get('words') or []]
-    F, skip, jobs = facts(script), [], []
+    F, skip, jobs, quiet = facts(script), [], [], {}
     ins = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') not in FREE or i.get('hop') is not None), key=lambda i: float(i.get('at_ms') or 0))
     os.makedirs(cache, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='sl_', dir=cache) as D:
@@ -732,19 +750,26 @@ def long_put(edl, script, out, cache, tick=None):
             end = lambda x: (float(x['at_ms']) / 1000 - x['hop'] + (x.get('hop_len') or 4.07)) if x.get('hop') is not None else (float(x['at_ms']) + float(x.get('dur_ms') or 0)) / 1000  # noqa: E731
             lo = max([end(x) for x in ins[:n]] or [0.])                                        # раньше нельзя: там прошлая вставка
             hi = min([float(x['at_ms']) / 1000 - (x.get('hop') or 0) for x in ins[n + 1:] if float(x['at_ms']) / 1000 > a + .5] or [1e9]) - .1
+            shut = max([float(x['at_ms']) / 1000 - x['hop'] + SHUT for x in ins[:n] if x.get('hop') is not None] or [0.])      # тему ещё закрывает планета перехода: сцена начинается, когда она раскроется
+            if a < shut:
+                a, was = shut, max(2.5, was - (shut - a))
             try:
                 if f['kind'] == 'quote' or f['kind'] == 'number' and rows_of(f)[0]:              # цитату и сводку — с первого слова
                     import ear as ME
                     V = [w for w in W if a - 9 < w[0] < a + 12]
-                    x, rx = ME.tokens_of(re.sub(r'[«»"“”]', ' ', whole(f)).split())
+                    T = re.sub(r'[«»"“”]', ' ', whole(f)).split()
+                    x, rx = ME.tokens_of(T)
                     y, ry = ME.tokens_of([w[2] for w in V])
                     M = {}
                     for p, q in ME.pair(x, y, free=False) if x and y else []:
                         if p >= 0 and q >= 0:
                             M.setdefault(rx[p], ry[q])
+                    M = tight_match(M, T, [w[2] for w in V])
                     if len(M) >= 4 and min(M) <= 2:
                         a = max(lo + .1, V[M[min(M)]][0] - .35)
                         was = max(was, V[M[max(M)]][1] - a)
+                        if f['kind'] == 'quote':
+                            quiet[n] = [int(V[M[min(M)]][0] * 1000), int(V[M[max(M)]][1] * 1000)]
                 a = round(a * FPS) / FPS
                 sec = min(LONG_MAX, max(2.5, min(was, hi - a)))
                 for _ in range(3):
@@ -757,10 +782,10 @@ def long_put(edl, script, out, cache, tick=None):
                 if not r:
                     skip.append([it.get('marker'), 'карточка подходит больше'])
                     continue
-                if sec < want - 1.0:                 # следующая вставка слишком близко — не успеть прочитать: карточка проще
+                if sec < max(2.2, want - 1.0):       # следующая вставка слишком близко — не успеть прочитать: карточка проще
                     skip.append([it.get('marker'), 'мало времени: %.1f из %.1f с' % (sec, want)])
                     continue
-                jobs.append((it, os.path.join(D, '%03d' % n), a, round(sec * FPS) / FPS, r[1], round(float(it.get('dur_ms') or 0) / 1000, 1)))
+                jobs.append((it, os.path.join(D, '%03d' % n), a, round(sec * FPS) / FPS, r[1], round(float(it.get('dur_ms') or 0) / 1000, 1), quiet.get(n)))
             except Exception as e:  # noqa — эта вставка остаётся карточкой
                 skip.append([it.get('marker'), str(e)[:140]])
 
@@ -774,8 +799,8 @@ def long_put(edl, script, out, cache, tick=None):
             return r
         with ThreadPoolExecutor(max(1, min(len(jobs) or 1, os.cpu_count() or 2))) as ex:
             R = list(ex.map(one, jobs))
-    done = []
-    for (it, _, a, sec, name, was), r in zip(jobs, R):
+    done, nosub = [], []
+    for (it, _, a, sec, name, was, q), r in zip(jobs, R):
         if not r:
             continue
         p = os.path.join(out, os.path.basename(r[0]))
@@ -785,4 +810,5 @@ def long_put(edl, script, out, cache, tick=None):
             shutil.copy(r[0], p)
         it.update(kind='scene', path=p, snd=r[1], at_ms=int(round(a * 1000)), dur_ms=int(round(sec * 1000)), layout='full', badge='', scene=name)
         done.append([it.get('marker'), name, was, round(sec, 1)])
-    return {'n': len(done), 'scenes': done, 'skip': skip[:20], 'secs': round(time.time() - t_, 1)}
+        q and nosub.append(q)      # слова цитаты горят в самой сцене — внизу их второй раз не пишем
+    return {'n': len(done), 'scenes': done, 'skip': skip[:20], 'nosub': nosub, 'secs': round(time.time() - t_, 1)}

@@ -4784,6 +4784,8 @@ def do_render(ep, edl):
     bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
     hop_r = hop_apply(ep, edl, out, bumpers)     # 27.12: «Перелёт» вместо «Радара»; None — «Радар»
     scene_r = scenes_apply(ep, edl, out)         # 28.12: свои карточки — сценами; выключено — None
+    if scene_r and scene_r.get('nosub') and cap['words'] and isinstance(cap['words'][0], (list, tuple)):      # цитата написана в самой сцене: внизу её второй раз не пишем
+        cap = dict(cap, words=[w for w in cap['words'] if not any(a <= (w[0] + w[1]) / 2 <= b for a, b in scene_r['nosub'])])
     if hop_r is None and any(str(i.get('kind') or '') == 'stinger' for i in (edl.get('inserts') or [])):
         try:
             if stinger is None:
