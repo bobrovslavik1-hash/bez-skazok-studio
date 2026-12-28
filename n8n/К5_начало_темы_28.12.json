@@ -1,0 +1,113 @@
+{
+ "about": "28.12 (задача 96): тема начинается с заголовка, который ведущий читает вслух: переход и глава YouTube — на нём, а не через 2–5 с после; начало темы перечитал и первый заход вырезан — переход не теряется; якорь — свой сюжет (картинки одной темы не попадают в другую); шортс из мнения не заканчивается чужим заголовком",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const lcsF = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0)); for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = same(a[i - 1], b[j - 1]) ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]); return d[m][n]; };\n",
+    "new": "const lcsF = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0)); for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = same(a[i - 1], b[j - 1]) ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]); return d[m][n]; };\nconst sameL = (a, b) => same(a, b) || (a.length >= 5 && b.length >= 5 && a.slice(0, 4) === b.slice(0, 4));   // «сходятся» ≈ «сходится»\nconst lcsL = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0)); for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = sameL(a[i - 1], b[j - 1]) ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]); return d[m][n]; };\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const segIdxOf0 = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); return a ? segs.findIndex(sg => norm(String(sg.text || '').replace(/\\[\\d+\\]/g, ' ')).join(' ').includes(a)) : -1; };\n",
+    "new": "const segPlain = segs.map(sg => norm(String(sg.text || '').replace(/\\[\\d+\\]/g, ' ')).join(' '));\n// сюжет по якорю — тот, что с него начинается (28.12: «The New York…» есть и внутри чужого сюжета), иначе — где эти слова есть\nconst segIdxOf = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); if (!a) return -1; const i = segPlain.findIndex(x => (x + ' ').startsWith(a + ' ')); return i >= 0 ? i : segPlain.findIndex(x => x.includes(a)); };\nconst gone = (i) => cuts.some(([a, b]) => a <= W[i].s && W[i].s < b);   // слово записи вырезано (дубль, твой вырез)\n// Тема начинается там, где ведущий начал читать вслух её заголовок (28.12, задача 96): «Фица в Кремле. Пятая встреча с Путиным. Премьер Словакии…».\n// Поиск фразы ждёт первое слово, а его расшифровка и путает («Фицо» — «Фица», NYT — «Ньют», «Одесщина» — «отдащина»): переход с названием темы\n// выходил на 2–5 с позже — когда заголовок уже прочитан. Ищем рядом, раньше найденного места p (до 26 оставленных слов): от 60 % слов заголовка по\n// порядку; непохожие первые слова — вместе с ним. → номер слова, с которого начат заголовок; не читал — p. Близнец — Plan.headline в worker/plan.py.\nconst endsAt = (k) => /[.!?…]$/.test(String(W[k].t));\nconst headline = (si, p) => {\n  const A = si >= 0 ? norm(String((segs[si] && segs[si].heading) || '')).slice(0, 12).map(stem) : [], n = A.length;\n  if (!n || !(p > 0 && p < W.length)) return p;\n  const K = []; for (let i = Math.max(0, p - 90); i < Math.min(W.length, p + n + 3); i++) if (i === p || !gone(i)) K.push(i);   // вырезанный дубль не считаем\n  const z = K.indexOf(p), two = Math.min(2, n); let best = null;\n  for (let y = Math.max(0, z - (n === 1 ? 3 : 26)); y < z; y++) {\n    const w = WS[K[y]]; let h = -1;\n    if (w.length >= 3 || /^[0-9]+$/.test(w)) for (let k = 0; k < Math.min(3, n); k++) if (sameL(w, A[k])) { h = k; break; }\n    if (h < 0 || (n === 1 && W[p].s - W[K[y]].s > 4000)) continue;\n    const win = K.slice(y, y + n + 3).map(k => WS[k]), got = lcsL(A.slice(h), win), own = lcsL(A.slice(h), win.slice(0, z - y));\n    if (got >= Math.max(two, Math.ceil(n * 0.6)) && own >= (got * 5 >= n * 4 ? two : Math.max(two, Math.ceil(n * 0.4))) && (!best || got > best.got || (got === best.got && h < best.h))) best = { got, y, h };\n  }\n  if (!best) return p;\n  let y = best.y, left = best.h;\n  const back = (q, most) => { let j = q; while (j > 0 && q - j <= most && !endsAt(K[j - 1])) j--; return q - j <= most && (j === 0 || endsAt(K[j - 1])) ? j : -1; };   // начало предложения\n  if (left) {\n    let j = back(y, left);\n    if (j >= 0) {\n      left -= y - j; y = j;\n      j = left && y > 0 ? back(y - 1, left) : -1;   // «Ньют. Украинское подразделение…» — первое слово отдельным предложением\n      if (j >= 0 && (j === 0 || W[K[j]].s - W[K[j] - 1].e >= W[K[y]].s - W[K[y] - 1].e)) y = j;\n    }\n  }\n  return K[y];\n};\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const gapAt = (p) => (p > 0 && p < W.length ? W[p].s - W[p - 1].e : 0);\n",
+    "new": "  const gapAt = (p) => (p > 0 && p < W.length && !cuts.some(([a, b]) => a < W[p].s - 400 && b > W[p].s - 2050) ? W[p].s - W[p - 1].e : 0);   // 28.12: пауза ушла вместе с вырезанным дублем — считай, её нет\n  // первый заход вырезан — места в нём не годятся; других нет — первое оставленное слово после выреза\n  const leftOf = (c) => { const q = c.filter(x => !gone(x.p)); if (!q.length) for (const x of c) { let p = x.p; while (p < W.length && gone(p)) p++; if (p < W.length) q.push(Object.assign({}, x, { p })); } return q; };\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "    const c = findAll(a, 0, lim, WT0, norm0).concat(findFuzzyAll(a, 0, false, lim));\n",
+    "new": "    const c0 = findAll(a, 0, lim, WT0, norm0).concat(findFuzzyAll(a, 0, false, lim)), c1 = c0.filter(x => !gone(x.end)), c = c1.length ? c1 : c0;\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "    else if (STING_GAP && c.length) { const f = c.sort((x, y) => x.p - y.p)[0]; if (f.end + 1 < W.length) { stingGap.add(f.end + 1); from = f.end + 1; } }\n",
+    "new": "    // 28.12: начало темы перечитал, первый заход вырезан — переход терялся вместе с ним\n    else if (STING_GAP && c.length) { let q = c.sort((x, y) => x.p - y.p)[0].end + 1; while (q < W.length && gone(q)) q++; if (q < W.length) { stingGap.add(q); from = q; } }\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "    const until = Math.min(W.length, from + 2500), si = segIdxOf0(String(ch.anchor || ''));\n    const c = findAll(String(ch.anchor || ''), from, until, WT0, norm0).concat(findFuzzyAll(String(ch.anchor || ''), from, false, until));\n    if (si >= 0 && segs[si].heading) c.push(...findFuzzyAll(String(segs[si].heading), from, true, until));\n",
+    "new": "    const until = Math.min(W.length, from + 2500), si = segIdxOf(String(ch.anchor || ''));\n    let c = findAll(String(ch.anchor || ''), from, until, WT0, norm0).concat(findFuzzyAll(String(ch.anchor || ''), from, false, until));\n    if (si >= 0 && segs[si].heading) c.push(...findFuzzyAll(String(segs[si].heading), from, true, until).map(x => Object.assign({}, x, { h: 1 })));\n    // 28.12 (задача 96): заголовок прочитан вслух — переход на нём (headline); место вырезано вместе с дублем — берём оставленное\n    for (const x of c.slice()) { const q = headline(si, x.p); if (q !== x.p) c.push(Object.assign({}, x, { p: q, h: 1 })); }\n    c = leftOf(c);\n    // похожие слова бывают и в прошлой теме («…писала The New York Times ещё летом») — верим месту, где тема начинается по выравниванию речи\n    const q = SA && si >= 0 ? SA.segStart[si] : -1;\n    if (q >= from) { const c2 = c.filter(x => q - 4 <= x.p && x.p <= q + 25); if (c2.length) c = c2; }\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "    else if (c.length) { const f = c.sort((x, y) => x.p - y.p)[0]; if (STING_GAP && f.p > 0) stingGap.add(f.p); from = f.p + 1; }\n",
+    "new": "    else if (c.length) {\n      c.sort((x, y) => x.p - y.p); let f = c[0];\n      // похожие на якорь слова в конце прошлой темы («Украину-то подогнать. Итак, МВФ…») — заголовок рядом точнее\n      if (!f.h) { const f0 = f; f = c.find(x => x.h && f0.p < x.p && x.p <= f0.p + 12 && x.sc * f0.len > f0.sc * x.len) || f0; }\n      if (STING_GAP && f.p > 0) stingGap.add(f.p); from = f.p + 1;\n    }\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const segIdxOf = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); return a ? segs.findIndex(sg => plainOf(sg.text).includes(a)) : -1; };\n",
+    "new": "",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      if (p < until + 600) cand.push({ p, how: 'по сценарию', bonus: 0 });\n    }\n",
+    "new": "      if (p < until + 600) cand.push({ p, how: 'по сценарию', bonus: 0 });\n    }\n    // 28.12: якоря слово в слово нет — из похожих мест верим тому, что подтвердило выравнивание (01.12 глава стояла на 90 слов позже)\n    if (SA && si >= 0 && SA.segStart[si] >= 0 && !cand.some(c => c.bonus >= 30)) for (const c of cand) if (Math.abs(c.p - SA.segStart[si]) <= 3) c.bonus = 100;\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const k = findAll(anchor, r.pick.p + 1, Math.min(WT.length, r.pick.p + 300)).find(m => inKeep(W[m.p].s)); return k ? k.p : r.pick.p; };\n",
+    "new": "  const k = findAll(anchor, r.pick.p + 1, Math.min(WT.length, r.pick.p + 300)).find(m => inKeep(W[m.p].s)); return k ? k.p : r.pick.p; };\nconst headAt = (anchor, p) => { const q = headline(segIdxOf(anchor), p); return inKeep(W[q].s) ? q : p; };   // где тема начинается для зрителя: заголовок вслух или первая фраза\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "      if (h.length && norm(segs[si + 1].heading).length >= 2) to = h[0].p;\n",
+    "new": "      if (h.length && norm(segs[si + 1].heading).length >= 2) to = h[0].p;\n      if (to < W.length) to = Math.max(a + 1, headline(si + 1, to));   // 28.12: и с непохожим первым словом («Фица в Кремле…»)\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const cp = chapAt(String(it.anchor || ''));\n",
+    "new": "  let cp = chapAt(String(it.anchor || ''));\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  if (cp < 0 || !inKeep(W[cp].s)) { missed.push({ marker: it.marker, why: 'начало главы не найдено в записи' }); continue; }\n",
+    "new": "  if (cp < 0 || !inKeep(W[cp].s)) { missed.push({ marker: it.marker, why: 'начало главы не найдено в записи' }); continue; }\n  cp = headAt(String(it.anchor || ''), cp);\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "// Не нашлось начало (или конец) — отмеряем по длине этого куска в сценарии от найденного конца (или начала), по границе предложения.\nconst sameL = (a, b) => same(a, b) || (a.length >= 5 && b.length >= 5 && a.slice(0, 4) === b.slice(0, 4));   // «сходятся» ≈ «сходится»\nconst lcsL = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0)); for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = sameL(a[i - 1], b[j - 1]) ? d[i - 1][j - 1] + 1 : Math.max(d[i - 1][j], d[i][j - 1]); return d[m][n]; };\n",
+    "new": "// Не нашлось начало (или конец) — отмеряем по длине этого куска в сценарии от найденного конца (или начала), по границе предложения.\n",
+    "why": "задача 96: начало темы"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) { const cp = chapAt(String(ch.anchor || '')); if (cp >= 0 && inKeep(W[cp].s)) chapters.push({ t: toOut(W[cp].s), h: ch.heading }); }\n",
+    "new": "for (const ch of (Array.isArray(script.chapters) ? script.chapters : [])) {\n  let cp = chapAt(String(ch.anchor || '')); if (cp < 0 || !inKeep(W[cp].s)) continue;\n  cp = headAt(String(ch.anchor || ''), cp);\n  const g = GAPS.find(x => cp > 0 && W[cp - 1].e <= x.T && x.T <= W[cp].s);   // 28.12: глава на YouTube — с перехода и заголовка темы, а не после них\n  chapters.push({ t: g ? toOut(g.T) - GAP_MS : toOut(W[cp].s), h: ch.heading });\n}\n",
+    "why": "задача 96: начало темы"
+   }
+  ]
+ }
+}

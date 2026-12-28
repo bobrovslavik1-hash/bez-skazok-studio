@@ -1075,7 +1075,53 @@ class Plan:
     # поверх — «Радар». Речь не режется и не накрывается, ролик на 1,7 с длиннее на каждом переходе. Все времена ниже — с вклейками.
     def seg_idx(self, anchor):
         a = ' '.join(self.norm(anchor)[:3])
-        return next((i for i, x in enumerate(self.seg_plain) if a in x), -1) if a else -1
+        if not a:
+            return -1
+        i = next((k for k, x in enumerate(self.seg_plain) if (x + ' ').startswith(a + ' ')), -1)   # 28.12: «The New York…» есть и внутри чужого сюжета
+        return i if i >= 0 else next((k for k, x in enumerate(self.seg_plain) if a in x), -1)
+
+    def gone(self, i):
+        """Слово записи вырезано (дубль, твой вырез)."""
+        return any(a <= self.s[i] < b for a, b in self.cuts)
+
+    def headline(self, si, p):
+        """Тема начинается там, где ведущий начал читать вслух её заголовок (28.12, задача 96): «Фица в Кремле. Пятая встреча с Путиным. Премьер
+        Словакии…». Поиск фразы ждёт первое слово, а его расшифровка и путает («Фицо» — «Фица», NYT — «Ньют», «Одесщина» — «отдащина»): переход с
+        названием темы выходил на 2–5 с позже — когда заголовок уже прочитан. Ищем рядом, раньше найденного места p (до 26 оставленных слов): от
+        60 % слов заголовка по порядку; непохожие первые слова — вместе с ним. → номер слова, с которого начат заголовок; не читал — p."""
+        A = [stem(x) for x in self.norm(_t(self.segs[si], 'heading'))[:12]] if si >= 0 else []
+        if not A or not 0 < p < self.n:
+            return p
+        s, e, WS, n = self.s, self.e, self.WS, len(A)
+        K = [i for i in range(max(0, p - 90), min(self.n, p + n + 3)) if i == p or not self.gone(i)]      # вырезанный дубль не считаем
+        z, best = K.index(p), None
+        for y in range(max(0, z - (3 if n == 1 else 26)), z):
+            w = WS[K[y]]
+            h = next((k for k in range(min(3, n)) if same_l(w, A[k])), -1) if len(w) >= 3 or _DIGITS.match(w) else -1
+            if h < 0 or n == 1 and s[p] - s[K[y]] > 4000:
+                continue
+            win = [WS[k] for k in K[y:y + n + 3]]
+            got, own = lcs(A[h:], win, same_l), lcs(A[h:], win[:z - y], same_l)
+            if got >= max(min(2, n), math.ceil(n * 0.6)) and own >= (min(2, n) if got * 5 >= n * 4 else max(min(2, n), math.ceil(n * 0.4))) and (best is None or got > best[0] or got == best[0] and h < best[2]):
+                best = (got, y, h)
+        if best is None:
+            return p
+        _got, y, left = best
+
+        def back(q, most):       # начало предложения, в котором слово q; дальше most слов — не оно
+            j = q
+            while j > 0 and q - j <= most and not _END.search(js_str(self.t[K[j - 1]])):
+                j -= 1
+            return j if q - j <= most and (j == 0 or _END.search(js_str(self.t[K[j - 1]]))) else -1
+        if left:
+            j = back(y, left)
+            if j >= 0:
+                left -= y - j
+                y = j
+                j = back(y - 1, left) if left and y > 0 else -1      # «Ньют. Украинское подразделение…» — первое слово отдельным предложением
+                if j >= 0 and (j == 0 or s[K[j]] - e[K[j] - 1] >= s[K[y]] - e[K[y] - 1]):
+                    y = j
+        return K[y]
 
     def stinger_places(self):
         s, e, N, norm = self.s, self.e, self.n, self.norm
@@ -1086,8 +1132,18 @@ class Plan:
         if not self.STING:
             return
 
-        def gap_at(p):
-            return s[p] - e[p - 1] if 0 < p < N else 0
+        def gap_at(p):       # 28.12: пауза ушла вместе с вырезанным дублем — считай, её нет
+            return s[p] - e[p - 1] if 0 < p < N and not any(a < s[p] - 400 and b > s[p] - 2050 for a, b in self.cuts) else 0
+
+        def left(c):         # первый заход вырезан — места в нём не годятся; других нет — первое оставленное слово после выреза
+            q = [x for x in c if not self.gone(x['p'])]
+            for x in c if not q else ():
+                p = x['p']
+                while p < N and self.gone(p):
+                    p += 1
+                if p < N:
+                    q.append(dict(x, p=p))
+            return q
 
         def by_p(c):
             return sorted(c, key=lambda x: x['p'])
@@ -1096,28 +1152,40 @@ class Plan:
             if _or(self.script.get('cold_open_end'), None) is not None:   # конец холодного открытия: последние слова фразы-обещания
                 a, lim = js_str(self.script['cold_open_end']), jround(N * 0.25)
                 c = self.find_all(a, 0, lim, self.WT0, norm_0) + self.find_fuzzy_all(a, 0, False, lim)
+                c = [x for x in c if not self.gone(x['end'])] or c
                 best = by_p([x for x in c if gap_at(x['end'] + 1) >= 2300])
                 if best:
                     self.sting_at[best[0]['end']] = 1
                     fr = best[0]['end'] + 1
                 elif self.STING_GAP and c:
-                    f = by_p(c)[0]
-                    if f['end'] + 1 < N:
-                        self.sting_gap[f['end'] + 1] = 1
-                        fr = f['end'] + 1
+                    q = by_p(c)[0]['end'] + 1
+                    while q < N and self.gone(q):       # 28.12: начало темы перечитал, первый заход вырезан — переход терялся вместе с ним
+                        q += 1
+                    if q < N:
+                        self.sting_gap[q] = 1
+                        fr = q
             # начало каждой следующей темы: якорь главы или её заголовок; из найденных — то место, перед которым ты помолчал ≥ 2,3 с
             for ch in self.chaps[1:]:
                 anchor = _t(ch, 'anchor')
                 until, si = min(N, fr + 2500), self.seg_idx(anchor)
                 c = self.find_all(anchor, fr, until, self.WT0, norm_0) + self.find_fuzzy_all(anchor, fr, False, until)
-                if si >= 0 and _or(self.segs[si].get('heading'), None) is not None:
-                    c += self.find_fuzzy_all(js_str(self.segs[si]['heading']), fr, True, until)
+                H = self.find_fuzzy_all(js_str(self.segs[si]['heading']), fr, True, until) if si >= 0 and _or(self.segs[si].get('heading'), None) is not None else []
+                c += [dict(x, h=1) for x in H]
+                # 28.12 (задача 96): заголовок прочитан вслух — переход на нём (headline); место вырезано вместе с дублем — берём оставленное
+                c += [dict(x, p=q, h=1) for x in list(c) for q in [self.headline(si, x['p'])] if q != x['p']]
+                c = left(c)
+                # похожие слова бывают и в прошлой теме («…писала The New York Times ещё летом») — верим месту, где тема начинается по выравниванию речи
+                q = self.SA['seg_start'][si] if self.SA and si >= 0 else -1
+                if q >= fr:
+                    c = [x for x in c if q - 4 <= x['p'] <= q + 25] or c
                 ok = by_p([x for x in c if gap_at(x['p']) >= 2300])
                 if ok:
                     self.sting_at[ok[0]['p'] - 1] = 1
                     fr = ok[0]['p'] + 1
                 elif c:
                     f = by_p(c)[0]
+                    if not f.get('h'):       # похожие на якорь слова в конце прошлой темы («Украину-то подогнать. Итак, МВФ…») — заголовок рядом точнее
+                        f = next((x for x in by_p(c) if x.get('h') and f['p'] < x['p'] <= f['p'] + 12 and x['sc'] * f['len'] > f['sc'] * x['len']), f)
                     if self.STING_GAP and f['p'] > 0:
                         self.sting_gap[f['p']] = 1
                     fr = f['p'] + 1
@@ -1483,6 +1551,9 @@ class Plan:
                     p += 1
                 if p < until + 600:
                     cand.append((p, 0))
+            # 28.12: якоря слово в слово нет — из похожих мест верим тому, что подтвердило выравнивание (01.12 глава стояла на 90 слов позже)
+            if self.SA and si >= 0 and self.SA['seg_start'][si] >= 0 and not any(b >= 30 for _p, b in cand):
+                cand = [(p, 100 if abs(p - self.SA['seg_start'][si]) <= 3 else b) for p, b in cand]
             ok = sorted((c for c in cand if self.in_keep(s[c[0]])), key=lambda c: abs(c[0] - exp) - c[1])
             if ok:
                 self.chap_pos[a] = ok[0][0]
@@ -1500,6 +1571,11 @@ class Plan:
         if self.in_keep(self.s[p]):
             return p   # 14.12: взятый заход вырезан — ближайший оставленный после него (перезапись)
         return next((m['p'] for m in self.find_all(anchor, p + 1, min(self.n, p + 300)) if self.in_keep(self.s[m['p']])), p)
+
+    def head_at(self, anchor, p):
+        """Где тема начинается для зрителя: заголовок, прочитанный вслух, или первая фраза текста."""
+        q = self.headline(self.seg_idx(anchor), p)
+        return q if self.in_keep(self.s[q]) else p
 
     def seg_starts(self, first=False):
         """Сюжет → слово, с которого он начался (по найденным главам)."""
@@ -1555,6 +1631,7 @@ class Plan:
                     h = self.find_all(js_str(nxt['heading']), max(a, to - 25), to)
                     if h and len(self.norm(nxt['heading'])) >= 2:
                         to = h[0]['p']
+                    to = max(a + 1, self.headline(si + 1, to)) if to < N else to      # 28.12: и с непохожим первым словом («Фица в Кремле…»)
                 if to < 0 or to - a < 5:
                     continue
                 a_ms, b_ms = self.to_out(self.s[a]), self.to_out(self.e[to - 1])
@@ -1580,6 +1657,7 @@ class Plan:
             if cp < 0 or not self.in_keep(self.s[cp]):
                 self.miss(it, 'начало главы не найдено в записи')
                 continue
+            cp = self.head_at(_t(it, 'anchor'), cp)
             at = max(0, jround(self.to_out(self.s[cp])) - 300)
             if at < 6000 or at > self.total - 4000 or any(p['kind'] == 'chapter' and abs(p['at_ms'] - at) < 3500 for p in placed):
                 continue
@@ -1961,7 +2039,10 @@ class Plan:
         for c in self.chaps:
             cp = self.chap_at(_t(c, 'anchor'))
             if cp >= 0 and self.in_keep(self.s[cp]):
-                ch.append([self.to_out(self.s[cp]), _s(c, 'heading')])
+                cp = self.head_at(_t(c, 'anchor'), cp)
+                # 28.12: глава на YouTube — с перехода и заголовка темы, а не после них (нажал — и попал в середину первой фразы)
+                g = next((T for T, _h in self.GAPS if cp > 0 and self.e[cp - 1] <= T <= self.s[cp]), None)
+                ch.append([self.to_out(self.s[cp]) if g is None else self.to_out(g) - GAP_MS, _s(c, 'heading')])
         ch.sort(key=lambda x: x[0])
         if ch:
             ch[0][0] = 0

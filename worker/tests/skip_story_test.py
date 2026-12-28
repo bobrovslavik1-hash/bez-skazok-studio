@@ -58,7 +58,11 @@ def without(a, b):
 S, un = starts()
 ok(not un and all(x >= 0 for x in S[:-1]) and S == sorted(S), 'всё прочитано — ни один сюжет не назван пропущенным', (un, S))
 full_on, full_off = read(WORDS, ON), read(WORDS, OFF)
-ok(full_on['edl'] == full_off['edl'] and full_on['stats']['skipped'] == [] and 'skipped' not in full_off['stats'], 'прочитано всё — план тот же, что без переключателя')
+rest_ = lambda r: {q: v for q, v in r['edl'].items() if q not in ('inserts', 'review')}  # noqa: E731
+kept = lambda r: {p['marker'] for p in r['edl']['inserts'] if not p.get('fill')}  # noqa: E731
+# 28.12: заставка главы стоит на заголовке и больше не съедает первую вставку темы — с переключателем вставка 45 осталась на своём месте, без него она в мнении
+ok(rest_(full_on) == rest_(full_off) and kept(full_on) >= kept(full_off) and full_on['stats']['skipped'] == [] and 'skipped' not in full_off['stats'],
+   'прочитано всё — речь, субтитры, переходы и шортсы те же, что без переключателя, вставок не меньше', (kept(full_off) - kept(full_on), [q for q in rest_(full_on) if rest_(full_on)[q] != rest_(full_off).get(q)]))
 
 k = len(SCRIPT['segments']) // 2                       # пропускаем сюжет из середины целиком
 cut = without(S[k], S[k + 1])
