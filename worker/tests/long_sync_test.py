@@ -157,11 +157,56 @@ verify(os.path.join(out_, 'short1.mp4'), part, (), [m for m in mats if part[0][0
 # сервер сам видит, если картинка и голос разошлись: по числу кадров в кусках
 check(res['chunks']['lag_ms'] == 0, 'самопроверка: кадров в кусках столько же, сколько в звуке', res['chunks']['lag_ms'])
 nb = app.nb_frames
-app.nb_frames = lambda path: nb(path) - (2 if os.sep + 'chunks' + os.sep in path else 0)      # будто каждый кусок вышел на два кадра короче
+app.nb_frames = lambda path: nb(path) - (2 if os.sep + 'chunks' + os.sep in path else 0)      # будто каждый кусок на два кадра короче, и собрать заново не помогает
 again = app.do_render(ep, dict(edl, shorts=[], file_check=True))
 app.nb_frames = nb
-check(again['chunks']['reused'] == again['chunks']['chunks'] and again['chunks']['lag_ms'] <= -100 and any('губы' in x for x in again['file_check']['warn']),
+check(again['chunks']['lag_ms'] <= -100 and any('губы' in x for x in again['file_check']['warn']),
       'самопроверка: разошлись — в проверке файла строка «губы расходятся с голосом»', again['file_check']['warn'])
+
+
+# 28.12: первый кусок выпуска вышел на 60 кадров короче, FFmpeg ошибки не сказал — губы ушли на 2 с вперёд до конца ролика
+def cut(path, k=60):
+    """Кусок без последних k кадров — как вышло 28.12."""
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', path, '-frames:v', str(nb(path) - k), '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '12', '-an', path + '.cut.mp4'], check=True)
+    os.replace(path + '.cut.mp4', path)
+
+
+cd = os.path.join(out_, 'chunks')
+one = dict(edl, shorts=[], file_check=True)
+first = next(os.path.join(cd, f) for f in sorted(os.listdir(cd)) if f.endswith('.mp4'))
+cut(first)
+r = app.do_render(ep, one)
+m = r['chunks'].get('mended') or []
+check(len(m) == 1 and m[0][2] - m[0][1] == 60 and m[0][3] == m[0][2] and m[0][4] == 'собран ещё раз' and r['chunks']['lag_ms'] == 0 and not any('губы' in x or 'последний кадр' in x for x in r['file_check']['warn']),
+      'готовый кусок короче голоса — собран ещё раз, губы на месте', (m, r['chunks']['lag_ms'], r['file_check']['warn']))
+verify(os.path.join(out_, 'final.mp4'), keep, joints, mats, 'после починки куска')
+sh0, left = app.sh, {}
+
+
+def short_sh(times):
+    """FFmpeg, который первые times раз отдаёт кусок без последних 60 кадров — и молчит."""
+    def f(cmd, timeout=None, track=None):
+        r_ = sh0(cmd, timeout, track)
+        o = str(cmd[-1])
+        if '-filter_complex_script' in cmd and os.sep + 'chunks' + os.sep in o and left.setdefault(o.split('.mp4')[0], times) > 0 and o.split('.mp4')[0] == min(left):
+            left[o.split('.mp4')[0]] -= 1
+            cut(o)
+        return r_
+    return f
+
+
+for times, how in ((1, 'собран ещё раз'), (2, 'дотянут последним кадром')):
+    for f in os.listdir(cd):
+        os.remove(os.path.join(cd, f))
+    left.clear()
+    app.sh = short_sh(times)
+    r = app.do_render(ep, dict(one, par=0))
+    app.sh = sh0
+    m = r['chunks'].get('mended') or []
+    check(m and all(q[3] == q[2] and q[4] == how for q in m) and r['chunks']['lag_ms'] == 0 and any('последний кадр' in x for x in r['file_check']['warn']) == (times == 2),
+          f'FFmpeg отдал короткий кусок {times} раз — {how}', (m, r['chunks']['lag_ms'], r['file_check']['warn']))
+for f in os.listdir(cd):
+    os.remove(os.path.join(cd, f))
 fine = app.do_render(ep, dict(edl, shorts=[], file_check=True))
 check(fine['chunks']['lag_ms'] == 0 and not any('губы' in x for x in fine['file_check']['warn']), 'самопроверка: всё на месте — лишней строки нет', fine['file_check']['warn'])
 print('ИТОГ:', 'всё хорошо' if not fails else f'ошибок: {fails}')

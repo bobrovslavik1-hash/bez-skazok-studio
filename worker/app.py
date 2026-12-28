@@ -392,6 +392,9 @@ def sh(cmd, timeout=None, track=None):
     return _sh(cmd, timeout)
 
 
+FF_SAID = {}      # {файл на выходе: на что жаловался FFmpeg}
+
+
 def _sh(cmd, timeout=None):
     k0 = oom_kills()
     p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=timeout)
@@ -404,6 +407,10 @@ def _sh(cmd, timeout=None):
                 why += ' — не хватило памяти сервера монтажа' + (' (лимит %g ГБ)' % lim if lim else '')
             err = why + ('; ' + err if err else '')
         raise RuntimeError(str(cmd[0]) + ': ' + (err or 'ошибка, код %d' % p.returncode))
+    if p.stderr and os.path.basename(str(cmd[0])) == 'ffmpeg':      # 28.12: закончил «без ошибки», но жаловался — пригодится, если файл вышел не той длины
+        if len(FF_SAID) > 60:
+            FF_SAID.clear()
+        FF_SAID[str(cmd[-1])] = p.stderr.strip()[-300:]
     return p.stdout
 
 
@@ -5693,6 +5700,9 @@ def do_render(ep, edl):
             lag_ = (chunk_info or {}).get('lag_ms') or 0
             if abs(lag_) >= 100:   # 24.12: губы файл не выдаёт — ни чёрного кадра, ни тишины; считаем кадры
                 fc['warn'].append('губы расходятся с голосом до %.1f с (к %s) — посмотри это место' % (abs(lag_) / 1000.0, _mmss(chunk_info.get('lag_at_s') or 0)))
+            for q in (chunk_info or {}).get('mended') or []:
+                if q[4] == 'дотянут последним кадром' and q[2] - q[1] >= FPS // 2:      # собрать заново не помогло: видно, что картинка стоит
+                    fc['warn'].append('кусок %d вышел короче голоса на %.1f с — в его конце стоит последний кадр' % (q[0], (q[2] - q[1]) / float(FPS)))
         except Exception as e:
             print('проверка файла не сработала:', e, flush=True)
             warn('Проверка готового файла не сработала — ролик без неё')
@@ -6272,11 +6282,43 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                 return time.time() - t_
             for i in todo:
                 fut[i] = pool.submit(cook, i)
-        solo = False      # кусок рядом с другим не собрался — остальные по одному, как раньше
+        solo, mended = False, []      # solo: кусок рядом с другим не собрался — остальные по одному, как раньше
+
+        def mend(i, b_, part, n, need):
+            """28.12: кусок вышел не той длины, что его звук. FFmpeg закончил раньше и ошибки не сказал (первый кусок выпуска 28.12 — на 60 кадров короче), и губы шли на 2 с впереди голоса
+            до конца ролика. Собираем кусок ещё раз — один и с запасом записи; снова мало — стоит последний кадр, лишнее — отрезаем: дальше губы с голосом. → (кадров, как починили)."""
+            said, tmp_, a2 = FF_SAID.pop(part + '.tmp.mp4', '') or FF_SAID.pop(part, ''), part + '.mend.mp4', [str(x) for x in b_['args']]
+            print('кусок %d: кадров %d вместо %d — собираю ещё раз%s' % (i + 1, n, need, '; FFmpeg говорил: ' + said if said else ''), flush=True)
+            if '-t' in a2:
+                k = a2.index('-t') + 1
+                a2[k] = '%.3f' % (float(a2[k]) + 6)
+            was, how = n, 'не вышло'
+            for step in ('собран ещё раз', 'дотянут последним кадром'):
+                try:
+                    if step == 'собран ещё раз':
+                        prog(jid, label='Кусок %d вышел короче голоса — собираю ещё раз' % (i + 1))
+                        sh(a2 + ['-filter_complex_script', b_['script'], '-map', '[vc]', '-an'] + VENC + [tmp_], timeout=3 * 3600)
+                    else:
+                        sh(['ffmpeg', '-y', '-v', 'error', '-i', part, '-vf', 'tpad=stop_mode=clone:stop_duration=%.3f' % (max(0, need - n) / float(FPS) + 1), '-frames:v', str(need), '-an'] + VENC + [tmp_], timeout=3600)
+                    m = nb_frames(tmp_)
+                except Exception as e:  # noqa — остаётся как есть, разойдётся — скажет проверка файла
+                    print('кусок %d: %s — не вышло: %s' % (i + 1, step, str(e)[:300]), flush=True)
+                    continue
+                if abs(m - need) < abs(n - need):
+                    os.replace(tmp_, part)
+                    n, how = m, step
+                elif os.path.exists(tmp_):
+                    os.remove(tmp_)
+                if abs(n - need) < 2:
+                    break
+            mended.append([i + 1, was, need, n, how, said[:160]])
+            print('кусок %d: %s, кадров %d из %d' % (i + 1, how, n, need), flush=True)
+            return n
         for i, pk in enumerate(chunks):
             T0 = off / float(FPS)
             b_ = pre[i] if pre else build(i, pk, h0, T0)
-            want += chunk_frames(pk, gaps, h0)
+            need_n = chunk_frames(pk, gaps, h0)
+            want += need_n
             h0 += b_['hl']
             args, script, part = b_['args'], b_['script'], b_['part']
             T1 = vtotal if b_['last'] else T0 + b_['hl'] + b_['gl']
@@ -6336,6 +6378,13 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                 redo.append([i + 1, round(T0, 1), round(T0 + n / float(FPS), 1)])
             else:
                 reused += 1
+            if b_['last'] and b_.get('span'):      # в последнем — ещё энд-карта: она может быть чуть короче, речь — нет
+                need_n = max(need_n, int(round((b_['span'][1] - b_['span'][0]) * FPS)) - 15)
+            if n < need_n - 1 or n > need_n + 1 and not b_['last']:
+                n = mend(i, b_, part, n, need_n)
+                if hit:
+                    reused -= 1
+                    redo.append([i + 1, round(T0, 1), round(T0 + n / float(FPS), 1)])
             print('кусок %d/%d: %.0f–%.0f с ролика, %d кадров, %d с%s' % (i + 1, len(chunks), T0, T0 + n / float(FPS), n, cooked if cooked is not None else time.time() - t0,
                                                                ' (без изменений — взят готовый)' if hit else ' (рядом с другим)' if cooked is not None else ''), flush=True)
             parts.append(part)
@@ -6377,6 +6426,8 @@ def render_chunked(raw, out, dst, keep, chunk_s, vgraph, agraph, sfx_p, vtotal, 
                         pass
             print('пересборка по кускам: готовыми взято %d из %d%s' % (reused, len(chunks), (' (у прошлого номера — %d)' % from_prev) if from_prev else ''), flush=True)
         res = {'chunks': len(chunks), 'reused': reused, 'redo': redo, 'lag_ms': int(round(1000.0 * lag / FPS)), 'lag_at_s': round(lag_at, 1)}
+        if mended:
+            res['mended'] = mended
         if cuts:   # 10.12: сколько взято у прошлого номера выпуска и сколько шло видео / звук / склейка
             res.update(mode='cuts', from_prev=from_prev, secs={'video': int(tv), 'audio': snd['mix'], 'concat': int(time.time() - tc)})
         if side or jobs > 1:      # 25.12: по сколько кусков сразу, звук рядом, сколько его ещё ждали после картинки

@@ -101,6 +101,9 @@ SHORT = set('без бы был вам вас все всё вы где год �
             'он она они от ото по под при про раз сам со так там то тут ты уж уже чем что эта это эту'.split())
 
 
+MONTH = re.compile(r'(январ|феврал|март|апрел|ма[йя]$|июн|июл|август|сентябр|октябр|ноябр|декабр)')
+
+
 def torn(a, b):
     """Насколько похоже на обрывок следующего слова: 2 — точно (одинокая согласная, не слово), 1 — может быть и обычным словом, 0 — нет."""
     x, y = norm(a), norm(b)
@@ -131,7 +134,16 @@ def clean(ws, say):
                 out[-1][1] = max(out[-1][1], ws[k - 1][1])
                 n, i = n + 1, k
                 continue
-        if '-' not in t and re.search(r'\d[^\W\d_]{2,}.*\d', t) and out:                    # «1ринадц:д2дцати» — каша из цифр и букв
+        if '-' not in t and out and (re.search(r'\d[^\W\d_]{2,}.*\d', t) or re.search(r'\d[а-яё]+\d', t) and x not in vocab):       # «1ринадц:д2дцати», «0л0н» — каша из цифр и букв
+            q = digits(out[-1][2])
+            if len(out) > 1 and re.fullmatch(r'\d{1,2}', out[-1][2]) and any(len(q) < len(digits(w[2])) and digits(w[2]).endswith(q) for w in out[-4:-1]) and (norm(out[-2][2]), q) not in pairs:
+                e = max(e, out.pop()[1])                                                      # «22 млн 2 0л0н евро» — вместе с обрывком числа перед ней (28.12)
+                n += 1
+            out[-1][1], n, i = max(out[-1][1], e), n + 1, i + 1
+            continue
+        d, p = digits(t), digits(out[-1][2]) if out else ''
+        if (d and len(d) < len(p) and p.endswith(d) and re.fullmatch(r'\d+(?:[.,]\d+)?%?[.,]?', t) and s - out[-1][1] <= 700 and (norm(out[-1][2]), x) not in pairs and not MONTH.match(y) and
+                (re.search(r'\d$', out[-1][2]) or '%' in t and '%' in out[-1][2])):            # хвост того же числа отдельным словом: «277 7 км», «8,51%, 1%. бизнесмен» (28.12)
             out[-1][1], n, i = max(out[-1][1], e), n + 1, i + 1
             continue
         twice = bool(x) and x == y and (x, y) not in pairs and (
@@ -241,6 +253,9 @@ def fix(words, say, max_run=4):
     for w in words or []:
         if norm(w[2]) == '000' and ws:             # «250 тысяч. 000.» — двойник расшифровки, отдельным словом «000» не говорят
             n += 1
+            a, b = (re.sub(r'\D', '', q[2]) for q in ([0, 0, ''] + ws)[-2:]) if len(ws) > 1 else ('', '')
+            if b and len(b) < len(a) and a.endswith(b) and re.fullmatch(r'\d+', ws[-1][2]):      # «133 3 000 гривен»: «3» — хвост «133», а тысячи настоящие (28.12)
+                ws[-1][2] = str(w[2])
             ws[-1][1] = max(ws[-1][1], w[1])
         else:
             ws.append([w[0], w[1], str(w[2])])
@@ -272,7 +287,8 @@ def fix(words, say, max_run=4):
                 n += 1
                 continue
             near = ([out[-1][2]] if out else []) + ([ws[i2][2]] if i2 < len(ws) else [])
-            if out and left + right >= 2 and any(twin(x[2], y) for y in near):     # цифра-двойник: её время — соседнему слову
+            after = run[q + 1][2] if q + 1 < len(run) else ws[i2][2] if i2 < len(ws) else ''
+            if out and left + right >= 2 and any(twin(x[2], y) for y in near) and not MONTH.match(norm(after)):     # цифра-двойник: её время — соседнему слову; «в 2022 2 января» — дата
                 n += 1
                 out[-1][1] = max(out[-1][1], x[1])
                 if re.search(r'[.!?…]$', x[2]) and not re.search(r'[.!?…,:;]$', out[-1][2]):
