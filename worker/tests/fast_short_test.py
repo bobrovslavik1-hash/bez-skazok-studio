@@ -76,6 +76,17 @@ A, B = gray(prep['proxy']), gray(J('full.mp4'))
 q = psnr(A, B)
 check(prep['skip'] and len(A) == len(B) and np.median(q) > 38 and q.min() > 28, 'копия без лишних кадров — той же длины и та же картинка', (len(A), len(B), round(float(np.median(q)), 1), round(float(q.min()), 1)))
 
+# ---------- 2а. рваная частота: телефон в темноте теряет кадры, звук или картинка начинаются не с нуля ----------
+import lips as L  # noqa: E402
+ff('-i', J('p60.mp4'), '-i', wav, '-map', '0:v', '-map', '1:a', '-vf', "select='gt(random(1),0.4)'", '-fps_mode', 'vfr', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-c:a', 'aac', '-shortest', J('vfr.mov'))
+ff('-ss', '1.3', '-itsoffset', '1.3', '-i', J('p60.mp4'), '-i', wav, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-c:a', 'aac', '-shortest', J('lpic.mov'))
+ff('-i', J('p60.mp4'), '-ss', '1.1', '-itsoffset', '1.1', '-i', wav, '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-c:a', 'aac', '-shortest', J('lsnd.mov'))
+for f, what in (('vfr.mov', 'кадры с пропусками'), ('lpic.mov', 'картинка началась на 1,3 с позже звука'), ('lsnd.mov', 'звук начался на 1,1 с позже картинки')):
+    os.makedirs(J(f[:-4]), exist_ok=True)
+    pr = V.prepare(J(f), J(f[:-4]))
+    r = L.copy_lag(pr['proxy'], J(f), (L.small(V.PROXY_W, V.PROXY_H), L.small(540, 960)), pr['source']['duration'], n=5)
+    check(r['ok'] >= 3 and r['lag'] == 0, 'копия записи «%s»: губы на месте' % what, r)
+
 # ---------- 3. кадры ведущего прямо из копии: ролик тот же ----------
 keep = [[.4, 5.6], [6.1, 10.3], [10.9, 15.1]]
 plan = {'segments': [{'t0': 0, 't1': 3.4, 'layout': 'host'}, {'t0': 3.4, 't1': 7.0, 'layout': 'close'}, {'t0': 7.0, 't1': 10.5, 'layout': 'host', 'trans': 'fade'}, {'t0': 10.5, 't1': 13.6, 'layout': 'close'}],
