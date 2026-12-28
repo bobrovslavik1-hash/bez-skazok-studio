@@ -51,6 +51,7 @@ GOOD = {'scenes': [
 t = 'Сбиты 165 [3]. Долг — 5 млрд грн [23]. Он сказал: «Мы не пойдём». Мы не пойдём туда. Бронь 100% за 1%.'
 check(t[:S.spot(t, 'Долг — 5 млрд грн')].endswith('5 млрд грн') and t[:S.spot(t, 'Сбиты 165')].endswith('165') and t[:S.spot(t, 'Бронь 100%')].endswith('100%'), 'место — сразу за словами, знак % не отрывается')
 check([S.spot(t, x) for x in ('Мы не пойдём', 'Мы не пой', 'нет такого', '', 'Долг')] == [-1] * 5, 'дважды, обрывок слова, нет в тексте, одно слово — места нет', [S.spot(t, x) for x in ('Мы не пойдём', 'Мы не пой', 'нет такого', '', 'Долг')])
+check([S.brief('Новая схема брони', 16), S.brief('Хроника', 16), S.brief('Сверхдлинноеслово и хвост', 16)] == ['Новая схема', 'Хроника', 'Сверхдлинноеслов'] and S.order_of(dict(GOOD['scenes'][0], story='0'), SC, False, S.CFG)['si'] == 0, 'подпись запасной карточки — целыми словами')
 check(S.said({'label': '15 локаций', 'sub': 'с попаданиями'}, T0) is None and S.said({'label': '1 500 домов'}, 'без света 1500 домов') is None and S.said({'scene': {'t': 'poll', 'items': [['Дачич', 8.51]]}}, 'Дачич — 8,51%') is None, 'числа из текста: пробелы и запятые не мешают')
 check('76' in S.said({'label': '76 жертв'}, T0) and 'Петров' in S.said({'sub': 'решил Петров'}, T2) and S.said({'sub': 'удар по Владимиру'}, T2) is None, 'чужое число и чужое имя видны')
 new, own, pics = S.build(SC, [S.order_of(o, SC, False, S.CFG) for o in GOOD['scenes'][:3]], [{'from': '11', 'pos': S.spot(T0, 'бронь для 100% работников'), 'anchor': 'бронь для 100% работников'}])
@@ -125,8 +126,17 @@ r = S.run_once(call=ask, worker=late, make=draw)
 e = db.q1("SELECT script, meta FROM k_episodes WHERE id = 'sd-3'")
 check('изменился' in r['error'] and e['script']['title'] == 'Правка' and '[201]' not in e['script']['segments'][0]['text'] and not db.q("SELECT 1 FROM k_inserts WHERE episode_id = 'sd-3' AND marker LIKE '20%%'"), 'сценарий правили в это время — чужую правку не затираем', r)
 check(e['meta']['scene_dir'].get('retry') and S.run_once(call=ask, worker=server, make=draw) is None, 'вторая попытка — не сразу', e['meta'])
-db.x("UPDATE k_episodes SET meta = jsonb_set(meta, '{scene_dir,retry}', to_jsonb((now() - interval '1 minute')::text)) WHERE id = 'sd-3'")
-r = S.run_once(call=lambda *a, **k: {'content': [{'type': 'text', 'text': 'не знаю'}]}, worker=server, make=draw)
+SOON = "UPDATE k_episodes SET meta = jsonb_set(meta, '{scene_dir,retry}', to_jsonb((now() - interval '1 minute')::text)) WHERE id = %s"
+db.x(SOON, ('sd-3',))
+n = len(CALLS)
+r = S.run_once(call=ask, worker=server, make=draw)
+e = db.q1("SELECT script, meta FROM k_episodes WHERE id = 'sd-3'")
+check(r.get('n') == 3 and len(CALLS) == n and '[201]' in e['script']['segments'][0]['text'] and e['script']['title'] == 'Правка' and 'answer' not in e['meta']['scene_dir'], 'через минуту — тот же ответ на новом тексте, Claude второй раз не звали', r)
+put('sd-3')
+mute = lambda *a, **k: {'content': [{'type': 'text', 'text': 'не знаю'}]}  # noqa: E731
+S.run_once(call=mute, worker=server, make=draw)
+db.x(SOON, ('sd-3',))
+r = S.run_once(call=mute, worker=server, make=draw)
 e = db.q1("SELECT meta FROM k_episodes WHERE id = 'sd-3'")['meta']['scene_dir']
 check('не по форме' in r['error'] and e['tries'] == 2 and not e.get('retry') and S.run_once(call=ask, worker=server, make=draw) is None, 'две неудачи — больше не пробует, сценарий прежний', e)
 n = len(CALLS)

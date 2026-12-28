@@ -7,7 +7,8 @@
   1. проверка: слова есть в тексте один раз; каждое число сцены сказано в этом сюжете; имена — тоже; рядом нет чужого фото или видео; не больше CFG штук;
   2. проба на сервере монтажа (/scenes/check): сцена встаёт, её успевают прочитать, надписи не друг на друге и не под субтитрами;
   3. метка [201…] в текст (слова не меняются), вставка в сценарий, запасная карточка в файл; в длинном — ещё картинки будущих тем на «Дальше в выпуске».
-Что-то не прошло — этой сцены нет, остальное на месте. Claude не ответил — сценарий прежний, вторая попытка через 5 минут, третьей нет.
+Что-то не прошло — этой сцены нет, остальное на месте. Claude не ответил — сценарий прежний, вторая попытка через 5 минут, третьей нет;
+сценарий за это время поправили — через минуту тот же ответ на новом тексте, Claude второй раз не зовём.
 Итог — k_episodes.meta.scene_dir; убрать всё одним действием — undo(). Записи пришла — не трогаем."""
 import copy
 import datetime as dt
@@ -57,6 +58,10 @@ _LOCK = threading.Lock()
 
 class SceneError(Exception):
     """Понятная человеку причина."""
+
+
+class Changed(SceneError):
+    """Сценарий поправили, пока мы думали: тот же ответ Claude проверим на новом тексте, второй раз не спрашивая."""
 
 
 def cfg(ws: str = config.WORKSPACE) -> dict:
@@ -137,6 +142,12 @@ def words_to(text: str, pos: int, ins: dict) -> tuple:
     return n(text[back[-1]:pos]) if back else 999, n(text[pos:fwd[0]]) if fwd else 999
 
 
+def brief(t, n: int) -> str:
+    """Не длиннее n — по целым словам."""
+    t = re.sub(r'\s+', ' ', str(t or '')).strip(' .,;:—–-')
+    return t if len(t) <= n else t[:n + 1].rsplit(' ', 1)[0].strip(' .,;:—–-') if ' ' in t[:n + 1] else t[:n]
+
+
 def flat(v) -> list:
     if isinstance(v, dict):
         return [x for k, q in v.items() if k != 't' for x in flat(q)]
@@ -183,8 +194,8 @@ def order_of(o: dict, script: dict, vertical: bool, c: dict) -> dict:
         if bad:
             raise SceneError('в сюжете не сказано: ' + bad)
         return {'si': si, 'marker': mk, 'scene': sc}
-    si = o.get('story')
-    if not isinstance(si, int) or not 0 <= si < len(S):
+    si = int(o['story']) if str(o.get('story')).isdigit() else -1
+    if not 0 <= si < len(S):
         raise SceneError('нет такого сюжета')
     t = str(S[si].get('text') or '')
     pos = spot(t, o.get('after'))
@@ -193,7 +204,7 @@ def order_of(o: dict, script: dict, vertical: bool, c: dict) -> dict:
     if not lab or len(lab) > 16 or len(sub) > 40 or not sub and not sc:
         if not sc:
             raise SceneError('подпись: «%s» — «%s»' % (lab[:24], sub[:44]))
-        lab, sub = (str(sc.get('kick') or sc.get('title') or NAME[sc['t']])[:16], '')
+        lab, sub = brief(sc.get('kick') or sc.get('title') or NAME[sc['t']], 16), ''
     bad = said({'label': lab, 'sub': sub, 'scene': sc or {}}, t)
     if bad:
         raise SceneError('в сюжете не сказано: ' + bad)
@@ -270,17 +281,17 @@ def photos(eid: str, script: dict) -> dict:
 
 
 # ---------- всё вместе ----------
-def suggest(eid: str, ws: str = config.WORKSPACE, call=None, worker=None) -> dict:
-    """Предложить сцены, ничего не меняя → {script, own, pics, no: [[что, почему]], usd}."""
+def suggest(eid: str, ws: str = config.WORKSPACE, call=None, worker=None, ready: dict | None = None) -> dict:
+    """Предложить сцены, ничего не меняя → {script, own, pics, no: [[что, почему]], answer}. ready — ответ Claude с прошлого захода."""
     e = db.q1("""SELECT e.id, e.status, e.script, e.direction_id, (d.format = 'vertical') AS v FROM k_episodes e LEFT JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id
                  WHERE e.id = %s""", (ws, eid))
     if not e or not isinstance(e.get('script'), dict) or not (e['script'].get('segments') and e['script'].get('inserts')):
         raise SceneError('нет сценария со вставками')
     c, script, v = cfg(ws), e['script'], bool(e['v'])
     ph = {} if v else photos(eid, script)
-    res = (call or claude.call)({'model': c['model'], 'max_tokens': c['max_tokens'], 'output_config': {'effort': 'medium'}, 'system': SYSTEM,
+    res = None if ready else (call or claude.call)({'model': c['model'], 'max_tokens': c['max_tokens'], 'output_config': {'effort': 'medium'}, 'system': SYSTEM,
                                  'messages': [{'role': 'user', 'content': prompt(script, v, c, ph)}]}, 'scene-dir', eid, timeout=300, tries=2)
-    j, no, orders, tease, kinds = answer(res), [], [], [], {}
+    j, no, orders, tease, kinds = ready or answer(res), [], [], [], {}
     for o in j['scenes'][:14]:
         if not isinstance(o, dict):
             continue
@@ -315,7 +326,7 @@ def suggest(eid: str, ws: str = config.WORKSPACE, call=None, worker=None) -> dic
         if bad:
             new = without(new, bad)
         own = {m: dict(o, name=r[m].get('scene'), secs=r[m].get('secs')) for m, o in own.items() if m not in bad}
-    return {'id': eid, 'direction_id': e['direction_id'], 'vertical': v, 'was': script, 'script': new, 'own': own, 'pics': pics, 'no': no}
+    return {'id': eid, 'direction_id': e['direction_id'], 'vertical': v, 'was': script, 'script': new, 'own': own, 'pics': pics, 'no': no, 'answer': j}
 
 
 def _check(body: dict) -> dict:
@@ -352,7 +363,7 @@ def apply(r: dict, ws: str = config.WORKSPACE, make=None) -> dict:
     elif not ok:
         for m in [*fresh, *pics]:
             db.x('DELETE FROM k_inserts WHERE episode_id = %s AND marker = %s', (eid, m))
-        raise SceneError('сценарий за это время изменился')
+        raise Changed('сценарий за это время изменился')
     db.audit('auto', 'scene_dir', dict(info, id=eid), ws)
     return info
 
@@ -379,7 +390,7 @@ def undo(eid: str, ws: str = config.WORKSPACE) -> dict:
     return {'ok': True, 'removed': marks}
 
 
-NEW_SQL = """SELECT e.id, e.script->>'title' AS title, (d.format = 'vertical') AS v, coalesce((e.meta->'scene_dir'->>'tries')::int, 0) AS tries
+NEW_SQL = """SELECT e.id, e.script->>'title' AS title, (d.format = 'vertical') AS v, coalesce((e.meta->'scene_dir'->>'tries')::int, 0) AS tries, e.meta->'scene_dir'->'answer' AS answer
 FROM k_episodes e JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id
 WHERE upper(to_jsonb(d)->>'fx_scene_dir') = 'TRUE' AND upper(to_jsonb(d)->>'fx_scenes') = 'TRUE' AND e.mode IN ('sources', 'topic')
   AND e.status = ANY(CASE WHEN d.format = 'vertical' THEN ARRAY['script_ready', 'inserts_ready'] ELSE ARRAY['inserts_ready'] END)
@@ -397,11 +408,13 @@ def run_once(ws: str = config.WORKSPACE, call=None, worker=None, make=None) -> d
     e = db.q1(NEW_SQL, (ws, c['hours']))
     if not e or not _LOCK.acquire(blocking=False):
         return None
+    r = {}
     try:
-        info = apply(suggest(e['id'], ws, call, worker), ws, make)
+        r = suggest(e['id'], ws, call, worker, e.get('answer') or None)
+        info = apply(r, ws, make)
     except Exception as x:   # noqa — сценарий остаётся прежним
         n = int(e['tries']) + 1
-        later = {'retry': (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=5)).isoformat()} if n < c['tries'] else {}
+        later = {'retry': (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=1 if isinstance(x, Changed) else 5)).isoformat(), **({'answer': r['answer']} if isinstance(x, Changed) else {})} if n < c['tries'] else {}
         mark(e['id'], {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'n': 0, 'tries': n, 'error': str(x)[:300], **later})
         log.warning('режиссёр сцен, %s: %s', e['id'], x)
         return {'id': e['id'], 'error': str(x)[:300]}
