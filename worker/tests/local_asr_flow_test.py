@@ -131,6 +131,29 @@ ok(out5['words'] == A and out5['local_asr'].get('status') == 'timeout' and time.
 time.sleep(0.5)
 ok(pr is not None and pr.poll() is not None, 'долгий процесс остановлен (ядра нужны монтажу)')
 
+# 5б) 28.12 (задача 96): AssemblyAI не ответил — монтаж идёт на своих словах, а не встаёт
+BAD = {'error': {'message': '503 Service Unavailable'}}
+make_ep('ep_alone')
+app.do_audio('ep_alone', False, True)
+out6 = app.do_asr_local('ep_alone', BAD, 30)
+ok(out6['status'] == 'completed' and [w['text'] for w in out6['words']] == ['Главное', 'главное', 'практическое'] and out6['local_asr']['status'] == 'alone' and '503' in out6['local_asr']['why'],
+   'AssemblyAI не ответил: все слова от GigaAM, причина записана (%s)' % out6['local_asr'])
+ok(all(a_['end'] <= b_['start'] and a_['end'] > a_['start'] for a_, b_ in zip(out6['words'], out6['words'][1:])) and out6['text'] and out6['audio_duration'] == 4, 'слова друг на друга не заходят, вид ответа — как у AssemblyAI')
+ok(app._read_json(os.path.join(app.epdir('ep_alone'), 'asr.json')).get('words'), 'расшифровка сохранена рядом с записью — «Пересобрать» возьмёт её')
+make_ep('ep_alone2')
+app.do_audio('ep_alone2', False, False)
+out7 = app.do_asr_local('ep_alone2', {}, 30)
+ok(len(out7['words']) == 3, 'распознаватель ещё не запускали — запускается сейчас')
+make_ep('ep_alone3', 'die')
+app.do_audio('ep_alone3', False, False)
+try:
+    app.do_asr_local('ep_alone3', BAD, 25)
+    ok(False, 'не вышло и у него — ошибка')
+except RuntimeError as e:
+    ok('AssemblyAI — 503' in str(e) and 'свой распознаватель' in str(e), 'не вышло и у него — понятная ошибка (%s)' % str(e)[:160])
+m = app.asr_local.alone([{'text': 'а', 'start': 100, 'end': 300}, {'text': 'б', 'start': 320, 'end': 500}, {'text': 'в', 'start': 330, 'end': 700}], [(0, 90), (720, 2000)])
+ok(all(x['end'] <= y['start'] for x, y in zip(m, m[1:])) and all(x['end'] - x['start'] >= 40 for x in m), 'слова встык и внахлёст — границы по порядку: %s' % [(x['start'], x['end']) for x in m])
+
 # 6) проверка на старой записи: статус без запуска и уборка
 st6 = app.do_asr_check({'episode_id': 'nope', 'action': 'status'})
 ok(st6.get('status') == 'none' and st6.get('g_words') == 0, 'проверка: нет запуска — статус none')

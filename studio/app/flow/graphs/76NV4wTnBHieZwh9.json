@@ -424,7 +424,7 @@
         "operation": "gt",
         "type": "number"
        },
-       "rightValue": 200
+       "rightValue": 503
       }
      ],
      "options": {
@@ -479,7 +479,8 @@
      "id": "xZlWQcnrPE01XPnx",
      "name": "AssemblyAI — расшифровка"
     }
-   }
+   },
+   "onError": "continueErrorOutput"
   },
   {
    "id": "ecf3a558-7a7f-42b4-8131-99f45702c24a",
@@ -519,7 +520,8 @@
      "id": "xZlWQcnrPE01XPnx",
      "name": "AssemblyAI — расшифровка"
     }
-   }
+   },
+   "onError": "continueErrorOutput"
   },
   {
    "id": "797fd439-d1db-4bf3-94db-a40c0c7e198b",
@@ -583,7 +585,7 @@
         "operation": "gt",
         "type": "number"
        },
-       "rightValue": 120
+       "rightValue": 61
       }
      ],
      "options": {
@@ -606,7 +608,7 @@
     360
    ],
    "parameters": {
-    "errorMessage": "={{ 'Короткие: AssemblyAI не расшифровал запись — ' + String($json.error || 'дольше 30 минут').slice(0, 300) }}"
+    "errorMessage": "={{ 'Короткие: ' + String(($json.error && ($json.error.message || $json.error)) || 'запись не расшифрована').slice(0, 400) }}"
    }
   },
   {
@@ -648,7 +650,7 @@
     0
    ],
    "parameters": {
-    "jsCode": "// Всё для /vertical/auto: слова AssemblyAI (мс), сценарий коротких, вставки длинных, действующий пресет, переключатели\nconst e = $('Эпизод').first().json;\nconst d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {};\nlet script = {};\ntry { const s = $('Сценарий коротких').first().json.script; script = (typeof s === 'string' ? JSON.parse(s) : s) || {}; } catch (x) { script = {}; }\nconst a = $('AssemblyAI: статус').last().json || {};\nconst words = (a.words || []).map(w => ({ start: w.start, end: w.end, text: w.text }));\nconst rows = $('Вставки длинных').all().map(i => i.json).filter(r => r && r.marker);\nlet preset = d.preset;\nif (typeof preset === 'string') { try { preset = JSON.parse(preset); } catch (x) { preset = null; } }\nconst on = k => String(d[k] || '').toUpperCase() === 'TRUE';\nreturn [{ json: { words_n: words.length, has_script: !!(script.segments || []).length, body: {\n  episode_id: e.episode_id, words, script, long_inserts: rows, preset: preset || null,\n  flags: { fx_v_word_hl: on('fx_v_word_hl'), fx_v_plates: on('fx_v_plates'), fx_v_transitions: on('fx_v_transitions'),\n           fx_v_len_check: on('fx_v_len_check'), fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro'), fx_hop: on('fx_hop') },\n  direction: { fx: d.fx || {}, cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, fx_script_align: d.fx_script_align, fx_ear: d.fx_ear, pause_cut_ms: d.pause_cut_ms, pause_keep_ms: d.pause_keep_ms } } } }];\n"
+    "jsCode": "// Всё для /vertical/auto: слова AssemblyAI (мс), сценарий коротких, вставки длинных, действующий пресет, переключатели\nconst e = $('Эпизод').first().json;\nconst d = $('Короткие: направления').all().map(i => i.json).find(x => String(x.id) === String(e.direction_id)) || {};\nlet script = {};\ntry { const s = $('Сценарий коротких').first().json.script; script = (typeof s === 'string' ? JSON.parse(s) : s) || {}; } catch (x) { script = {}; }\n// 28.12 (задача 96): AssemblyAI не ответил — слова от своего распознавателя (узел «Слова: свой распознаватель»)\nconst of = n => { try { return $(n).last().json || {}; } catch (x) { return {}; } };\nconst own = of('Слова: свой распознаватель'), alone = Array.isArray(own.words) && own.words.length > 0;\nconst a = alone ? own : of('AssemblyAI: статус');\nconst words = (a.words || []).map(w => ({ start: w.start, end: w.end, text: w.text }));\nconst rows = $('Вставки длинных').all().map(i => i.json).filter(r => r && r.marker);\nlet preset = d.preset;\nif (typeof preset === 'string') { try { preset = JSON.parse(preset); } catch (x) { preset = null; } }\nconst on = k => String(d[k] || '').toUpperCase() === 'TRUE';\nreturn [{ json: { words_n: words.length, alone, has_script: !!(script.segments || []).length, body: {\n  episode_id: e.episode_id, words, script, long_inserts: rows, preset: preset || null,\n  flags: { fx_v_word_hl: on('fx_v_word_hl'), fx_v_plates: on('fx_v_plates'), fx_v_transitions: on('fx_v_transitions'),\n           fx_v_len_check: on('fx_v_len_check'), fx_v_face: on('fx_v_face'), fx_v_intro: on('fx_v_intro'), fx_hop: on('fx_hop') },\n  direction: { fx: d.fx || {}, cut_pauses: d.cut_pauses, cut_retakes: d.cut_retakes, fx_script_align: d.fx_script_align, fx_ear: d.fx_ear, pause_cut_ms: d.pause_cut_ms, pause_keep_ms: d.pause_keep_ms } } } }];\n"
    }
   },
   {
@@ -810,7 +812,7 @@
         "operation": "gt",
         "type": "number"
        },
-       "rightValue": 80
+       "rightValue": 301
       }
      ],
      "options": {
@@ -872,7 +874,7 @@
     0
    ],
    "parameters": {
-    "jsCode": "// Сообщение с превью: длина, что вырезано, правила кадра, какие вставки не встали — всё, что проверить до публикации\nconst e = $('Эпизод').first().json;\nconst r = $('Статус: монтаж (задача)').last().json.result || {};\nconst c = r.check || {};\nconst mm = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');\nconst STUDIO = 'https://studio.194.146.12.84.sslip.io';\n// 28.12 (задача 96): готовый ролик сервер посмотрел и послушал сам — губы против записи, субтитры против слов\nconst fc = r.file_check || {};\nconst stop = fc.stop || [];\nlet t = (stop.length ? '⛔ Файл с ошибкой — не публикуй, пока не посмотришь: ' + stop.join('; ') + '\\n' : '') + (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')\n  + '📱 Короткие новости: превью готово · ' + e.episode_id + '\\n'\n  + '⏱ ' + mm(r.duration || 0) + ' (вырезано ' + mm(r.cut_s || 0) + ': паузы и дубли' + (r.retakes ? ', дублей ' + r.retakes : '') + ')\\n'\n  + 'Кадров: ' + (r.segments || 0) + ' · лицо в кадре ' + Math.round(((c.stats || {}).host_share || 0) * 100) + '% · вставок: ' + ((r.inserts_used || []).length)\n  + ' · сборка ' + Math.round(r.seconds || 0) + ' с\\n';\n// 22.12 (задача 72): дубли — по сценарию, как у длинных; «слух» — сервер сам прослушал склейки\nif (r.ear && r.ear.joints != null) t += '👂 Склейки на слух: чистых ' + r.ear.clean + ' из ' + r.ear.joints + (r.ear.cut ? ', вырезал оговорок: ' + r.ear.cut : '') + (r.ear.restored ? ', вернул слова: ' + r.ear.restored : '') + '\\n';\nif (r.cuts_note) t += '✂️ Дубли искал по-старому: ' + r.cuts_note + ' — глянь ролик целиком\\n';\nif (!e.has_script) t += '⚠️ Без сценария коротких: только ведущий и субтитры\\n';\nif ((r.insert_fails || []).length) t += '🖼 Не встали (на их месте ведущий): ' + r.insert_fails.map(f => '[' + f.marker + '] ' + f.why).slice(0, 4).join('; ') + '\\n';\nif ((c.warnings || []).length) t += '👀 ' + c.warnings.slice(0, 4).join('\\n👀 ') + '\\n';\nif ((fc.warn || []).length) t += '🔎 Проверь: ' + fc.warn.slice(0, 4).join('; ') + '\\n';\nelse if (!stop.length && ((fc.lips || {}).ok || 0) >= 3) t += '✅ Губы с голосом сошлись — сверил сам\\n';\nconst LK = { red: 'красные', white: 'белые', dark: 'тёмные', photo: 'фото сюжета', brand: 'фирменная' };\nif (r.look) t += '🎨 Плашки: ' + (LK[r.look.plates] || r.look.plates || '—') + ' · заставка: ' + (r.intro && r.intro.skipped ? 'нет (длина)' : (LK[r.look.intro] || r.look.intro || '—')) + '\\n';\nt += '▶️ ' + (r.final_url || r.url || '') + '\\n🎛 ' + STUDIO + '/#/shorts';\nreturn [{ json: { text: t, url: r.final_url || r.url || '', meta: { v_result: { duration: r.duration, len_ok: r.len_ok, cut_s: r.cut_s, retakes: r.retakes,\n  segments: r.segments, soft_cuts: r.soft_cuts, cuts_by: r.cuts_by || null, cuts_note: r.cuts_note || null, ear: r.ear || null, inserts_used: r.inserts_used, insert_fails: r.insert_fails, aligned: r.aligned,\n  check: { warnings: c.warnings || [], stats: c.stats || {} }, seconds: r.seconds, plan: r.plan, look: r.look || null,\n  intro: r.intro ? { style: r.intro.style, variant: r.intro.variant, seconds: r.intro.seconds, skipped: r.intro.skipped, error: r.intro.error } : null }, ...(r.file_check ? { file_check: r.file_check } : {}), final_url: r.final_url || r.url || '' } } }];\n"
+    "jsCode": "// Сообщение с превью: длина, что вырезано, правила кадра, какие вставки не встали — всё, что проверить до публикации\nconst e = $('Эпизод').first().json;\nconst r = $('Статус: монтаж (задача)').last().json.result || {};\nconst c = r.check || {};\nconst mm = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');\nconst STUDIO = 'https://studio.194.146.12.84.sslip.io';\n// 28.12 (задача 96): готовый ролик сервер посмотрел и послушал сам — губы против записи, субтитры против слов\nconst fc = r.file_check || {};\nconst stop = fc.stop || [];\nlet t = (stop.length ? '⛔ Файл с ошибкой — не публикуй, пока не посмотришь: ' + stop.join('; ') + '\\n' : '') + (r.len_ok === false ? '⚠️ Длина мимо 2:50 ± 5 с — проверь перед публикацией\\n' : '')\n  + '📱 Короткие новости: превью готово · ' + e.episode_id + '\\n'\n  + '⏱ ' + mm(r.duration || 0) + ' (вырезано ' + mm(r.cut_s || 0) + ': паузы и дубли' + (r.retakes ? ', дублей ' + r.retakes : '') + ')\\n'\n  + 'Кадров: ' + (r.segments || 0) + ' · лицо в кадре ' + Math.round(((c.stats || {}).host_share || 0) * 100) + '% · вставок: ' + ((r.inserts_used || []).length)\n  + ' · сборка ' + Math.round(r.seconds || 0) + ' с\\n';\n// 22.12 (задача 72): дубли — по сценарию, как у длинных; «слух» — сервер сам прослушал склейки\nif (r.ear && r.ear.joints != null) t += '👂 Склейки на слух: чистых ' + r.ear.clean + ' из ' + r.ear.joints + (r.ear.cut ? ', вырезал оговорок: ' + r.ear.cut : '') + (r.ear.restored ? ', вернул слова: ' + r.ear.restored : '') + '\\n';\nif (r.cuts_note) t += '✂️ Дубли искал по-старому: ' + r.cuts_note + ' — глянь ролик целиком\\n';\nif (!e.has_script) t += '⚠️ Без сценария коротких: только ведущий и субтитры\\n';\nif ((r.insert_fails || []).length) t += '🖼 Не встали (на их месте ведущий): ' + r.insert_fails.map(f => '[' + f.marker + '] ' + f.why).slice(0, 4).join('; ') + '\\n';\nif ((c.warnings || []).length) t += '👀 ' + c.warnings.slice(0, 4).join('\\n👀 ') + '\\n';\nif ((fc.warn || []).length) t += '🔎 Проверь: ' + fc.warn.slice(0, 4).join('; ') + '\\n';\nelse if (!stop.length && ((fc.lips || {}).ok || 0) >= 3) t += '✅ Губы с голосом сошлись — сверил сам\\n';\nif ($('Задание монтажа').first().json.alone) t += '📝 AssemblyAI не ответил — слова распознал сам, глянь субтитры (и баланс AssemblyAI)\\n';\nconst LK = { red: 'красные', white: 'белые', dark: 'тёмные', photo: 'фото сюжета', brand: 'фирменная' };\nif (r.look) t += '🎨 Плашки: ' + (LK[r.look.plates] || r.look.plates || '—') + ' · заставка: ' + (r.intro && r.intro.skipped ? 'нет (длина)' : (LK[r.look.intro] || r.look.intro || '—')) + '\\n';\nt += '▶️ ' + (r.final_url || r.url || '') + '\\n🎛 ' + STUDIO + '/#/shorts';\nreturn [{ json: { text: t, url: r.final_url || r.url || '', meta: { v_result: { duration: r.duration, len_ok: r.len_ok, cut_s: r.cut_s, retakes: r.retakes,\n  segments: r.segments, soft_cuts: r.soft_cuts, cuts_by: r.cuts_by || null, cuts_note: r.cuts_note || null, ear: r.ear || null, inserts_used: r.inserts_used, insert_fails: r.insert_fails, aligned: r.aligned,\n  check: { warnings: c.warnings || [], stats: c.stats || {} }, seconds: r.seconds, plan: r.plan, look: r.look || null,\n  intro: r.intro ? { style: r.intro.style, variant: r.intro.variant, seconds: r.intro.seconds, skipped: r.intro.skipped, error: r.intro.error } : null }, ...(r.file_check ? { file_check: r.file_check } : {}), final_url: r.final_url || r.url || '' } } }];\n"
    }
   },
   {
@@ -900,6 +902,36 @@
      "name": "Postgres — память бота"
     }
    }
+  },
+  {
+   "id": "kn3-own-words",
+   "name": "Слова: свой распознаватель",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "parameters": {
+    "method": "POST",
+    "url": "http://worker:8080/asr_local",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { episode_id: $('Эпизод').first().json.episode_id, wait_s: 300, transcript: { error: ($json.error && ($json.error.message || $json.error)) || 'дольше 6 минут' } } }}",
+    "options": {
+     "timeout": 660000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "iIalyrDIP0hwQiM2",
+     "name": "Конвейер — ключ сервера монтажа"
+    }
+   },
+   "onError": "continueErrorOutput",
+   "notes": "28.12 (задача 96): AssemblyAI не ответил — монтаж не стоит, слова распознаёт сервер монтажа (GigaAM)",
+   "position": [
+    3780,
+    180
+   ]
   }
  ],
  "connections": {
@@ -1076,6 +1108,13 @@
       "type": "main",
       "index": 0
      }
+    ],
+    [
+     {
+      "node": "Слова: свой распознаватель",
+      "type": "main",
+      "index": 0
+     }
     ]
    ]
   },
@@ -1095,6 +1134,13 @@
     [
      {
       "node": "Расшифровано?",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Слова: свой распознаватель",
       "type": "main",
       "index": 0
      }
@@ -1247,7 +1293,7 @@
    "main": [
     [
      {
-      "node": "Ошибка: расшифровка",
+      "node": "Слова: свой распознаватель",
       "type": "main",
       "index": 0
      }
@@ -1291,6 +1337,24 @@
     [
      {
       "node": "Ждём: монтаж",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Слова: свой распознаватель": {
+   "main": [
+    [
+     {
+      "node": "Вставки длинных",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Ошибка: расшифровка",
       "type": "main",
       "index": 0
      }

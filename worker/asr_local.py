@@ -178,6 +178,19 @@ def _refine(s, e, sil_a, sil):
     return max(0, s), e
 
 
+def alone(G, silences=None):
+    """Слова только от GigaAM (AssemblyAI не ответил, 28.12, задача 96): время — по карте тишины, слово на слово не заходит, вид — как у AssemblyAI."""
+    sil = sorted([int(a), int(b)] for a, b in (silences or []))
+    sil_a, out = [x[0] for x in sil], []
+    for g in sorted(G, key=lambda w: (int(w['start']), int(w['end']))):
+        s, e = _refine(g['start'], g['end'], sil_a, sil)
+        if out and s < out[-1]['end']:      # соседи сошлись — граница посередине между метками
+            m = max(out[-1]['start'] + 40, min(int(g['start']), (out[-1]['end'] + s) // 2))
+            out[-1]['end'], s = m, m
+        out.append({'text': g['text'], 'start': s, 'end': max(e, s + 40), 'confidence': g.get('confidence'), 'src': 'g'})
+    return out
+
+
 def merge(A, G, silences=None):
     """Слова AssemblyAI (A) + слова GigaAM (G) → (слова для «Монтажного плана», отчёт). Время — мс записи.
     Слова A сохраняют все свои поля (speaker и т. п.); поменялось время — src: 'gigaam-time'; вставленные — src: 'gigaam'."""

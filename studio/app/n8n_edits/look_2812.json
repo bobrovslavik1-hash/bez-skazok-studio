@@ -1,5 +1,5 @@
 {
- "about": "28.12 (задача 96): готовый ролик сервер смотрит и слушает сам (lips.py) — КН3 и К5 пишут итог в превью: ⛔ — не публикуй, 🔎 — проверь, ✅ — губы с голосом сошлись; у коротких итог ложится и в meta.file_check. Ожидания между вопросами серверу короче: 20–30 с → 5–10 с. Вносит Студия: n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "about": "28.12 (задача 96): 1) готовый ролик сервер смотрит и слушает сам (lips.py) — КН3 и К5 пишут итог в превью: ⛔ — не публикуй, 🔎 — проверь, ✅ — губы с голосом сошлись; у коротких итог ложится и в meta.file_check. 2) Опрос сервера раз в 5–10 с вместо 15–30; предел оборотов у «Сбой…?» поднят во столько же раз — он считает опросы, а не минуты. 3) AssemblyAI не ответил (6 минут у коротких, 10 у длинных) — слова распознаёт сервер монтажа (GigaAM), монтаж не встаёт. Вносит Студия: n8n_edit_node(field=\"__file__\", new=\"look_2812.json\"), сначала old=\"dry\". Откат — n8n_undo.",
  "КН3": {
   "id": "76NV4wTnBHieZwh9",
   "edits": [
@@ -13,7 +13,7 @@
     "node": "Превью",
     "field": "parameters.jsCode",
     "old": "const LK = { red:",
-    "new": "if ((fc.warn || []).length) t += '🔎 Проверь: ' + fc.warn.slice(0, 4).join('; ') + '\\n';\nelse if (!stop.length && ((fc.lips || {}).ok || 0) >= 3) t += '✅ Губы с голосом сошлись — сверил сам\\n';\nconst LK = { red:"
+    "new": "if ((fc.warn || []).length) t += '🔎 Проверь: ' + fc.warn.slice(0, 4).join('; ') + '\\n';\nelse if (!stop.length && ((fc.lips || {}).ok || 0) >= 3) t += '✅ Губы с голосом сошлись — сверил сам\\n';\nif ($('Задание монтажа').first().json.alone) t += '📝 AssemblyAI не ответил — слова распознал сам, глянь субтитры (и баланс AssemblyAI)\\n';\nconst LK = { red:"
    },
    {
     "node": "Превью",
@@ -24,17 +24,89 @@
    {
     "node": "Ждём: загрузка",
     "field": "parameters.amount",
-    "new": 7
+    "new": "7"
+   },
+   {
+    "node": "Сбой: загрузка?",
+    "field": "parameters.conditions.conditions.1.rightValue",
+    "new": "503"
    },
    {
     "node": "Ждём расшифровку",
     "field": "parameters.amount",
-    "new": 5
+    "new": "5"
+   },
+   {
+    "node": "Сбой расшифровки?",
+    "field": "parameters.conditions.conditions.1.rightValue",
+    "new": "61"
    },
    {
     "node": "Ждём: монтаж",
     "field": "parameters.amount",
-    "new": 8
+    "new": "8"
+   },
+   {
+    "node": "Сбой: монтаж?",
+    "field": "parameters.conditions.conditions.1.rightValue",
+    "new": "301"
+   },
+   {
+    "node": "AssemblyAI: старт",
+    "field": "__merge__",
+    "new": "{\"onError\": \"continueErrorOutput\"}"
+   },
+   {
+    "node": "AssemblyAI: статус",
+    "field": "__merge__",
+    "new": "{\"onError\": \"continueErrorOutput\"}"
+   },
+   {
+    "node": "AssemblyAI: старт",
+    "field": "__insert__",
+    "new": "{\"output\": 1, \"before\": \"\", \"node\": {\"id\": \"kn3-own-words\", \"name\": \"Слова: свой распознаватель\", \"type\": \"n8n-nodes-base.httpRequest\", \"typeVersion\": 4.4, \"parameters\": {\"method\": \"POST\", \"url\": \"http://worker:8080/asr_local\", \"authentication\": \"genericCredentialType\", \"genericAuthType\": \"httpHeaderAuth\", \"sendBody\": true, \"specifyBody\": \"json\", \"jsonBody\": \"={{ { episode_id: $('Эпизод').first().json.episode_id, wait_s: 300, transcript: { error: ($json.error && ($json.error.message || $json.error)) || 'дольше 6 минут' } } }}\", \"options\": {\"timeout\": 660000}}, \"credentials\": {\"httpHeaderAuth\": {\"id\": \"iIalyrDIP0hwQiM2\", \"name\": \"Конвейер — ключ сервера монтажа\"}}, \"onError\": \"continueErrorOutput\", \"notes\": \"28.12 (задача 96): AssemblyAI не ответил — монтаж не стоит, слова распознаёт сервер монтажа (GigaAM)\"}}"
+   },
+   {
+    "node": "Слова: свой распознаватель",
+    "field": "__link__",
+    "new": "{\"to\": \"Вставки длинных\", \"output\": 0}"
+   },
+   {
+    "node": "Слова: свой распознаватель",
+    "field": "__link__",
+    "new": "{\"to\": \"Ошибка: расшифровка\", \"output\": 1}"
+   },
+   {
+    "node": "AssemblyAI: статус",
+    "field": "__link__",
+    "new": "{\"to\": \"Слова: свой распознаватель\", \"output\": 1}"
+   },
+   {
+    "node": "Сбой расшифровки?",
+    "field": "__unlink__",
+    "new": "{\"to\": \"Ошибка: расшифровка\", \"output\": 0}"
+   },
+   {
+    "node": "Сбой расшифровки?",
+    "field": "__link__",
+    "new": "{\"to\": \"Слова: свой распознаватель\", \"output\": 0}"
+   },
+   {
+    "node": "Ошибка: расшифровка",
+    "field": "parameters.errorMessage",
+    "new": "={{ 'Короткие: ' + String(($json.error && ($json.error.message || $json.error)) || 'запись не расшифрована').slice(0, 400) }}"
+   },
+   {
+    "node": "Задание монтажа",
+    "field": "parameters.jsCode",
+    "old": "const a = $('AssemblyAI: статус').last().json || {};\n",
+    "new": "// 28.12 (задача 96): AssemblyAI не ответил — слова от своего распознавателя (узел «Слова: свой распознаватель»)\nconst of = n => { try { return $(n).last().json || {}; } catch (x) { return {}; } };\nconst own = of('Слова: свой распознаватель'), alone = Array.isArray(own.words) && own.words.length > 0;\nconst a = alone ? own : of('AssemblyAI: статус');\n"
+   },
+   {
+    "node": "Задание монтажа",
+    "field": "parameters.jsCode",
+    "old": "return [{ json: { words_n: words.length,",
+    "new": "return [{ json: { words_n: words.length, alone,"
    }
   ]
  },
@@ -48,19 +120,81 @@
     "new": "(fc.info && fc.info.lufs != null ? ' (громкость ' + fc.info.lufs + ' LUFS)' : '') + (((fc.look || {}).lips || {}).ok >= 3 ? ', губы с голосом сошлись' : '') + '\\n';"
    },
    {
+    "node": "Превью",
+    "field": "parameters.jsCode",
+    "old": "const la = st.local_asr;\n",
+    "new": "const la = st.local_asr;\nif (la && la.status === 'alone') msg += '📝 AssemblyAI не ответил — слова распознал сам, глянь субтитры (и баланс AssemblyAI).\\n';\n"
+   },
+   {
     "node": "Ждём: загрузка",
     "field": "parameters.amount",
-    "new": 10
+    "new": "10"
+   },
+   {
+    "node": "Сбой: загрузка?",
+    "field": "parameters.conditions.conditions.1.rightValue",
+    "new": "819"
    },
    {
     "node": "Ждём расшифровку",
     "field": "parameters.amount",
-    "new": 5
+    "new": "5"
+   },
+   {
+    "node": "Сбой расшифровки?",
+    "field": "parameters.conditions.conditions.1.rightValue",
+    "new": "101"
    },
    {
     "node": "Ждём: монтаж",
     "field": "parameters.amount",
-    "new": 10
+    "new": "10"
+   },
+   {
+    "node": "Сбой: монтаж?",
+    "field": "parameters.conditions.conditions.1.rightValue",
+    "new": "819"
+   },
+   {
+    "node": "AssemblyAI: старт",
+    "field": "__merge__",
+    "new": "{\"onError\": \"continueErrorOutput\"}"
+   },
+   {
+    "node": "AssemblyAI: статус",
+    "field": "__merge__",
+    "new": "{\"onError\": \"continueErrorOutput\"}"
+   },
+   {
+    "node": "AssemblyAI: старт",
+    "field": "__link__",
+    "new": "{\"to\": \"Точные слова (GigaAM)\", \"output\": 1}"
+   },
+   {
+    "node": "AssemblyAI: статус",
+    "field": "__link__",
+    "new": "{\"to\": \"Точные слова (GigaAM)\", \"output\": 1}"
+   },
+   {
+    "node": "Сбой расшифровки?",
+    "field": "__unlink__",
+    "new": "{\"to\": \"Ошибка: расшифровка\", \"output\": 0}"
+   },
+   {
+    "node": "Сбой расшифровки?",
+    "field": "__link__",
+    "new": "{\"to\": \"Точные слова (GigaAM)\", \"output\": 0}"
+   },
+   {
+    "node": "Ошибка: расшифровка",
+    "field": "__remove__",
+    "new": "{}"
+   },
+   {
+    "node": "Расшифровка готова",
+    "field": "parameters.jsCode",
+    "old": ".slice(0, 300) } }) }];\nreturn $input.all();\n",
+    "new": ".slice(0, 300) } }) }];\n// 28.12 (задача 96): AssemblyAI не ответил, и свой распознаватель не справился — встать здесь с понятной причиной, а не на плане\nthrow new Error(String((cur && cur.error && (cur.error.message || cur.error)) || 'запись не расшифрована: нет ни слов AssemblyAI, ни своих').slice(0, 500));\n"
    }
   ]
  },
@@ -70,7 +204,12 @@
    {
     "node": "Ждём КН2",
     "field": "parameters.amount",
-    "new": 7
+    "new": "7"
+   },
+   {
+    "node": "Сбой КН2?",
+    "field": "parameters.conditions.conditions.1.rightValue",
+    "new": "151"
    }
   ]
  }

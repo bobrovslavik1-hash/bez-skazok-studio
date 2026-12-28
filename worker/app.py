@@ -2792,6 +2792,38 @@ def la_wait(d, wait_s):
         time.sleep(2)
 
 
+def asr_alone(ep, tr, wait_s=420):
+    """AssemblyAI не ответил или не смог (28.12, задача 96): раньше монтаж на этом останавливался, теперь все слова — от своего распознавателя. Он обычно уже
+    отработал рядом (/audio с local_asr); не запускали — запускаем сейчас. Вид ответа — как у AssemblyAI. Не вышло и у него — ошибка, выпуск встанет, как раньше."""
+    d, t0 = epdir(ep), time.time()
+    why = tr.get('error') if isinstance(tr.get('error'), str) else (tr.get('error') or {}).get('message') if isinstance(tr.get('error'), dict) else ''
+    st = la_wait(d, wait_s)
+    if st.get('status') != 'done':
+        got = la_start(d, os.path.join(d, 'audio.mp3'))
+        st = la_wait(d, wait_s) if got.get('status') in ('started', 'running', 'done') else got
+    if st.get('status') != 'done' or not st.get('words'):
+        raise RuntimeError('запись не расшифрована: AssemblyAI — %s; свой распознаватель — %s' % (str(why or 'нет ответа')[:200], str(st.get('error') or st.get('note') or st.get('status'))[:200]))
+    try:
+        sil, _ = silence_map(os.path.join(d, 'audio.mp3'))
+    except Exception:  # noqa — без карты тишины: метки как есть
+        sil = None
+    words = asr_local.alone(st['words'], sil)
+    print('AssemblyAI не ответил (%s) — слова от GigaAM: %d' % (str(why or 'нет ответа')[:200], len(words)), flush=True)
+    return {'id': '', 'status': 'completed', 'language_code': 'ru', 'audio_duration': int(round(float(st.get('audio_s') or 0))), 'text': ' '.join(w['text'] for w in words), 'words': words,
+            'local_asr': {'status': 'alone', 'model': st.get('model'), 'asr_s': st.get('asr_s'), 'waited_s': round(time.time() - t0, 1), 'why': str(why or 'нет ответа')[:300]}}
+
+
+def asr_keep(ep, d, out):
+    """22.12: слова — на диск сразу (раньше — только вместе со сборкой): сбой дальше не заставит расшифровывать заново."""
+    try:
+        if STEPS_ON and out.get('words') and os.path.isfile(os.path.join(d, 'raw.mp4')):      # у коротких запись другая — их слова живут в n8n
+            steps.begin(d, 'asr', steps.fp('w1', steps.sig(os.path.join(d, 'raw.mp4'))))
+            asr_save(ep, out, out.get('local_asr'))
+            steps.done(d, 'asr', {'words': len(out['words']), 'local_asr': (out.get('local_asr') or {}).get('status')}, [os.path.join(d, ASR_FILE)])
+    except Exception as e:  # noqa
+        print('расшифровку сохранить сразу не вышло (сохранится со сборкой):', e, flush=True)
+
+
 def do_asr_local(ep, tr, wait_s=420):
     """К5 «Точные слова (GigaAM)»: ответ AssemblyAI → тот же ответ, слова сверены с GigaAM (+ local_asr — отчёт сверки).
     Любой сбой — ответ AssemblyAI без изменений (и local_asr со статусом)."""
@@ -2802,8 +2834,12 @@ def do_asr_local(ep, tr, wait_s=420):
     if not ep:
         out['local_asr'] = {'status': 'off', 'note': 'нет episode_id'}
         return out
+    d = epdir(ep)
+    if not tr.get('words'):
+        out = asr_alone(ep, tr, wait_s)
+        asr_keep(ep, d, out)
+        return out
     try:
-        d = epdir(ep)
         st = la_wait(d, wait_s)
         rep = {k: st.get(k) for k in ('status', 'model', 'audio_s', 'load_s', 'asr_s', 'speed_x', 'chunks', 'peak_mb', 'error', 'note')
                if st.get(k) is not None}
@@ -2834,13 +2870,7 @@ def do_asr_local(ep, tr, wait_s=420):
     except Exception as e:  # noqa — слова AssemblyAI как есть
         rep = dict(rep, status='error', error=str(e)[-500:])
     out['local_asr'] = rep
-    try:   # 22.12: слова — на диск сразу (раньше — только вместе со сборкой): сбой дальше не заставит расшифровывать и платить ещё раз
-        if STEPS_ON and tr.get('words'):
-            steps.begin(d, 'asr', steps.fp('w1', steps.sig(os.path.join(d, 'raw.mp4'))))
-            asr_save(ep, out, rep)
-            steps.done(d, 'asr', {'words': len(out['words']), 'local_asr': rep.get('status')}, [os.path.join(d, ASR_FILE)])
-    except Exception as e:  # noqa
-        print('расшифровку сохранить сразу не вышло (сохранится со сборкой):', e, flush=True)
+    asr_keep(ep, d, out)
     return out
 
 
