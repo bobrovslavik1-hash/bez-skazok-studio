@@ -33,16 +33,19 @@ def near(j, lon, lat, rkm, step, name='loc', rgb=(.42, .55, .66), L=.42, r=.0000
         if T: l = light([(a, b) for a, b, _ in T], [c for *_, c in T], rng, 2600, 260); j.cloud(name + 'l', l[:, :2], l[:, 2], .4); j.xc(name + 'l', (1, .62, .26), .55, .00001, t0, .6, 1)
 
 
-def flyto(j, lon, lat, city, a2='UA', reg=None, land=None, side=0):
-    """1. Полёт к месту: планета → страна → область → город. Камера не прерывается. Моменты для слов: j.beats — land, reg, city."""
+def flyto(j, lon, lat, city, a2='UA', reg=None, land=None, side=0, small=None):
+    """1. Полёт к месту: планета → страна → область → город. Камера не прерывается. Моменты для слов: j.beats — land, reg, city.
+    Область (или страна — small) стоит под именем города до конца: раньше она мелькала на 0,4 с в полёте — не прочитать (28.12)."""
     m = META[a2]; c = m['c'] if a2 not in ('RU', 'US', 'CN', 'CA') else (lon, lat); Dc = min(1.0, max(.30, 4.6 * m['r'])) * (.92 if j.v else 1)
     j.kf(0, lon - 34, lat - 18, 2.5, 0, -.25, .5, .5); j.kf(1.75, c[0], c[1], Dc, .30, -.05, .5 if j.v else .60, .50); j.kf(3.55, lon, lat, .100, .82, .10, .5 if j.v else .60, .58); j.f('drift', .035, .012); j.f('ap', 6)
     j.hi(a2, lon, lat, 1.05, .75); j.lab(c, (land or country(a2)['n']).upper(), None, 2, 1.25, 2.55, 1.0, 58)
     if reg:
-        R = region(a2, reg); [j.pol(p + [p[0]], 1, 2.45, .75) for p in R['p'] if len(p) > 20]; q, _ = lattice(lon, lat, 420, 9); q = q[inside(R['p'], q[:, 0], q[:, 1])]; j.cloud('reg', q, np.zeros(len(q)), .5); j.xc('reg', (1, .72, .46), 1.0, .00013, 2.7, .7, 0); j.f('hifade', 2.5, .8, .32); j.lab((R['lx'], R['ly']), R['n'], None, 2, 2.6, 3.35, .9, 44, 'SemiBold')
+        R = region(a2, reg); [j.pol(p + [p[0]], 1, 2.45, .75) for p in R['p'] if len(p) > 20]; q, _ = lattice(lon, lat, 420, 9); q = q[inside(R['p'], q[:, 0], q[:, 1])]; j.cloud('reg', q, np.zeros(len(q)), .5); j.xc('reg', (1, .72, .46), 1.0, .00013, 2.7, .7, 0); j.f('hifade', 2.5, .8, .32); small = small or R['n']
     near(j, lon, lat, 520, 8.5, L=.24, r=.00012, t0=2.6); j.mark((lon, lat), 3.35, 1.25, 1); z = min(92, int(92 * (400 if side == 0 else 900) / max(1, font(FS('ExtraBold'), 92).getlength(city.upper())))) if j.v else 92
-    if j.v and side == 0 and z < 64: side, z = 2, min(92, int(z * 2.25))      # длинное имя — над точкой, а не за краем кадра
-    j.lab((lon, lat), city.upper(), None, side, 3.4, 99, 1.0, z, 'ExtraBold'); j.beats = {'land': 1.25, **({'reg': 2.6} if reg else {}), 'city': 3.35}
+    q = min(48, int(48 * 900 / max(1, font(FS('Medium'), 48).getlength(small)))) if small else 0; small and j.f('labw', 1)      # под именем — светлым и на тени: красное на кольцах не читалось
+    if j.v and side == 0 and (z < 64 or small and font(FS('Medium'), q).getlength(small) > 430): side, z = 2, min(92, int(z * 2.25))      # длинное имя — над точкой, а не за краем кадра
+    if not j.v and side == 0 and font(FS('ExtraBold'), z).getlength(city.upper()) > 640: side = 2
+    j.lab((lon, lat), city.upper(), small, side, 3.4, 99, 1.0, z, 'ExtraBold', q); j.beats = {'land': 1.25, **({'reg': 2.6} if reg else {}), 'city': 3.35}
     j.sound(0, 'whoosh', d=1.9, a=300, b=900, p=.6, g=.5); j.sound(1.1, 'boom', g=.35); j.sound(1.8, 'whoosh', d=1.8, a=900, b=260, p=.55, g=.55); j.sound(2.5, 'tick', g=.2); j.sound(3.35, 'boom', g=.7); j.sound(3.35, 'bell', n=81, g=.26)
 
 

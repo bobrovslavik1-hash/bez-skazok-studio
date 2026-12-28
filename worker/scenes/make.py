@@ -3,7 +3,8 @@ find() — папка с готовым: из SCENES_BIN, рядом (bin/), в 
 import hashlib, os, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NEED = ('hop', 'hopv', 'scene', 'scenev', 'coarse.bin', 'fine.bin', 'lights.bin', 'lines.bin', 'countries_meta.json')
+PROG = [(n, v, t) for n in ('hop', 'scene') for v in ('', 'v') for t in ('', 't')]      # v — вертикальная; t — не рисует, а пишет, что и сколько секунд видно (times.py)
+NEED = tuple(''.join(p) for p in PROG) + ('coarse.bin', 'fine.bin', 'lights.bin', 'lines.bin', 'countries_meta.json')
 CC = ['gcc', '-O3', '-march=native', '-ffast-math', '-funroll-loops', '-Wno-format-truncation']
 
 
@@ -16,7 +17,7 @@ def version():
 
 def build(dst):
     tmp = '%s.%d' % (dst, os.getpid()); shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
-    jobs = [subprocess.Popen(CC + (['-DW=1080', '-DH=1920'] if v else []) + [n + '.c', '-o', os.path.join(os.path.abspath(tmp), n + v), '-lm'], cwd=HERE) for n in ('hop', 'scene') for v in ('', 'v')] + [subprocess.Popen([sys.executable, os.path.join(HERE, 'geo.py'), tmp])]
+    jobs = [subprocess.Popen(CC + (['-DW=1080', '-DH=1920'] if v else []) + (['-DTRACE', '-O1', '-fno-unroll-loops'] if t else []) + [n + '.c', '-o', os.path.join(os.path.abspath(tmp), n + v + t), '-lm'], cwd=HERE) for n, v, t in PROG] + [subprocess.Popen([sys.executable, os.path.join(HERE, 'geo.py'), tmp])]
     if any([j.wait() for j in jobs]): shutil.rmtree(tmp, ignore_errors=True); raise RuntimeError('программы сцен не собрались')
     if whole(dst): shutil.rmtree(tmp, ignore_errors=True); return dst        # пока собирали, соседний процесс уже положил
     shutil.rmtree(dst, ignore_errors=True); os.replace(tmp, dst); return dst

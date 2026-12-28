@@ -3694,7 +3694,7 @@ def cta_time(srt, ins, total, intro_s):
     return None
 
 
-SHORT_LOOK_V = 'v2'      # вид шортса со вставками: поменялся — готовые шортсы при пересборке не берутся
+SHORT_LOOK_V = 'v3'      # вид шортса со вставками: поменялся — готовые шортсы при пересборке не берутся
 CARD_R, CARD_M = 30, 64  # карточка фото/вертикального видео: радиус скругления и поле под тень (px при 1080p)
 
 
@@ -3788,10 +3788,16 @@ def short_vertical(name, items, pool, words, face, base, assf, out, accent=None)
                 if tn not in by:
                     by[tn] = os.path.join(work, 'subs_%s.ass' % tn)
                     make_ass(words, by[tn], ass_color(accent), 1920 - vertical.SHORT_SUBS, tn)
+        moved = 0
+        try:
+            bp = probe(base)
+            moved = vertical.seg_faces(plan['segments'], base, face, plan['preset']['layouts'], (bp['width'], bp['height']))
+        except Exception as e:  # noqa — кадр один на весь шортс, как раньше
+            print('шортс %s: лицо по планам не посмотрелось — %s' % (name, str(e)[:200]), flush=True)
         plan.update(host_cut=base, wide=True, face=face, ass=assf, ass_by=by, audio='host')
         dst = os.path.join(out, name + '.v.mp4')
         r = vertical.render(plan, work, dst)
-        return dst, {'inserts': len(plan['used']), 'segments': r['segments'], 'secs': r['seconds'], 'host_share': r['check']['stats'].get('host_share')}
+        return dst, {'inserts': len(plan['used']), 'segments': r['segments'], 'secs': r['seconds'], 'faces': moved, 'host_share': r['check']['stats'].get('host_share')}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -4605,15 +4611,16 @@ def hop_apply(ep, edl, out, bumpers):
         prog(label='Рисую «Перелёт»: переходы между темами', pct=1)
         r = hop.long_clips(edl, q[0], q[1], ep, cache_dir('hop', 1), intro=bool(bumpers and edl.get('stinger_intro')),
                            tick=lambda i, n: prog(jid, label='Рисую «Перелёт»: %d из %d' % (i, n), pct=round(1 + 2.0 * i / n, 1)))
-        S = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') == 'stinger'), key=lambda i: float(i.get('at_ms') or 0))
-        for i, h in zip(S, r['hops']):
+        extra = {id(i) for i in r['plates']}      # у темы уже был переход — старая плашка «Сюжет N» повторила бы её
+        for h in r['hops']:
             p = os.path.join(out, os.path.basename(h['mov']))
             take_file(h['mov'], p)
-            i.update(path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'])
-        near = [h['t0'] for h in r['hops']]
-        edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or
-                          not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + hop.T_LEN + 1.0 for t in near)]
-        info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro']), 'skipped': r.get('skipped') or []}
+            h['it'].update(kind='stinger', path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'], hop_len=h['len'])
+        near = [(h['t0'], h['len']) for h in r['hops']]
+        moved = clear_lower(edl['inserts'], near)
+        edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or id(i) not in extra and
+                          not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + n + 1.0 for t, n in near)]
+        info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro']), 'skipped': r.get('skipped') or [], 'plates': len(extra), **({'moved': moved} if moved else {})}
         print('«Перелёт»: переходов %d, заставка %s, %d с: %s' % (info['n'], 'есть' if r['intro'] else 'нет', info['secs'], '; '.join('%s — %s' % (a, b or 'вся планета') for a, b in info['places'])), flush=True)
         return {'intro': r['intro'], 'info': info}
     except Exception as e:  # noqa
@@ -4621,7 +4628,103 @@ def hop_apply(ep, edl, out, bumpers):
         warn('«Перелёт» между темами не нарисовался — поставил «Радар»')
         for i in edl['inserts']:
             i.pop('hop', None)
+            i.pop('hop_len', None)
         return None
+
+
+def clear_lower(ins, near):
+    """Плашка «кто говорит» и заголовок «Перелёта» — на одном месте, слева внизу (28.12, проба на выпуске 25.12: 1,3 с друг на друге). Плашка ждёт, пока
+    заголовок погаснет; если после неё сразу другая вставка — становится короче, но не меньше 2 с. → [[метка, на сколько мс позже]]"""
+    out = []
+    for i in ins:
+        if str(i.get('kind') or '') != 'lower':
+            continue
+        a, d = float(i.get('at_ms') or 0) / 1000, float(i.get('dur_ms') or 4000) / 1000
+        end = next((t + n + .1 for t, n in near if t + 1.0 < a + d and a < t + n + .1), None)
+        if end is None or end <= a:
+            continue
+        nxt = min([float(x.get('at_ms') or 0) / 1000 for x in ins if x is not i and str(x.get('kind') or '') not in ('callout', 'stinger', 'chapter') and float(x.get('at_ms') or 0) / 1000 > a] or [1e9])
+        d2 = min(d, nxt - .1 - end)
+        if d2 >= 2.0:
+            i['at_ms'], i['dur_ms'] = int(round(end * 1000)), int(round(d2 * 1000))
+            out.append([i.get('marker'), int(round((end - a) * 1000))])
+    return out
+
+
+CORNER_FACE = .025      # карточка в углу закрывает больше этой доли головы — переносим
+
+
+def corner_faces(raw, ins, keep, gaps):
+    """Карточка в углу не закрывает голову (28.12, пробы на выпуске 25.12: ведущий сидит правее середины и наклоняется к камере — карточка ложилась на волосы и щёку).
+    Смотрим пять кадров записи под каждой карточкой. Мешает справа — все карточки выпуска ставим слева: сторона одна на выпуск; мешает и там — обычная карточка с
+    ведущим в окошке. Меняет ins; → [[метка, куда]]."""
+    C, out = [it for it in ins if it.get('layout') == 'corner'], []
+    if not C or not os.path.isfile(FACE_MODEL):
+        return out
+    import cv2
+    U = (.08, .3, .5, .7, .92)
+
+    def look(q):
+        it, u = q
+        t = out_to_raw(ungapped(float(it.get('at_ms') or 0) / 1000 + float(it.get('dur_ms') or 5000) / 1000 * u, gaps), keep)
+        p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.3f' % t, '-i', raw, '-frames:v', '1', '-vf', 'scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2',
+                            '-f', 'rawvideo', '-pix_fmt', 'bgr24', 'pipe:1'], capture_output=True, timeout=60)
+        if len(p.stdout) != 640 * 360 * 3:
+            return None
+        _, f = cv2.FaceDetectorYN.create(FACE_MODEL, '', (640, 360), 0.7, 0.3, 50).detect(np.frombuffer(p.stdout, np.uint8).reshape(360, 640, 3))
+        if f is None or not len(f):
+            return None
+        x, y, fw, fh = (float(v) * W / 640 for v in max(f, key=lambda r: r[2] * r[3])[:4])
+        return (x - fw * .12, y - fh * .35, x + fw * 1.12, y + fh)      # с волосами
+    with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1)), thread_name_prefix='corner') as ex:
+        F = list(ex.map(look, [(it, u) for it in C for u in U]))
+    R, L, ok_ = [], [], []
+    for n, it in enumerate(C):
+        try:
+            pr = probe(it['path'])
+            cw, ch, cx, cy = corner_geom(pr['width'], pr['height'])
+        except Exception:  # noqa — размера нет: как раньше
+            continue
+        B = [b for b in F[n * len(U):(n + 1) * len(U)] if b]
+
+        def over(x0):
+            return max([max(0, min(b[2], x0 + cw) - max(b[0], x0)) * max(0, min(b[3], cy + ch) - max(b[1], cy)) / max(1, (b[2] - b[0]) * (b[3] - b[1])) for b in B] or [0])
+        ok_.append(it)
+        R.append(over(cx))
+        L.append(over(CORNER_PAD))
+    if not ok_ or max(R) <= CORNER_FACE:
+        return out
+    left = sum(L) < sum(R)
+    for it, r, l in zip(ok_, R, L):
+        if (l if left else r) > .06:
+            it['layout'] = 'full_pip'
+            out.append([it.get('marker'), 'с окошком'])
+        elif left:
+            it['corner_x'] = CORNER_PAD
+            out.append([it.get('marker'), 'слева'])
+    return out
+
+
+def scenes_apply(ep, edl, out):
+    """«Сцены по словам» в длинном (28.12, задача 93, fx_scenes у направления; sceny.long_put): свои карточки — карта, цифра, цитата — живой сценой на словах
+    ведущего. Выключено — None; не вышло — остаются карточки."""
+    if np is None or not ep or edl.get('only_shorts') or edl.get('_safe') or not dir_flag(ep, 'fx_scenes'):
+        return None
+    jid = cur_job()
+    try:
+        import sceny
+        with gzip.open(os.path.join(epdir(ep), PLAN_IN_FILE), 'rt', encoding='utf-8') as f:
+            sc = (json.load(f).get('ep') or {}).get('script')
+        sc = json.loads(sc) if isinstance(sc, str) else sc
+        if not isinstance(sc, dict) or not sc.get('segments'):
+            return None
+        prog(label='Рисую сцены по словам', pct=3)
+        r = sceny.long_put(edl, sc, out, cache_dir('scenes', 1), tick=lambda: prog(jid, label='Рисую сцены по словам', pct=3))
+        print('сцены по словам:', r, flush=True)
+        return r
+    except Exception as e:  # noqa
+        print('сцены по словам не вышли, стоят карточки:', str(e)[:400], flush=True)
+        return {'n': 0, 'error': str(e)[:200]}
 
 
 def do_hop_check(b):
@@ -4657,7 +4760,7 @@ async def hop_check(req: Request):
 
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
-    edl = dict(edl, inserts=[{k: v for k, v in i.items() if k not in ('hop', 'hop_wav')} for i in edl.get('inserts') or []])   # 27.12: своя копия — запасной заход начинает с исходного плана
+    edl = dict(edl, inserts=[{k: v for k, v in i.items() if k not in ('hop', 'hop_wav', 'hop_len')} for i in edl.get('inserts') or []])   # 27.12: своя копия — запасной заход начинает с исходного плана
     cap = captions(edl)
     raw = os.path.join(d, 'raw.mp4')
     if not os.path.exists(raw):
@@ -4689,6 +4792,9 @@ def do_render(ep, edl):
     st_speed = 1.0   # «Радар» между темами короче полного (1,8 с) — та же анимация, сжатая по времени
     bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
     hop_r = hop_apply(ep, edl, out, bumpers)     # 27.12: «Перелёт» вместо «Радара»; None — «Радар»
+    scene_r = scenes_apply(ep, edl, out)         # 28.12: свои карточки — сценами; выключено — None
+    if scene_r and scene_r.get('nosub') and cap['words'] and isinstance(cap['words'][0], (list, tuple)):      # цитата написана в самой сцене: внизу её второй раз не пишем
+        cap = dict(cap, words=[w for w in cap['words'] if not any(a <= (w[0] + w[1]) / 2 <= b for a, b in scene_r['nosub'])])
     if hop_r is None and any(str(i.get('kind') or '') == 'stinger' for i in (edl.get('inserts') or [])):
         try:
             if stinger is None:
@@ -4898,6 +5004,13 @@ def do_render(ep, edl):
         except Exception as e:  # noqa
             print('новое окошко ведущего не собралось, ставлю прежнее:', str(e)[:200], flush=True)
             pip2 = None
+    corner_r = []
+    if np is not None and not edl.get('only_shorts') and not edl.get('_safe'):
+        try:
+            corner_r = corner_faces(raw, ins, keep, gaps)
+            corner_r and print('карточка в углу мешала лицу:', corner_r, flush=True)
+        except Exception as e:  # noqa — карточки там же, где были
+            print('лицо под карточкой не проверилось:', str(e)[:200], flush=True)
     ins_j = join_inserts(ins) if pip2 and not edl.get('_safe') else ins      # только картинка: звук, субтитры и шортсы считают по плану
     cache = {}
 
@@ -5079,6 +5192,8 @@ def do_render(ep, edl):
             pip_doc = (not corner) and bool(edl.get('pip_docs')) and (kind == 'screenshot' or bool(edl.get('pip_mix'))) and it.get('layout', 'full_pip') != 'full'
             if as_card:
                 cw, ch, cx, cy = corner_geom(mw, mh) if corner else card_geom(mw, mh, pip_doc, (PIP2_W + 2 * PIP2_PAD) if pip2 else 0)
+                if corner and it.get('corner_x') is not None:
+                    cx = it['corner_x']
                 nf = max(1, int(round(du * FPS)))
                 try:
                     if corner:   # ведущий на весь кадр — размытый фон под карточкой не нужен
@@ -5218,13 +5333,13 @@ def do_render(ep, edl):
         for k, it in enumerate(ins_v, start=1):   # 27.12 «Перелёт»: прозрачный ролик поверх записи, под субтитрами
             if it.get('hop') is None:
                 continue
-            h0 = grid(it.get('at_ms', 0) / 1000) - it['hop']
-            if T1 is not None and (h0 + hop.T_LEN < T0 - 0.5 or h0 > T1 + 0.5):
+            h0, hn = grid(it.get('at_ms', 0) / 1000) - it['hop'], it.get('hop_len') or hop.T_LEN      # 28.12: длинный заголовок стоит дольше
+            if T1 is not None and (h0 + hn < T0 - 0.5 or h0 > T1 + 0.5):
                 continue
             args += IN1 + ['-i', it['path']]
             fl.append('[%d:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+%.4f/TB[hp%d]' % (nin, h0 - hop.EARLY, k))
             nin += 1
-            fl.append("[%s][hp%d]overlay=eof_action=pass:enable='between(t,%.4f,%.4f)'[vh%d]" % (vlast, k, h0 - hop.EARLY, h0 + hop.T_LEN - hop.EARLY, k))
+            fl.append("[%s][hp%d]overlay=eof_action=pass:enable='between(t,%.4f,%.4f)'[vh%d]" % (vlast, k, h0 - hop.EARLY, h0 + hn - hop.EARLY, k))
             vlast = 'vh%d' % k
         if 'cta' in ov and (T1 is None or (cta_v < T1 + 0.5 and cta_v + CTA_S > T0 - 0.5)):  # плашка «лайк и подписка» — под субтитрами
             args += IN1 + ['-i', ov['cta']]
@@ -5472,7 +5587,7 @@ def do_render(ep, edl):
                         g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'
                     try:
                         sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.3f' % lo, '-t', '%.3f' % span, '-i', src] + extra +
-                           ['-filter_complex', g, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '30',
+                           ['-filter_complex', g, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '15',
                             '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', base], timeout=3600)
                         break
                     except Exception:
@@ -5484,7 +5599,7 @@ def do_render(ep, edl):
                     with open(path + '.sig', 'w', encoding='utf-8') as f:
                         f.write(ssig)
                 print('шортс %s со вставками:' % name, vi, flush=True)
-                shorts.append({'name': name, 'url': pub(path), 'inserts': vi['inserts']})
+                shorts.append({'name': name, 'url': pub(path), 'inserts': vi['inserts'], 'faces': vi.get('faces', 0)})
                 if extra and os.path.exists(bp):
                     os.remove(bp)
                 continue
@@ -5557,7 +5672,7 @@ def do_render(ep, edl):
             print('нарезка для проверки не собралась:', e, flush=True)
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'sound': sound_info, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
+            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'scenes': scene_r, 'corner': corner_r, 'sound': sound_info, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'sub_fixes': cap['fixed'], 'misread': cap['misread'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None, 'par': par}}

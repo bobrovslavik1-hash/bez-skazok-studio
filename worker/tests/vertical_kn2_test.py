@@ -111,10 +111,51 @@ hh2 = gfx.locator_map({'place': 'Белополье'}, geo, {'accent_color': '#E
 check('width:1080px;height:1920px' in hv and 'width=1080 height=1920' in hv, 'кадр карты 1080×1920')
 top = re.search(r'\.card\{position:absolute;left:60px;right:60px;top:(\d+)px', hv)
 check(top and 300 <= int(top.group(1)) <= 1000, 'карточка места — под точкой, в безопасной зоне', top and top.group(1))
-check('.ins{top:300px}' in hv and re.search(r'\.sc\{bottom:auto;top:3\d\dpx\}', hv), 'врезка и масштаб — ниже линии 288 (интерфейс площадок)')
+check('.ins{top:376px}' in hv and '.sc{left:auto;right:44px;bottom:auto;top:690px}' in hv, 'врезка — под значком канала, масштаб — под врезкой, а не за кружком ведущего (28.12)')
 tops = [int(x) for x in re.findall(r"class='rc [^']*' style='left:\d+px;top:(-?\d+)px", hv)]
 check(all(300 <= t <= 1240 for t in tops), 'подписи городов — только в безопасной зоне', tops[:8])
 check(hh == hh2 and 'width:1920px;height:1080px' in hh, 'без canvas — прежняя карта 1920×1080')
+
+
+# 28.12 (задача 93): имя места на карте 9:16 с 25.12 рисовалось 18-м кеглем — подгонка мерила ширину таблички, а не слова. Меряем в браузере
+def measure(pages):
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(args=['--no-sandbox', '--disable-dev-shm-usage'], **({'executable_path': os.environ['COVER_TEST_CHROME']} if os.environ.get('COVER_TEST_CHROME') else {}))
+            out = []
+            for html, w, h in pages:
+                pg = b.new_page(viewport={'width': w, 'height': h})
+                pg.set_content(html)
+                pg.evaluate("document.getAnimations().forEach(a => { a.pause(); a.currentTime = 6000 })")
+                out.append(pg.evaluate("""(() => { const r = q => { const e = document.querySelector(q); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] };
+                  return { fs: parseFloat(getComputedStyle(document.querySelector('.nm')).fontSize), nm: r('.nm'), card: r('.card'), ins: r('.ins'), sc: r('.sc') } })()"""))
+                pg.close()
+            b.close()
+            return out
+    except Exception as e:  # noqa — браузера на стенде нет: на GitHub он есть всегда
+        print('браузера нет, карту не меряю:', str(e)[:90])
+        return None
+
+
+Lg = {'lat': 47.9, 'lon': 34.9, 'name': 'Днепропетровско-Запорожское', 'cc': 'UA', 'region': 'Днепропетровская область'}
+Rg = {'lat': 49.07, 'lon': 33.42, 'name': 'Лубны', 'cc': 'UA', 'region': 'Автономная Республика Крым и Днепропетровская область'}      # длинная область не ужимает короткое имя
+mk_ = lambda g, **k: gfx.locator_map({'place': g['name']}, g, {'accent_color': '#E53935'}, 8.0, style='light', **k)  # noqa: E731
+cv = dict(canvas=(1080, 1920))
+M = measure([(mk_(geo, **cv), 1080, 1920), (mk_(Lg, **cv), 1080, 1920), (mk_(geo), 1920, 1080), (mk_(Lg), 1920, 1080), (mk_(Rg), 1920, 1080), (mk_(Rg, **cv), 1080, 1920)])
+if M:
+    check(M[0]['fs'] >= 100 and M[5]['fs'] >= 100 and M[2]['fs'] >= 80 and M[4]['fs'] >= 80, 'короткое имя места — крупно в обоих форматах', [m['fs'] for m in M])
+    check(all(m['card'][0] <= m['nm'][0] and m['nm'][2] <= m['card'][2] for m in M) and M[1]['fs'] >= 40, 'длинное имя — целиком внутри таблички', (M[1], M[3]))
+    v0 = M[0]
+    check(v0['ins'][1] >= 366 and v0['sc'][1] >= v0['ins'][3] and v0['sc'][3] < v0['card'][1] and v0['sc'][0] > 620, 'значок, врезка, масштаб, точка и табличка не друг на друге', v0)
+# подпись под главным на своей карточке: «200 МЛН ГРН» — «залог»
+from PIL import Image as _Im, ImageChops as _Ch  # noqa: E402
+for k_, d_ in (('text', {'title': '200 млн грн'}), ('number', {'value': '2100', 'label': 'домов без тепла'})):
+    p1, p2 = os.path.join(tmp, k_ + '1.png'), os.path.join(tmp, k_ + '2.png')
+    v.card_png(p1, v.default_preset(), k_, d_)
+    v.card_png(p2, v.default_preset(), k_, dict(d_, sub='залог'))
+    bb = _Ch.difference(_Im.open(p1).convert('L'), _Im.open(p2).convert('L')).getbbox()
+    check(bb and 560 < bb[1] and bb[3] <= 1030, 'карточка «%s»: подпись под главным, над субтитрами' % k_, bb)
 
 # ---------- 24.12 (задача 83): вставку длинных забраковали или заменили уже после КН2 ----------
 _d = tempfile.mkdtemp(prefix='vkn2_')

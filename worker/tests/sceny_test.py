@@ -181,5 +181,46 @@ check('цитата загорается постепенно', br(n1) * 4 < br(
 job['script']['v']['try'] = ['fx_scenes']
 check('репетиция «с тем, что ещё выключено»', V.NEW_FX == ('fx_smart_sound', 'fx_scenes'))
 os.environ.get('KEEP') and subprocess.run(['cp', D + '/on.mp4', D + '/off.mp4', D + '/w1/v_plan.json', os.environ['KEEP']])
+# ---------- 7. длинный (16:9): та же вставка на том же месте, но сценой ----------
+SEG = [('Финляндия', 'Обломки нашли в районе Пюхяярви, в центральной Финляндии. [1] Дальше разбираемся спокойно. Президент ответил так. «' + Q + '». [2] Запомним это.'),
+       ('Деньги', 'Международный валютный фонд перечислил 1,6 миллиарда долларов. [3] Это много. На фото здание фонда. [4] Идём дальше.')]
+SC = {'segments': [{'heading': h, 'text': t} for h, t in SEG], 'chapters': [], 'inserts': [
+    {'marker': '1', 'kind': 'map', 'place': 'Пюхяярви', 'region': 'Северная Остроботния', 'cc': 'FI', 'lat': '63.6833', 'lon': '25.9833'}, {'marker': '2', 'kind': 'quote', 'quote': Q, 'label': 'Александр Стубб, президент Финляндии'},
+    {'marker': '3', 'kind': 'number', 'number': '$1,6 млрд', 'label': 'новые выплаты МВФ'}, {'marker': '4', 'kind': 'source_media', 'label': 'здание'}]}
+import re  # noqa: E402
+W7 = words(re.sub(r'\s*\[\d+\]', '', ' '.join(t for _, t in SEG)), 1.0)
+at = lambda w, n=0: [x[0] for x in W7 if x[2].lower().startswith(w)][n]  # noqa: E731
+qa, qb, m1, m4 = at('«в'), at('финляндии»'), at('международный'), at('фото') - .4
+card = os.path.join(D, 'card.png')
+open(card, 'wb').write(b'x')
+ins = lambda mk, k, t, d, **o: dict({'marker': mk, 'kind': k, 'path': card, 'at_ms': int(t * 1000), 'dur_ms': int(d * 1000), 'layout': 'full_pip', 'badge': ''}, **o)  # noqa: E731
+E7 = {'words': [[int(a_ * 1000), int(b_ * 1000), w] for a_, b_, w in W7],
+      'inserts': [ins('R1', 'stinger', .4, 1.7, hop=.37, hop_len=4.07), ins('1', 'map', .9, 5), ins('2', 'quote', qa + 3, 5), ins('3', 'number', m1 - .1, 5), ins('4', 'source_media', m4, 4)]}
+made = []
+
+
+def fake(d, sec, cache, vert=True):
+    made.append((sec, vert))
+    p = os.path.join(D, 'long%d.mov' % len(made))
+    open(p, 'wb').write(b'x')
+    return p, p
+
+
+clip0, S.clip = S.clip, fake
+r = S.long_put(E7, SC, D, os.path.join(D, 'cache7'))
+S.clip = clip0
+I = {i['marker']: i for i in E7['inserts']}
+end = lambda i: (i['at_ms'] + i['dur_ms']) / 1000  # noqa: E731
+check('длинный: карта, цитата и деньги — сцены 16:9, фото из источника на месте', r['n'] == 3 and all(not v for _, v in made) and I['4']['kind'] == 'source_media' and I['1']['kind'] == I['2']['kind'] == I['3']['kind'] == 'scene', (r, made))
+check('длинный: тему ещё закрывает планета — сцена ждёт, пока она раскроется', abs(I['1']['at_ms'] / 1000 - (.4 - .37 + S.SHUT)) < .05, I['1'])
+check('длинный: цитата — с первого слова и до последнего', abs(I['2']['at_ms'] / 1000 - (qa - .35)) < .06 and end(I['2']) > qb + .3, (I['2'], qa, qb))
+check('длинный: слова цитаты внизу второй раз не пишем', len(r['nosub']) == 1 and abs(r['nosub'][0][0] / 1000 - qa) < .05 and abs(r['nosub'][0][1] / 1000 - qb - .38) < .1, (r['nosub'], qa, qb))
+check('длинный: сцена не заходит на следующую вставку', end(I['3']) <= m4 - .05 and end(I['1']) <= I['2']['at_ms'] / 1000, [(k, i['at_ms'], i['dur_ms']) for k, i in I.items()])
+E8 = {'words': E7['words'], 'inserts': [ins('3', 'number', m1 - .1, 5), ins('4', 'source_media', m1 + 1.6, 4)]}
+S.clip = fake
+r = S.long_put(E8, SC, D, os.path.join(D, 'cache7'))
+S.clip = clip0
+check('длинный: до следующей вставки не прочитать — остаётся карточка', r['n'] == 0 and E8['inserts'][0]['kind'] == 'number' and r['skip'] and 'мало времени' in r['skip'][0][1], r)
+
 print('ИТОГ: ' + ('всё хорошо' if ok else 'есть ошибки'))
 sys.exit(0 if ok else 1)

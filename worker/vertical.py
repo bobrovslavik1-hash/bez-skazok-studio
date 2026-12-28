@@ -232,6 +232,61 @@ def detect_face(path, n=7, size=(540, 960)):
     return {'cx': med(0), 'ey': med(1), 'fh': med(2), 'fw': med(3), 'found': True, 'frames': len(found)}
 
 
+def faces_by_key(path, w=960, h=540):
+    """Лицо на каждом опорном кадре ролика: [(секунда, левый край, правый край, глаза, высота, ширина)] — доли кадра. Читаются только опорные кадры — это быстро."""
+    import cv2
+    import numpy as np
+    k = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', path], capture_output=True, text=True, timeout=120)
+    ts = [float(x.strip(', ')) for x in k.stdout.split() if x.strip(', ')]
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-skip_frame', 'nokey', '-i', path, '-fps_mode', 'passthrough', '-vf', 'scale=%d:%d' % (w, h), '-an', '-f', 'rawvideo', '-pix_fmt', 'bgr24', 'pipe:1'],
+                       capture_output=True, timeout=300)
+    n = min(len(ts), len(r.stdout) // (w * h * 3))
+    det, out = cv2.FaceDetectorYN.create(FACE_MODEL, '', (w, h), 0.7), []
+    for i in range(n):
+        _, F = det.detect(np.frombuffer(r.stdout, np.uint8, w * h * 3, i * w * h * 3).reshape(h, w, 3))
+        if F is None or not len(F):
+            continue
+        f = max(F, key=lambda x: x[2] * x[3])
+        x, y, fw, fh = [float(v) for v in f[:4]]
+        out.append((ts[i], x / w, (x + fw) / w, (float(f[5]) + float(f[7])) / 2 / h, fh / h, fw / w))
+    return out
+
+
+def seg_faces(segs, path, face, layouts, size):
+    """Шортс из записи 16:9: кадр 9:16 стоял по одному положению лица на всю запись, и лицо резалось, когда ведущий наклонялся к камере или вбок (28.12, проба на
+    выпуске 25.12). Смотрим каждый план: лицо не влезает с запасом — кадр этого плана ставим по лицу. Влезает — ничего не меняем. Меняет segs (face), → сколько планов."""
+    if not face or not os.path.exists(FACE_MODEL):
+        return 0
+    F, n, EDGE = faces_by_key(path), 0, .03
+
+    def lost(v, G):      # насколько лицо вылезает за край кадра, в долях ширины ролика
+        return max(max(v['x'] + EDGE * W - g[1] * v['w'], g[2] * v['w'] - (v['x'] + (1 - EDGE) * W), 0) for g in G) / W
+    for s in segs:
+        if s['layout'] not in ('host', 'close', 'split'):
+            continue
+        G = [g for g in F if float(s['t0']) - .05 <= g[0] < float(s['t1']) - .05]
+        if not G:
+            continue
+        lay = layouts[s['layout']]
+
+        def view(f):
+            if s['layout'] == 'split':
+                ic = lay.get('insert') or {}
+                return split_view(f, (lay.get('host') or {}).get('face_y') or [990, 1240], int(ic.get('y', 300)) + int(ic.get('h', 608)), *size)
+            return host_view(f, lay.get('zoom', 1.0), lay.get('eye_y', 700), *size)
+        med = lambda k: sorted(g[k] for g in G)[len(G) // 2]  # noqa: E731
+        was = lost(view(face), G)
+        if was <= 0:
+            continue
+        lo, hi = min(g[1] for g in G), max(g[2] for g in G)
+        for cx in ((lo + hi) / 2, (med(1) + med(2)) / 2):      # все движения плана в кадре; не влезают — по середине
+            f = dict(face, cx=cx, ey=med(3), fh=med(4), fw=med(5))
+            if lost(view(f), G) < was - .005:
+                s['face'], n = f, n + 1
+                break
+    return n
+
+
 def face_or_default(face):
     f = dict(DEFAULT_FACE)
     if isinstance(face, dict):
@@ -900,6 +955,17 @@ def card_pal(preset, kind, theme=None):
             'glow': (ac, 70), 'grid': tuple(min(255, c + 10) for c in bg), 'box': (30, 30, 30), 'box_ink': (240, 240, 240), 'when': (160, 160, 160), 'dot': ac}
 
 
+def _card_sub(dr, d, x0, y, low, pal):
+    """Строка под главным: «200 МЛН ГРН» — «залог» (28.12: без неё непонятно, о чём число; у длинных она есть). Не влезает над субтитрами — не ставим."""
+    f = pil_font(50, 'semi')
+    for ln in _wrap(str(d.get('sub') or ''), f, W - 2 * x0, dr, 2) if str(d.get('sub') or '').strip() else []:
+        if y + 24 + 64 > low:
+            break
+        dr.text((x0, y + 24), ln, font=f, fill=pal['author'])
+        y += 64
+    return y
+
+
 def card_png(path, preset, kind, data, theme=None):
     """Карточка сразу 9:16 (шаблон «Карточка»): quote — цитата, number — цифра, post — пост канала, text — заголовок.
     Тёмный фон и красный акцент, как у длинных; текст в безопасной зоне (288…1248)."""
@@ -936,6 +1002,7 @@ def card_png(path, preset, kind, data, theme=None):
         for ln in _wrap(d.get('label') or '', fl, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.26))):
             dr.text((x0, y), ln, font=fl, fill=ink)
             y += int(size * 1.26)
+        y = _card_sub(dr, d, x0, y, low, pal)
     elif kind == 'quote':
         fq = pil_font(220, 'bold')
         dr.text((x0 - 10, top + 150), '«', font=fq, fill=ac, anchor='ls')
@@ -990,6 +1057,7 @@ def card_png(path, preset, kind, data, theme=None):
         for ln in _wrap(title, ft, W - 2 * x0, dr, max(1, (low - y) // int(size * 1.2))):
             dr.text((x0, y), ln, font=ft, fill=ink)
             y += int(size * 1.2)
+        _card_sub(dr, d, x0, y, low, pal)
     im.save(path)
     return path
 
@@ -1231,7 +1299,7 @@ def seg_cmd(seg, ctx, L, out):
         info = ctx['infos'].get(ins['path']) or {}
         inputs += _insert_input(ins, Li, info)
         ii, idx = idx, idx + 1
-    face = ctx['face']
+    face = seg.get('face') or ctx['face']
     sw, shh = ctx.get('size') or (PROXY_W, PROXY_H)
     hs = f'[{hi}:v]fps={FPS},setpts=PTS-STARTPTS' if hi is not None else ''
     if lay_key in ('host', 'close'):
@@ -2307,6 +2375,13 @@ def auto_plan(script, words, inserts, total=None, preset=None):
                 s['layout'] = 'split'
             elif s['layout'] == 'card' and chk['stats'].get('host_share', 1) < float(r.get('min_host_share', .5)):
                 s['window'] = True
+    try:      # 28.12 (задача 93): запинка («Ф Финляндия») и начало фразы заново — не слова субтитров, как у длинных; звук не трогаем
+        import subfix
+        ws, n = subfix.stutter([[int(round(w[0] * 1000)), int(round(w[1] * 1000)), str(w[2])] for w in words], [str(s.get('text') or '') for s in segs_s])
+        if n:
+            plan['words'], plan['stutters'] = [[x / 1000.0, y / 1000.0, t] for x, y, t in ws], n
+    except Exception as e:  # noqa — субтитры как раньше
+        print('запинки в субтитрах не проверились:', str(e)[:200], flush=True)
     plan['check'] = check_plan(plan, p)
     plan['aligned'] = round(len(m) / max(1, len(toks)), 3)
     plan['used'] = sorted(set(used), key=lambda x: int(x))
@@ -2622,13 +2697,13 @@ def inserts_from_long(script, rows, work, preset=None):
         src = str(ins.get('source_name') or ins.get('channel') or '').strip()
         if kind in CARD_KINDS:
             if kind == 'number' and str(ins.get('number') or '').strip():
-                data = {'value': str(ins.get('number')), 'label': ins.get('label') or ins.get('sub') or '', 'source': src}
+                data = {'value': str(ins.get('number')), 'label': ins.get('label') or ins.get('sub') or '', 'sub': ins.get('sub') if ins.get('label') else '', 'source': src}
                 ck = 'number'
             elif str(ins.get('quote') or '').strip():
                 data = {'text': ins.get('quote'), 'author': ins.get('label') or ins.get('person') or '', 'source': src}
                 ck = 'quote'
             else:
-                data = {'title': ins.get('label') or ins.get('sub') or ins.get('anchor') or '', 'source': src}
+                data = {'title': ins.get('label') or ins.get('sub') or ins.get('anchor') or '', 'sub': ins.get('sub') if ins.get('label') else '', 'source': src}
                 ck = 'text'
             path = os.path.join(work, f'card_{mk}.png')
             card_png(path, p, ck, data)

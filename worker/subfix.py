@@ -207,6 +207,34 @@ def outlets(ws):
     return out
 
 
+ONE = set('аивскоуябж')      # слова из одной буквы
+CYR = str.maketrans('abcehkmoptxy', 'авсенкмортху')
+
+
+def stutter(ws, say=()):
+    """Запинка перед словом: «Ф Финляндия», «П Президент», «И Итак», «А А» — на экране её нет (голос не трогаем). То же с началом фразы заново:
+    «говорит: настоящее… «В настоящее время» — если в сценарии стоит «в настоящее», а такого повтора нет («день в день» остаётся). → (слова, сколько)"""
+    core = lambda t: re.sub(r'^\W+|\W+$', '', t).lower().translate(CYR)  # noqa: E731
+    S = [norm(t) for t in tokens(say or [])]
+    two, three = set(zip(S, S[1:])), set(zip(S, S[1:], S[2:]))
+    out, n, start = [], 0, None
+    for i, (a, b, t) in enumerate(ws):
+        c, x = core(t), core(ws[i + 1][2]) if i + 1 < len(ws) else ''
+        gap = ws[i + 1][0] - b if i + 1 < len(ws) else 9e9
+        # «О Обломки» — тоже запинка: перед «о» говорят «об»
+        one = len(c) == 1 and c.isalpha() and x[:1] == c and (c not in ONE or c == 'о' or x == c or (c, x) == ('и', 'итак')) and gap < 4000
+        again = False
+        if i + 2 < len(ws) and ws[i + 2][0] - a < 1600:
+            q = [norm(w[2]) for w in ws[i:i + 3]]
+            again = q[0] == q[2] and len(q[0]) >= 4 and 0 < len(q[1]) <= 2 and (q[1], q[2]) in two and tuple(q) not in three
+        if one or again:
+            n, start = n + 1, (a if start is None else start) if gap < 700 else None      # после паузы (переход между темами) слово — со своего места
+            continue
+        out.append([a if start is None else start, b, t])
+        start = None
+    return out, n
+
+
 def fix(words, say, max_run=4):
     """[[начало, конец, слово]] расшифровки + тексты сценария → (исправленные слова, сколько мест). Не вышло сверить — слова как были."""
     ws, n = [], 0
@@ -275,7 +303,8 @@ def fix(words, say, max_run=4):
             n += 1
         else:
             keep(run, i2, left, right)
-    return outlets(polish(out, say)), n
+    out, m = stutter(outlets(polish(out, say)), say)
+    return out, n + m
 
 
 # ---------- число прозвучало не так, как в сценарии (25.12, задача 86): «насчитало 436 нарушений», в сценарии — 346 ----------

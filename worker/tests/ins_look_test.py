@@ -48,6 +48,9 @@ check('не число — не счётчик', gfx.split_num('3 × 48 ч') is 
 br = {'accent_color': '#E53935', 'brand_color': '#111111', 'channel': 'Канал'}
 ring = lambda n: 'rotate(-90deg)' in gfx.card('number', {'number': n, 'label': 'дом'}, br, 'dark', 1)  # noqa: E731
 check('кольцо — только у короткого числа', ring('12') and ring('60') and not ring('2000+') and not ring('3 × 48 ч'))
+Q = 'я приказал бить дальше. Но теперь с учётом этого обращения я думаю, что перемирие будет соблюдаться нами'
+side = lambda **d: 'text-align:left' in gfx.card('quote', dict({'quote': Q, 'label': 'Владимир Путин, президент России', 'date': '2026-12-24T20:10'}, **d), br, 'dark', 1)  # noqa: E731
+check('цитата с длинной подписью и датой — слева: дата не под окошком ведущего (28.12)', side() and not side(label='Стубб', date='') and not side(quote='Мы не уйдём', label='Кто-то'), (side(), side(label='Стубб', date='')))
 for kind, d in (('quote', {'quote': 'Слова', 'label': 'Кто-то', 'date': '2026-12-22T11:45'}), ('post', {'post_text': 'Пост', 'channel': 'Канал', 'date': '2026-12-22T09:01'}),
                 ('card', {'title': 'Заголовок', 'source': 'Сайт', 'date': '2026-12-22T09:01', 'url': 'https://t.me/x/1'})):
     h = gfx.card(kind, d, br, 'dark', 0)

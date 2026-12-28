@@ -189,5 +189,55 @@ finally:
 sh = (r.get('shorts') or [{}])[0]
 c = px(5.0, 900, 800)
 check('движок упал — шортс собран как раньше, с предупреждением', sh.get('name') == 'short_1' and 'inserts' not in sh and c[2] > 140, (sh, c))
+# --- 28.12: ведущий наклонился вбок — кадр этих планов по лицу; «лицо» — зелёный прямоугольник, поиск подставной
+import numpy as np  # noqa: E402
+import cv2  # noqa: E402
+
+
+class Green:
+    def detect(self, im):
+        m = (im[:, :, 1] > 140) & (im[:, :, 0] < 110) & (im[:, :, 2] < 110)
+        ys, xs = np.where(m)
+        if len(xs) < 50:
+            return 1, None
+        x, y, w, h = xs.min(), ys.min(), np.ptp(xs) + 1, np.ptp(ys) + 1
+        return 1, np.array([[x, y, w, h, x + w * .3, y + h * .4, x + w * .7, y + h * .4, x + w / 2, y + h / 2, 0, 0, 0, 0, .9]], np.float32)
+
+
+real_det, isfile, exists = cv2.FaceDetectorYN, os.path.isfile, os.path.exists
+cv2.FaceDetectorYN = types.SimpleNamespace(create=lambda *a, **k: Green())
+os.path.exists = lambda p: True if p == vertical.FACE_MODEL else exists(p)
+ep2 = 'short-lean'
+d2, insd2 = app.epdir(ep2), app.epdir(ep2, 'inserts')
+raw2 = os.path.join(d2, 'raw.mp4')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x2846C8:size=1920x1080:rate=30:duration=20', '-f', 'lavfi', '-i', 'color=c=0x20D040:size=230x300:rate=30:duration=20',
+                '-f', 'lavfi', '-i', 'sine=f=220:d=20', '-filter_complex', "[0:v][1:v]overlay=x='if(lt(t,13),845,1130)':y=320[v]", '-map', '[v]', '-map', '2:a', '-t', '20', '-c:v', 'libx264', '-preset', 'ultrafast',
+                '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', raw2], check=True)
+ph3 = os.path.join(insd2, 'p.jpg')
+Image.new('RGB', (1600, 900), (210, 40, 40)).save(ph3, quality=95)
+ws2 = [[300 + 500 * i, 650 + 500 * i, 'слово' + ('.' if i % 6 == 5 else '')] for i in range(38)]
+e2 = dict(edl, keep=[{'in_ms': 0, 'out_ms': 20000}], words=ws2, inserts=[dict(edl['inserts'][0], path=ph3)],
+          shorts=[{'name': 'short_1', 'title': 'x', 'ranges': [{'in_ms': 0, 'out_ms': 20000}], 'words': [{'s': a, 'e': b, 'w': w} for a, b, w in ws2], 'dur_ms': 20000}])
+
+
+def green(path, t):      # где лицо в кадре шортса: левый и правый край
+    f = os.path.join(tmp, 'g.png')
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % t, '-i', path, '-frames:v', '1', f], check=True)
+    a = np.asarray(Image.open(f).convert('RGB')).astype(int)[300:1300]
+    xs = np.where((a[:, :, 1] > 140) & (a[:, :, 0] < 110) & (a[:, :, 2] < 110))[1]
+    return (int(xs.min()), int(xs.max())) if len(xs) else (0, 0)
+
+
+try:
+    r = app.do_render_safe(ep2, dict(e2))
+finally:
+    cv2.FaceDetectorYN, os.path.exists = real_det, exists
+f2 = os.path.join(d2, 'out', 'short_1.mp4')
+sh = (r.get('shorts') or [{}])[0]
+g0, g1 = green(f2, 1.0), green(f2, 18.0)
+check('ведущий на месте — кадр прежний, лицо по центру', abs(sum(g0) / 2 - 540) < 12, g0)
+check('наклонился вбок — лицо целиком в кадре', sh.get('faces', 0) >= 1 and g1[0] > 25 and g1[1] < 1055, (sh, g1))
+segs_ = [{'t0': 0., 't1': 4., 'layout': 'host'}, {'t0': 4., 't1': 8., 'layout': 'card'}]
+check('лица нет на записи — ничего не меняем', vertical.seg_faces(segs_, f2, None, {}, (1920, 1080)) == 0 and not any('face' in x for x in segs_))
 print('ВСЁ OK' if ok else 'ЕСТЬ ОШИБКИ')
 sys.exit(0 if ok else 1)

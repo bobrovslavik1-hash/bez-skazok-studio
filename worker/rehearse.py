@@ -199,7 +199,7 @@ def compose(words, script, stories=5, target_words=230, target_s=170.0, long_id=
         b = opinion(c, need)
         take(c['a'], b)
         ops = [str(x) for x in (segs[c['si']].get('opinion') or [])][:2]
-        ans['stories'].append({'from': c['si'], 'heading': str(segs[c['si']].get('heading') or '')[:60], 'text': ' '.join(sents[x][1] for x in range(c['i'], c['j'])),
+        ans['stories'].append({'from': c['si'], 'heading': str(segs[c['si']].get('heading') or '').strip(), 'text': ' '.join(sents[x][1] for x in range(c['i'], c['j'])),
                                'opinion': ops or ['своими словами']})
     if outro is not None:
         take(R[outro][1], R[outro][2])

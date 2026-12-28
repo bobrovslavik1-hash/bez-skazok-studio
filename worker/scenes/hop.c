@@ -13,7 +13,8 @@ static Shot *CS; static float CT;                                               
 #define T_FLY1 1.42f
 #define T_OPEN 2.30f
 #define T_OPEN1 2.70f
-#define T_OUT 4.05f
+static float HOLD = 0;                                                                         // длинный заголовок стоит дольше: успеть прочитать (28.12)
+#define T_OUT (4.05f + HOLD)
 static float flys(float t) { return s5(lin(T_FLY0, T_FLY1, t)); }
 static void cam_hop(float t, Cam *k) {
     Topic *a = TP + CS->a, *b = TP + CS->b; float s = flys(t), om = ang(a->p, b->p), sg = (a->p.x * b->p.y - a->p.y * b->p.x) > 0 ? 1 : -1, bump = fmaxf(0, sinf(PI * s)), pk = logf(.30f + 1.25f * om) - .5f * (logf(a->D) + logf(b->D)); if (pk < .28f) pk = .28f; if (om < .02f) pk = 1.05f;
@@ -112,12 +113,15 @@ int main(int ac, char **av) {
     snprintf(fn, 400, "%s/coarse.bin", B); rc(fn, &Cc); snprintf(fn, 400, "%s/fine.bin", B); rc(fn, &Cf); snprintf(fn, 400, "%s/lights.bin", B); rc(fn, &Cl); snprintf(fn, 400, "%s/lines.bin", B); nline = lines_(fn, &LN);
     snprintf(fn, 400, "%s/job.txt", J); FILE *f = fopen(fn, "r"); if (!f) { perror(fn); return 1; }
     while (fscanf(f, "%31s", w) == 1) { int e = 1;
-        if (!strcmp(w, "total")) e = fscanf(f, "%f", &total); else if (!strcmp(w, "speed")) e = fscanf(f, "%f", &SPD); else if (!strcmp(w, "logo")) { e = fscanf(f, "%d", &nlogo); if (nlogo > 2) return 1; for (int i = 0; i < nlogo; i++) e = fscanf(f, "%d%f%f", &mLogo[i], &LX[i], &LY[i]); } else if (!strcmp(w, "sub")) e = fscanf(f, "%d", &mSub);
+        if (!strcmp(w, "total")) e = fscanf(f, "%f", &total); else if (!strcmp(w, "speed")) e = fscanf(f, "%f", &SPD); else if (!strcmp(w, "hold")) e = fscanf(f, "%f", &HOLD); else if (!strcmp(w, "logo")) { e = fscanf(f, "%d", &nlogo); if (nlogo > 2) return 1; for (int i = 0; i < nlogo; i++) e = fscanf(f, "%d%f%f", &mLogo[i], &LX[i], &LY[i]); } else if (!strcmp(w, "sub")) e = fscanf(f, "%d", &mSub);
         else if (!strcmp(w, "topic")) { if (ntp > 62) return 1; Topic *p = TP + ntp++; float lo, la; e = fscanf(f, "%f%f%d%d%f%f", &lo, &la, &p->cid, &p->label, &p->D, &p->sz) - 5; p->p = geo(lo, la); }
         else if (!strcmp(w, "shot")) { if (nsh > 62) return 1; Shot *s = SH + nsh++; e = fscanf(f, "%f%d%d%d%d%d", &s->t0, &s->type, &s->a, &s->b, &s->num, &s->nl) - 5; if (s->nl > 4) return 1; for (int i = 0; i < s->nl; i++) e = fscanf(f, "%d", &s->ln[i]); if (s->type && (s->a >= ntp || s->b >= ntp)) return 1; }
         else { fprintf(stderr, "неизвестное слово: %s\n", w); return 1; } if (e < 1) return 1; } fclose(f); stars();
     int a = ac > 1 ? atoi(av[1]) : 0, b = ac > 2 ? atoi(av[2]) : (int)(total * FPS + .5f), st = ac > 3 ? atoi(av[3]) : 1; uint8_t *o = malloc(W * H * 4);
     for (int i = a; i < b; i += st) { float T = i / (float)FPS; const Shot *s = 0; for (int q = 0; q < nsh; q++) if (T >= SH[q].t0 - 1e-4f && T < SH[q].t0 + slen(SH + q) / SPD) s = SH + q;
+#ifdef TRACE
+        TFR = i; if (s) { CS = (Shot *)s; CT = (T - s->t0) * SPD; if (s->type == 0) intro(s, CT); else hopshot(s, CT); } continue;
+#endif
         if (s) { memset(acc, 0, sizeof acc); CS = (Shot *)s; CT = (T - s->t0) * SPD; if (s->type == 0) intro(s, CT); else hopshot(s, CT); } else { memset(al, 0, sizeof al); memset(dsp, 0, sizeof dsp); }
         for (int q = 0; q < W * H; q++) { float *p = dsp + q * 3, m = fmaxf(p[0], fmaxf(p[1], p[2])) / 255, A = cl(fmaxf(al[q], m)), k = A > 1e-4f ? 1 / A : 0; for (int c = 0; c < 3; c++) { float v = p[c] * k + .5f; o[q * 4 + c] = v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; } o[q * 4 + 3] = (uint8_t)(A * 255 + .5f); }   // свечение кольца добавляет свет — берём его в прозрачность, чтобы обычное наложение не темнило
         if (fwrite(o, W * H * 4, 1, stdout) != 1) return 1; }

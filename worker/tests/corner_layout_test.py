@@ -100,6 +100,34 @@ check('угол: середина кадра — ведущий (карточк�
 b = mean(f2, mid)
 check('большая карточка: синее фото по центру', b[2] > 150 and b[1] < 120, b)
 check('большая карточка: фон — размытая запись (слева внизу не как без вставки)', diff(f0, f2, low_left) > 15, round(diff(f0, f2, low_left), 2))
+
+# 28.12: карточка в углу не закрывает лицо — лицо «находит» подставной поиск
+import numpy as np  # noqa: E402
+import cv2  # noqa: E402
+face = [0, 0, 0, 0]                 # x, y, ширина, высота в кадре 640×360
+det = types.SimpleNamespace(detect=lambda im: (1, np.array([face], np.float32) if face[2] else None))
+real = cv2.FaceDetectorYN
+cv2.FaceDetectorYN = types.SimpleNamespace(create=lambda *a, **k: det)
+keep_, isfile = [(0.0, 12.0, 1)], os.path.isfile
+os.path.isfile = lambda p: True if p == app.FACE_MODEL else isfile(p)
+for what, f, res, where in (('лицо по центру — карточка на месте', [280, 60, 80, 110], [], ('corner', None)), ('лица не видно — на месте', [0, 0, 0, 0], [], ('corner', None)),
+                            ('лицо под карточкой — карточка слева', [430, 20, 120, 160], [['1', 'слева']], ('corner', app.CORNER_PAD)), ('лицо во весь кадр — с ведущим в окошке', [120, 10, 400, 330], [['1', 'с окошком']], ('full_pip', None))):
+    face[:] = f
+    I = [dict(i) for i in edl['inserts']]
+    got = app.corner_faces(raw, I, keep_, [])
+    check('угол: ' + what, got == res and (I[0]['layout'], I[0].get('corner_x')) == where and I[1]['layout'] == 'full', (got, I[0]))
+face[:] = [430, 20, 120, 160]
+I = [dict(edl['inserts'][0], marker=m) for m in 'аб']
+check('угол: сторона одна на выпуск', app.corner_faces(raw, I, keep_, []) == [['а', 'слева'], ['б', 'слева']] and all(i['corner_x'] == app.CORNER_PAD for i in I), I)
+face[:] = [321, 95, 80, 110]          # волосы у самой карточки: меньше 2,5 % — не трогаем
+check('угол: чуть задела волосы — на месте', app.corner_faces(raw, [dict(edl['inserts'][0])], keep_, []) == [], 0)
+face[:] = [430, 20, 120, 160]
+r = app.do_render_safe(ep, dict(edl))
+f3 = frame(fin, 4.0, os.path.join(tmp, 'f3.png'))
+left = tuple(int(v) for v in (app.CORNER_PAD * sx + 60, cy * sy + 60, (app.CORNER_PAD + cw) * sx - 60, (cy + ch) * sy - 60))
+g = mean(f3, left)
+check('угол: карточка слева сверху, справа — ведущий', g[1] > 150 and g[0] < 90 and diff(f0, f3, card) < 6 and r.get('corner') == [['1', 'слева']], (g, r.get('corner')))
+cv2.FaceDetectorYN, os.path.isfile = real, isfile
 print('кадры:', tmp)
 print('ВСЁ OK' if ok else 'ЕСТЬ ОШИБКИ')
 sys.exit(0 if ok else 1)

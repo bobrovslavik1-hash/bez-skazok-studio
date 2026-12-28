@@ -217,7 +217,8 @@ def quote_html(d, T, v, channel):
     fs = size_for(q, [(60, 84), (110, 70), (170, 60), (999, 52)])
     step = min(.06, 0.9 / max(1, len(words)))
     text = ' '.join(f"<span style='display:inline-block;{an('up', .25 + i * step, .45)}'>{e(w)}</span>" for i, w in enumerate(words))
-    v = 0 if len(q) > 150 else v      # длинная цитата — слева: подпись под ней не уйдёт под окошко ведущего
+    # длинная цитата или длинная подпись — слева: подпись по центру уходила под окошко ведущего (28.12: дата у «Владимир Путин, президент России»)
+    v = 0 if len(q) > 150 or len(q) > 85 and 92 + 22 * len(src) + (202 if d.get('date') else 0) > 860 else v
     align = 'center' if v == 1 else 'flex-start'
     date = f"<div style='font-size:32px;color:{T['mut']}'>{e(nice_date(d.get('date')))}</div>" if d.get('date') else ''
     body = (f"<div style='display:flex;flex-direction:column;align-items:{align};text-align:{'center' if v == 1 else 'left'}'>"
@@ -1481,13 +1482,18 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
         if rr > cl and rr + 640 < W:
             cl = rr
     cardw = 720 if left_card else max(460, min(720, int(W - cl - 72)))   # табличка не уходит за край кадра (Кременчуг, 22.12)
+    # 28.12 (задача 93, репетиция): справа сверху — значок «БЕЗ СКАЗОК 1/5» (y 300–358), слева — кружок ведущего (x 60–490, y 300–715): врезка — под значком,
+    # масштаб — под врезкой; раньше значок закрывал врезку, а линейка масштаба пряталась за кружок
+    ins_t = ylo + 76
+    sc_t = ins_t + (314 if inset and mode != 'country' else 8)
     if vert:
         cardw = W - 120
         boxes.append((40, py + 110, W - 40, py + 470))
         if inset and mode != 'country':
-            boxes.append((W - 480, ylo - 10, W, ylo + 310))
+            boxes.append((W - 480, ylo - 10, W, ins_t + 310))
         boxes.append((px - 90, py - 90, px + 90, py + 90))
-        boxes.append((0, ylo, 460, ylo + 90))   # масштаб — слева сверху (врезка справа)
+        boxes.append((W - 420, sc_t - 10, W, sc_t + 50))
+        boxes.append((0, ylo - 10, 505, ylo + 430))
     else:
         boxes.append((px - cardw - 80, py - 220, px - 40, py + 220) if left_card else (cl - 20, py - 220, cl + cardw, py + 220))
         if inset and mode != 'country':
@@ -1566,7 +1572,8 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
             labs.append(f"<div class=sea style='left:{sx:.0f}px;top:{sy:.0f}px'>{e(nm_)}</div>")
     # масштаб
     kmpp = 111.32 * math.cos(math.radians(lat)) / k_end
-    L = next((v for v in (10, 20, 25, 50, 100, 200, 250, 500, 1000) if 170 <= v / kmpp <= 380), 100)
+    lo_, hi_ = (115, 245) if vert else (170, 380)      # 9:16: линейка справа, у точки — короче
+    L = next((v for v in (10, 20, 25, 50, 100, 200, 250, 500, 1000) if lo_ <= v / kmpp <= hi_), 100)
     scale = f"<div class=sc><b style='width:{L / kmpp:.0f}px'></b><span>{L} км</span></div>"
     name = str(geo.get('name') or d.get('place') or '').strip()
     country = str(geo.get('country') or home.get('n') or '').strip()
@@ -1627,7 +1634,8 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
            + f"padding:26px 38px 30px;border-radius:{2 if tac else 6}px;box-shadow:0 20px 60px rgba(0,0,0,{.25 if style == 'light' else .6});max-width:{cardw}px;"
            f"text-align:{'right' if left_card else 'left'};opacity:0;animation:cin .6s cubic-bezier(.2,.8,.2,1) {zoom_end:.2f}s both}}"
            f".kick{{font-size:27px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:{ac};margin-bottom:8px;font-family:{FNT}}}"
-           f".nm{{font-size:{fs}px;font-weight:900;line-height:1.02;color:{P['ct']}}}"
+           # 28.12: ширина — по самому слову: во всю табличку FIT_JS считал «не влезает» и ужимал имя места до 18 px (все карты 9:16 с 25.12)
+           f".nm{{font-size:{fs}px;font-weight:900;line-height:1.02;color:{P['ct']};width:fit-content;margin:{'0 auto' if vert else '0 0 0 auto' if left_card else '0'}}}"
            f".sub{{font-size:34px;font-weight:700;color:{P['cs']};margin-top:10px}}"
            f".co{{font-size:24px;font-weight:600;color:{P['cs']};opacity:.8;margin-top:8px;font-family:{FNT};letter-spacing:.04em}}"
            f".dt{{font-size:30px;font-weight:800;color:#fff;margin-top:16px;display:inline-block;background:{ac};padding:6px 14px;border-radius:{2 if tac else 6}px}}"
@@ -1647,8 +1655,8 @@ def locator_map(d, geo, brand, seconds=8.0, style='dark', mode='region', dist=Tr
         css += (f".card{{padding:20px 34px 22px}}.kick{{font-size:24px;margin-bottom:6px}}.nm{{font-size:{int(fs * .9)}px}}.sub{{font-size:29px;margin-top:8px}}"
                 f".co{{font-size:21px;margin-top:6px}}.dt{{font-size:26px;margin-top:12px;padding:5px 12px}}")
     if vert:   # 9:16: карточка под точкой по центру, врезка и масштаб — внутри безопасной зоны площадок
-        css += (f".card{{transform:none;text-align:center;max-width:none;animation-name:cinv}}.ins{{top:{ylo}px}}"
-                f".sc{{bottom:auto;top:{ylo + 24}px}}@keyframes cinv{{from{{opacity:0;transform:translateY(30px)}}to{{opacity:1;transform:none}}}}")
+        css += (f".card{{transform:none;text-align:center;max-width:none;animation-name:cinv}}.ins{{top:{ins_t}px}}"
+                f".sc{{left:auto;right:44px;bottom:auto;top:{sc_t}px}}@keyframes cinv{{from{{opacity:0;transform:translateY(30px)}}to{{opacity:1;transform:none}}}}")
     step = 1 if end_span < 14 else 2
     grid = ''.join("<path class=gr d='M%d,%.3f L%d,%.3f'/>" % (int(lon) - 90, -_my(gy), int(lon) + 90, -_my(gy))
                    for gy in range(int(lat) - 40, int(lat) + 41, step) if -80 < gy < 80) + \
