@@ -244,6 +244,15 @@ short('shw', 'sw', file='vfw')
 r = [x for x in steps.watch() if x['id'] == 'shw']
 check(r and r[0]['act'] == 'redo' and row('shw')[0] == 'error', 'короткие: n8n перезапустился посреди монтажа — сторож не даёт висеть', r)
 db.x("DELETE FROM k_episodes WHERE id = 'shw'"), out()
+# 28.12: короткий на столе пересобирается 12 минут, запуск КН3 давно закончен (success) — это не сбой
+STAT['sd'] = 'success'
+short('shd', 'sd', file='vfd')
+db.set_setting('vdesk:shd', {'job': {'status': 'running', 'jid': 'j1'}})
+check(steps.watch() == [] and row('shd')[0] == 'rendering' and not out(), 'короткий пересобирается на столе — сторож его не трогает')
+db.set_setting('vdesk:shd', {'job': {'status': 'done', 'jid': 'j1'}})
+r = [x for x in steps.watch() if x['id'] == 'shd']
+check(r and r[0]['act'] == 'redo', 'стол закончил, а выпуск завис — сторож работает, как раньше', r)
+db.x("DELETE FROM k_episodes WHERE id = 'shd'"), out()
 for i in range(1, 7):
     rec('w%d' % i, ex='w%d' % i, ago=1 if i == 5 else 5)
 r = {x['id']: x['act'] for x in steps.watch()}

@@ -32,10 +32,13 @@ def watch(ws: str = config.WORKSPACE) -> list:
     if not db.table_exists('k_episodes') or not (n8n.enabled() or n8n.own_any()):
         return done
     # 22.12 (задача 72): и короткие (КН3 — meta.kn3_exec): n8n перезапустился посреди монтажа — выпуск не висит и не держит длинные
+    # 28.12: короткий пересобирается на столе («vdesk», 10–15 минут) — запуск КН3 давно закончен, но это не сбой: раньше сторож через три
+    # минуты объявлял ошибку, и запись бралась в монтаж второй раз
     for r in db.q("""SELECT id, direction_id, coalesce(meta->>'k5_exec', meta->>'kn3_exec') AS ex, coalesce(meta->'resume'->>'state', '') AS state, meta->'resume'->>'why' AS why
             FROM k_episodes WHERE status IN ('recording', 'rendering') AND mode IN ('rec', 'free', 'vrec') AND coalesce(meta->>'montage_job', '') = ''
               AND coalesce(meta->>'k5_exec', meta->>'kn3_exec', '') <> '' AND created_at > now() - interval '3 days'
-              AND updated_at < now() - make_interval(secs => CASE WHEN meta->'resume'->>'state' = 'wait' THEN %s ELSE %s END)""", (WAIT_S, QUIET_S)):
+              AND NOT EXISTS (SELECT 1 FROM studio_settings v WHERE v.workspace_id = %s AND v.key = 'vdesk:' || k_episodes.id AND v.value->'job'->>'status' = 'running')
+              AND updated_at < now() - make_interval(secs => CASE WHEN meta->'resume'->>'state' = 'wait' THEN %s ELSE %s END)""", (ws, WAIT_S, QUIET_S)):
         if r['state'] == 'wait':
             busy = db.q1("""SELECT 1 FROM k_episodes WHERE id <> %s AND status IN ('recording', 'rendering') AND updated_at > now() - interval '2 hours'
                 AND coalesce(meta->'resume'->>'state', '') <> 'wait' LIMIT 1""", (r['id'],))

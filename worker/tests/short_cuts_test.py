@@ -79,6 +79,36 @@ short = [w for w in new['words'] if w[0] < next(x[0] for x in new['words'] if x[
 p2 = V.auto_plan(S, [list(w) for w in short], ins)
 check(sorted(x['marker'] for x in p2['missed']) == ['4', '5'] and all(x['why'] for x in p2['missed']), 'непрочитанный сюжет — вставки в «не встали» с причиной', p2['missed'])
 
+# ---------- 28.12: концовку не прочитал, говорил от себя, заголовки прочитал вслух ----------
+SS = {'segments': [
+    {'rubric': 'hook', 'heading': 'Крючок', 'text': 'Мост закрыли на целый год — и это только начало. [1]'},
+    {'rubric': '', 'heading': 'Мост: ремонт на год', 'text': 'Начнём с реки. [2] Городской совет закрыл старый мост через реку до следующей зимы. Объезд идёт через плотину. [3]'},
+    {'rubric': '', 'heading': 'Кешбэк: город должен 5 млн', 'text': 'И про ваши деньги. Город задолжал жителям 5 миллионов, сообщает совет. [4] Вернуть обещают весной — частями.'},
+    {'rubric': 'outro', 'heading': 'Концовка', 'text': 'А вы как считаете: это честный уговор или лотерея? Полный разбор — в длинном выпуске.'}], 'inserts': []}
+SAID = ('Мост закрыли на целый год, и это только начало. | Мост. Ремонт на год. Начнем с реки. Городской совет закрыл старый мост через реку до следующей зимы. Объезд идёт через плотину». Плотину. | '
+        'Ну вот как так можно, объясните мне. Теперь он говорит, что мы должны просто подождать. | Кэшбэк. Город должен 5 млн. И про ваши деньги. Город задолжал жителям 5 миллионов, сообщает совет. '
+        'Вернуть обещают весной, частями. | Теперь он говорит, что мы должны людям, а люди подождут, и так далее, и тому подобное.')
+sw, tt = [], 0.5
+for w_ in SAID.split():
+    if w_ == '|':
+        tt += 0.4
+        continue
+    L_ = 0.1 if w_ == 'плотину».' else 0.36
+    sw.append([round(tt, 3), round(tt + L_ - 0.02, 3), w_])
+    tt += L_
+q = V.auto_plan(SS, [list(w) for w in sw], {str(i): {'path': '/x/%d.jpg' % i, 'kind': 'image'} for i in range(1, 5)}, tt + 0.3)
+cap = ' '.join(w[2] for w in q['words'])
+check(cap.count('он говорит, что мы должны') == 2 and 'уговор' not in cap and 'Полный' not in cap, 'титры: слова непрочитанной концовки не лезут в свою речь', cap[-150:])
+check('на целый год — и это' in cap and 'весной — частями' in cap and 'через плотину. Ну' in cap and 'Начнём' in cap, 'титры: тире из сценария, слово-огрызок не двоится', cap[:260])
+at_ = lambda x, k=0: [w[0] for w in sw if w[2] == x][k]  # noqa: E731
+check([round(s['t0'], 2) for s in q['stories']] == [round(at_('Мост.'), 2), round(at_('Кэшбэк.'), 2)], 'прочитал заголовок — сюжет (плашка, переход) с него, а не с текста',
+      [(s['t0'], s['title']) for s in q['stories']])
+check(q['check']['ok'] and not q['missed'] and sum(1 for s in q['segments'] if (s.get('insert') or {}).get('marker') == '3') == 1, 'своя речь после сюжета — ведущий, а не то же фото ещё раз',
+      [(s['t0'], s['layout'], (s.get('insert') or {}).get('marker')) for s in q['segments']])
+nohead = [w for w in sw if not (at_('Кэшбэк.') - 1e-6 <= w[0] < at_('И') - 1e-6)]
+q = V.auto_plan(SS, [list(w) for w in nohead], {}, tt + 0.3)
+check(abs(q['stories'][1]['t0'] - at_('И')) < 0.02, 'заголовок не читал — сюжет с первого слова текста, как раньше', q['stories'][1])
+
 # ---------- auto(): запасной ход ----------
 V.render = lambda plan, work, out, vf='', progress=None: {'duration': 1.0, 'len_ok': False}
 tmp = tempfile.mkdtemp(prefix='short_cuts_')

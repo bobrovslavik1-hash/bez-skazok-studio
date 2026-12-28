@@ -53,7 +53,7 @@ GOOD = {
 # ---------- 1. проверка заказа ----------
 C = {k: spec.clean(q) for k, (q, _) in GOOD.items()}
 C = json.loads(json.dumps(C, ensure_ascii=False))      # план короткого хранится в файле: заказ должен пережить запись
-check('все 13 заказов приняты', all(C.values()) and set(C) == set(spec.NAMES), {k: bool(v) for k, v in C.items()})
+check('все 13 заказов без снимка приняты (со снимком — pics_test)', all(C.values()) and set(C) == set(spec.NAMES) - set(spec.PICS), {k: bool(v) for k, v in C.items()})
 BAD = [None, {}, {'t': 'нет такого'}, {'t': 'poll', 'items': [['Да', 80], ['Нет', 40]]}, {'t': 'poll', 'items': [['Да', 'много']]}, {'t': 'poll', 'items': []}, {'t': 'time', 'items': [['24 дек', 'одно событие']]},
        {'t': 'time', 'items': [['24 дек', 'я' * 80], ['25 дек', 'два']]}, {'t': 'time', 'items': [['двадцать четвёртого декабря', 'раз'], ['25 дек', 'два']]}, {'t': 'steps', 'items': [['раз', 'два'], ['три', '']]},
        {'t': 'points', 'items': [['Киев', ''], ['Нигдеград', '']]}, {'t': 'weather', 'items': [['Киев', 200], ['Львов', 1]]}, {'t': 'energy', 'off': ['Марсианская']}, {'t': 'energy', 'off': []},

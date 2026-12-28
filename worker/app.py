@@ -486,7 +486,7 @@ AUDIO_FROM_0 = 'aresample=async=1:first_pts=0'
 def light_cmd(inp, p, out):
     """ffmpeg: тяжёлая запись → 1080p, 30 к/с, SDR. inp — параметры входа (['-i', путь] или с заголовками для ссылки)."""
     vf = ('scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic,' % (W, H)) + sdr_chain(p) + \
-         'fps=%d,format=yuv420p,setsar=1' % FPS
+         'fps=%d:start_time=0,format=yuv420p,setsar=1' % FPS      # start_time (28.12): картинка в записи началась позже звука — первый кадр с нуля, иначе ролик короче голоса
     return (['ffmpeg', '-y', '-v', 'error'] + list(inp) + ['-map', '0:v:0', '-map', '0:a:0?', '-vf', vf,
             '-c:v', 'libx264', '-preset', LIGHT_PRESET, '-crf', LIGHT_CRF, '-g', '60', '-pix_fmt', 'yuv420p',
             '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
@@ -5133,7 +5133,7 @@ def do_render(ep, edl):
             if use_ph:
                 args += IN1 + ['-i', mc_path]
         off = int(round(T0 * FPS))
-        fl = ["[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[bh]"
+        fl = ["[0:v]fps=%d:start_time=0,select='%s',setpts=N/%d/TB,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[bh]"
               % (FPS, e, FPS, W, H, W, H)]
         gap_video('bh', 'bg', local, fl)   # вклейки под «Радар» (пусто — как раньше)
         if kg_v:   # 06.12: ключи на экране — мозаика до наезда (наезд не раскрывает ключ)
@@ -5151,7 +5151,7 @@ def do_render(ep, edl):
             fl.append('[%s]setpts=(N+%d)/%d/TB[bt]' % (bl, off, FPS))
             bl = 'bt'
         if use_ph:   # 06.12 NODA: телефон как есть — сбоку или крупно в центре (ноутбук под ним размыт); поверх наезда, под вставками
-            fl.append("[1:v]fps=%d,select='%s',setpts=N/%d/TB,setsar=1,format=yuv420p[ph0]" % (FPS, e, FPS))
+            fl.append("[1:v]fps=%d:start_time=0,select='%s',setpts=N/%d/TB,setsar=1,format=yuv420p[ph0]" % (FPS, e, FPS))
             gap_video('ph0', 'ph1', local, fl, pre='gp')
             if off:
                 fl.append('[ph1]setpts=(N+%d)/%d/TB[ph2]' % (off, FPS))
@@ -5623,7 +5623,7 @@ def do_render(ep, edl):
             try:
                 make_ass(s_words, assv, ass_color(brand.get('accent_color')), 1920 - vertical.SHORT_SUBS)
                 for k, (src, sp) in enumerate(tries):
-                    g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,scale=-2:%d:flags=bicubic,%ssetsar=1,format=yuv420p[v];[0:a]%s%s[a]"
+                    g = ("[0:v]fps=%d:start_time=0,select='%s',setpts=N/%d/TB,scale=-2:%d:flags=bicubic,%ssetsar=1,format=yuv420p[v];[0:a]%s%s[a]"
                          % (FPS, e2, FPS, min(1620, int((sp or probe(src)).get('height') or 1080)) // 2 * 2, sdr_chain(sp) if sp else '',
                             cut_audio(e2, bool(edl.get('denoise', True))), mute_expr(sb)))
                     if extra:
@@ -5662,7 +5662,7 @@ def do_render(ep, edl):
                           'subtitles=%s,format=yuv420p' % assf)
             else:
                 vchain = 'scale=-2:1920,crop=1080:1920,setsar=1,subtitles=%s,format=yuv420p' % assf
-            g = ("[0:v]fps=%d,select='%s',setpts=N/%d/TB,%s[v];[0:a]%s%s[a]"
+            g = ("[0:v]fps=%d:start_time=0,select='%s',setpts=N/%d/TB,%s[v];[0:a]%s%s[a]"
                  % (FPS, e2, FPS, vchain, cut_audio(e2, bool(edl.get('denoise', True))), mute_expr(sb)))
             if extra:
                 g = g[:-3] + '[a0];[a0][1:a]amix=inputs=2:normalize=0:duration=first:dropout_transition=0[a]'

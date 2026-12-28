@@ -109,6 +109,11 @@ def measure(path):
     return [int(i) for i in np.nonzero(lum > 128)[0]], len(lum), y
 
 
+def nb_real(path):
+    return int(subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', path],
+                              capture_output=True, text=True, check=True).stdout.strip().strip(','))
+
+
 def frames(ms):
     return (ms * 60 + 1000) // 2000      # до ближайшего кадра, ровно посередине — вверх (как app.grid)
 
@@ -162,6 +167,24 @@ again = app.do_render(ep, dict(edl, shorts=[], file_check=True))
 app.nb_frames = nb
 check(again['chunks']['lag_ms'] <= -100 and any('губы' in x for x in again['file_check']['warn']),
       'самопроверка: разошлись — в проверке файла строка «губы расходятся с голосом»', again['file_check']['warn'])
+
+
+# 28.12: в записи телефона картинка началась на 2 с позже звука — первый кусок вышел на 60 кадров короче, и губы ушли вперёд до конца ролика
+late, src = 'lsync-late', raw
+lraw = os.path.join(app.epdir(late), 'raw.mp4')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-itsoffset', '2', '-ss', '2', '-i', src, '-i', src, '-map', '0:v', '-map', '1:a', '-c', 'copy', lraw], check=True)
+lkeep = [(0, keep[0][1])] + keep[1:]
+d0 = keep[0][0]
+ledl = dict(edl, episode_id=late, keep=[{'in_ms': a, 'out_ms': b} for a, b in lkeep], shorts=[], file_check=True, gaps=[dict(g, at_ms=g['at_ms'] + d0) for g in edl.get('gaps') or []],
+            words=[[w[0] + d0, w[1] + d0] + list(w[2:]) for w in edl['words']])
+r = app.do_render(late, ledl)
+check(r['chunks']['lag_ms'] == 0 and not r['chunks'].get('mended') and not any('губы' in x for x in r['file_check']['warn']), 'картинка в записи началась позже звука — кадров столько же, сколько голоса',
+      (r['chunks']['lag_ms'], r['chunks'].get('mended'), r['file_check']['warn']))
+verify(os.path.join(app.epdir(late, 'out'), 'final.mp4'), lkeep, joints, mats, 'картинка позже звука')
+clip, lite = os.path.join(app.epdir(late), 'clip.mp4'), os.path.join(app.epdir(late), 'lite.mp4')
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', lraw, '-t', '6', '-c', 'copy', clip], check=True)
+app.sh(app.light_cmd(['-i', clip], app.probe(clip), lite))
+check(abs(nb_real(lite) - 180) <= 3, 'лёгкая копия такой записи — с картинкой с нуля', nb_real(lite))
 
 
 # 28.12: первый кусок выпуска вышел на 60 кадров короче, FFmpeg ошибки не сказал — губы ушли на 2 с вперёд до конца ролика

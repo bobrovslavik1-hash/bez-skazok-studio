@@ -171,11 +171,11 @@ def prepare(src, work, vf_pre=''):
         info = dict(info, crop=box)
         pre = f"crop={box['w']}:{box['h']}:{box['x']}:0,{pre}"      # сначала вырезать: перевод HDR считает втрое меньше точек
     if box or info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
-        vf = f'{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,fps={FPS},setsar=1'
+        vf = f'{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,fps={FPS}:start_time=0,setsar=1'
         cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-vf', vf, '-map', '0:v:0'] + audio_map(src)
     else:
         fc = (f'[0:v]{pre}split=2[a][b];[a]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=12:2,scale={PROXY_W}:{PROXY_H}[bg];'
-              f'[b]scale={PROXY_W}:{PROXY_H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS},setsar=1[v]')
+              f'[b]scale={PROXY_W}:{PROXY_H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS}:start_time=0,setsar=1[v]')
         cmd = ['ffmpeg', '-y', '-v', 'error', '-i', src, '-filter_complex', fc, '-map', '[v]'] + audio_map(src)
     sh(cmd + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-g', '30',
               '-c:a', 'aac', '-b:a', '192k', '-ar', str(SR), '-movflags', '+faststart', out], timeout=7200)
@@ -2190,6 +2190,52 @@ def _align_like(said_as_written, spoken):
     return m
 
 
+def _read_words(toks, m, words):
+    """Какие совпадения со сценарием — прочитанный текст, а не случайность (28.12). Концовку не прочитал, говорил от себя — и сверка
+    находила её слова в чужой речи: «Теперь он говорит» стало «Теперь он уговор», «мы должны людям» — «мы Полный людям». Верим слову,
+    только если рядом (через одно) — точно такое же слово сценария на своём месте. Осталось меньше половины — верим всем, как раньше."""
+    same = {ti for ti in m if wnorm(toks[ti][1]) == wnorm(words[m[ti]][2])}
+    keep = {}
+    for ti, wi in m.items():
+        for d in (-1, 1, -2, 2):
+            q = ti + d
+            if q in same and toks[q][0] == toks[ti][0] and 0 < (m[q] - wi) * (1 if d > 0 else -1) <= abs(d) + 1:
+                keep[ti] = wi
+                break
+    return keep if len(keep) >= 0.5 * len(m) else dict(m)
+
+
+def _heads(script, words, starts, ends):
+    """Прочитал заголовок сюжета вслух («Лавров. Постоянного прекращения огня не будет») — сюжет начинается с него: и плашка, и «Перелёт»
+    выходят на этих словах, а не через три секунды поверх первой вставки (28.12). → {сюжет: с какой секунды}; не читал — его нет."""
+    import difflib
+    alike = lambda x, y: x == y or (min(len(x), len(y)) > 3 and difflib.SequenceMatcher(None, x, y, autojunk=False).ratio() >= 0.8)   # noqa: E731 — «кэшбэк» = «кешбэк»
+    at = lambda x, h, j=0: next((q for q in range(j, len(h)) if alike(x, h[q])), -1)   # noqa: E731
+    segs, out = script.get('segments') or [], {}
+    order = sorted(starts)
+    for k, si in enumerate(order):
+        head = [wnorm(x) for x in re.split(r'[\s—–-]+', str((segs[si] or {}).get('heading') or '')) if wnorm(x)]
+        if len(head) < 2 or (segs[si].get('rubric') or '') in ('hook', 'outro'):
+            continue
+        lo = ends.get(order[k - 1], 0.0) if k else 0.0
+        near = [w for w in words if lo - 1e-6 <= float(w[0]) < starts[si] - 1e-6 and float(w[0]) > starts[si] - 12.0]
+        said = [wnorm(w[2]) for w in near]
+        best = None
+        for i in range(len(said)):
+            if at(said[i], head[:2]) < 0:
+                continue
+            got, j = 0, 0
+            for x in said[i:i + len(head) + 3]:
+                q = at(x, head, j)
+                if q >= 0:
+                    j, got = q + 1, got + 1
+            if got >= max(2, 0.6 * len(head)) and (best is None or got > best[0]):
+                best = (got, i, i + len(head) + 3)
+        if best and starts[si] - float(near[min(best[2], len(near)) - 1][1]) < 4.0:
+            out[si] = float(near[best[1]][0])
+    return out
+
+
 def _caption(raw, spoken):
     """Слово титра: как в сценарии, если сказано то же слово (расшифровка путает имена и окончания: «Провоискра», «Индепенденса»);
     число — только то же самое, короткое слово и «не/ни» — только буква в букву."""
@@ -2205,6 +2251,38 @@ def _caption(raw, spoken):
     if len(a) != 1 or len(b) != 1 or a[0].isdigit() or b[0].isdigit() or min(len(a[0]), len(b[0])) < 4 or {a[0], b[0]} & ME.NEG:
         return spoken
     return raw if ME.like(a[0], b[0]) >= 0.66 else spoken
+
+
+def _captions(toks, m, words, segs):
+    """Титры прочитанных слов — как в сценарии: {номер слова сценария: слово титра}. Знак между словами — тоже его: тире стоит там, где
+    дальше идёт то же слово сценария; перешёл на своё («США, ЕС, Швейцарии» вместо «США и ЕС») — остаётся сказанная запятая."""
+    out = {}
+    for ti, wi in m.items():
+        si, raw, spoken = toks[ti][0], toks[ti][1], words[wi][2]
+        on = ti + 1 < len(toks) and toks[ti + 1][0] == si and m.get(ti + 1) == wi + 1
+        cap = _caption(raw, spoken)
+        a, b = wnorm(raw), wnorm(spoken)
+        if cap == spoken and a != b and on and min(len(a), len(b)) > 1 and max(len(a), len(b)) < 4 and (a.startswith(b) or b.startswith(a)) and not {a, b} & {'не', 'ни', 'нет'}:
+            cap = raw                                   # «Под данным издания» → «По данным издания»
+        if cap == raw and raw[-1:].isalnum():
+            if on and re.search(r'(?<!\w)' + re.escape(raw) + r'(?:\s*\[\d+\])*\s+[—–]\s', str((segs[si] or {}).get('text') or '')):
+                cap = raw + ' —'
+            elif not on and spoken[-1:] in ',:;':
+                cap = raw + spoken[-1]
+        out[ti] = cap
+    return out
+
+
+def _no_echo(words):
+    """Расшифровка записала одно слово дважды: огрызок в десятую секунды и сразу оно же («авиазаводу». Авиазаводу.») — в титрах оно одно."""
+    out = []
+    for w in words:
+        p = out[-1] if out else None
+        if p and len(wnorm(w[2])) > 3 and wnorm(p[2]) == wnorm(w[2]) and float(p[1]) - float(p[0]) < 0.16 and float(w[0]) - float(p[1]) < 0.16:
+            out[-1] = [p[0], w[1], p[2].rstrip('.,:;!?…»”"') + (re.search(r'[.,:;!?…»”"]*$', w[2]).group(0))] + list(w[3:])
+        else:
+            out.append(w)
+    return out
 
 
 def _story_place(script, seg):
@@ -2223,11 +2301,12 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     следующего) — крупно, со сменой плана; правила кадра — check_plan. Слова субтитров получают регистр и знаки сценария."""
     p = load_preset(preset)
     r = p.get('rules') or {}
-    words = [list(w) for w in words if len(w) >= 3]
+    words = _no_echo([list(w) for w in words if len(w) >= 3])
     if not words:
         raise VerticalError('нет слов записи')
     total = float(total or words[-1][1] + 0.4)
     toks, m = align_words(script, words)
+    m = _read_words(toks, m, words)
     segs_s = script.get('segments') or []
     lay_of = ((script.get('v') or {}).get('layouts') or {})
     # начало и конец текста каждого сегмента сценария (по сказанным словам)
@@ -2240,10 +2319,14 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     starts = {si: float(words[wi][0]) for si, wi in first.items()}
     ends = {si: float(words[wi][1]) for si, wi in last.items()}
     order = sorted(starts)
+    try:
+        begin = {**starts, **_heads(script, words, starts, ends)}      # сюжет — с прочитанного заголовка
+    except Exception as e:  # noqa — как раньше: с первого слова текста
+        print('заголовки сюжетов в речи не нашлись:', str(e)[:200], flush=True)
+        begin = dict(starts)
     # субтитры: регистр и знаки сценария там, где слово совпало
-    for ti, t in enumerate(toks):
-        if ti in m:
-            words[m[ti]][2] = _caption(t[1], words[m[ti]][2])
+    for ti, w in _captions(toks, m, words, segs_s).items():
+        words[m[ti]][2] = w
     events = []   # (t0, t1, layout, insert)
     used, missed = [], []
     fv_max, mins = float(r.get('max_foreign_video_s', 9)), float(r.get('min_shot_s', 2))
@@ -2253,7 +2336,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
     for k, si in enumerate(order):
         s_t0 = starts[si]
         s_t1 = ends.get(si, s_t0)
-        nxt = starts[order[k + 1]] if k + 1 < len(order) else total
+        nxt = begin[order[k + 1]] if k + 1 < len(order) else total
         # вставки по меткам этого сегмента
         cur = s_t0
         for ti, t in enumerate(toks):
@@ -2296,7 +2379,7 @@ def auto_plan(script, words, inserts, total=None, preset=None):
             cur = b
     events.sort()
     # каркас: от 0 до конца — вставки, между ними ведущий; мнение — крупно; длинный кусок ведущего — смена плана
-    stories = [(starts[si], ends.get(si, starts[si]), (starts[order[k + 1]] if k + 1 < len(order) else total), si)
+    stories = [(begin[si], ends.get(si, starts[si]), (begin[order[k + 1]] if k + 1 < len(order) else total), si)
                for k, si in enumerate(order) if (segs_s[si].get('rubric') or '') not in ('hook', 'outro')]
     op_spans = [(e, n) for (_, e, n, _) in stories if n - e > 1.5]
 
