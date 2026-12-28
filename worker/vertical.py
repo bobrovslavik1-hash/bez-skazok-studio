@@ -2489,6 +2489,8 @@ def _heads(script, words, starts, ends):
     """Прочитал заголовок сюжета вслух («Лавров. Постоянного прекращения огня не будет») — сюжет начинается с него: и плашка, и «Перелёт»
     выходят на этих словах, а не через три секунды поверх первой вставки (28.12). → {сюжет: с какой секунды}; не читал — его нет."""
     import difflib
+
+    import plan as MP
     alike = lambda x, y: x == y or (min(len(x), len(y)) > 3 and difflib.SequenceMatcher(None, x, y, autojunk=False).ratio() >= 0.8)   # noqa: E731 — «кэшбэк» = «кешбэк»
     at = lambda x, h, j=0: next((q for q in range(j, len(h)) if alike(x, h[q])), -1)   # noqa: E731
     segs, out = script.get('segments') or [], {}
@@ -2499,6 +2501,15 @@ def _heads(script, words, starts, ends):
             continue
         lo = ends.get(order[k - 1], 0.0) if k else 0.0
         near = [w for w in words if lo - 1e-6 <= float(w[0]) < starts[si] - 1e-6 and float(w[0]) > starts[si] - 12.0]
+        # как у длинных: первое слово расшифровка путает («Ньют» вместо NYT, «Фица») — заголовок всё равно узнаём и берём с него
+        A = [MP.stem(x) for x in MP.norm_n(segs[si].get('heading'))[:12]]
+        W = near + [w for w in words if float(w[0]) >= starts[si] - 1e-6][:len(A) + 3]
+        ms = [(int(float(w[0]) * 1000), int(float(w[1]) * 1000)) for w in W]
+        y = MP.head_start(A, [MP.stem(x) for x in MP.canon_nums([(MP.norm0(MP._FRAC.sub(r'\1', str(w[2]))) or [''])[0] for w in W])], [a for a, _b in ms],
+                          [a - ms[i - 1][1] if i else 0 for i, (a, _b) in enumerate(ms)], [bool(re.search(r'[.!?…]$', str(w[2]))) for w in W], len(near)) if near and len(W) > len(near) else len(near)
+        if y < len(near) and starts[si] - float(near[min(y + len(A) + 3, len(near)) - 1][1]) < 4.0:
+            out[si] = float(near[y][0])
+            continue
         said = [wnorm(w[2]) for w in near]
         best = None
         for i in range(len(said)):

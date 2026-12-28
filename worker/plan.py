@@ -487,6 +487,39 @@ AHEAD = 600       # ≈ 4 минуты речи: дальше от прошло�
 STINGER = '/data/media/_brand/stinger.mp4'
 
 
+def head_start(A, WS, s, gap, ends, z):
+    """Где начат заголовок, который ведущий читает вслух (28.12; им же пользуются короткие). A — основы слов заголовка; WS, s, gap, ends — слова записи
+    подряд: основа, начало (мс), пауза перед словом, конец ли предложения; z — слово, с которого пошёл текст темы. → номер слова (z — заголовок не читал)."""
+    n, best = len(A), None
+    for y in range(max(0, z - (3 if n == 1 else 26)), z):
+        w = WS[y]
+        h = next((k for k in range(min(3, n)) if same_l(w, A[k])), -1) if len(w) >= 3 or _DIGITS.match(w) else -1
+        if h < 0 or n == 1 and s[z] - s[y] > 4000:
+            continue
+        win = WS[y:y + n + 3]
+        got, own = lcs(A[h:], win, same_l), lcs(A[h:], win[:z - y], same_l)
+        if got >= max(min(2, n), math.ceil(n * 0.6)) and own >= (min(2, n) if got * 5 >= n * 4 else max(min(2, n), math.ceil(n * 0.4))) and (best is None or got > best[0] or got == best[0] and h < best[2]):
+            best = (got, y, h)
+    if best is None:
+        return z
+    _got, y, left = best
+
+    def back(q, most):       # начало предложения, в котором слово q; дальше most слов — не оно
+        j = q
+        while j > 0 and q - j <= most and not ends[j - 1]:
+            j -= 1
+        return j if q - j <= most and (j == 0 or ends[j - 1]) else -1
+    if left:
+        j = back(y, left)
+        if j >= 0:
+            left -= y - j
+            y = j
+            j = back(y - 1, left) if left and y > 0 else -1      # «Ньют. Украинское подразделение…» — первое слово отдельным предложением
+            if j >= 0 and (j == 0 or gap[j] >= gap[y]):
+                y = j
+    return y
+
+
 class Plan:
     """Один план. Шаги — в том же порядке, что в узле n8n: порядок важен (место поиска, ничьи, общие списки вырезов)."""
 
@@ -1092,35 +1125,9 @@ class Plan:
         A = [stem(x) for x in self.norm(_t(self.segs[si], 'heading'))[:12]] if si >= 0 else []
         if not A or not 0 < p < self.n:
             return p
-        s, e, WS, n = self.s, self.e, self.WS, len(A)
+        s, e, n = self.s, self.e, len(A)
         K = [i for i in range(max(0, p - 90), min(self.n, p + n + 3)) if i == p or not self.gone(i)]      # вырезанный дубль не считаем
-        z, best = K.index(p), None
-        for y in range(max(0, z - (3 if n == 1 else 26)), z):
-            w = WS[K[y]]
-            h = next((k for k in range(min(3, n)) if same_l(w, A[k])), -1) if len(w) >= 3 or _DIGITS.match(w) else -1
-            if h < 0 or n == 1 and s[p] - s[K[y]] > 4000:
-                continue
-            win = [WS[k] for k in K[y:y + n + 3]]
-            got, own = lcs(A[h:], win, same_l), lcs(A[h:], win[:z - y], same_l)
-            if got >= max(min(2, n), math.ceil(n * 0.6)) and own >= (min(2, n) if got * 5 >= n * 4 else max(min(2, n), math.ceil(n * 0.4))) and (best is None or got > best[0] or got == best[0] and h < best[2]):
-                best = (got, y, h)
-        if best is None:
-            return p
-        _got, y, left = best
-
-        def back(q, most):       # начало предложения, в котором слово q; дальше most слов — не оно
-            j = q
-            while j > 0 and q - j <= most and not _END.search(js_str(self.t[K[j - 1]])):
-                j -= 1
-            return j if q - j <= most and (j == 0 or _END.search(js_str(self.t[K[j - 1]]))) else -1
-        if left:
-            j = back(y, left)
-            if j >= 0:
-                left -= y - j
-                y = j
-                j = back(y - 1, left) if left and y > 0 else -1      # «Ньют. Украинское подразделение…» — первое слово отдельным предложением
-                if j >= 0 and (j == 0 or s[K[j]] - e[K[j] - 1] >= s[K[y]] - e[K[y] - 1]):
-                    y = j
+        y = head_start(A, [self.WS[i] for i in K], [s[i] for i in K], [s[i] - e[i - 1] if i else 0 for i in K], [bool(_END.search(js_str(self.t[i]))) for i in K], K.index(p))
         return K[y]
 
     def stinger_places(self):
