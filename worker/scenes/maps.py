@@ -100,6 +100,7 @@ def strike(j, a, name, a2='UA', b=None, bname='граница', other='RU', what
                 if len(g) > 2: j.pol(P[g], 1, .8, 1.0)
     j.mark(a, 1.15, 1.35, 1); j.lab(a, name.upper(), what, None, 1.3, 99, 1, 62); u = np.linspace(0, 1, 40)[:, None]; j.pol(np.array(a) + (np.array(b) - np.array(a)) * u, 0, 2.05, .8); j.mark(b, 2.75, .9, 2); j.lab(b, bname, None, None, 2.8, 99, 1, 42, 'SemiBold')
     T = sorted((t for t in data('towns') if 8 < km(a, (float(t[1]), float(t[2]))) < d * 3.4), key=lambda t: -float(t[3] or 0))[:4]
+    j.ctx = {t[0] for t in T}                        # города вокруг — для ориентира: читать их зритель не обязан (28.12)
     for t in T: j.mark((float(t[1]), float(t[2])), 1.7, .5, 2); j.lab((float(t[1]), float(t[2])), t[0], None, None, 1.8, 99, .8, 40, 'Regular')
     j.f('cnt', 0, say or round(d), 2.05, 2.85, 1, 0, 1, 0); j.text('unit', 'км', XB, 130); j.text('cap', cap, FS('SemiBold'), 50); j.tw, j.hb = 520, 500
     j.title(kick, None, src=src); j.sound(0, 'whoosh', d=1.4, a=900, b=260, p=.6, g=.5); j.sound(1.15, 'boom', g=.9); j.sound(2.05, 'zip', d=.8, g=.3); j.sound(2.8, 'bell', n=79, g=.24)

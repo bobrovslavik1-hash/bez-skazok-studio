@@ -249,17 +249,17 @@ S.clip = clip0
 check('длинный: выноска стала сводкой, а выноска поверх карты осталась выноской', [x[:2] for x in r['scenes']] == [['3', 'tally'], ['16', 'flyto']] and E9['inserts'][2]['kind'] == 'callout', r)
 
 
-def shot(after):
-    """Короткий: кадр 3 с с «277 км», после него ведущий ещё after секунд → какая сцена встала и сколько стоит."""
-    G = [{'t0': 0., 't1': 2., 'layout': 'host'}, {'t0': 2., 't1': 5., 'layout': 'card', 'insert': {'marker': '20', 'kind': 'card', 'path': 'x'}}, {'t0': 5., 't1': 5. + after, 'layout': 'host'}]
+def shot(size, after):
+    """Короткий: кадр size секунд с «277 км», после него ведущий ещё after секунд → какая сцена встала и сколько стоит."""
+    G = [{'t0': 0., 't1': 2., 'layout': 'host'}, {'t0': 2., 't1': 2. + size, 'layout': 'card', 'insert': {'marker': '20', 'kind': 'card', 'path': 'x'}}, {'t0': 2. + size, 't1': 2. + size + after, 'layout': 'host'}]
     S.clip = fake
     S.put(G, {'facts': {'20': dict(F9['20'])}, 'words': [[1.2 + i_ * .4, 1.5 + i_ * .4, w] for i_, w in enumerate('От границы до завода минимум 277 километров и это много'.split())]}, os.path.join(D, 'cache7'))
     S.clip = clip0
     return (G[1].get('insert') or {}).get('scene'), round(G[1]['t1'] - G[1]['t0'], 1)
 
 
-q, w_ = shot(9.), shot(2.1)
-check('короткий: есть время — карта удара, нет — просто число', q[0] == 'strike' and q[1] > 5 and w_[0] == 'number', (q, w_))
+q, w_ = shot(3., 9.), shot(2.4, 2.1)
+check('короткий: есть время — карта удара, нет — просто число', q[0] == 'strike' and q[1] > 4 and w_[0] == 'number', (q, w_))
 
 o_, w_ = S.outro(D, os.path.join(D, 'cache7'), 2.0)
 pr = subprocess.run(['ffprobe', '-v', 'error', '-count_frames', '-show_entries', 'stream=width,height,nb_read_frames', '-of', 'csv=p=0', o_], capture_output=True, text=True).stdout.strip()

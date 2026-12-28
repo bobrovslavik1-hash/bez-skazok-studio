@@ -553,7 +553,8 @@ def need(j, name, f):
         end = j.at(j.beats['w'][-1][0]) + .35
         return max(end, min(end + (1.2 if j.W_[0][1] > .01 else .4), (len(str(f.get('quote') or '')) + len(str(f.get('label') or ''))) / RATE)) + HOLD
     import times
-    return max(times.read(j, cps=RATE)[1], j.at(min(j.done(), j.dur))) + HOLD
+    L = [r for r in times.items(j) if not (r['name'] == 'место' and r['text'] in j.ctx)] if getattr(j, 'ctx', None) else None
+    return max(times.read(j, L, cps=RATE)[1], j.at(min(j.done(), j.dur))) + HOLD
 
 
 def key(d, n):
