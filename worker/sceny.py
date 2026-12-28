@@ -10,6 +10,7 @@ facts(script, plan) — что известно о метках: в план (е
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ sys.path[:0] = [p for p in (HERE, os.path.join(HERE, 'scenes')) if p not in sys.
 
 FPS = 30
 KINDS = ('map', 'number', 'quote')
+HOLD, SLOW, RATE = .45, 1.5, 17.       # прочитал — сцена стоит ещё HOLD; больше SLOW лишнего не стоит: ведущий возвращается; букв в секунду (субтитры — 15–17)
 SAD = re.compile(r'погиб|убит|ранен|жертв|смерт|умер|трагед|похорон|казн|пытк|изнасил|детей|ребен|ребён', re.I)      # о людях и беде — без звона и щелчков
 WEAP = (('missile', re.compile(r'\bракет|баллист|искандер|кинжал|циркон|калибр|томагавк', re.I)), ('drone', re.compile(r'дрон|беспилотн|шахед|бпла|геран', re.I)))
 THING = WEAP + (('plane', re.compile(r'самол|истребит|рейс|\bf-?\d\d|\bф-16|миг-\d|\bсу-\d', re.I)), ('house', re.compile(r'\bдом(а|ов|е)?\b|многоэтаж|квартир', re.I)),
@@ -355,11 +357,12 @@ def map_(f, said):
         A = (float(A[0]), float(A[1]))
         ia, ib = said.name(na), said.name(city)
         return 'route', 6.2, lambda j: _m().route(j, A, (lon, lat), na, city, 'по прямой', kick=kick_of(f)), \
-            lambda j: [(.45, said.W[ia][0])] * (ia is not None) + [(3.2, said.W[ib][0] + .1)] * (ib is not None), 0.
+            lambda j: ([(.45, said.W[ia][0])] if ia is not None else []) + ([(3.2, said.W[ib][0] + .1)] if ib is not None else []), 0.
     reg = str(f.get('region') or '').strip()
     R = [r['n'] for r in data('admin1') if r['a2'] == a2 and reg and r['n'].lower()[:7] == reg.lower()[:7]]
     reg = R[0] if len(R) == 1 and city.lower()[:4] != reg.lower()[:4] else None
     land = next((c['n'] for c in data('countries') if c['a2'] == a2), None) or str(f.get('country') or '')
+    small = reg if a2 in ('UA', 'RU') else land if land and city.lower()[:4] != land.lower()[:4] else None      # под именем: область у своих мест, страна — у остальных
     i, r, c = said.name(city), said.name(reg) if reg else None, said.name(land)
     t = said.W[i][0] + .12 if i is not None else min(2.3, said.L * .45)
     start = max(0., min(1.3, 3.35 - max(1.15, t) * 1.7))      # место названо сразу — начинаем уже над страной
@@ -371,7 +374,7 @@ def map_(f, said):
         if r is not None and 'reg' in B and (i is None or r < i):
             P.append((B['reg'], said.W[r][0]))
         return P + [(B['city'], max(1.1, t))]
-    return 'flyto', 5.6, lambda j: _m().flyto(j, lon, lat, city, a2, reg, land or None), pins, start
+    return 'flyto', 5.6, lambda j: _m().flyto(j, lon, lat, city, a2, reg, land or None, small=small), pins, start
 
 
 def number_(f, said):
@@ -434,7 +437,7 @@ def quote_(f, said, top=None):
         """Кадр начался посреди цитаты — уже сказанные слова стоят сразу."""
         i = min(M) if ok else 0
         return max(0., j.beats['w'][i][0] - .35) if i > 0 else 0.
-    return 'quote', None, lambda j: _p().quote(j, q, '', who.strip() or 'Цитата', role.strip(), None, top=top or 300), pins, start, hide
+    return 'quote', None, lambda j: _p().quote(j, q, '', who.strip() or 'Цитата', role.strip(), None, top=None if top == 0 else top or 300), pins, start, hide
 
 
 def _m():
@@ -451,24 +454,26 @@ def _p():
 PY = {'count': .565, 'money': .60, 'percent': .44}      # предметы выше, чем в самой сцене: в начале сюжета внизу ещё висит заголовок «Перелёта»
 
 
-def job(f, words, t0, t1, d, top=None, tail=.5):
-    """Задание сцены для кадра t0…t1 (секунды ролика) в папке d → (задание, имя, когда субтитры не нужны) или None."""
+def job(f, words, t0, t1, d, top=None, tail=.5, vert=True):
+    """Задание сцены для кадра t0…t1 (секунды ролика) в папке d → (задание, имя, когда субтитры не нужны) или None. vert=False — 16:9, для длинного."""
     import lib
     said = Said(words, t0, t1)
-    r = scene(f, said, top)
+    r = scene(f, said, top if vert else 0)
     if not r:
         return None
     name, dur, draw, pins, start = r[:5]
     out = t1 - t0 + tail
     kinds = {'missiles': 'map', 'flyto': 'map', 'route': 'map', 'number': 'num'}
     if dur is None:
-        dur = 1.2 + max(1.5, min(3.2, len(str(f.get('quote')).split()) * .15)) + 1.2
-    j = lib.Job(kinds.get(name, name), dur, True, d)
-    j.x0 = 70
-    j.f('x0', 70)
-    j.f('yt', (top or 300) + 22)
+        q = str(f.get('quote'))
+        dur = 1.2 + (max(1.5, min(3.2, len(q.split()) * .15)) if vert else max(1.5, len(q) / 16)) + 1.2
+    j = lib.Job(kinds.get(name, name), dur, vert, d)
+    if vert:
+        j.x0 = 70
+        j.f('x0', 70)
+        j.f('yt', (top or 300) + 22)
     draw(j)
-    if name in PY:
+    if name in PY and vert:
         j.f('py', PY[name])
     if name == 'quote':
         j.ev = []
@@ -480,8 +485,17 @@ def job(f, words, t0, t1, d, top=None, tail=.5):
     return j, name, (r[5] if len(r) > 5 else None)
 
 
+def need(j, name, f):
+    """Сколько секунд нужно сцене: всё встало, зритель дочитал — и ещё HOLD. Цитату он читает вместе с голосом; звучит только её конец — добавляем на начало."""
+    if name == 'quote':
+        end = j.at(j.beats['w'][-1][0]) + .35
+        return max(end, min(end + (1.2 if j.W_[0][1] > .01 else .4), (len(str(f.get('quote') or '')) + len(str(f.get('label') or ''))) / RATE)) + HOLD
+    import times
+    return max(times.read(j, cps=RATE)[1], j.at(min(j.done(), j.dur))) + HOLD
+
+
 def key(d, n):
-    h = hashlib.sha1(('сцены 1 %d ' % n).encode())
+    h = hashlib.sha1(('сцены 2 %d ' % n).encode())
     import make
     h.update(make.version().encode())
     for x in sorted(os.listdir(d)):
@@ -490,20 +504,20 @@ def key(d, n):
     return h.hexdigest()[:16]
 
 
-def clip(d, sec, cache):
-    """Папка задания → (ролик 1080×1920 без звука, звук) — из кэша, если уже нарисованы."""
+def clip(d, sec, cache, vert=True):
+    """Папка задания → (ролик 1080×1920 или 1920×1080 без звука, звук) — из кэша, если уже нарисованы."""
     import make
     import zvuk
     n = int(round(sec * FPS))
-    k = key(d, n)
+    k = key(d, n) + ('' if vert else 'h')
     mp4, wav = os.path.join(cache, 'sc_%s.mp4' % k), os.path.join(cache, 'sc_%s.wav' % k)
     if os.path.isfile(mp4) and os.path.isfile(wav):
         return mp4, wav
     B = make.ready()
     zvuk.scene(d)
     tmp = mp4[:-4] + '.tmp.mp4'
-    r = subprocess.Popen([os.path.join(B, 'scenev'), '0', str(n)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, 'JOB': d, 'GEO': B})
-    f = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '1080x1920', '-r', str(FPS), '-i', '-', '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p',
+    r = subprocess.Popen([os.path.join(B, 'scenev' if vert else 'scene'), '0', str(n)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, 'JOB': d, 'GEO': B})
+    f = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '1080x1920' if vert else '1920x1080', '-r', str(FPS), '-i', '-', '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p',
                         '-c:v', 'libx264', '-crf', '14', '-preset', 'ultrafast', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-an', '-frames:v', str(n), tmp], stdin=r.stdout, stderr=subprocess.PIPE)
     r.stdout.close()
     r.wait()
@@ -566,6 +580,32 @@ def from_start(segs, i, f, words, least=2.0, most=9.0):
     return i
 
 
+def right_len(segs, i, want, edges, least=2.0, longest=4.9):
+    """Кадр сцены — столько, сколько ей нужно (28.12): мало — продлеваем за счёт ведущего после неё, не вышло — начинаем раньше; прочитали, а она стоит ещё
+    дольше SLOW — ведущий возвращается раньше. Границы сюжетов (edges) не двигаем: там «Перелёт». → изменилось ли."""
+    r = lambda x: round(x * FPS) / FPS  # noqa: E731
+    s = segs[i]
+    host = lambda k: 0 <= k < len(segs) and not segs[k].get('insert')  # noqa: E731
+    edge = lambda t: any(abs(t - e) < .12 for e in edges)  # noqa: E731
+    size = lambda k: float(segs[k]['t1']) - float(segs[k]['t0'])  # noqa: E731
+    more, was = want - size(i), size(i)
+    if more > .06:
+        if host(i + 1) and not edge(float(s['t1'])):
+            x = min(more, size(i + 1) - least)
+            if x > .03:
+                s['t1'] = segs[i + 1]['t0'] = r(float(s['t1']) + x)
+        more = want - size(i)
+        if more > .15 and host(i - 1) and not edge(float(s['t0'])) and float(s['t0']) > .01:
+            x = min(more, size(i - 1) - least)
+            if x > .03:
+                s['t0'] = segs[i - 1]['t1'] = r(float(s['t0']) - x)
+    elif more < HOLD - SLOW and host(i + 1) and not edge(float(s['t1'])):
+        x = min(-more - .25, was - max(want, 2.4), longest - size(i + 1))
+        if x > .3:
+            s['t1'] = segs[i + 1]['t0'] = r(float(s['t1']) - x)
+    return abs(size(i) - was) > .02
+
+
 def put(segs, plan, cache, check=None, plates=(), tick=None):
     """Кадры со своими вставками → сцены. segs правит на месте; check(segs) → план годится (лица ведущего хватает). plates — [(с, по, низ плашки)].
     Возвращает (звуки [{t0, wav}], итог)."""
@@ -588,16 +628,43 @@ def put(segs, plan, cache, check=None, plates=(), tick=None):
                 i = segs.index(s)
         i += 1
     os.makedirs(cache, exist_ok=True)
-    jobs, skip = [], []
+    jobs, skip, times_ = [], [], []
+    edges = [float(x['t0']) for x in plan.get('stories') or [] if x.get('t0') is not None]
+
+    def ours(s):
+        """Вставка сцены этого кадра — или None: на месте карты или цифры стоит настоящее фото или видео, оно важнее."""
+        x = s.get('insert') or {}
+        f = F.get(str(x.get('marker') or ''))
+        if not f or s.get('layout') not in ('card', 'window', 'split', 'voice') or x.get('kind') == 'video' and not x.get('own') or x.get('kind') in ('image', 'screenshot') and x.get('source'):
+            return None
+        return f
+
+    def top_of(a, b):
+        return max([int(y) + 24 for p, q, y in plates if p < b - .05 and q > a + .05] or [0]) or None
     with tempfile.TemporaryDirectory(prefix='sc_', dir=cache) as D:
+        for i, s in enumerate(segs):     # длина кадра — по сцене: успели прочитать, но и не застыла
+            f = ours(s)
+            if not f:
+                continue
+            was = [(x, x['t0'], x['t1']) for x in segs]
+            try:
+                a, b = float(s['t0']), float(s['t1'])
+                r = job(f, words, a, b, os.path.join(D, 'n%03d' % i), top_of(a, b), tail=0.)
+                n = need(r[0], r[1], f) if r else 0
+                if r and right_len(segs, i, n, edges) and check and not check(segs):
+                    raise ValueError('правила кадра')
+                if r:
+                    times_.append([str(s['insert'].get('marker')), r[1], round(b - a, 1), round(n, 1), round(float(s['t1']) - float(s['t0']), 1)])
+            except Exception:  # noqa — кадр прежней длины
+                for x, p, q in was:
+                    x['t0'], x['t1'] = p, q
         for i, s in enumerate(segs):
             mk = str((s.get('insert') or {}).get('marker') or '')
-            f = F.get(mk)
-            if not f or s.get('layout') not in ('card', 'window', 'split', 'voice') or (s['insert'].get('kind') == 'video' and not s['insert'].get('own')) \
-                    or s['insert'].get('kind') in ('image', 'screenshot') and s['insert'].get('source'):
-                continue                 # на месте карты или цифры стоит настоящее фото или видео — оно важнее
+            f = ours(s)
+            if not f:
+                continue
             a, b = float(s['t0']), float(s['t1'])
-            top = max([int(y) + 24 for p, q, y in plates if p < b - .05 and q > a + .05] or [0]) or None
+            top = top_of(a, b)
             try:
                 d = os.path.join(D, '%03d' % i)
                 r = job(f, words, a, b, d, top)
@@ -639,4 +706,83 @@ def put(segs, plan, cache, check=None, plates=(), tick=None):
             s['nosub'] = [round(float(s['t0']) + hide[0], 3), round(float(s['t0']) + hide[1], 3)]
         snd.append({'t0': float(s['t0']), 'wav': r[1], 'len': float(s['t1']) - float(s['t0']), 'scene': name})
         done.append([s['insert']['marker'], name])
-    return snd, {'n': len(done), 'scenes': done, 'skip': skip[:12], 'secs': round(time.time() - t_, 1)}
+    return snd, {'n': len(done), 'scenes': done, 'skip': skip[:12], 'times': times_, 'secs': round(time.time() - t_, 1)}
+
+
+# ---------- длинный выпуск (16:9) ----------
+LONG_MAX = 11.0      # дольше сцена не стоит: зритель хочет видеть ведущего
+FREE = ('stinger', 'chapter', 'lower', 'callout')      # поверх ведущего или своя: сцене не мешают
+
+
+def long_put(edl, script, out, cache, tick=None):
+    """Длинный (28.12, задача 93, переключатель fx_scenes у направления): свои карточки — карта, цифра, цитата — сценами 16:9, моменты на словах ведущего. План
+    сборки не меняется: та же вставка, на том же месте, только стоит столько, сколько её читать, и не заходит на следующую. Правит edl['inserts'] на месте.
+    → {'n', 'scenes': [[метка, сцена, было секунд, стало]], 'skip'}; не вышла — остаётся карточка."""
+    t_ = time.time()
+    W = [(float(w['s'] if isinstance(w, dict) else w[0]) / 1000, float(w['e'] if isinstance(w, dict) else w[1]) / 1000, w['w'] if isinstance(w, dict) else w[2]) for w in edl.get('words') or []]
+    F, skip, jobs = facts(script), [], []
+    ins = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') not in FREE or i.get('hop') is not None), key=lambda i: float(i.get('at_ms') or 0))
+    os.makedirs(cache, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='sl_', dir=cache) as D:
+        for n, it in enumerate(ins):
+            f = F.get(str(it.get('marker') or ''))
+            if not f or str(it.get('kind') or '') not in KINDS or not W:
+                continue
+            a, was = float(it['at_ms']) / 1000, float(it.get('dur_ms') or 5000) / 1000
+            end = lambda x: (float(x['at_ms']) / 1000 - x['hop'] + (x.get('hop_len') or 4.07)) if x.get('hop') is not None else (float(x['at_ms']) + float(x.get('dur_ms') or 0)) / 1000  # noqa: E731
+            lo = max([end(x) for x in ins[:n]] or [0.])                                        # раньше нельзя: там прошлая вставка
+            hi = min([float(x['at_ms']) / 1000 - (x.get('hop') or 0) for x in ins[n + 1:] if float(x['at_ms']) / 1000 > a + .5] or [1e9]) - .1
+            try:
+                if f['kind'] == 'quote' or f['kind'] == 'number' and rows_of(f)[0]:              # цитату и сводку — с первого слова
+                    import ear as ME
+                    V = [w for w in W if a - 9 < w[0] < a + 12]
+                    x, rx = ME.tokens_of(re.sub(r'[«»"“”]', ' ', whole(f)).split())
+                    y, ry = ME.tokens_of([w[2] for w in V])
+                    M = {}
+                    for p, q in ME.pair(x, y, free=False) if x and y else []:
+                        if p >= 0 and q >= 0:
+                            M.setdefault(rx[p], ry[q])
+                    if len(M) >= 4 and min(M) <= 2:
+                        a = max(lo + .1, V[M[min(M)]][0] - .35)
+                        was = max(was, V[M[max(M)]][1] - a)
+                a = round(a * FPS) / FPS
+                sec = min(LONG_MAX, max(2.5, min(was, hi - a)))
+                for _ in range(3):
+                    r = job(f, W, a, a + sec, os.path.join(D, '%03d' % n), None, tail=.1, vert=False)
+                    want = need(r[0], r[1], f) if r else 0
+                    new = min(LONG_MAX, hi - a, max(want, min(sec, want + SLOW - HOLD)))
+                    if not r or abs(new - sec) < .06:
+                        break
+                    sec = new
+                if not r:
+                    skip.append([it.get('marker'), 'карточка подходит больше'])
+                    continue
+                if sec < want - 1.0:                 # следующая вставка слишком близко — не успеть прочитать: карточка проще
+                    skip.append([it.get('marker'), 'мало времени: %.1f из %.1f с' % (sec, want)])
+                    continue
+                jobs.append((it, os.path.join(D, '%03d' % n), a, round(sec * FPS) / FPS, r[1], round(float(it.get('dur_ms') or 0) / 1000, 1)))
+            except Exception as e:  # noqa — эта вставка остаётся карточкой
+                skip.append([it.get('marker'), str(e)[:140]])
+
+        def one(q):
+            try:
+                r = clip(q[1], q[3] + .1, cache, vert=False)
+            except Exception as e:  # noqa
+                skip.append([q[0].get('marker'), str(e)[:140]])
+                return None
+            tick and tick()
+            return r
+        with ThreadPoolExecutor(max(1, min(len(jobs) or 1, os.cpu_count() or 2))) as ex:
+            R = list(ex.map(one, jobs))
+    done = []
+    for (it, _, a, sec, name, was), r in zip(jobs, R):
+        if not r:
+            continue
+        p = os.path.join(out, os.path.basename(r[0]))
+        try:
+            os.path.exists(p) or os.link(r[0], p)
+        except OSError:
+            shutil.copy(r[0], p)
+        it.update(kind='scene', path=p, snd=r[1], at_ms=int(round(a * 1000)), dur_ms=int(round(sec * 1000)), layout='full', badge='', scene=name)
+        done.append([it.get('marker'), name, was, round(sec, 1)])
+    return {'n': len(done), 'scenes': done, 'skip': skip[:20], 'secs': round(time.time() - t_, 1)}

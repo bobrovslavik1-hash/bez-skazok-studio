@@ -4608,10 +4608,10 @@ def hop_apply(ep, edl, out, bumpers):
         for i, h in zip(S, r['hops']):
             p = os.path.join(out, os.path.basename(h['mov']))
             take_file(h['mov'], p)
-            i.update(path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'])
-        near = [h['t0'] for h in r['hops']]
+            i.update(path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'], hop_len=h['len'])
+        near = [(h['t0'], h['len']) for h in r['hops']]
         edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or
-                          not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + hop.T_LEN + 1.0 for t in near)]
+                          not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + n + 1.0 for t, n in near)]
         info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro']), 'skipped': r.get('skipped') or []}
         print('«Перелёт»: переходов %d, заставка %s, %d с: %s' % (info['n'], 'есть' if r['intro'] else 'нет', info['secs'], '; '.join('%s — %s' % (a, b or 'вся планета') for a, b in info['places'])), flush=True)
         return {'intro': r['intro'], 'info': info}
@@ -4620,7 +4620,30 @@ def hop_apply(ep, edl, out, bumpers):
         warn('«Перелёт» между темами не нарисовался — поставил «Радар»')
         for i in edl['inserts']:
             i.pop('hop', None)
+            i.pop('hop_len', None)
         return None
+
+
+def scenes_apply(ep, edl, out):
+    """«Сцены по словам» в длинном (28.12, задача 93, fx_scenes у направления; sceny.long_put): свои карточки — карта, цифра, цитата — живой сценой на словах
+    ведущего. Выключено — None; не вышло — остаются карточки."""
+    if np is None or not ep or edl.get('only_shorts') or edl.get('_safe') or not dir_flag(ep, 'fx_scenes'):
+        return None
+    jid = cur_job()
+    try:
+        import sceny
+        with gzip.open(os.path.join(epdir(ep), PLAN_IN_FILE), 'rt', encoding='utf-8') as f:
+            sc = (json.load(f).get('ep') or {}).get('script')
+        sc = json.loads(sc) if isinstance(sc, str) else sc
+        if not isinstance(sc, dict) or not sc.get('segments'):
+            return None
+        prog(label='Рисую сцены по словам', pct=3)
+        r = sceny.long_put(edl, sc, out, cache_dir('scenes', 1), tick=lambda: prog(jid, label='Рисую сцены по словам', pct=3))
+        print('сцены по словам:', r, flush=True)
+        return r
+    except Exception as e:  # noqa
+        print('сцены по словам не вышли, стоят карточки:', str(e)[:400], flush=True)
+        return {'n': 0, 'error': str(e)[:200]}
 
 
 def do_hop_check(b):
@@ -4656,7 +4679,7 @@ async def hop_check(req: Request):
 
 def do_render(ep, edl):
     d, out = epdir(ep), epdir(ep, 'out')
-    edl = dict(edl, inserts=[{k: v for k, v in i.items() if k not in ('hop', 'hop_wav')} for i in edl.get('inserts') or []])   # 27.12: своя копия — запасной заход начинает с исходного плана
+    edl = dict(edl, inserts=[{k: v for k, v in i.items() if k not in ('hop', 'hop_wav', 'hop_len')} for i in edl.get('inserts') or []])   # 27.12: своя копия — запасной заход начинает с исходного плана
     cap = captions(edl)
     raw = os.path.join(d, 'raw.mp4')
     if not os.path.exists(raw):
@@ -4688,6 +4711,7 @@ def do_render(ep, edl):
     st_speed = 1.0   # «Радар» между темами короче полного (1,8 с) — та же анимация, сжатая по времени
     bumpers = bool(edl.get('bumpers', True) and total >= 6 and not edl.get('only_shorts'))
     hop_r = hop_apply(ep, edl, out, bumpers)     # 27.12: «Перелёт» вместо «Радара»; None — «Радар»
+    scene_r = scenes_apply(ep, edl, out)         # 28.12: свои карточки — сценами; выключено — None
     if hop_r is None and any(str(i.get('kind') or '') == 'stinger' for i in (edl.get('inserts') or [])):
         try:
             if stinger is None:
@@ -5206,13 +5230,13 @@ def do_render(ep, edl):
         for k, it in enumerate(ins_v, start=1):   # 27.12 «Перелёт»: прозрачный ролик поверх записи, под субтитрами
             if it.get('hop') is None:
                 continue
-            h0 = grid(it.get('at_ms', 0) / 1000) - it['hop']
-            if T1 is not None and (h0 + hop.T_LEN < T0 - 0.5 or h0 > T1 + 0.5):
+            h0, hn = grid(it.get('at_ms', 0) / 1000) - it['hop'], it.get('hop_len') or hop.T_LEN      # 28.12: длинный заголовок стоит дольше
+            if T1 is not None and (h0 + hn < T0 - 0.5 or h0 > T1 + 0.5):
                 continue
             args += IN1 + ['-i', it['path']]
             fl.append('[%d:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS+%.4f/TB[hp%d]' % (nin, h0 - hop.EARLY, k))
             nin += 1
-            fl.append("[%s][hp%d]overlay=eof_action=pass:enable='between(t,%.4f,%.4f)'[vh%d]" % (vlast, k, h0 - hop.EARLY, h0 + hop.T_LEN - hop.EARLY, k))
+            fl.append("[%s][hp%d]overlay=eof_action=pass:enable='between(t,%.4f,%.4f)'[vh%d]" % (vlast, k, h0 - hop.EARLY, h0 + hn - hop.EARLY, k))
             vlast = 'vh%d' % k
         if 'cta' in ov and (T1 is None or (cta_v < T1 + 0.5 and cta_v + CTA_S > T0 - 0.5)):  # плашка «лайк и подписка» — под субтитрами
             args += IN1 + ['-i', ov['cta']]
@@ -5544,7 +5568,7 @@ def do_render(ep, edl):
             print('нарезка для проверки не собралась:', e, flush=True)
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'sound': sound_info, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
+            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'scenes': scene_r, 'sound': sound_info, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'sub_fixes': cap['fixed'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None, 'par': par}}

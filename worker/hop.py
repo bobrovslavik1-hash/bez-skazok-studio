@@ -12,10 +12,11 @@ HERE = os.path.dirname(os.path.abspath(__file__)); SC = os.path.join(HERE, 'scen
 if SC not in sys.path: sys.path.append(SC)
 import make, places, zvuk  # noqa: E402
 
-VERSION, FPS = 'hop-1', 30
+VERSION, FPS = 'hop-2', 30
 T_SHUT, T_OPEN, T_LEN = .36, 2.30, 4.07          # тема закрылась; начинает открываться следующая; погас заголовок
 T_INTRO, INTRO_S = .46, 3.59                      # заставка в начале ролика — сразу с планеты: закрывать ещё нечего
 SPEED_V = 1.4
+SEEN, CPS, CPS_V, STAY = 2.45, 15., 17., 2.0          # заголовок виден целиком 2,45 с (в коротких в 1,4 раза меньше); букв в секунду; дольше обычного — не больше STAY
 PRE, PRE0 = 11, 6                                  # за сколько кадров до вклейки начинается переход (вклейки нет — до первого слова новой темы): целые кадры, иначе ролик дёргается
 EARLY = .008                                      # кадры перехода — на четверть кадра раньше сетки: округление времени не покажет один и тот же кадр дважды
 MONTHS = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()
@@ -28,13 +29,20 @@ def ready():
     return bool(make.find())
 
 
+def stay(title, vert=False, room=9.):
+    """На сколько секунд дольше держать заголовок, чтобы его успели прочитать (28.12): «Второй день перемирия: 101 атака и 516 ударов по Запорожью» за
+    2,5 с не прочитать. Стоит он уже над ведущим, внизу. room — сколько свободно до следующей вставки: на неё заголовок не заходит."""
+    n = len(re.sub(r'\s+', ' ', str(title or '')).strip()[:90])
+    return round(max(0., min(STAY, room, n / (CPS_V if vert else CPS) + .15 - SEEN / (SPEED_V if vert else 1))) * FPS) / FPS
+
+
 # ---------- задание для программы ----------
 class Job:
     """Папка задания: job.txt — темы, места, сцены; masks.bin — надписи картинками."""
 
     def __init__(s, vert=False):
         import lib
-        s.l, s.v, s.W, s.H, s.M, s.L, s.T = lib, vert, *((1080, 1920) if vert else (1920, 1080)), [], [], []; s.speed = SPEED_V if vert else 1.0
+        s.l, s.v, s.W, s.H, s.M, s.L, s.T = lib, vert, *((1080, 1920) if vert else (1920, 1080)), [], [], []; s.speed = SPEED_V if vert else 1.0; s.hold = 0.
 
     def mask(s, text, path, size, track=0.0): s.M.append(s.l.mask(text, s.l.font(path, size), track)); return len(s.M) - 1
 
@@ -45,7 +53,12 @@ class Job:
         s.T.append(p); s.L.append('topic %.4f %.4f %d %d %.3f %.4f' % (p['lon'], p['lat'], m['id'] if m and not far else 0, -1 if far else s.mask(p['label'][:24], s.l.FS('Bold'), 46, 3), D * (.80 if s.v else 1), min(.55, max(.03, r)))); return len(s.T) - 1
 
     def title(s, t):
-        t = re.sub(r'\s+', ' ', str(t or '')).strip()[:90].upper(); l, z = s.l.wrap(t, s.l.XC, 820 if s.v else 860, range(150 if s.v else 168, 78 if s.v else 84, -4), 3); return [s.mask(x, s.l.XC, z) for x in l[:3]]
+        """Заголовок темы: крупно в три строки; длинный — шире, потом четыре строки, потом мельче — за край кадра не уходит никогда."""
+        t = re.sub(r'\s+', ' ', str(t or '')).strip()[:90].upper()
+        for w, a, b, n in ((820, 150, 78, 3), (900, 110, 66, 3), (900, 90, 56, 4)) if s.v else ((860, 168, 84, 3), (1120, 130, 72, 3), (1120, 100, 60, 4)):
+            l, z = s.l.wrap(t, s.l.XC, w, range(a, b, -4), n)
+            if z > b: break
+        return [s.mask(x, s.l.XC, z) for x in l[:4]]
 
     def shot(s, t0, typ, a=0, b=0, num='', title=''):
         n = s.mask(num, s.l.FS('SemiBold'), 42, 1.5) if num else -1; l = s.title(title) if title else []; s.L.append('shot %.4f %d %d %d %d %d %s' % (t0, typ, a, b, n, len(l), ' '.join(map(str, l)))); s.kind, s.lines = typ, len(l)
@@ -57,12 +70,12 @@ class Job:
         s.L.append('sub %d' % s.mask(sub, s.l.FS('Medium'), 42 if s.v else 40, 4))
 
     def key(s):
-        h = hashlib.sha1(('%s|%s|%s|%s\n' % (VERSION, make.version(), zvuk_v(), s.v) + '\n'.join(s.L) + '\n%.4f' % s.total).encode())
+        h = hashlib.sha1(('%s|%s|%s|%s\n' % (VERSION, make.version(), zvuk_v(), s.v) + '\n'.join(s.L) + '\n%.4f %.3f' % (s.total, s.hold)).encode())
         for a, b in s.M: h.update(a.tobytes()); h.update(b'%d' % b)
         return h.hexdigest()[:16]
 
     def write(s, d):
-        with open(os.path.join(d, 'job.txt'), 'w') as f: f.write('total %.4f\nspeed %.3f\n' % (s.total, s.speed) + '\n'.join(s.L) + '\n')
+        with open(os.path.join(d, 'job.txt'), 'w') as f: f.write('total %.4f\nspeed %.3f\nhold %.3f\n' % (s.total, s.speed, s.hold * s.speed) + '\n'.join(s.L) + '\n')
         with open(os.path.join(d, 'masks.bin'), 'wb') as f:
             f.write(struct.pack('i', len(s.M)))
             for a, b in s.M: a = np.ascontiguousarray(a, np.uint8); f.write(struct.pack('iii', a.shape[1], a.shape[0], b)); f.write(a.tobytes())
@@ -185,9 +198,10 @@ def long_clips(edl, script, name, ep, cache, intro=True, tick=None):
     tops = places.topics(script)
     if not tops: raise RuntimeError('в сценарии нет глав')
     at = [float(i.get('at_ms') or 0) / 1000 for i in S]; idx = match([a + (1.0 if i.get('gap') else 1.2) for a, i in zip(at, S)], words, tops); jobs, hops = [], []
+    busy = sorted(float(i.get('at_ms') or 0) / 1000 for i in edl.get('inserts') or [] if str(i.get('kind') or '') not in ('stinger', 'chapter'))
     skip = unread(tops, idx, at, words) if S else set(); live = [q for q in range(len(tops)) if q not in skip]; num = {q: n + 1 for n, q in enumerate(q for q in live if tops[q]['kind'] != 'final')}; N = len(num)
     for a, i, k in zip(at, S, idx):
-        t = tops[k]; was = [q for q in live if q < k]; prev = next((tops[q]['place'] for q in reversed(was) if tops[q]['place']), None); j = Job(); j.total = T_LEN
+        t = tops[k]; was = [q for q in live if q < k]; prev = next((tops[q]['place'] for q in reversed(was) if tops[q]['place']), None); j = Job(); t0 = a - (PRE if i.get('gap') else PRE0) / FPS; j.hold = 0. if t['kind'] == 'final' else stay(t['title'], room=min([b - .1 - t0 - T_LEN for b in busy if b > a + .2] or [9.])); j.total = T_LEN + j.hold
         if t['kind'] == 'final':
             for q in (tops[q] for q in live):
                 if q['place'] and not (j.T and j.T[-1].get('label') == q['place']['label']): j.topic(q['place'])
@@ -195,7 +209,7 @@ def long_clips(edl, script, name, ep, cache, intro=True, tick=None):
             j.shot(0, 2, len(j.T) - 1, len(j.T) - 1, 'ИТОГ', 'Что из этого главное')
         else:
             j.topic(prev if was and tops[was[-1]]['place'] else dict(FAR, **({'lon': prev['lon'], 'lat': prev['lat'] * .8} if prev else {}))); p = t['place'] or dict(FAR, **({'lon': prev['lon'] + 6, 'lat': prev['lat'] * .8} if prev else {})); j.topic(p); j.shot(0, 1, 0, 1, '%d / %d' % (num.get(k, k + 1), N), t['title'])
-        jobs.append((j, k)); hops.append({'at': a, 'gap': bool(i.get('gap')), 't0': a - (PRE if i.get('gap') else PRE0) / FPS, 'num': num.get(k), 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
+        jobs.append((j, k)); hops.append({'at': a, 'gap': bool(i.get('gap')), 't0': t0, 'len': j.total, 'num': num.get(k), 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
     if intro:
         j = Job(); j.total = INTRO_S; P = [tops[q]['place'] for q in live if tops[q]['place']]
         for q, p in enumerate(P):
@@ -223,6 +237,6 @@ def short_clips(stories, cache, tick=None):
     jobs, out, Q = [], [], 1 / SPEED_V
     for k in range(1, len(stories)):
         if not str(stories[k].get('title') or '').strip(): continue
-        j = Job(True); j.total = T_LEN * Q; j.topic(stories[k - 1].get('geo')); j.topic(stories[k].get('geo')); j.shot(0, 1, 0, 1, '%d / %d' % (k + 1, len(stories)), stories[k]['title']); jobs.append((j, k)); out.append({'t0': max(0.0, float(stories[k]['t0']) - (T_SHUT + .04) * Q), 'len': round(j.total * FPS) / FPS, 'story': k, 'title': stories[k]['title'], 'place': (stories[k].get('geo') or {}).get('label') or ''})
+        j = Job(True); j.hold = stay(stories[k]['title'], True, .8); j.total = T_LEN * Q + j.hold; j.topic(stories[k - 1].get('geo')); j.topic(stories[k].get('geo')); j.shot(0, 1, 0, 1, '%d / %d' % (k + 1, len(stories)), stories[k]['title']); jobs.append((j, k)); out.append({'t0': max(0.0, float(stories[k]['t0']) - (T_SHUT + .04) * Q), 'len': round(j.total * FPS) / FPS, 'story': k, 'title': stories[k]['title'], 'place': (stories[k].get('geo') or {}).get('label') or ''})
     for h, r in zip(out, draw(jobs, cache, tick)): h['mov'], h['wav'] = r
     return out

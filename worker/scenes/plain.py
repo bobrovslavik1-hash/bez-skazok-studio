@@ -28,8 +28,8 @@ def number(j, v, label, kick=None, pre=None, unit=None, suf='', dec=0, src=None)
 
 def tally(j, rows, kick=None, src=None, top=None):
     """27. Сводка: чего и сколько — строка за строкой. rows = [(секунда, число, подпись, значок, «почти» или None, сбили?)], до четырёх."""
-    n = len(rows); st, z = {1: (400, .95), 2: (400, .88), 3: (320, .74)}.get(n, (252, .56)); y0 = max((top or 300) + 150, 800 - st * (n - 1) / 2 - 40); x0 = 320; j.f('ty', y0, st, z, 178, x0)
-    j.f('tt', *[r[0] for r in rows]); j.f('tv', *[r[1] for r in rows]); j.f('tk', *[1 if r[5] else 0 for r in rows]); j.f('tx', *[j.para('tl%d' % i, r[2], None, 50, 640, 2) for i, r in enumerate(rows)]); ids = {k: icon(k, 256) for k in {r[3] for r in rows}}; j.f('ts', *[(.70 if n < 4 else .55) * (1.0 if r[3] == 'missile' else .85) for r in rows])
+    n = len(rows); st, z = ({1: (400, .95), 2: (400, .88), 3: (320, .74)}.get(n, (252, .56)) if j.v else {1: (300, .95), 2: (330, .82), 3: (240, .60)}.get(n, (186, .47))); y0 = max((top or 300) + 150, 800 - st * (n - 1) / 2 - 40) if j.v else 585 - st * (n - 1) / 2 - 20 * z; x0, xi = (320, 178) if j.v else (760, 600); j.f('ty', y0, st, z, xi, x0)
+    j.f('tt', *[r[0] for r in rows]); j.f('tv', *[r[1] for r in rows]); j.f('tk', *[1 if r[5] else 0 for r in rows]); j.f('tx', *[j.para('tl%d' % i, r[2], None, 50, 640 if j.v else 1050, 2) for i, r in enumerate(rows)]); ids = {k: icon(k, 256) for k in {r[3] for r in rows}}; j.f('ts', *[(.70 if n < 4 else .55) * (1.0 if r[3] == 'missile' else .85) for r in rows])
     for i, r in enumerate(rows): j.m('ic%d' % i, ids[r[3]], 0); r[4] and j.text('tp%d' % i, r[4], FS('SemiBold'), 52)
     j.title(kick, None, src=src)
     for i, r in enumerate(rows): j.sound(max(0, r[0] - .18), 'whoosh', d=.42, a=1600, b=320, p=.7, g=.4); j.sound(r[0] + .16, 'pop' if r[5] else 'boom', g=.45 if r[5] else .55); [j.sound(r[0] + .06 * k, 'tick', f=1100 + 90 * k, g=.08) for k in range(9)]
@@ -50,7 +50,7 @@ def money(j, v, cur, unit, cap, conv=(), dec=1, kick='Деньги', before=True
 
 def percent(j, p, cap, opts, kick, title, src=None, dec=0):
     """17. Процент или опрос: сто делений, горит столько, сколько есть; рядом остальные ответы."""
-    j.f('p', p, dec); j.text('cap', cap, FS('SemiBold'), 44); j.f('ov', *[v for _, v in opts]); [j.text('o%d' % i, n, FS('Medium'), 44) for i, (n, _) in enumerate(opts)]; j.title(kick, title, src=src, width=None if j.v else 700); j.sound(.45, 'rise', d=1.85, f0=160, f1=620, g=.22)
+    j.f('p', p, dec); far = font(FS('SemiBold'), 44).getlength(cap) > 470; j.para('cap', cap, None, 48, 860 if j.v else 760, 3 if j.v else 2, True) if far else j.text('cap', cap, FS('SemiBold'), 44); far and j.f('capy', 420 if j.v else 398); j.f('ov', *[v for _, v in opts]); [j.text('o%d' % i, n, FS('Medium'), 44) for i, (n, _) in enumerate(opts)]; j.title(kick, title, src=src, width=None if j.v else 700); j.sound(.45, 'rise', d=1.85, f0=160, f1=620, g=.22)
     for i in range(24): j.sound(.45 + 1.85 * (1 - (1 - i / 24) ** .5), 'tick', f=1500 + 60 * i, g=.10)
     j.sound(2.28, 'boom', g=.7); j.sound(2.28, 'bell', n=81, g=.24)
 
@@ -80,11 +80,11 @@ def quote(j, text, key, who, role, kick='Цитата', src=None, speed=None, to
     for r, l in enumerate(L):
         cx_ = 0.; hx = None
         for q in l.split():
-            a, b = mask(q, f); j.m('w%d' % n, a, b); x.append(cx_ - 3); y.append(r * lh); on = st >= 0 and st <= n < st + len(kw); hl.append(1 if on else 0)
+            a, b = mask(q, f); j.m('w%d' % n, a, b, q); x.append(cx_ - 3); y.append(r * lh); on = st >= 0 and st <= n < st + len(kw); hl.append(1 if on else 0)
             if on: hx = (hx[0] if hx else cx_, cx_ + f.getlength(q))
             cx_ += f.getlength(q + ' '); n += 1
         if hx: boxes += [hx[0] - 14, r * lh - z * .86, hx[1] - hx[0] + 28, z * 1.12]
-    TT = speed or max(1.5, min(3.2, n * .15)); hgt = len(L) * lh; oy = (j.H * (.45 if j.v else .475)) - hgt / 2 + z * .8 if top is None else top + 60 + rh + 60 + min(120, (hmax - hgt) * .4) + z * .8; j.f('nw', n, TT); [j.f(k, *v) for k, v in (('wx', x), ('wy', y), ('wh', hl))]; boxes and j.f('hb', *boxes); j.f('org', (64 if top is None else j.x0) if j.v else 150, oy, hgt + 46); j.beats = {'w': [(.45 + TT * i / n + .14, q) for i, q in enumerate(flat)]}
+    TT = speed or (max(1.5, len(text) / 16) if top is None else max(1.5, min(3.2, n * .15))); hgt = len(L) * lh; oy = (j.H * (.45 if j.v else .475)) - hgt / 2 + z * .8 if top is None else top + 60 + rh + 60 + min(120, (hmax - hgt) * .4) + z * .8; j.f('nw', n, TT); [j.f(k, *v) for k, v in (('wx', x), ('wy', y), ('wh', hl))]; boxes and j.f('hb', *boxes); j.f('org', (64 if top is None else j.x0) if j.v else 150, oy, hgt + 46); j.beats = {'w': [(.45 + TT * i / n + .14, q) for i, q in enumerate(flat)]}
     if top is None: j.text('who', who, FS('Bold'), 54); j.text('role', role, FS('Medium'), 40)
     else: j.f('whoy', top + 46, .05, 48 + rh if rh else 56); j.f('sung', .17)
     j.m('qm', *mask('“', font(XC, 420))); j.title(kick, None, src=src)
@@ -130,7 +130,7 @@ def card(n, title, note, w=1080, h=605):
 
 def steps(j, st, kick, title, src=None):
     """15. Схема процесса: 3–5 шагов, между карточками бежит свет."""
-    n = len(st); j.f('n', n, 605 / 1080); [j.img('c%d' % i, card(i + 1, a, b)) for i, (a, b) in enumerate(st)]; j.title(kick, title, src=src, width=None if j.v else 1500, size=112 if j.v else 96, nmax=2); q = (j.dur - 2.1) / n
+    n = len(st); j.f('n', n, 605 / 1080); [j.img('c%d' % i, card(i + 1, a, b), a + ' ' + b) for i, (a, b) in enumerate(st)]; j.title(kick, title, src=src, width=None if j.v else 1500, size=112 if j.v else 96, nmax=2); q = (j.dur - 2.1) / n
     for i in range(n): t = .5 + i * q; j.sound(t, 'boom', g=.45); j.sound(t, 'bell', n=(74, 77, 79, 81, 84)[i % 5], g=.22); i and j.sound(t - .34, 'zip', d=.4, g=.25)
     j.sound(j.dur - 1.6, 'whoosh', d=1.0, a=900, b=300, p=.5, g=.35)
 
@@ -170,7 +170,7 @@ def before(j, A, B, la, la2, lb, lb2, kick, title, src=None):
 
 def outro(j, lines, btn, nxt=None):
     """20. Финал: планета, название, что дальше; в горизонтальном — места под следующие видео YouTube."""
-    j.f('geo', 1); [j.text('lg%d' % i, t, MB, (168 if j.v else 122)) for i, t in enumerate(('БЕЗ', 'СКАЗОК') if j.v else ('БЕЗ СКАЗОК',))]; [j.text('ln%d' % i, l, FS('SemiBold' if i == 0 else 'Medium'), 52 if i == 0 else 42) for i, l in enumerate(lines)]; btn and j.text('btn', btn, FS('Bold'), 50); nxt and (j.text('nx', nxt[0], FS('Medium'), 38), j.text('nx2', nxt[1], FS('Medium'), 38))
+    j.f('geo', 1); [j.text('lg%d' % i, t, MB, (168 if j.v else 122)) for i, t in enumerate(('БЕЗ', 'СКАЗОК') if j.v else ('БЕЗ СКАЗОК',))]; [j.text('ln%d' % i, l, FS('SemiBold' if i == 0 else 'Medium'), 52 if i == 0 else 42) for i, l in enumerate(lines)]; btn and j.text('btn', btn, FS('Bold'), 50); nxt and not j.v and (j.text('nx', nxt[0], FS('Medium'), 38), j.text('nx2', nxt[1], FS('Medium'), 38))
     for i, m in enumerate((74, 81, 86)): j.sound(.55 + .13 * i, 'bell', n=m, g=.34); j.sound(.55 + .13 * i, 'bell', n=m - 12, g=.18)
     j.sound(.1, 'boom', g=.7); [j.sound(.62 + .22 * i + .9, 'bell', n=(86, 89, 91, 93, 96, 98)[i], g=.08) for i in range(6)]
 

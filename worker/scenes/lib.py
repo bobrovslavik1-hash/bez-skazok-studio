@@ -65,7 +65,21 @@ def wrap(text, path, width, sizes, nmax=3):
             if best is None or bad < best[0]: best = (bad, q, s)
             break
         if best and not best[0]: break
-    return (best[1], best[2]) if best else ([text], sizes[-1])
+    return (best[1], best[2]) if best else tight(text, path, width, sizes[-1], nmax)
+
+
+def tight(text, path, width, size, nmax):
+    """Не поместилось ни одним кеглем: мельче, пока все строки не войдут в ширину. Раньше такой текст шёл одной строкой и уходил за край кадра (28.12)."""
+    for z in range(int(size), 21, -2):
+        f = font(path, z); L = [[]]
+        for w in text.split():
+            if L[-1] and f.getlength(' '.join(L[-1] + [w])) > width: L.append([])
+            L[-1].append(w)
+        L = [' '.join(l) for l in L]
+        if len(L) <= nmax and max(map(f.getlength, L)) <= width: return L, z
+    L = L[:nmax]; L[-1] = L[-1].rstrip(' ,.;:—–-') + '…'
+    while max(map(f.getlength, L)) > width: L = [l if f.getlength(l) <= width else l[:-2].rstrip('…') + '…' for l in L]
+    return L, z
 
 
 def flow(text, f, width):
@@ -82,11 +96,11 @@ def flow(text, f, width):
     return L, best[n][0] / max(1, len(L))
 
 
-def para(text, path, size, width, nmax=3, lh=1.18, small=.68):
+def para(text, path, size, width, nmax=3, lh=1.18, small=.68, mid=False):
     """Подпись в несколько строк одной маской → (маска, базовая линия первой строки, на сколько ниже неё последняя)."""
     L, z = wrap(text, path, width, range(int(size), int(size * small), -2), nmax); Q = [mask(l, font(path, z)) for l in L]; st = int(z * lh); up = max(b for _, b in Q); dn = max(a.shape[0] - b for a, b in Q)
     out = np.zeros((up + (len(Q) - 1) * st + dn, max(a.shape[1] for a, _ in Q)), np.uint8)
-    for i, (a, b) in enumerate(Q): y = up + i * st - b; out[y:y + a.shape[0], :a.shape[1]] = np.maximum(out[y:y + a.shape[0], :a.shape[1]], a)
+    for i, (a, b) in enumerate(Q): y, x = up + i * st - b, (out.shape[1] - a.shape[1]) // 2 if mid else 0; out[y:y + a.shape[0], x:x + a.shape[1]] = np.maximum(out[y:y + a.shape[0], x:x + a.shape[1]], a)
     return out, up, (len(Q) - 1) * st
 
 
@@ -130,7 +144,7 @@ GLY = {'m': '−', 'x': '×', 'e': '€', 'h': '₴', 'd': '°'}
 
 class Job:
     def __init__(s, scene, dur, vert=False, out='job', n=None, name=None):
-        s.v, s.W, s.H = vert, *((1080, 1920) if vert else (1920, 1080)); s.out = out; os.makedirs(out, exist_ok=True); s.L = ['scene ' + scene, 'dur %.3f' % dur]; s.M = []; s.dur = dur; s.ev = []; s.lb = []; s.dr = (0, 0); s.tw = s.hb = 0; s.x0 = 64 if vert else 110; s.names = {}; s.beats = {}
+        s.v, s.W, s.H = vert, *((1080, 1920) if vert else (1920, 1080)); s.out = out; os.makedirs(out, exist_ok=True); s.L = ['scene ' + scene, 'dur %.3f' % dur]; s.M = []; s.dur = dur; s.ev = []; s.lb = []; s.dr = (0, 0); s.tw = s.hb = 0; s.x0 = 64 if vert else 110; s.names = {}; s.beats = {}; s.txt = {}; s.gly = {}; s.ims = []; s.imt = {}
         s.glyphs()
         if name: s.text('tag', name, FS('Medium'), 34); s.text('tagn', '%02d' % n, FS('Bold'), 34)
 
@@ -139,16 +153,19 @@ class Job:
     def f(s, name, *v):
         if name == 'drift': s.dr = v
         s.raw('f', name, len(v), *[float(x) for x in v])
-    def m(s, name, a, base): i = s.add(a, base); s.names[name] = i; s.raw('s', name, i); return i
-    def text(s, name, t, path=None, size=42, track=0.0): return s.m(name, *mask(t, font(path or FS(), size), track))
+    def m(s, name, a, base, t=None):
+        i = s.add(a, base); s.names[name] = i; s.raw('s', name, i)
+        if t: s.txt[i] = t              # что написано — для times.py: успеть прочитать, не вылезти за кадр
+        return i
+    def text(s, name, t, path=None, size=42, track=0.0): return s.m(name, *mask(t, font(path or FS(), size), track), t)
 
-    def para(s, name, t, path=None, size=54, width=None, nmax=3):
-        a, b, h = para(t, path or FS('SemiBold'), size, width or (820 if s.v else 860), nmax); s.m(name, a, b); return h
+    def para(s, name, t, path=None, size=54, width=None, nmax=3, mid=False):
+        a, b, h = para(t, path or FS('SemiBold'), size, width or (820 if s.v else 860), nmax, mid=mid); s.m(name, a, b, t); return h
 
     def glyphs(s, size=300):
         f = font(XC, size); asc, desc = f.getmetrics(); cell = max(f.getlength(c) for c in '0123456789')
         for c in "0123456789,.+%:/$mxehd-":
-            g = GLY.get(c, c); w = cell if c.isdigit() else f.getlength(g); im = Image.new('L', (int(w) + 24, asc + desc)); ImageDraw.Draw(im).text((12 + (w - f.getlength(g)) / 2, 0), g, font=f, fill=255); s.raw('g', ord(c), s.add(np.asarray(im), asc), round(w + 2, 2))
+            g = GLY.get(c, c); w = cell if c.isdigit() else f.getlength(g); im = Image.new('L', (int(w) + 24, asc + desc)); ImageDraw.Draw(im).text((12 + (w - f.getlength(g)) / 2, 0), g, font=f, fill=255); i = s.add(np.asarray(im), asc); s.gly[i] = g; s.raw('g', ord(c), i, round(w + 2, 2))
         s.raw('g', 32, -1, cell * .30)
 
     def title(s, kick, title, sub=None, src=None, size=None, width=None, nmax=3):
@@ -162,8 +179,9 @@ class Job:
         if src: s.text('src', src, FS('Regular'), 30)
         if s.L[0] == 'scene map' and (kick or title): s.f('darkL', .55)
 
-    def img(s, name, im):
-        a = np.asarray(im.convert('RGBA')).copy(); a[..., :3][a[..., 3] == 0] = 0; fn = name + '.rgba'; open(os.path.join(s.out, fn), 'wb').write(a.tobytes()); s.raw('i', name, im.width, im.height, fn)
+    def img(s, name, im, t=None):
+        if t: s.imt[name] = t
+        a = np.asarray(im.convert('RGBA')).copy(); a[..., :3][a[..., 3] == 0] = 0; fn = name + '.rgba'; open(os.path.join(s.out, fn), 'wb').write(a.tobytes()); s.raw('i', name, im.width, im.height, fn); s.ims.append(name)
 
     def cloud(s, name, lonlat, w, step=1.5):
         P = xyz(lonlat[:, 0], lonlat[:, 1]); w = np.asarray(w, np.float32); kx = np.floor(lonlat[:, 0] / step).astype(int); ky = np.floor(lonlat[:, 1] / step).astype(int); key = (ky + 200) * 4000 + kx + 1000; o = np.argsort(key, kind='stable'); P, w, key = P[o], w[o], key[o]; a = np.nonzero(np.r_[True, np.diff(key) > 0])[0]; e = np.r_[a[1:], len(key)]
@@ -191,7 +209,7 @@ class Job:
         def box(q, p, sd):
             (a, _), g = s.M[q['a']], 40 * q['s']; w1, h1 = a.shape[1] * q['s'], a.shape[0] * q['s']; b = s.M[q['b']][0] if q['b'] >= 0 else None; w = max(w1, b.shape[1] * q['s'] if b is not None else 0); h = h1 + (b.shape[0] * q['s'] + 14 if b is not None else 0); x, y = p
             return (x + g, y - h / 2, x + g + w, y + h / 2) if sd == 0 else (x - g - w, y - h / 2, x - g, y + h / 2) if sd == 1 else (x - w / 2, y - g - h, x + w / 2, y - g) if sd == 2 else (x - w / 2, y + g, x + w / 2, y + g + h)
-        ov = lambda a, b: max(0, min(a[2], b[2]) - max(a[0], b[0]) + 14) * max(0, min(a[3], b[3]) - max(a[1], b[1]) + 8)
+        ov = lambda a, b: max(0, min(a[2], b[2]) - max(a[0], b[0]) + 14) * max(0, min(a[3], b[3]) - max(a[1], b[1]) + 20)
         for c in itertools.product(*ops) if np.prod([len(o) for o in ops]) < 70000 else [tuple(o[0] for o in ops)]:
             B = [box(q, p, d) for q, p, d in zip(L, pts, c)]; z = 0
             for i, b in enumerate(B):
@@ -203,8 +221,8 @@ class Job:
     def hi(s, a2, lon, lat, t0, d=.8, R=None, a=1.): s.raw('hi', META[a2]['id'], float(lon), float(lat), float(R or 2.4 * META[a2]['r']), float(t0), float(d), float(a))
     def arc(s, a, b, h, t0, d, st=0, ic=-1, cut=0.): s.raw('arc', *map(float, (*a, *b, h, t0, d)), st, ic, float(cut))
     def mark(s, p, t0, size=1., kind=0): s.raw('mark', *map(float, (*p, t0, size)), kind)
-    def lab(s, p, big, small=None, side=0, t0=0., t1=99., scale=1., size=50, wt='Bold'):
-        i = s.add(*mask(big, font(FS(wt), size), 2)); j = s.add(*mask(small, font(FS('Medium'), int(size * .76)))) if small else -1; s.lb.append(dict(p=(float(p[0]), float(p[1])), a=i, b=j, side=side, t0=float(t0), t1=float(t1), s=float(scale)))
+    def lab(s, p, big, small=None, side=0, t0=0., t1=99., scale=1., size=50, wt='Bold', ss=None):
+        i = s.add(*mask(big, font(FS(wt), size), 2)); j = s.add(*mask(small, font(FS('Medium'), ss or int(size * .76)))) if small else -1; s.txt[i] = big; small and s.txt.__setitem__(j, small); s.lb.append(dict(p=(float(p[0]), float(p[1])), a=i, b=j, side=side, t0=float(t0), t1=float(t1), s=float(scale)))
     def pol(s, pts, st, t0, d):
         p = np.array(pts, float); s.raw('pol', st, float(t0), float(d), len(p), *[round(float(x), 5) for x in p.ravel()])
     def xc(s, name, rgb, L, r, t0=0., d=.5, mode=0): s.raw('xc', name, *map(float, (*rgb, L, r, t0, d)), mode)
@@ -214,6 +232,10 @@ class Job:
         """Главный момент сцены: колокольчик (число досчитало, точка долетела), нет его — самый громкий удар, нет и его — середина."""
         b = [e['t'] for e in s.ev if e['k'] == 'bell'] or [e['t'] for e in sorted((e for e in s.ev if e['k'] == 'boom'), key=lambda e: -e.get('g', .3))]
         return b[0] if b else s.dur * .5
+
+    def done(s):
+        """Секунда сцены, когда камера встала на последний кадр: раньше сцену не обрываем."""
+        return max(getattr(s, 'K', None) and s.K[-1][0] or 0., {'scene growth': 3.7, 'scene ba': 3.6, 'scene compare': 3.1, 'scene doc': 2.7}.get(s.L[0], 0.))
 
     def pin(s, out, pins=(), lo=.55, hi=1.7, start=0.):
         """Сцена длиной out секунд, её моменты — на словах: pins = [(секунда сцены, секунда ролика)]. Быстрее чем в hi раз и медленнее чем в lo не гоним:

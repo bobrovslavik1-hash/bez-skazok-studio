@@ -28,6 +28,13 @@ static int ly0 = H, ly1 = 0;
 static Mask *MK; static int nmask;
 static Cloud Cc, Cf, Cl; static Line *LN; static int nline;
 static const C3 RED = {.898f, .224f, .208f}, WHITE = {.955f, .945f, .92f};
+#ifdef TRACE          /* 28.12: программа не рисует, а пишет, когда и где стоит каждая надпись, значок и картинка — times.py */
+#define DRY 1
+static int TFR; static void tr(int id, float a, float x0, float y0, float x1, float y1) { if (a > .001f && x1 > x0 && y1 > y0) printf("%d %d %.4f %.1f %.1f %.1f %.1f\n", TFR, id, a, x0, y0, x1, y1); }
+#else
+#define DRY 0
+#define tr(...) ((void)0)
+#endif
 
 // ---------- математика ----------
 static inline float cl(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -56,6 +63,7 @@ static V3 slerp(V3 a, V3 b, float t) { float w = ang(a, b), s = sinf(w); if (s <
 
 // ---------- свет ----------
 static inline void spl(float x, float y, float r0, float coc, float L, C3 c) {
+    if (DRY) return;
     float r = sqrtf(r0 * r0 + coc * coc), a = r > .75f ? r - .75f : 0, b = r + .75f;
     if (x < -b || y < -b || x > W + b || y > H + b || L <= 0) return;
     float ab = 1 / (b - a), fl = a * a + 2 * ab * (b * b * b / 6 - (b * a * a / 2 - a * a * a / 3)); L *= r0 * r0 / fl;
@@ -65,10 +73,12 @@ static inline void spl(float x, float y, float r0, float coc, float L, C3 c) {
         for (int i = x0; i <= x1; i++, p += 3) { float dx = i + .5f - x, w = (b - sqrtf(dx * dx + dy * dy)) * ab; if (w <= 0) continue; if (w > 1) w = 1; w *= L; p[0] += w * c.r; p[1] += w * c.g; p[2] += w * c.b; } }
 }
 static void glow(float x, float y, float R, float L, C3 c) {
+    if (DRY) return;
     int x0 = (int)fmaxf(0, x - R), x1 = (int)fminf(W - 1, x + R), y0 = (int)fmaxf(0, y - R), y1 = (int)fminf(H - 1, y + R);
     for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) { float d = ((i + .5f - x) * (i + .5f - x) + (j + .5f - y) * (j + .5f - y)) / (R * R), w = 1 - d; if (w <= 0) continue; w = w * w * w * w * L; float *p = acc + (j * W + i) * 3; p[0] += w * c.r; p[1] += w * c.g; p[2] += w * c.b; }
 }
 static void seg(float x0, float y0, float x1, float y1, float r, float coc, float L, C3 c) {
+    if (DRY) return;
     float d = hypotf(x1 - x0, y1 - y0); if ((x0 < -60 && x1 < -60) || (x0 > W + 60 && x1 > W + 60) || (y0 < -60 && y1 < -60) || (y0 > H + 60 && y1 > H + 60)) return;
     int n = (int)(d / .9f) + 1; if (n > 2600) n = 2600; L *= d / n * .62f / r;
     for (int i = 0; i < n; i++) { float t = (i + .5f) / n; spl(mx(x0, x1, t), mx(y0, y1, t), r, coc, L, c); }
@@ -84,13 +94,13 @@ static inline float smp(const Mask *m, int l, float x, float y) {
     return ((P(i, j) * (1 - fx) + P(i + 1, j) * fx) * (1 - fy) + (P(i, j + 1) * (1 - fx) + P(i + 1, j + 1) * fx) * fy) / 255.f;
 }
 static void put(int id, float x, float y, float s, C3 c, float a, float c0, float c1) {
-    if (id < 0 || a <= .001f) return; const Mask *m = &MK[id]; float top = y - m->base * s, q0 = s; int l = 0; while (q0 < .62f && l < m->nm - 1) q0 *= 2, l++;
+    if (id < 0 || a <= .001f) return; const Mask *m = &MK[id]; float top = y - m->base * s, q0 = s; if (DRY) { float q = fmaxf(top, c0), e = fminf(top + m->h * s, c1); tr(id, a * cl((e - q) / (m->h * s)), x, q, x + m->w * s, e); return; } int l = 0; while (q0 < .62f && l < m->nm - 1) q0 *= 2, l++;
     int x0 = (int)fmaxf(0, floorf(x)), x1 = (int)fminf(W - 1, ceilf(x + m->w * s)), y0 = (int)fmaxf(fmaxf(0, c0 - 1), floorf(top)), y1 = (int)fminf(fminf(H - 1, c1 + 1), ceilf(top + m->h * s));
     if (y1 < y0 || x1 < x0) return; if (y0 < ly0) ly0 = y0; if (y1 >= ly1) ly1 = y1 + 1;
     for (int j = y0; j <= y1; j++) { float v = (j + .5f - top) / s, k = a * cl(j + 1 - c0) * cl(c1 - j); float *q = lay + (j * W + x0) * 4; for (int i = x0; i <= x1; i++, q += 4) { float w = smp(m, l, (i + .5f - x) / s, v) * k; if (w > 0) { q[0] += c.r * w; q[1] += c.g * w; q[2] += c.b * w; q[3] += w; } } }
 }
 #define ALL -9, H + 9
-static void flushl(void) {                                                                     // слой букв — на готовую картинку
+static void flushl(void) { if (DRY) return;                                                                     // слой букв — на готовую картинку
     for (int i = ly0 * W; i < ly1 * W; i++) { float *q = lay + i * 4; if (q[3] <= 0) continue; float a = fminf(1, q[3]), k = 1 - a, *p = dsp + i * 3; p[0] = p[0] * k + q[0] * 255; p[1] = p[1] * k + q[1] * 255; p[2] = p[2] * k + q[2] * 255; al[i] = 1 - (1 - al[i]) * k; }
     if (ly1 > ly0) memset(lay + ly0 * W * 4, 0, (size_t)(ly1 - ly0) * W * 16); ly0 = H; ly1 = 0;
 }
@@ -104,6 +114,7 @@ static void frame3(V3 T, float D, float tilt, float hd, float roll, float px, fl
 }
 static V3 sunat(V3 T) { V3 no = nrm(sub(v3(0, 0, 1), mul(T, T.z))), ea = cross(no, T); return nrm(add(add(mul(T, -.56f), mul(ea, -.62f)), mul(no, .55f))); }
 static void earth(const Cam *k, float br) {
+    if (DRY) return;
     float cc = dot(k->c, k->c) - 1;
     for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) {
         V3 d = nrm(add(add(k->f, mul(k->r, (i + .5f - k->cx) / k->F)), mul(k->u, (k->cy - j - .5f) / k->F))); float b = dot(k->c, d), ds = b * b - cc, cov = cl(.5f + ds * k->F / (2 * fmaxf(.02f, -b))); if (b > 0) cov = 0; float r = .0028f, g = .0036f, bl = .0052f;
@@ -118,7 +129,7 @@ static struct { float land, fine, lights, border, roads, rivers, bg; int minsub;
 static void (*XTRA)(const Cam *, float, float) = 0;
 typedef struct { int cid; V3 c; float R, a; } Hi;                                              // подсветка страны: волна от города
 static void world(void (*cam)(float, Cam *), float t, float br, const Hi *hi, int nh) {
-    Cam k; cam(t + SHUT / 2, &k); earth(&k, br); Cam k2; cam(t + SHUT, &k2); Cam k1; cam(t, &k1);
+    Cam k; cam(t + SHUT / 2, &k); if (DRY) { if (XTRA) XTRA(&k, t, 1); return; } earth(&k, br); Cam k2; cam(t + SHUT, &k2); Cam k1; cam(t, &k1);
     float alt = sqrtf(dot(k.c, k.c)) - 1, wf = 1 - ss(.42f, .95f, alt), wl = 1 - ss(.75f, 1.7f, alt), ne = 1 - ss(.15f, 1.5f, alt), dn = fminf(1, powf(2.6f / alt, 1.1f)); V3 f1 = k1.f, f2 = k2.f; float mv = ang(f1, f2) * k.F + hypotf(dot(sub(k2.c, k1.c), k.r), dot(sub(k2.c, k1.c), k.u)) * k.F / k.focus; int N = mv > 60 ? 18 : mv > 25 ? 12 : mv > 6 ? 7 : WO.minsub; float w = br / N;
     for (int s = 0; s < N; s++) { float tt = t + (s + .5f) * SHUT / N, x, y, z, x2, y2, z2; cam(tt, &k); float cd = sqrtf(dot(k.c, k.c)), rh = acosf(1 / cd);
         for (int i = 0; i < 2600; i++) { V3 d = STAR[i]; float f = dot(d, k.f); if (f < .1f) continue; float b = dot(k.c, d); if (b < 0 && b * b > cd * cd - 1) continue; spl(k.cx + k.F * dot(d, k.r) / f, k.cy - k.F * dot(d, k.u) / f, .62f, 0, SBR[i] / N, (C3){.8f, .9f, 1.f}); }
@@ -140,6 +151,7 @@ static void arc(const Cam *k, V3 a, V3 b, float hu, float ht, float fade, float 
 
 // ---------- готовая картинка: ореолы, виньетка, кривая, зерно ----------
 static void post(int f) {
+    if (DRY) return;
     enum { LV = 6 }; static float *b[LV + 1]; int w[LV + 1], h[LV + 1]; w[0] = W; h[0] = H; for (int l = 1; l <= LV; l++) { w[l] = (w[l - 1] + 1) / 2; h[l] = (h[l - 1] + 1) / 2; }
     if (!b[1]) for (int l = 1; l <= LV; l++) b[l] = malloc((size_t)w[l] * h[l] * 12);
     for (int j = 0; j < h[1]; j++) for (int i = 0; i < w[1]; i++) for (int c = 0; c < 3; c++) { int i2 = i * 2 + 1 < W ? i * 2 + 1 : i * 2, j2 = j * 2 + 1 < H ? j * 2 + 1 : j * 2; float v = (acc[(j * 2 * W + i * 2) * 3 + c] + acc[(j * 2 * W + i2) * 3 + c] + acc[(j2 * W + i * 2) * 3 + c] + acc[(j2 * W + i2) * 3 + c]) * .25f, k = v > .98f ? v - .98f : 0; b[1][(j * w[1] + i) * 3 + c] = fminf(12, k * 1.15f + v * .035f); }
