@@ -4704,6 +4704,15 @@ def corner_faces(raw, ins, keep, gaps):
     return out
 
 
+def geo_fill(sc):
+    """Координаты картам сценария, где их нет (сценарий пишет не всегда): тем же геокодером, что рисует карту-локатор. Не нашлось — карта остаётся карточкой."""
+    for i in sc.get('inserts') or []:
+        if isinstance(i, dict) and i.get('kind') == 'map' and not (i.get('lat') and i.get('lon')) and i.get('place'):
+            g = geocode(', '.join(str(i.get(k)) for k in ('place', 'region', 'country') if i.get(k)))
+            if g:
+                i.update(lat=g['lat'], lon=g['lon'], cc=i.get('cc') or g.get('cc'))
+
+
 def scenes_apply(ep, edl, out):
     """«Сцены по словам» в длинном (28.12, задача 93, fx_scenes у направления; sceny.long_put): свои карточки — карта, цифра, цитата — живой сценой на словах
     ведущего. Выключено — None; не вышло — остаются карточки."""
@@ -4718,6 +4727,7 @@ def scenes_apply(ep, edl, out):
         if not isinstance(sc, dict) or not sc.get('segments'):
             return None
         prog(label='Рисую сцены по словам', pct=3)
+        geo_fill(sc)
         r = sceny.long_put(edl, sc, out, cache_dir('scenes', 1), tick=lambda: prog(jid, label='Рисую сцены по словам', pct=3))
         print('сцены по словам:', r, flush=True)
         return r
