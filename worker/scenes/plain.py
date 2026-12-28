@@ -50,7 +50,7 @@ def money(j, v, cur, unit, cap, conv=(), dec=1, kick='Деньги', before=True
 
 def percent(j, p, cap, opts, kick, title, src=None, dec=0):
     """17. Процент или опрос: сто делений, горит столько, сколько есть; рядом остальные ответы."""
-    j.f('p', p, dec); far = font(FS('SemiBold'), 44).getlength(cap) > 470; j.para('cap', cap, None, 48, 860 if j.v else 760, 3 if j.v else 2, True) if far else j.text('cap', cap, FS('SemiBold'), 44); far and j.f('capy', 420 if j.v else 398); j.f('ov', *[v for _, v in opts]); [j.text('o%d' % i, n, FS('Medium'), 44) for i, (n, _) in enumerate(opts)]; j.title(kick, title, src=src, width=None if j.v else 700); j.sound(.45, 'rise', d=1.85, f0=160, f1=620, g=.22)
+    j.f('p', p, dec); far = font(FS('SemiBold'), 44).getlength(cap) > (330 if j.v and opts else 470); j.para('cap', cap, None, 48, 860 if j.v else 760, 3 if j.v else 2, True) if far else j.text('cap', cap, FS('SemiBold'), 44); far and j.f('capy', 420 if j.v else 352); j.f('ov', *[v for _, v in opts]); [j.text('o%d' % i, n, FS('Medium'), 44) for i, (n, _) in enumerate(opts)]; j.title(kick, title, src=src, width=None if j.v else 700); j.sound(.45, 'rise', d=1.85, f0=160, f1=620, g=.22)
     for i in range(24): j.sound(.45 + 1.85 * (1 - (1 - i / 24) ** .5), 'tick', f=1500 + 60 * i, g=.10)
     j.sound(2.28, 'boom', g=.7); j.sound(2.28, 'bell', n=81, g=.24)
 

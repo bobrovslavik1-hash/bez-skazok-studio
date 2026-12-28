@@ -1,5 +1,5 @@
 """Длительность и место надписей (28.12, задача 93; scenes/times.py, sceny.right_len, hop.stay): «не чересчур быстро, не чересчур медленно и не криво».
-1) каждая сцена каталога в обоих форматах: зритель успевает прочитать всё, что на экране, и ни одна надпись не за краем и не на другой;
+1) каждая сцена каталога в обоих форматах: зритель успевает прочитать всё, что на экране, и ни одна надпись не за краем, не на другой и не под субтитрами;
 2) сцены по словам — настоящие и крайние тексты (имена в 25 букв, подписи в три строки, цитаты в 50 слов) в 9:16 и 16:9: ничего не криво;
 3) длина кадра в коротких: мало — берёт время у ведущего после, потом до; прочитано, а сцена стоит — ведущий возвращается; границы сюжетов на месте;
 4) «Перелёт»: заголовок любой длины внутри кадра, длинный стоит дольше — столько, сколько его читать, но не заходит на следующую вставку.
@@ -26,10 +26,10 @@ for v in (False, True):
         j = demo.job(n, v, os.path.join(D, '%d%d' % (n, v))); L = times.items(j); last, t, sec, bad = times.read(j, L)
         if [b for b in bad if b[1] < b[2] * .8]: late.append((n, v, bad[:2]))      # на последней надписи допускаем пятую часть
         if sec > 10.6 or sec - t > 2.2: long_.append((n, v, round(sec, 1), round(sec - t, 1)))
-        c = times.crooked(j, L); c and crook.append((n, v, c[:2]))
+        c = times.crooked(j, L, subs=n not in (5, 20)); c and crook.append((n, v, c[:3]))      # у цитаты слова ведущего — в самой сцене, у финала их нет
 check('каталог: всё успевают прочитать (15 букв в секунду)', not late, late)
 check('каталог: не дольше 10,5 с и не стоит впустую', not long_, long_)
-check('каталог: ни одна надпись не за краем и не на другой', not crook, crook)
+check('каталог: ни одна надпись не за краем, не на другой и не под субтитрами', not crook, crook)
 
 
 # ---------- 2. настоящие и крайние тексты ----------
@@ -58,7 +58,7 @@ for k, f in enumerate(C):
         r = S.job(f, W, 0., sec, os.path.join(D, 'c%d%d%s' % (k, v, top)), top, tail=0., vert=v); n += bool(r)
         q = S.need(r[0], r[1], f) if r else 0      # как в монтаже: кадр — столько, сколько сцене нужно
         r = S.job(f, W, 0., q, os.path.join(D, 'e%d%d%s' % (k, v, top)), top, tail=0., vert=v) if q > sec else r
-        c = times.crooked(r[0], area=(40, 284, 1040, 1432) if v else (40, 50, 1880, 1060)) if r else ['сцены нет']; c and crook.append((f['phrase'][:30], v, top, c[:2]))
+        c = times.crooked(r[0], area=(40, 284, 1040, 1432) if v else (40, 50, 1880, 1060), subs=f['kind'] != 'quote') if r else ['сцены нет']; c and crook.append((f['phrase'][:30], v, top, c[:2]))
 check('сцены по словам: %d сцен, крайние тексты — ничего не криво' % n, n == 3 * len(C) and not crook, crook)
 r = S.job(C[0], words('Удар по Орехову.'), 0., 4.5, os.path.join(D, 'o'), tail=0.); L = {x['text']: x for x in times.items(r[0])}
 check('полёт: область стоит под именем города до конца, а не мелькает', L.get('Запорожская область', {}).get('t1', 0) - L.get('Запорожская область', {}).get('t0', 9) > 1.3, L.get('Запорожская область'))
@@ -90,7 +90,7 @@ for v in (False, True):
         if seen < min(need, 2.45 / j.speed + min(room, hop.STAY)) - .12: short_.append((v, t[:30], round(seen, 2), round(need, 2)))
 check('«Перелёт»: заголовок любой длины внутри кадра', not out, out)
 check('«Перелёт»: заголовок стоит столько, сколько его читать', not short_, short_)
-check('«Перелёт»: короткому заголовку время не добавляется, на вставку не заходит', hop.stay(T[1]) == 0 and hop.stay(T[4], room=.5) == .5 and hop.stay(T[4], room=-1) == 0, (hop.stay(T[1]), hop.stay(T[4], room=.5)))
+check('«Перелёт»: короткому заголовку время не добавляется, на вставку не заходит', hop.stay(T[1]) == 0 and hop.stay(T[4], room=.5) == .5 and hop.stay(T[4], room=-.3) == -.3 and hop.stay(T[4], room=-5) == -.6, (hop.stay(T[1]), hop.stay(T[4], room=.5), hop.stay(T[4], room=-5)))
 
 print('ИТОГ: ' + ('всё в порядке' if ok else 'есть ошибки'))
 sys.exit(0 if ok else 1)

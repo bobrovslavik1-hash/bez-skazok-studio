@@ -96,7 +96,7 @@ for what, second in (('не прочитана — номера подряд', F
 # у каждой темы одно открытие (28.12, проба на выпуске 25.12)
 W3 = say(5.0, 'Финляндия страна НАТО сбила ракету дальше в выпуске') + say(32.0, LONG[0]) + say(46.0, LONG[1]) + say(66.0, LONG[2]) + say(86.0, LONG[3])
 ed = {'inserts': [{'marker': 'R1', 'kind': 'stinger', 'at_ms': 30500, 'gap': True}, {'marker': 'R2', 'kind': 'stinger', 'at_ms': 64500, 'gap': True}, {'marker': 'R3', 'kind': 'stinger', 'at_ms': 84500, 'gap': True}] +
-      [{'marker': m, 'kind': 'chapter', 'at_ms': t * 1000 - 300, 'dur_ms': 3000} for m, t in (('101', 5.0), ('102', 46.0), ('103', 70.0), ('104', 90.0))], 'words': [[a * 1000, b * 1000, w] for a, b, w in W3]}
+      [{'marker': m, 'kind': 'chapter', 'at_ms': t * 1000 - 300, 'dur_ms': 3000} for m, t in (('101', 5.0), ('102', 46.0), ('103', 66.0), ('104', 86.0))], 'words': [[a * 1000, b * 1000, w] for a, b, w in W3]}
 r = hop.long_clips(ed, S2, 'Проба', 'news-20261227-1500-x', '/tmp')
 check('тема без паузы — переходом стала её плашка', [h['num'] for h in r['hops']] == [1, 2, 3, None] and r['hops'][1]['it']['marker'] == '102' and not r['hops'][1]['gap'], r['hops'])
 check('он закрывает прошлую тему к первому слову новой', abs(r['hops'][1]['t0'] + hop.T_SHUT - 46.0) < .08, r['hops'][1]['t0'])

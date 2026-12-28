@@ -69,7 +69,10 @@ def read(j, L=None, cps=CPS, skip=('tag', 'tagn', 'src')):
     return last, t, sec, bad
 
 
-def crooked(j, L=None, area=None, skip=('tag', 'tagn')):
+SUBS = {True: (105, 1425, 905, 1590), False: (420, 958, 1500, 1020)}      # где субтитры монтажа: 9:16 — две строки над кнопками площадок, 16:9 — внизу по центру
+
+
+def crooked(j, L=None, area=None, skip=('tag', 'tagn'), subs=False):
     """Что стоит криво: надпись за краем кадра (area — где можно), две надписи друг на друге, значок на надписи. → [строка для человека]; пусто — всё ровно."""
     L = [r for r in (L or items(j)) if r['name'] not in skip]; W, H = j.W, j.H; x0, y0, x1, y1 = area or (30, 40, W - 30, H - 24); out = []; T = [r for r in L if r['text'] and not r['name'].startswith('рис ')]
     for r in T:
@@ -77,6 +80,9 @@ def crooked(j, L=None, area=None, skip=('tag', 'tagn')):
         if not S: continue
         a, b, c, d = min(q[2] for q in S), min(q[3] for q in S), max(q[4] for q in S), max(q[5] for q in S)
         if a < x0 - 2 or b < y0 - 2 or c > x1 + 2 or d > y1 + 2: out.append('за краем: «%s» %d…%d × %d…%d' % (r['text'][:40], a, c, b, d))
+    for r in T if subs else ():      # subs — слова ведущего на экране: под ними надписей сцены нет (у цитаты с voice-словами субтитров нет)
+        a, b, c, d = SUBS[bool(j.v)]; n = sum(1 for q in r['still'] if min(q[4], c) - max(q[2], a) > 8 and min(q[5], d) - max(q[3], b) > 8)
+        if n > 15 and not (r['name'] == 'src' and not j.v): out.append('под субтитрами %.1f с: «%s»' % (n / 30, r['text'][:40]))
     for i, p in enumerate(T):
         for q in T[i + 1:]:
             if WORD.match(p['name']) and WORD.match(q['name']): continue
