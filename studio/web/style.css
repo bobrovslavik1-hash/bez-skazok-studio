@@ -2355,6 +2355,7 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .sh-now h2 { margin: 8px 0 6px; font-size: 21px; line-height: 1.25; text-wrap: balance; }
 .sh-now p { margin: 0 0 14px; color: var(--muted); line-height: 1.45; max-width: 60ch; }
 .sh-now-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sh-now .sh-to { margin-top: 10px; line-height: 1.45; }
 .sh-now .fold-b { margin-top: 14px; }
 .sh-now .fold-b:empty { display: none; }
 .sh-now .sh-tx { margin-top: 14px; }
