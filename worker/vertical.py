@@ -2362,6 +2362,13 @@ def auto_plan(script, words, inserts, total=None, preset=None):
                 s['layout'] = 'split'
             elif s['layout'] == 'card' and chk['stats'].get('host_share', 1) < float(r.get('min_host_share', .5)):
                 s['window'] = True
+    try:      # 28.12 (задача 93): запинка («Ф Финляндия») и начало фразы заново — не слова субтитров, как у длинных; звук не трогаем
+        import subfix
+        ws, n = subfix.stutter([[int(round(w[0] * 1000)), int(round(w[1] * 1000)), str(w[2])] for w in words], [str(s.get('text') or '') for s in segs_s])
+        if n:
+            plan['words'], plan['stutters'] = [[x / 1000.0, y / 1000.0, t] for x, y, t in ws], n
+    except Exception as e:  # noqa — субтитры как раньше
+        print('запинки в субтитрах не проверились:', str(e)[:200], flush=True)
     plan['check'] = check_plan(plan, p)
     plan['aligned'] = round(len(m) / max(1, len(toks)), 3)
     plan['used'] = sorted(set(used), key=lambda x: int(x))

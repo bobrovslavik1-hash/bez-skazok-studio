@@ -115,6 +115,14 @@ w_q = next(w for w in plan['words'] if v.wnorm(w[2]) == 'приостановл�
 seg_q = next(x for x in segs if x['t0'] <= w_q[0] < x['t1'])
 check((seg_q.get('insert') or {}).get('path') == ins_map['3']['path'], 'цитата [3] на экране, пока звучит цитата', seg_q)
 check(any(w[2] == 'Аксёнов:' or w[2].startswith('Аксёнов') for w in plan['words']), 'субтитры с регистром и знаками сценария')
+# 28.12: запинка перед словом — не слово субтитров, слово появляется с её начала; план кадров тот же
+W2 = [list(w) for w in ed['words']]
+k = next(i for i, w in enumerate(W2) if v.wnorm(w[2]) == 'приостановлено')
+W2.insert(k, [W2[k][0] - 0.06, W2[k][0] - 0.02, 'П'])
+p2 = v.auto_plan(S, W2, ins_map, ed['total'], P)
+w2 = next(w for w in p2['words'] if v.wnorm(w[2]) == 'приостановлено')
+check(p2.get('stutters') == 1 and len(p2['words']) == len(plan['words']) and abs(w2[0] - W2[k][0]) < 0.002 and 'stutters' not in plan, 'запинка «П приостановлено» — не в субтитрах', (p2.get('stutters'), w2))
+check([(x['t0'], x['t1'], x['layout']) for x in p2['segments']] == [(x['t0'], x['t1'], x['layout']) for x in segs], 'план кадров от запинки не изменился')
 fv = 0.0
 for x in segs:
     i_ = x.get('insert') or {}
