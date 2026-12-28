@@ -155,9 +155,9 @@ def weather(j, c, temps, wind, title, sub, kick='Погода', a2='UA', src=Non
     j.title(kick, title, sub, src); j.sound(0, 'wind', d=j.dur, g=.45)
 
 
-def points(j, items, title, sub=None, kick='На карте', a2='UA', src=None, c=None, D=None):
-    """18. Несколько точек: города загораются по очереди, у каждого — число или слово."""
-    P = np.array([(lo, la) for _, lo, la, _ in items]); c = c or tuple(P.mean(0)); sp = max(km(c, p) for p in P) / 6371; D = D or max(.10, sp * 4.3)
-    j.kf(0, c[0] - 2, c[1] - 2, D * 2.2, .25, -.15, .5, .52); j.kf(1.3, c[0], c[1], D, .62, .02, .5 if j.v else .71, .60 if j.v else .60); j.f('drift', .03, .012); j.f('ap', 5); j.hi(a2, c[0], c[1], .3, .8)
+def points(j, items, title, sub=None, kick='На карте', a2='UA', src=None, c=None, D=None, low=False):
+    """18. Несколько точек: города загораются по очереди, у каждого — число или слово. low — внизу субтитры: точки выше и теснее (28.12)."""
+    P = np.array([(lo, la) for _, lo, la, _ in items]); c = c or tuple(P.mean(0)); sp = max(km(c, p) for p in P) / 6371; D = D or max(.10, sp * (5.4 if low else 4.3)); py = .60 if not low else .56 if j.v else .52
+    j.kf(0, c[0] - 2, c[1] - 2, D * 2.2, .25, -.15, .5, .52); j.kf(1.3, c[0], c[1], D, .62, .02, .5 if j.v else .71, py); j.f('drift', .03, .012); j.f('ap', 5); j.hi(a2, c[0], c[1], .3, .8)
     for i, (n, lo, la, s) in enumerate(items): t = 1.1 + i * .55; j.mark((lo, la), t, 1.15, 0); j.lab((lo, la), n.upper(), s, None, t + .05, 99, 1, 48); j.sound(t, 'bell', n=(74, 77, 81, 84, 86)[i % 5], g=.24); j.sound(t, 'boom', g=.4)
     j.title(kick, title, sub, src); j.sound(0, 'whoosh', d=1.2, a=700, b=260, p=.6, g=.4)
