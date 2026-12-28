@@ -217,7 +217,8 @@ def quote_html(d, T, v, channel):
     fs = size_for(q, [(60, 84), (110, 70), (170, 60), (999, 52)])
     step = min(.06, 0.9 / max(1, len(words)))
     text = ' '.join(f"<span style='display:inline-block;{an('up', .25 + i * step, .45)}'>{e(w)}</span>" for i, w in enumerate(words))
-    v = 0 if len(q) > 150 else v      # длинная цитата — слева: подпись под ней не уйдёт под окошко ведущего
+    # длинная цитата или длинная подпись — слева: подпись по центру уходила под окошко ведущего (28.12: дата у «Владимир Путин, президент России»)
+    v = 0 if len(q) > 150 or len(q) > 85 and 92 + 22 * len(src) + (202 if d.get('date') else 0) > 860 else v
     align = 'center' if v == 1 else 'flex-start'
     date = f"<div style='font-size:32px;color:{T['mut']}'>{e(nice_date(d.get('date')))}</div>" if d.get('date') else ''
     body = (f"<div style='display:flex;flex-direction:column;align-items:{align};text-align:{'center' if v == 1 else 'left'}'>"

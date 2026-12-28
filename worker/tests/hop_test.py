@@ -93,7 +93,29 @@ for what, second in (('не прочитана — номера подряд', F
     W2 = say(12.0, LONG[0]) + (say(24.0, LONG[1]) if second else []) + say(42.0, LONG[2]) + say(62.0, LONG[3])
     r = hop.long_clips({'inserts': [{'kind': 'stinger', 'at_ms': t * 1000, 'gap': True} for t in (10.5, 40.5, 60.5)], 'words': [[a * 1000, b * 1000, w] for a, b, w in W2]}, S2, 'Проба', 'news-20261227-1500-x', '/tmp')
     check('вторая тема ' + what, [h['num'] for h in r['hops']] == ([1, 3, None] if second else [1, 2, None]) and r['n'] == (3 if second else 2) and bool(r['skipped']) != second, (r['hops'], r['n'], r['skipped']))
+# у каждой темы одно открытие (28.12, проба на выпуске 25.12)
+W3 = say(5.0, 'Финляндия страна НАТО сбила ракету дальше в выпуске') + say(32.0, LONG[0]) + say(46.0, LONG[1]) + say(66.0, LONG[2]) + say(86.0, LONG[3])
+ed = {'inserts': [{'marker': 'R1', 'kind': 'stinger', 'at_ms': 30500, 'gap': True}, {'marker': 'R2', 'kind': 'stinger', 'at_ms': 64500, 'gap': True}, {'marker': 'R3', 'kind': 'stinger', 'at_ms': 84500, 'gap': True}] +
+      [{'marker': m, 'kind': 'chapter', 'at_ms': t * 1000 - 300, 'dur_ms': 3000} for m, t in (('101', 5.0), ('102', 46.0), ('103', 70.0), ('104', 90.0))], 'words': [[a * 1000, b * 1000, w] for a, b, w in W3]}
+r = hop.long_clips(ed, S2, 'Проба', 'news-20261227-1500-x', '/tmp')
+check('тема без паузы — переходом стала её плашка', [h['num'] for h in r['hops']] == [1, 2, 3, None] and r['hops'][1]['it']['marker'] == '102' and not r['hops'][1]['gap'], r['hops'])
+check('он закрывает прошлую тему к первому слову новой', abs(r['hops'][1]['t0'] + hop.T_SHUT - 46.0) < .08, r['hops'][1]['t0'])
+check('плашки, повторяющие переход, убраны; в зачине — осталась', [i['marker'] for i in r['plates']] == ['103', '104'], r['plates'])
+r = hop.long_clips(dict(ed, inserts=[i for i in ed['inserts'] if i['kind'] == 'chapter']), S2, 'Проба', 'news-20261227-1500-x', '/tmp')
+check('пауз между темами нет вовсе — переходы на местах плашек, плашка в зачине прежняя', [h['num'] for h in r['hops']] == [2, 3, None] and r['plates'] == [], (r['hops'], r['plates']))
+r = hop.long_clips(dict(ed, inserts=ed['inserts'][:3] + [{'marker': '103', 'kind': 'chapter', 'at_ms': 40000, 'dur_ms': 3000}]), S2, 'Проба', 'news-20261227-1500-x', '/tmp')
+check('под плашкой звучит другое — не трогаем', len(r['hops']) == 3 and r['plates'] == [], (r['hops'], r['plates']))
 hop.draw = draw0
+
+# плашка «кто говорит» ждёт, пока погаснет заголовок перехода
+I = [{'marker': '2', 'kind': 'lower', 'at_ms': 38940, 'dur_ms': 4000}, {'marker': '3', 'kind': 'card', 'at_ms': 47210, 'dur_ms': 5000}]
+check('заголовок: плашка может подождать до 40,8 с', abs(hop.free_from(I)[0] - 40.84) < .01 and hop.free_from(I)[1] == 47.21, hop.free_from(I))
+m = app.clear_lower(I, [(36.21, 4.07)])
+check('плашка ждёт заголовок', m == [['2', 1440]] and I[0]['at_ms'] == 40380 and I[0]['dur_ms'] == 4000, (m, I))
+I = [{'marker': '2', 'kind': 'lower', 'at_ms': 38940, 'dur_ms': 4000}, {'marker': '3', 'kind': 'card', 'at_ms': 43000, 'dur_ms': 5000}]
+check('дальше сразу вставка — плашка короче, но не меньше 2 с', app.clear_lower(I, [(36.21, 4.07)]) == [['2', 1440]] and I[0]['dur_ms'] == 2520, I)
+I = [{'marker': '2', 'kind': 'lower', 'at_ms': 38940, 'dur_ms': 2500}, {'marker': '3', 'kind': 'card', 'at_ms': 41500, 'dur_ms': 5000}, {'marker': '4', 'kind': 'lower', 'at_ms': 60000, 'dur_ms': 4000}]
+check('места нет — плашка на месте; далёкая не тронута', app.clear_lower(I, [(36.21, 4.07)]) == [] and [i['at_ms'] for i in I] == [38940, 41500, 60000], I)
 
 # --- 3. длинный выпуск: настоящая сборка
 d = tempfile.mkdtemp()

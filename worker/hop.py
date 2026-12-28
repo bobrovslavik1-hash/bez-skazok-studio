@@ -31,9 +31,9 @@ def ready():
 
 def stay(title, vert=False, room=9.):
     """На сколько секунд дольше держать заголовок, чтобы его успели прочитать (28.12): «Второй день перемирия: 101 атака и 516 ударов по Запорожью» за
-    2,5 с не прочитать. Стоит он уже над ведущим, внизу. room — сколько свободно до следующей вставки: на неё заголовок не заходит."""
+    2,5 с не прочитать. Стоит он уже над ведущим, внизу. room — сколько свободно до следующей вставки: на неё заголовок не заходит (меньше нуля — гаснет раньше)."""
     n = len(re.sub(r'\s+', ' ', str(title or '')).strip()[:90])
-    return round(max(0., min(STAY, room, n / (CPS_V if vert else CPS) + .15 - SEEN / (SPEED_V if vert else 1))) * FPS) / FPS
+    return round(max(-.6, min(room, max(0., min(STAY, n / (CPS_V if vert else CPS) + .15 - SEEN / (SPEED_V if vert else 1))))) * FPS) / FPS
 
 
 # ---------- задание для программы ----------
@@ -185,23 +185,50 @@ def unread(tops, idx, starts, words):
     return out
 
 
+def free_from(ins):
+    """Секунды, к которым заголовок должен погаснуть: начала вставок. Крупное слово — справа сверху, не мешает; плашка «кто говорит» стоит на месте заголовка, но
+    умеет подождать (app.clear_lower) — для неё последняя секунда, с которой она ещё простоит 2 с."""
+    at = lambda i: float(i.get('at_ms') or 0) / 1000  # noqa: E731
+    B = sorted((at(i), str(i.get('kind') or ''), float(i.get('dur_ms') or 4000) / 1000) for i in ins if str(i.get('kind') or '') not in ('stinger', 'chapter', 'callout')); out = []
+    for n, (a, kind, d) in enumerate(B): out.append(max(a, min(a + d, B[n + 1][0] - .1 if n + 1 < len(B) else 1e9) - 2.1) if kind == 'lower' else a)
+    return sorted(out)
+
+
+def plate_topic(i, tops, words):
+    """Плашка «Сюжет N» (вставка chapter, метка 101, 102…) → номер её темы, если дальше и правда звучит начало этой темы; иначе None."""
+    m = re.fullmatch(r'1(\d\d)', str(i.get('marker') or '')); k = int(m.group(1)) - 1 if m else -1
+    if not 0 <= k < len(tops): return None
+    t = float(i.get('at_ms') or 0) / 1000; said = [x for a, b, w in words if b > t - .3 for x in norm(w)][:18]; v = [norm(tops[k][q])[:7] for q in ('anchor', 'title')]
+    return k if max(sum(1 for x in q if x in said) / max(3, len(q)) for q in v) >= .4 else None
+
+
 def date_of(ep):
     m = re.search(r'(20\d\d)(\d\d)(\d\d)', str(ep or '')); t = time.localtime()
     return (int(m.group(3)), int(m.group(2))) if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else (t.tm_mday, t.tm_mon)
 
 
 def long_clips(edl, script, name, ep, cache, intro=True, tick=None):
-    """План сборки + сценарий → {'hops': [{at — секунда плана, где стоял «Радар», gap, mov, wav, t0, num, title, place}], 'intro': (mov, wav) или None, 'n': тем, 'skipped': [не прочитанные]}.
+    """План сборки + сценарий → {'hops': [{at — секунда плана, где стоял «Радар», gap, mov, wav, t0, num, title, place}], 'intro': (mov, wav) или None, 'n': тем, 'skipped': [не прочитанные], 'plates': [плашки «Сюжет N», которые повторили бы переход]}. it — вставка плана.
     t0 — секунда ролика, с которой кладём ролик: на вклейке тема закрывается ровно к её началу, новая речь идёт уже под открытием."""
     S = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') == 'stinger'), key=lambda i: float(i.get('at_ms') or 0))
     words = [(float(w['s'] if isinstance(w, dict) else w[0]) / 1000, float(w['e'] if isinstance(w, dict) else w[1]) / 1000, w['w'] if isinstance(w, dict) else w[2]) for w in edl.get('words') or []]
     tops = places.topics(script)
     if not tops: raise RuntimeError('в сценарии нет глав')
     at = [float(i.get('at_ms') or 0) / 1000 for i in S]; idx = match([a + (1.0 if i.get('gap') else 1.2) for a, i in zip(at, S)], words, tops); jobs, hops = [], []
-    busy = sorted(float(i.get('at_ms') or 0) / 1000 for i in edl.get('inserts') or [] if str(i.get('kind') or '') not in ('stinger', 'chapter'))
+    # 28.12, проба на выпуске 25.12: у тем с переходом та же тема ещё раз вставала старой плашкой «Сюжет N» через 2–7 с, а у темы без паузы перед ней перехода не было вовсе.
+    # Теперь у каждой темы одно открытие: переход уже был — плашка не нужна; нет — плашка становится переходом, речь под ним не прерывается (как в коротких). В зачине
+    # (первая тема, до «Начинаем с…») плашка остаётся: там она — заголовок выпуска, а планета только что была в заставке
+    plates = [(float(i.get('at_ms') or 0) / 1000, i, plate_topic(i, tops, words)) for i in edl.get('inserts') or [] if str(i.get('kind') or '') == 'chapter']; Q = list(zip(at, S, idx))
+    for a, i, k in plates:
+        if k is not None and (k or a > 25) and all((k > n) == (a > b) and k != n and abs(a - b) > 6 for b, _, n in Q): Q.append((a, i, k))
+    Q.sort(key=lambda q: q[0]); at, S, idx = [q[0] for q in Q], [q[1] for q in Q], [q[2] for q in Q]
+    again = [i for a, i, k in plates if any(k == n and a > b - 1 for b, x, n in Q if x is not i)]
+    busy = free_from(edl.get('inserts') or [])
     skip = unread(tops, idx, at, words) if S else set(); live = [q for q in range(len(tops)) if q not in skip]; num = {q: n + 1 for n, q in enumerate(q for q in live if tops[q]['kind'] != 'final')}; N = len(num)
     for a, i, k in zip(at, S, idx):
-        t = tops[k]; was = [q for q in live if q < k]; prev = next((tops[q]['place'] for q in reversed(was) if tops[q]['place']), None); j = Job(); t0 = a - (PRE if i.get('gap') else PRE0) / FPS; j.hold = 0. if t['kind'] == 'final' else stay(t['title'], room=min([b - .1 - t0 - T_LEN for b in busy if b > a + .2] or [9.])); j.total = T_LEN + j.hold
+        t = tops[k]; was = [q for q in live if q < k]; prev = next((tops[q]['place'] for q in reversed(was) if tops[q]['place']), None); j = Job(); t0 = a - (PRE if i.get('gap') else PRE0) / FPS
+        if str(i.get('kind') or '') == 'chapter': t0 = max(0., round((min([w[0] for w in words] or [a], key=lambda s: abs(s - a - .3)) - T_SHUT - .04) * FPS) / FPS)      # плашка — за 0,3 с до первого слова темы; закрываемся на последнем слове прошлой
+        j.hold = 0. if t['kind'] == 'final' else stay(t['title'], room=min([b - .1 - t0 - T_LEN for b in busy if b > a + .2] or [9.])); j.total = T_LEN + j.hold
         if t['kind'] == 'final':
             for q in (tops[q] for q in live):
                 if q['place'] and not (j.T and j.T[-1].get('label') == q['place']['label']): j.topic(q['place'])
@@ -209,7 +236,7 @@ def long_clips(edl, script, name, ep, cache, intro=True, tick=None):
             j.shot(0, 2, len(j.T) - 1, len(j.T) - 1, 'ИТОГ', 'Что из этого главное')
         else:
             j.topic(prev if was and tops[was[-1]]['place'] else dict(FAR, **({'lon': prev['lon'], 'lat': prev['lat'] * .8} if prev else {}))); p = t['place'] or dict(FAR, **({'lon': prev['lon'] + 6, 'lat': prev['lat'] * .8} if prev else {})); j.topic(p); j.shot(0, 1, 0, 1, '%d / %d' % (num.get(k, k + 1), N), t['title'])
-        jobs.append((j, k)); hops.append({'at': a, 'gap': bool(i.get('gap')), 't0': t0, 'len': j.total, 'num': num.get(k), 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
+        jobs.append((j, k)); hops.append({'it': i, 'at': a, 'gap': bool(i.get('gap')), 't0': t0, 'len': j.total, 'num': num.get(k), 'title': t['title'], 'place': (t['place'] or {}).get('label') or ''})
     if intro:
         j = Job(); j.total = INTRO_S; P = [tops[q]['place'] for q in live if tops[q]['place']]
         for q, p in enumerate(P):
@@ -218,7 +245,7 @@ def long_clips(edl, script, name, ep, cache, intro=True, tick=None):
         d, mo = date_of(ep); j.logo(re.split(r'\s+[—–-]\s+', str(name or 'Без сказок'))[0] or 'Без сказок', 'НОВОСТИ ЗА ДЕНЬ  ·  %d %s' % (d, MONTHS[mo - 1].upper())); j.shot(-T_INTRO, 0); jobs.append((j, 0))
     R = draw(jobs, cache, tick)
     for h, r in zip(hops, R): h['mov'], h['wav'] = r
-    return {'hops': hops, 'intro': R[len(hops)] if intro else None, 'n': N, 'skipped': [tops[q]['title'] for q in sorted(skip)]}
+    return {'hops': hops, 'intro': R[len(hops)] if intro else None, 'n': N, 'skipped': [tops[q]['title'] for q in sorted(skip)], 'plates': again}
 
 
 # ---------- короткие новости ----------

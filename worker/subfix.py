@@ -127,6 +127,26 @@ def polish(ws, say):
     return out
 
 
+ONE = set('аивскоуябж')      # слова из одной буквы
+CYR = str.maketrans('abcehkmoptxy', 'авсенкмортху')
+
+
+def stutter(ws):
+    """Запинка перед словом: «Ф Финляндия», «П Президент», «И Итак», «А А» — на экране её нет (голос не трогаем). → (слова, сколько)"""
+    core = lambda t: re.sub(r'^\W+|\W+$', '', t).lower().translate(CYR)  # noqa: E731
+    out, n, start = [], 0, None
+    for i, (a, b, t) in enumerate(ws):
+        c, x = core(t), core(ws[i + 1][2]) if i + 1 < len(ws) else ''
+        # «О Обломки» — тоже запинка: перед «о» говорят «об»
+        if (len(c) == 1 and c.isalpha() and x[:1] == c and (c not in ONE or c == 'о' or x == c or (c, x) == ('и', 'итак'))
+                and ws[i + 1][0] - b < 1500):
+            n, start = n + 1, a if start is None else start
+            continue
+        out.append([a if start is None else start, b, t])
+        start = None
+    return out, n
+
+
 def fix(words, say, max_run=4):
     """[[начало, конец, слово]] расшифровки + тексты сценария → (исправленные слова, сколько мест). Не вышло сверить — слова как были."""
     ws, n = [], 0
@@ -169,7 +189,8 @@ def fix(words, say, max_run=4):
             n += 1
         else:
             out += run
-    return polish(out, say), n
+    out, m = stutter(polish(out, say))
+    return out, n + m
 
 
 def fix_short(words, say):

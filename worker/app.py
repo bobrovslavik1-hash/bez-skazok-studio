@@ -4604,15 +4604,16 @@ def hop_apply(ep, edl, out, bumpers):
         prog(label='Рисую «Перелёт»: переходы между темами', pct=1)
         r = hop.long_clips(edl, q[0], q[1], ep, cache_dir('hop', 1), intro=bool(bumpers and edl.get('stinger_intro')),
                            tick=lambda i, n: prog(jid, label='Рисую «Перелёт»: %d из %d' % (i, n), pct=round(1 + 2.0 * i / n, 1)))
-        S = sorted((i for i in edl.get('inserts') or [] if str(i.get('kind') or '') == 'stinger'), key=lambda i: float(i.get('at_ms') or 0))
-        for i, h in zip(S, r['hops']):
+        extra = {id(i) for i in r['plates']}      # у темы уже был переход — старая плашка «Сюжет N» повторила бы её
+        for h in r['hops']:
             p = os.path.join(out, os.path.basename(h['mov']))
             take_file(h['mov'], p)
-            i.update(path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'], hop_len=h['len'])
+            h['it'].update(kind='stinger', path=p, hop=h['at'] - h['t0'], hop_wav=h['wav'], hop_len=h['len'])
         near = [(h['t0'], h['len']) for h in r['hops']]
-        edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or
+        moved = clear_lower(edl['inserts'], near)
+        edl['inserts'] = [i for i in edl.get('inserts') or [] if str(i.get('kind') or '') != 'chapter' or id(i) not in extra and
                           not any(t - 1.0 <= float(i.get('at_ms') or 0) / 1000.0 <= t + n + 1.0 for t, n in near)]
-        info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro']), 'skipped': r.get('skipped') or []}
+        info = {'n': len(near), 'secs': int(time.time() - t0), 'places': [[h['title'][:60], h['place']] for h in r['hops']], 'intro': bool(r['intro']), 'skipped': r.get('skipped') or [], 'plates': len(extra), **({'moved': moved} if moved else {})}
         print('«Перелёт»: переходов %d, заставка %s, %d с: %s' % (info['n'], 'есть' if r['intro'] else 'нет', info['secs'], '; '.join('%s — %s' % (a, b or 'вся планета') for a, b in info['places'])), flush=True)
         return {'intro': r['intro'], 'info': info}
     except Exception as e:  # noqa
@@ -4622,6 +4623,71 @@ def hop_apply(ep, edl, out, bumpers):
             i.pop('hop', None)
             i.pop('hop_len', None)
         return None
+
+
+def clear_lower(ins, near):
+    """Плашка «кто говорит» и заголовок «Перелёта» — на одном месте, слева внизу (28.12, проба на выпуске 25.12: 1,3 с друг на друге). Плашка ждёт, пока
+    заголовок погаснет; если после неё сразу другая вставка — становится короче, но не меньше 2 с. → [[метка, на сколько мс позже]]"""
+    out = []
+    for i in ins:
+        if str(i.get('kind') or '') != 'lower':
+            continue
+        a, d = float(i.get('at_ms') or 0) / 1000, float(i.get('dur_ms') or 4000) / 1000
+        end = next((t + n + .1 for t, n in near if t + 1.0 < a + d and a < t + n + .1), None)
+        if end is None or end <= a:
+            continue
+        nxt = min([float(x.get('at_ms') or 0) / 1000 for x in ins if x is not i and str(x.get('kind') or '') not in ('callout', 'stinger', 'chapter') and float(x.get('at_ms') or 0) / 1000 > a] or [1e9])
+        d2 = min(d, nxt - .1 - end)
+        if d2 >= 2.0:
+            i['at_ms'], i['dur_ms'] = int(round(end * 1000)), int(round(d2 * 1000))
+            out.append([i.get('marker'), int(round((end - a) * 1000))])
+    return out
+
+
+CORNER_FACE = .04      # карточка в углу закрывает больше этой доли лица — переносим
+
+
+def corner_faces(raw, ins, keep, gaps):
+    """Карточка в углу не закрывает лицо (28.12, проба на выпуске 25.12: ведущий наклонился к камере, карточка легла на щёку). Смотрим три кадра записи под
+    каждой карточкой: мешает справа — ставим слева, мешает и там — обычная карточка с ведущим в окошке. Меняет ins; → [[метка, куда]]."""
+    C, out = [it for it in ins if it.get('layout') == 'corner'], []
+    if not C or not os.path.isfile(FACE_MODEL):
+        return out
+    import cv2
+
+    def look(q):
+        it, u = q
+        t = out_to_raw(ungapped(float(it.get('at_ms') or 0) / 1000 + float(it.get('dur_ms') or 5000) / 1000 * u, gaps), keep)
+        p = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.3f' % t, '-i', raw, '-frames:v', '1', '-vf', 'scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2',
+                            '-f', 'rawvideo', '-pix_fmt', 'bgr24', 'pipe:1'], capture_output=True, timeout=60)
+        if len(p.stdout) != 640 * 360 * 3:
+            return None
+        _, f = cv2.FaceDetectorYN.create(FACE_MODEL, '', (640, 360), 0.7, 0.3, 50).detect(np.frombuffer(p.stdout, np.uint8).reshape(360, 640, 3))
+        if f is None or not len(f):
+            return None
+        x, y, fw, fh = (float(v) * W / 640 for v in max(f, key=lambda r: r[2] * r[3])[:4])
+        return (x - fw * .08, y - fh * .10, x + fw * 1.08, y + fh)
+    with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1)), thread_name_prefix='corner') as ex:
+        F = list(ex.map(look, [(it, u) for it in C for u in (.12, .5, .88)]))
+    for n, it in enumerate(C):
+        try:
+            pr = probe(it['path'])
+            cw, ch, cx, cy = corner_geom(pr['width'], pr['height'])
+        except Exception:  # noqa — размера нет: как раньше
+            continue
+        B = [b for b in F[n * 3:n * 3 + 3] if b]
+
+        def over(x0):
+            return max([max(0, min(b[2], x0 + cw) - max(b[0], x0)) * max(0, min(b[3], cy + ch) - max(b[1], cy)) / max(1, (b[2] - b[0]) * (b[3] - b[1])) for b in B] or [0])
+        if over(cx) <= CORNER_FACE:
+            continue
+        if over(CORNER_PAD) <= CORNER_FACE:
+            it['corner_x'] = CORNER_PAD
+            out.append([it.get('marker'), 'слева'])
+        else:
+            it['layout'] = 'full_pip'
+            out.append([it.get('marker'), 'с окошком'])
+    return out
 
 
 def scenes_apply(ep, edl, out):
@@ -4910,6 +4976,13 @@ def do_render(ep, edl):
         except Exception as e:  # noqa
             print('новое окошко ведущего не собралось, ставлю прежнее:', str(e)[:200], flush=True)
             pip2 = None
+    corner_r = []
+    if np is not None and not edl.get('only_shorts') and not edl.get('_safe'):
+        try:
+            corner_r = corner_faces(raw, ins, keep, gaps)
+            corner_r and print('карточка в углу мешала лицу:', corner_r, flush=True)
+        except Exception as e:  # noqa — карточки там же, где были
+            print('лицо под карточкой не проверилось:', str(e)[:200], flush=True)
     ins_j = join_inserts(ins) if pip2 and not edl.get('_safe') else ins      # только картинка: звук, субтитры и шортсы считают по плану
     cache = {}
 
@@ -5091,6 +5164,8 @@ def do_render(ep, edl):
             pip_doc = (not corner) and bool(edl.get('pip_docs')) and (kind == 'screenshot' or bool(edl.get('pip_mix'))) and it.get('layout', 'full_pip') != 'full'
             if as_card:
                 cw, ch, cx, cy = corner_geom(mw, mh) if corner else card_geom(mw, mh, pip_doc, (PIP2_W + 2 * PIP2_PAD) if pip2 else 0)
+                if corner and it.get('corner_x') is not None:
+                    cx = it['corner_x']
                 nf = max(1, int(round(du * FPS)))
                 try:
                     if corner:   # ведущий на весь кадр — размытый фон под карточкой не нужен
@@ -5568,7 +5643,7 @@ def do_render(ep, edl):
             print('нарезка для проверки не собралась:', e, flush=True)
             warn('Нарезка мест для проверки не собралась — превью без неё')
     return {'final_url': pub(final), 'file_check': fc, 'review': review, 'shorts': shorts, 'srt_url': pub(srt), 'thumb_url': pub(thumb), 'duration_ms': int(dur * 1000),
-            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'scenes': scene_r, 'sound': sound_info, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
+            'inserts_used': len(ins), 'hop': hop_r['info'] if hop_r else None, 'scenes': scene_r, 'corner': corner_r, 'sound': sound_info, 'zooms': len(zs), 'screen_share': zinfo, 'sfx': len(sfx_ev), 'bleeps': len(bleeps),
             'sub_fixes': cap['fixed'], 'speedups': len(speed_win), 'shorts_fit': short_fit, 'chunks': chunk_info, 'cta_at_ms': int(cta_at * 1000) if (cta_at is not None and 'cta' in ov) else None,
             'multicam': mc_info, 'keyguard': kg_info, 'audio_master': am_info,
             'timing': {'all': int(time.time() - t_all), 'shorts': t_sh, 'check': (fc or {}).get('secs') if isinstance(fc, dict) else None, 'par': par}}
