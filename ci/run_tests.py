@@ -178,10 +178,11 @@ LINT = [
 
 SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}
 # сколько секунд идёт тест на GitHub (28.12) — чтобы разложить сервер монтажа по машинам поровну (--part 2/8); новых здесь нет — считаем за 20
-LONG = {'chunk_jobs_test': 463, 'hop_test': 450, 'multicam_test + multicam_render_test': 282, 'chunk_cuts_test': 240, 'progress_test': 217, 'hop_frames_test': 217, 'long_sync_test': 210,
-        'vertical_intro_test': 205, 'short_look_test': 176, 'scene_times_test': 173, 'sceny_test': 129, 'steps_test': 125, 'vertical_sync_test': 107, 'live_video_test': 84, 'vertical_tail_test': 83,
-        'vertical_phone_test': 81, 'ins_look_test': 71, 'vertical_test': 51, 'vertical_sound_test': 48, 'cover_templates_test': 45, 'plan_ear_test': 44, 'corner_layout_test': 43, 'audio_master_test': 38,
-        'long_cuts_test': 31, 'vertical_bleep_test': 30}
+LONG = {'long_sync_test': 545, 'multicam_test + multicam_render_test': 357, 'hop_test': 323, 'chunk_jobs_test': 304, 'scene_times_test': 265,
+        'vertical_intro_test': 191, 'chunk_cuts_test': 189, 'progress_test': 185, 'hop_frames_test': 172, 'sceny_test': 142, 'short_look_test': 130,
+        'steps_test': 96, 'live_video_test': 95, 'vertical_sync_test': 89, 'vertical_test': 72, 'vertical_tail_test': 65, 'vertical_bleep_test': 61,
+        'vertical_phone_test': 56, 'vertical_sound_test': 46, 'cover_templates_test': 46, 'ins_look_test': 40, 'plan_ear_test': 37, 'corner_layout_test': 35,
+        'audio_master_test': 27}
 
 
 def share(items, k, n):
