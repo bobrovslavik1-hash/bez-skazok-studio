@@ -189,9 +189,9 @@ def collect(ws: str = config.WORKSPACE) -> dict:
             continue
         if did not in keys:
             try:
-                fb = meta.conn('facebook', did, ws)
+                fb = meta.conn('facebook', stats._conn_dir(did, 'facebook', ws), ws)   # короткие — подключением новостей (29.12)
                 page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
-                th = meta.conn('threads', did, ws)
+                th = meta.conn('threads', stats._conn_dir(did, 'threads', ws), ws)
                 keys[did] = (vault.unseal(page['enc']) if page and page.get('enc') else None, str(fb.get('page_id') or ''),
                              vault.unseal(th.get('enc')) if th.get('enc') else None, str(th.get('username') or ''))
             except Exception as e:   # noqa

@@ -4,10 +4,21 @@
 Здесь — только показ: три показателя по выпускам (точность фактов, доля своих слов в мнении, дубли на минуту),
 флаги цифр («сказал 35%, в сценарии 44%»), темп и списки оборотов, которые идут в промпт К3 (studio_speech_lists).
 Убрать фразу из списка — hidden: К9 её больше не вернёт, К3 перестанет видеть сразу.
+
+29.12 (задача 97): К9 берёт только длинные (у них слова лежат в монтажном плане). У коротких слова ролика — в плане сборки на диске
+(v_work/v_plan.json); паразиты, запинки и темп по нему считает сама Студия (shorts_collect) — теми же правилами, что К9.
 """
+import datetime as dt
+import difflib
 import json
+import logging
+import os
+import re
 
 from . import config, db
+
+log = logging.getLogger('studio.speech')
+VERSION = 3
 
 
 def _j(v):
@@ -82,3 +93,81 @@ def hide(did: str, phrase: str, on: bool = True, actor: str = 'studio', ws: str 
           json.dumps(hidden, ensure_ascii=False)))
     db.audit(actor, 'speech_hide' if on else 'speech_unhide', {'direction': did, 'phrase': phrase}, ws)
     return {'ok': True, 'hidden': hidden}
+
+
+# ---------- короткие: паразиты, запинки, темп (правила — n8n/К9_Разбор_речи.js, v3) ----------
+FILLERS = [f.split() for f in ('на самом деле', 'в принципе', 'в общем', 'как бы', 'так сказать', 'скажем так', 'это самое', 'то есть', 'как говорится', 'что называется',
+                               'ну', 'вот', 'типа', 'короче', 'значит', 'собственно', 'блин', 'э', 'ээ', 'эээ', 'эм', 'мм', 'ммм')]
+NOT_AFTER = {'значит': re.compile('^(что|это|ли)$'), 'вот': re.compile('^(так|такой|такая|такие|этот|эта|это|эти|почему|зачем|где|как|что|и)$')}      # «это значит, что», «вот почему» — по делу
+REPEAT_OK = set('да нет очень ну вот так-так еще все'.split())
+_WORD = re.compile(r'[^\w-]', re.U)
+
+
+def _clean(w) -> str:
+    return _WORD.sub('', str(w or '').lower().replace('ё', 'е')).strip('-_')
+
+
+def short_words(words: list, text: str, lead: float = 0.0) -> dict:
+    """words — [[с, по, слово], …] ролика; text — сценарий. Слово, которое стоит в сценарии на этом месте, паразитом не считается."""
+    W = [(float(w[0]), float(w[1]), str(w[2])) for w in words if isinstance(w, (list, tuple)) and len(w) > 2]
+    cw = [_clean(w[2]) for w in W]
+    sc = [x for x in (_clean(t) for t in re.sub(r'\[\d+\]', ' ', str(text or '')).split()) if x]
+    said = set()
+    for m in difflib.SequenceMatcher(None, cw, sc, autojunk=False).get_matching_blocks():
+        said.update(range(m.a, m.a + m.size))
+    mins = max(.1, (W[-1][1] if W else 0) / 60)
+    near = lambda k, a, b: ' '.join(w[2] for w in W[max(0, k - a):k + b])      # noqa: E731
+    fill, count, k = [], {}, 0
+    while k < len(W):
+        for f in FILLERS:
+            n = len(f)
+            key = ' '.join(f)
+            if cw[k:k + n] != f or any(q in said for q in range(k, k + n)) or (key in NOT_AFTER and k + 1 < len(cw) and NOT_AFTER[key].match(cw[k + 1])):
+                continue
+            fill.append({'ms': int((W[k][0] + lead) * 1000), 'w': key, 'ctx': near(k, 4, n + 4)})
+            count[key] = count.get(key, 0) + 1
+            k += n - 1
+            break
+        k += 1
+    stum, k = [], 0
+    while k + 1 < len(W):
+        a, b = cw[k], cw[k + 1]
+        frag = bool(re.search(r'^(\.\.\.|…)|(\.\.\.|…)$', W[k + 1][2].strip()) or re.search(r'(\.\.\.|…)$', W[k][2].strip()))
+        rep = a == b and len(a) >= 2 and a not in REPEAT_OK and not (k in said and k + 1 in said)
+        pre = len(a) >= 2 and len(b) >= len(a) + 2 and b.startswith(a) and k not in said
+        if a and b and (frag or rep or pre):
+            stum.append({'ms': int((W[k][0] + lead) * 1000), 'text': W[k][2] + ' ' + W[k + 1][2], 'ctx': near(k, 4, 6)})
+            k += 1
+        k += 1
+    per = lambda n: round(n / mins, 2)      # noqa: E731
+    return {'minutes': round(mins, 2), 'wpm': int(round(len(W) / mins)), 'data': {
+        'version': VERSION, 'src': 'studio', 'fillers': {'n': len(fill), 'per_min': per(len(fill)), 'top': [{'w': w, 'n': n} for w, n in sorted(count.items(), key=lambda x: -x[1])[:12]], 'at': fill[:60]},
+        'stumbles': {'n': len(stum), 'per_min': per(len(stum)), 'at': stum[:40]}}}
+
+
+def shorts_collect(ws: str = config.WORKSPACE) -> int:
+    """Готовые короткие за девять дней → studio_speech. Ролик пересобрали — план новее, считаем заново; репетиции не в счёт."""
+    from . import shorts
+    if not (db.table_exists('k_episodes') and db.table_exists('studio_speech')):
+        return 0
+    n = 0
+    for r in db.q("""SELECT e.id, e.direction_id, e.created_at, e.meta->>'script_id' AS sid, e.meta->'v_result'->'intro' AS intro, s.script, sp.data->>'at' AS at
+                     FROM k_episodes e JOIN studio_directions d ON d.workspace_id = %s AND d.id = e.direction_id AND d.fx_speech_report = 'TRUE'
+                     LEFT JOIN k_episodes s ON s.id = e.meta->>'script_id' LEFT JOIN studio_speech sp ON sp.episode_id = e.id
+                     WHERE e.mode = 'vrec' AND e.status IN ('preview_ready', 'partial', 'publish_requested', 'publishing', 'published') AND e.updated_at > now() - interval '9 days'""", (ws,)):
+        f, sc = os.path.join(config.MEDIA_DIR, r['id'], 'v_work', 'v_plan.json'), r['script'] if isinstance(r['script'], dict) else {}
+        try:
+            at = str(int(os.path.getmtime(f)))
+            if at == (r['at'] or '') or shorts.is_rehearsal(sc):
+                continue
+            with open(f, encoding='utf-8') as h:
+                words = json.load(h).get('words') or []
+        except (OSError, ValueError):
+            continue
+        it = r['intro'] if isinstance(r['intro'], dict) else {}
+        x = short_words(words, ' '.join(str(g.get('text') or '') for g in sc.get('segments') or [] if isinstance(g, dict)), float(it.get('seconds') or 0) if it.get('style') in ('stamp', 'cover') else 0.0)
+        x['data']['at'] = at
+        db.x("INSERT INTO studio_speech (episode_id, direction_id, script_id, recorded_at, minutes, wpm, has_opinion, data) VALUES (%s,%s,%s,%s,%s,%s,FALSE,%s) ON CONFLICT (episode_id) DO UPDATE SET "
+             "minutes = EXCLUDED.minutes, wpm = EXCLUDED.wpm, data = EXCLUDED.data, error = ''", (r['id'], r['direction_id'], r['sid'], r['created_at'] or dt.datetime.now(dt.timezone.utc), x['minutes'], x['wpm'], db.Jsonb(x['data'])))
+        n += 1
+    return n

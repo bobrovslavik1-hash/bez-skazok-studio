@@ -777,9 +777,10 @@ def _outline(px, color='#000'):
     return ','.join('%.1fpx %.1fpx 0 %s' % (x * px, y * px, color) for x, y in pts)
 
 
-def _cover_img(cls, p, bw, tx, ty=.4):
+def _cover_img(cls, p, bw, tx, ty=.4, grow=1.0):
     """Фото в окне обложки шириной bw: увеличиваем, чтобы закрыть окно, и сдвигаем так, чтобы самое интересное место
-    (p.x, p.y — доли от сервера) встало в точку окна (tx, ty) — выше строк текста."""
+    (p.x, p.y — доли от сервера) встало в точку окна (tx, ty) — выше строк текста.
+    grow — во сколько раз можно приблизить ещё, если лицо иначе не увести в точку tx (29.12: лицо пряталось под строками)."""
     if isinstance(p, str):
         return '<div class="ph %s"><img src="%s"></div>' % (cls, e(p))
     iw, ih = max(1, int(p.get('w') or 1)), max(1, int(p.get('h') or 1))
@@ -787,6 +788,8 @@ def _cover_img(cls, p, bw, tx, ty=.4):
     k = max(bw / iw, CH / ih)
     if sy > ty:  # главное внизу кадра (огонь, толпа) — чуть приближаем, чтобы поднять его над текстом (не больше чем в 1,4 раза)
         k *= min(1.4, max(1.0, (1 - ty) / max(.05, 1 - sy) * CH / (ih * k)))
+    if grow > 1 and p.get('face') and float(p.get('x', .5)) > .05:
+        k = max(k, min(k * grow, tx * bw / (float(p.get('x', .5)) * iw)))
     w, h = iw * k, ih * k
     ox = min(0.0, max(bw - w, tx * bw - float(p.get('x', .5)) * w))
     oy = min(0.0, max(CH - h, ty * CH - sy * h))
@@ -869,7 +872,7 @@ def cover_html(d, brand):
 # Узнаваемость остаётся: шрифт Fira Sans Extra Condensed, плашка «канал | дата» цвета канала, не больше 4 слов крупно.
 # Меняются композиция и акцентный цвет. two_photos — прежняя обложка (cover_html); остальные семь — ниже.
 # Шаблон и цвет выбирает Студия (ротация «не как вчера», studio/app/cover.py); сервер только рисует.
-COVER_TEMPLATES = ('two_photos', 'main', 'three', 'number', 'quote', 'post', 'map', 'face')
+COVER_TEMPLATES = ('two_photos', 'main', 'three', 'number', 'quote', 'post', 'map', 'face', 'wide', 'circle', 'half')      # три последних — 29.12, «Обложки по очереди»
 
 # размер текста подбирает сама страница: у элемента data-max/data-min (кегль), data-w (ширина в одну строку) или data-h
 # (высота блока, перенос слов разрешён); data-group — один кегль на группу (три слова «Трёх сюжетов»). Готово — data-ready=1
@@ -1119,6 +1122,77 @@ def _cv_map(d, ac, base, badge):
     return _cover_doc(css, body)
 
 
+# ---------- 29.12 (задача 97): ещё три вида с фото — чтобы обложки не были на одно лицо ----------
+# Правила те же, что у «Обложки v2»: живое фото, две строки крупно, правый нижний угол (x > 1000, y > 590) пустой — там длительность ролика.
+def _cv_wide(d, ac, base, badge):
+    """«Кадр на весь экран»: одно фото во всю обложку, слева цветная черта, две строки одна под другой — без лент и плашек; вторая — цветом."""
+    ph = (d.get('photos') or [None])[0]
+    ln = _cv_lines(d, 2)
+    img = _cover_img('fw', ph, CW, .74, .4, 1.7) if ph else '<div class="ph fw" style="%s"></div>' % _glow(ac)
+    css = base + ('.fw{left:0;right:0}'
+                  '.shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.9) 0%,rgba(0,0,0,.66) 34%,rgba(0,0,0,.12) 66%,rgba(0,0,0,0) 100%),'
+                  'linear-gradient(0deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,0) 40%)}'
+                  '.col{position:absolute;left:48px;top:112px;bottom:84px;width:800px;display:flex;flex-direction:column;justify-content:center;gap:18px;padding-left:36px;border-left:16px solid AC}'
+                  '.a{color:#fff;width:748px;text-shadow:OUT4,0 8px 26px rgba(0,0,0,.7)}.b{color:AC;width:748px;text-shadow:OUT4,0 6px 20px rgba(0,0,0,.7)}'
+                  ).replace('AC', ac).replace('OUT4', _outline(4))
+    body = (img + '<div class="shade"></div><div class="col">'
+            + ('<div class="up a" data-max="158" data-min="60" data-h="310">%s</div>' % e(ln[0]) if ln else '')
+            + ('<div class="up b" data-max="104" data-min="46" data-h="200">%s</div>' % e(ln[1]) if len(ln) > 1 else '') + '</div>' + badge)
+    return _cover_doc(css, body)
+
+
+def _cv_circle(d, ac, base, badge):
+    """«Событие и лицо в круге»: место события на весь экран, справа в круге — человек из второй темы; строки — на чёрных полосах, без наклона."""
+    ph = [p for p in (d.get('photos') or []) if p]
+    ln = _cv_lines(d, 2)
+    img = _cover_img('fw', ph[0], CW, .36, .34) if ph else '<div class="ph fw" style="%s"></div>' % _glow(ac)
+    R = 400
+    ring = ''
+    if len(ph) > 1:
+        f = ph[1]
+        if isinstance(f, str):
+            pic = '<img src="%s" style="width:100%%;height:100%%;object-fit:cover">' % e(f)
+        else:
+            iw, ih = max(1, int(f.get('w') or 1)), max(1, int(f.get('h') or 1))
+            fit, fh = max(R / iw, R / ih), (float(f.get('face') or 0) * iw * ih * 1.35) ** .5      # лицо — около половины круга: на телефоне должно узнаваться
+            k = max(fit, min(fit * 3.2, .54 * R / fh)) if fh > 1 else fit * 1.12
+            w, h = iw * k, ih * k
+            ox = min(0.0, max(R - w, .5 * R - float(f.get('x', .5)) * w))
+            oy = min(0.0, max(R - h, .44 * R - float(f.get('y', .4)) * h))
+            pic = '<img src="%s" style="position:absolute;max-width:none;width:%.0fpx;height:%.0fpx;left:%.0fpx;top:%.0fpx">' % (e(f.get('src') or ''), w + 1, h + 1, ox, oy)
+        ring = '<div class="ring">%s</div>' % pic
+    css = base + ('.fw{left:0;right:0}'
+                  '.shade{position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.72) 0%,rgba(0,0,0,.2) 52%,rgba(0,0,0,.28) 100%)}'
+                  '.ring{position:absolute;right:58px;top:118px;width:RRpx;height:RRpx;border-radius:50%;overflow:hidden;box-shadow:0 0 0 14px AC,0 0 0 20px #0b0b0b,0 26px 60px rgba(0,0,0,.6)}'
+                  '.ring img{filter:contrast(1.08) saturate(1.1)}'
+                  '.bl{position:absolute;left:0;bottom:78px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}'
+                  '.bl div{padding:4px 30px 14px 44px;box-shadow:0 14px 36px rgba(0,0,0,.5)}'
+                  '.r1{background:#0b0b0b;border-left:18px solid AC}.r1 span{color:#fff}.r2{background:AC;border-left:18px solid #0b0b0b}.r2 span{color:INK}'
+                  ).replace('RR', str(R)).replace('AC', ac).replace('INK', cover_ink(ac))
+    body = (img + '<div class="shade"></div>' + ring + '<div class="bl">'
+            + ('<div class="r1"><span class="up one" data-max="126" data-min="52" data-w="900">%s</span></div>' % e(ln[0]) if ln else '')
+            + ('<div class="r2"><span class="up one" data-max="92" data-min="42" data-w="850">%s</span></div>' % e(ln[1]) if len(ln) > 1 else '') + '</div>' + badge)
+    return _cover_doc(css, body)
+
+
+def _cv_half(d, ac, base, badge):
+    """«Цветная половина»: справа фото, слева сплошной цвет с косым краем и строками в столбик — издалека видно, что это другой выпуск."""
+    ph = (d.get('photos') or [None])[0]
+    ln = _cv_lines(d, 2)
+    ink = cover_ink(ac)
+    img = _cover_img('ph2', ph, 760, .56, .4) if ph else '<div class="ph ph2" style="%s"></div>' % _glow(ac)
+    css = base + ('.ph2{left:520px;right:0}'
+                  '.pan{position:absolute;inset:0;background:AC;clip-path:polygon(0 0,690px 0,556px 720px,0 720px);box-shadow:inset 0 0 0 1px rgba(0,0,0,.1)}'
+                  '.pan2{position:absolute;inset:0;background:#0b0b0b;clip-path:polygon(690px 0,712px 0,578px 720px,556px 720px)}'
+                  '.col{position:absolute;left:44px;top:56px;bottom:56px;width:520px;display:flex;flex-direction:column;justify-content:center;gap:26px}'
+                  '.a{color:INK;width:540px}.b{align-self:flex-start;color:#fff;background:#0b0b0b;padding:8px 20px 14px;width:490px}'
+                  ).replace('AC', ac).replace('INK', ink)
+    body = (img + '<div class="pan"></div><div class="pan2"></div><div class="col">'
+            + ('<div class="up a" data-max="150" data-min="58" data-h="400">%s</div>' % e(ln[0]) if ln else '')
+            + ('<div class="up b" data-max="76" data-min="38" data-h="190">%s</div>' % e(ln[1]) if len(ln) > 1 else '') + '</div>' + badge)
+    return _cover_doc(css, body)
+
+
 def cover_page(d, brand):
     """Обложка нужного шаблона (d.template). Нет шаблона или он неизвестен — прежняя обложка «два фото со швом»."""
     tpl = str(d.get('template') or 'two_photos')
@@ -1128,7 +1202,7 @@ def cover_page(d, brand):
     ac = hexc(d.get('color'), bc)
     base, badge = _cover_base(bc), _cover_badge(d)
     return {'face': _cv_face, 'number': _cv_number, 'quote': _cv_quote, 'post': _cv_post, 'three': _cv_three,
-            'main': _cv_main, 'map': _cv_map}[tpl](d, ac, base, badge)
+            'main': _cv_main, 'map': _cv_map, 'wide': _cv_wide, 'circle': _cv_circle, 'half': _cv_half}[tpl](d, ac, base, badge)
 
 
 # ---------- карта-локатор (03.12): страна, точка города, название по-русски, наезд от страны к городу ----------

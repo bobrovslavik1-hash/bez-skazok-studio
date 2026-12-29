@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import ahead, alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox
+from . import ahead, alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, cuts, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox, whatworks
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -73,6 +73,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=monthpack.loop, name='month-daybook', daemon=True).start()   # фон дня для месячной статистики (10.12, fx_month_stats)
     threading.Thread(target=alerts.loop, name='alerts', daemon=True).start()   # алерты в Telegram: только срочное (10.12, Аналитик шаги 1–2, fx_alerts)
     threading.Thread(target=analyst.loop, name='month-report', daemon=True).start()
+    threading.Thread(target=whatworks.loop, name='what-works', daemon=True).start()   # 29.12: что было на экране готовых роликов — для «Что заходит»
     threading.Thread(target=comments.loop, name='comments', daemon=True).start()   # комментарии FB/Threads и тон (11.12, Аналитик шаг 6, fx_comments)
     threading.Thread(target=tgdeep.loop, name='tg-stats', daemon=True).start()
     threading.Thread(target=competitors.loop, name='competitors', daemon=True).start()   # чужие каналы раз в сутки после 05:00 (11.12, Аналитик шаг 8, fx_competitors)   # Telegram-канал подробно раз в сутки (11.12, Аналитик шаг 7, fx_tg_stats)
@@ -252,6 +253,12 @@ def appearance_photo(user=Depends(auth.current_user)):
 def stats_overview(user=Depends(auth.current_user)):
     """Статистика: направления с опубликованными выпусками и итогами по числам."""
     return _src_errors(stats.directions, user['workspace_id'])
+
+
+@app.get('/api/whatworks')
+def whatworks_page(direction: str = 'news', days: int = 60, user=Depends(auth.current_user)):
+    """(29.12) «Что заходит»: признаки выпусков против результатов и что было на экране, когда уходили. Считает код, кэш 6 часов."""
+    return _src_errors(whatworks.build, direction or 'news', user['workspace_id'], max(30, min(180, days)))
 
 
 @app.get('/api/mainstats')
@@ -801,6 +808,10 @@ async def stats_ingest(request: Request):
         try:
             if it.get('kind') == 'early':   # (10.12, Аналитик шаг 2) n8n «К8-Б»: ранние просмотры YouTube каждые 15 мин
                 peers.ingest_early(it, config.WORKSPACE)
+                ok += 1
+                continue
+            if it.get('kind') == 'cut':   # (29.12) n8n «К8»: нарезки из длинных — раз в час, 45 дней
+                cuts.ingest(it, config.WORKSPACE)
                 ok += 1
                 continue
             if it.get('kind') == 'comments':   # (11.12, Аналитик шаг 6) n8n «К8-К»: комментарии YouTube раз в 6 ч

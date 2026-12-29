@@ -93,7 +93,7 @@ assert app.cover_slots([[]], EP) == [None]
 print('места для фото: ок')
 
 
-# 4) все 8 шаблонов через /cover + 409, когда данных нет
+# 4) все шаблоны через /cover + 409, когда данных нет
 class Req:
     def __init__(self, b):
         self.b = b
@@ -114,6 +114,11 @@ CASES = {
                        'highlight': 'дефицит ударных дронов'}),
     'map': dict(B, template='map', color='#1E6FFF', lines=['США проверяют воздух'], map=mp),
 }
+CASES.update({   # 29.12 «Обложки по очереди»: ещё три вида
+    'wide': dict(B, template='wide', color='#00C2E0', lines=['12 погибших за сутки', 'Отсрочки после 25'], slots=[[photos[4]]], v2=True),
+    'circle': dict(B, template='circle', color='#E53935', lines=['Удар по Рязанскому НПЗ', 'Трамп: 24 часа'], slots=[[photos[2]], [photos[0], photos[4]]], v2=True),
+    'half': dict(B, template='half', color='#FFD60A', lines=['197 дронов за ночь', 'Бронь за 1% в армию'], slots=[[photos[0]]], v2=True),
+})
 if os.path.isfile(raw):
     CASES['face'] = dict(B, template='face', color='#FFD60A', lines=['50 литров', 'и не больше'])
 
@@ -150,6 +155,24 @@ async def main():
     bright = max(Image.open(res['path']).convert('L').crop(zone).getdata())
     assert bright < 110, ('main v2: яркость в углу длительности', bright)
     print('угол длительности, «Главное» v2: пусто (яркость %d)' % bright)
+    # 29.12: три новых вида — тоже с пустым углом; самые длинные строки (20 знаков) и тёмное фото: светлыми в углу могут быть только буквы
+    dark2 = os.path.join(ins, 'dark2.jpg')
+    Image.new('RGB', (1600, 900), (9, 9, 12)).save(dark2)
+    for name, col in (('wide', '#FFD60A'), ('half', '#1E6FFF')):
+        res = await app.cover(Req(dict(B, template=name, color=col, lines=long2, slots=[[dark2]], v2=True, preview='zone_' + name)))
+        bright = max(Image.open(res['path']).convert('L').crop(zone).getdata())
+        assert bright < 110, (name, 'яркость в углу длительности', bright)
+        print('угол длительности, «%s»: пусто (яркость %d)' % (name, bright))
+    # «Событие и лицо в круге»: в круг идёт снимок с лицом, даже если он не первый; лицо только у события — снимки меняются местами; лиц нет — 409
+    res = await app.cover(Req(dict(CASES['circle'], preview='c1')))
+    assert [os.path.basename(x) for x in res['used']] == ['photo_2.jpg', 'photo_4.jpg'], res['used']
+    res = await app.cover(Req(dict(CASES['circle'], slots=[[photos[4]], [photos[0]]], preview='c2')))
+    assert [os.path.basename(x) for x in res['used']] == ['photo_0.jpg', 'photo_4.jpg'], res['used']
+    r = await app.cover(Req(dict(CASES['circle'], slots=[[photos[2]], [photos[0]]], preview='c3')))
+    assert getattr(r, 'status_code', 0) == 409, r
+    im = Image.open((await app.cover(Req(dict(CASES['circle'], slots=[[dark2], [photos[4]]], lines=long2, preview='c4'))))['path']).convert('L')
+    assert max(im.crop(zone).getdata()) < 110, 'круг: текст или круг заходят под длительность'
+    print('круг: лицо на месте, без лица — 409, угол пустой')
     for name in ('two_photos', 'main', 'number'):   # v2 рисуется у всех трёх шаблонов с фото
         body = dict(CASES[name], v2=True, preview='v2_' + name)
         if name == 'two_photos':

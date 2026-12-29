@@ -553,6 +553,13 @@ UPDATE studio_directions SET fx_cover_v2 = 'FALSE' WHERE fx_cover_v2 IS NULL;
 UPDATE studio_directions SET fx_cover_v2 = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_v2_1812');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_v2_1812', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 29.12, задача 97 «Обложки по очереди» (Алекс 29.12: обложки длинных «в одинаковом визуальном формате»): поверх «Обложки v2» — шесть видов
+-- с живым фото по кругу, цвет ленты не как у двух прошлых. Вкл. у новостей один раз; откат — выключить (снова «два фото» с красной лентой)
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cover_mix TEXT;
+UPDATE studio_directions SET fx_cover_mix = 'FALSE' WHERE fx_cover_mix IS NULL;
+UPDATE studio_directions SET fx_cover_mix = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_mix_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_mix_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 57 «Ведущий крупно, вставка в углу» (Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи — маленькой карточкой
 -- справа сверху, ведущий на весь кадр (К5 «Монтажный план» layout 'corner', сервер монтажа). Вкл. у новостей один раз
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_corner TEXT;

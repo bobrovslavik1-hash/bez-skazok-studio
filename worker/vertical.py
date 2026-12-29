@@ -1909,6 +1909,21 @@ def final_look(out, segs, hmap, add, busy, ear_job):
     return dict(res, secs=round(time.time() - t0, 1))
 
 
+def screen_note(folder, rows, secs):
+    """29.12 (задача 97): что и когда стояло на экране готового ролика — [[с, по, вид, сцена, метка], …] в out/screen.json. По нему Студия
+    считает, под какими вставками зрители уходят, а под какими остаются (studio/app/whatworks.py). Не записалось — ролику всё равно."""
+    try:
+        p = os.path.join(folder, 'screen.json')
+        on_ = [[round(float(a), 2), round(float(b), 2), str(k or ''), str(sc or ''), str(m or '')] for a, b, k, sc, m in rows if float(b) > float(a)]
+        with open(p + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump({'v': 1, 'len': round(float(secs), 2), 'on': sorted(on_)}, f, ensure_ascii=False)
+        os.replace(p + '.tmp', p)
+        return len(on_)
+    except Exception as e:  # noqa
+        print('что было на экране, не записалось:', str(e)[:200], flush=True)
+        return 0
+
+
 def render(plan, work, out, vf_pre='', progress=None):
     """Монтажный план → готовый ролик 1080×1920. Возвращает итог: длина, проверка плана, сколько сегментов, время сборки."""
     import time
@@ -2135,6 +2150,12 @@ def render(plan, work, out, vf_pre='', progress=None):
     sh(['ffmpeg', '-y', '-v', 'error', '-i', video, '-i', audio, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', '%.3f' % total,
         '-movflags', '+faststart', out])
     fin = probe(out)
+    try:
+        lead = float((intro_res or {}).get('seconds') or 0) if (intro_res or {}).get('style') in ('stamp', 'cover') else 0.0
+        screen_note(os.path.dirname(out), [(s['t0'] + lead, s['t1'] + lead, 'scene' if i.get('scene') else i.get('kind'), i.get('scene'), i.get('marker')) for s in segs for i in [s.get('insert')] if i]
+                    + [(float(x['t0']) + lead, float(x['t0']) + lead + 1.0, 'chapter', '', '') for x in (plan.get('stories') or [])[1:] if x.get('t0') is not None], fin['duration'])
+    except Exception as e:  # noqa — статистика подождёт, ролик готов
+        print('что было на экране, не собралось:', str(e)[:200], flush=True)
     seen = None
     if LOOK and plan.get('audio') != 'host':
         try:

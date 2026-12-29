@@ -1389,18 +1389,24 @@ def _cover_dict(im, path=None, sharpen=True, h=None, point=None):
         im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=70, threshold=2))
     buf = io.BytesIO()
     im.save(buf, 'JPEG', quality=90)
+    f = None
     if point is None:
         f = face_info(im)
         point = (f[0], f[1]) if f else salient(im)
     return {'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height,
-            'x': point[0], 'y': point[1], 'path': path, 'hash': h or dhash(im)}
+            'x': point[0], 'y': point[1], 'path': path, 'hash': h or dhash(im), 'face': f[2] if f else 0}      # face — доля кадра под лицом (29.12, «Событие и лицо в круге»)
 
 
-def cover_slots(slots, ep, avoid=None):
+RING_FACE = .008   # лицо занимает не меньше этой доли снимка — тогда в круге его видно (29.12)
+
+
+def cover_slots(slots, ep, avoid=None, face=None):
     """Фото по местам шаблона (главное фото, фото к цифре или цитате, три полосы «Трёх сюжетов»): slots — для каждого места
     список снимков по порядку (первым — что выбрал Claude, дальше — снимки того же сюжета). На место идёт первый живой снимок
     (не картинка с текстом, не флаг), не похожий на фото прошлых обложек и на уже взятые; нет такого — первый, что открылся.
-    Место без снимков — None (шаблон нарисует там тёмный фон со свечением)."""
+    Место без снимков — None (шаблон нарисует там тёмный фон со свечением).
+    face — номер места, где нужно лицо (29.12, «Событие и лицо в круге»): туда идёт первый живой снимок с лицом; на остальные
+    места — по возможности снимок без крупного лица (фон под строками)."""
     root = os.path.realpath(MEDIA)
     tmp, cache, out, used, hs = [], {}, [], set(), list(avoid or [])
 
@@ -1414,8 +1420,8 @@ def cover_slots(slots, ep, avoid=None):
                 cache[p] = None
         return cache[p]
     try:
-        for lst in slots:
-            best = first = None
+        for n, lst in enumerate(slots):
+            best = first = live = None
             for p in [x for x in (lst or []) if isinstance(x, str)][:12]:
                 if p in used:
                     continue
@@ -1425,9 +1431,12 @@ def cover_slots(slots, ep, avoid=None):
                 first = first or it
                 if it['q']['graphic'] or similar_photo(it['h'], hs):
                     continue
+                if face is not None and (it['q']['face'] >= RING_FACE) != (n == face):   # в круг — с лицом, фоном — без
+                    live = live or it
+                    continue
                 best = it
                 break
-            pick = best or first
+            pick = best or live or first
             if pick:
                 used.add(pick['path'])
                 hs.append(pick['h'])
@@ -1625,10 +1634,17 @@ async def cover(req: Request):
         if not f:
             return JSONResponse({'error': 'no_map', 'message': 'нет готовой карты-вставки'}, status_code=409)
         imgs = [f]
-    elif tpl in ('main', 'number', 'quote', 'three'):
+    elif tpl in ('main', 'number', 'quote', 'three', 'wide', 'circle', 'half'):
         slots = [x for x in (b.get('slots') or []) if isinstance(x, list)][:3]
-        imgs = await bg(cover_slots, slots, ep, avoid) if slots else []
-        if sum(1 for x in imgs if x) < {'three': 3, 'main': 1}.get(tpl, 0):
+        imgs = await bg(cover_slots, slots, ep, avoid, 1 if tpl == 'circle' else None) if slots else []
+        if tpl == 'circle' and len([x for x in imgs if x]) > 1:      # 29.12: в круге — лицо; лицо только на первом снимке — меняем местами
+            a, b2 = [x for x in imgs if x][:2]
+            if a['face'] >= RING_FACE > b2['face']:
+                a, b2 = b2, a
+            if b2['face'] < RING_FACE:
+                return JSONResponse({'error': 'no_face', 'message': 'нет фото с лицом для круга'}, status_code=409)
+            imgs = [a, b2]
+        if sum(1 for x in imgs if x) < {'three': 3, 'main': 1, 'wide': 1, 'half': 1, 'circle': 2}.get(tpl, 0):
             return JSONResponse({'error': 'no_photos', 'message': 'не хватает фото для шаблона'}, status_code=409)
         if tpl != 'three':
             imgs = [x for x in imgs if x]
@@ -5736,6 +5752,10 @@ def do_render(ep, edl):
         shorts.append({'name': name, 'url': pub(path)})
     t_sh = int(time.time() - t_sh)
     dur = probe(final)['duration']
+    try:      # 29.12 (задача 97): что и когда было на экране — для статистики «Что заходит»
+        vertical.screen_note(out, [(float(i['at_ms']) / 1000, (float(i['at_ms']) + float(i.get('dur_ms') or 0)) / 1000, i.get('kind'), i.get('scene'), i.get('marker')) for i in ins if i.get('at_ms') is not None], dur)
+    except Exception as e:  # noqa — нет модуля или времени вставки: ролик готов и без этого
+        print('что было на экране, не собралось:', str(e)[:200], flush=True)
     thumb = os.path.join(out, 'thumb.jpg')
     sh(['ffmpeg', '-y', '-v', 'error', '-ss', '%.2f' % max(0.5, dur * 0.1), '-i', final, '-frames:v', '1', '-vf', 'scale=1280:-2', thumb])
     fc = None
@@ -7628,7 +7648,7 @@ async def vertical_preset():
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'skip_story', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'cover_mix', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'skip_story', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('hop',) if (hop is not None and hop.ready()) else ('hop_missing',)) + (('smart_sound',) if mix is not None and np is not None else ()) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \

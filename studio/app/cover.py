@@ -57,6 +57,10 @@ TEMPLATES = {
     'post': {'name': 'Скрин поста', 'colors': ['red', 'orange'], 'labels': ['Заголовок над постом', 'Фраза из поста — подсветится']},
     'map': {'name': 'Карта', 'colors': ['blue', 'red', 'violet'], 'labels': ['Надпись на ленте', 'Строка над лентой — можно пусто']},
     'face': {'name': 'Лицо ведущего', 'colors': ['yellow', 'cyan', 'orange'], 'labels': ['Крупно', 'Мельче']},
+    # 29.12, «Обложки по очереди»: ещё три вида с живым фото
+    'wide': {'name': 'Кадр на весь экран', 'colors': ['yellow', 'cyan', 'orange'], 'labels': ['Главная строка', 'Вторая строка — цветом']},
+    'circle': {'name': 'Событие и лицо в круге', 'colors': ['red', 'yellow', 'blue'], 'labels': ['Строка о событии', 'Строка о человеке в круге']},
+    'half': {'name': 'Цветная половина', 'colors': ['yellow', 'blue', 'red'], 'labels': ['Главная строка', 'Вторая строка']},
 }
 COLORS = {'red': ('#E53935', 'красный'), 'yellow': ('#FFD60A', 'жёлтый'), 'orange': ('#FF7A1A', 'оранжевый'), 'blue': ('#1E6FFF', 'синий'),
           'cyan': ('#00C2E0', 'бирюзовый'), 'violet': ('#8E44FF', 'фиолетовый'), 'white': ('#FFFFFF', 'белый')}
@@ -72,8 +76,29 @@ V2_TEMPLATES = ('two_photos', 'main', 'number')
 V2_COLORS = {'two_photos': 'red', 'main': 'yellow', 'number': 'red'}
 
 
+# ---------- 29.12 «Обложки по очереди» (переключатель fx_cover_mix, задача 97) ----------
+# Алекс 29.12: «заставки на длинные видео … в одинаковом визуальном формате. Это мне … не нравится». Причина — правило v2 от 18.12: всегда «два
+# фото» и всегда красная лента; все 7 обложек с 18.12 вышли одинаковыми, а первый день от этого не вырос (медиана 74 против 73 у других шаблонов).
+# Теперь шесть видов идут по очереди: чаще — тот, которого давно не было, поровну и вперемешку (иначе вид прилип бы к дню недели и сравнение
+# видов врало бы), не как у двух прошлых; цвет ленты — тоже не как у двух прошлых. От v2 остаётся: живое фото, две строки до 20 знаков,
+# пустой правый нижний угол, плашка канала. Через 20 дней у каждого вида 3–4 выпуска — «Месяц» и отчёт показывают, какой кликают чаще.
+MIX_TEMPLATES = ('two_photos', 'wide', 'circle', 'half', 'main', 'number')
+MIX_COLORS = {'two_photos': ['red', 'blue', 'orange', 'yellow'], 'wide': ['yellow', 'cyan', 'orange'], 'circle': ['red', 'yellow', 'blue'],
+              'half': ['yellow', 'blue', 'red'], 'main': ['yellow', 'orange', 'red'], 'number': ['orange', 'yellow', 'cyan', 'red']}
+
+
+def name_ru(t: str) -> str:
+    """Вид обложки по-русски — для бота и отчётов («wide» → «Кадр на весь экран»)."""
+    return (TEMPLATES.get(str(t or '')) or {}).get('name') or str(t or '')
+
+
 def v2_on(d: dict) -> bool:
     return str((d or {}).get('fx_cover_v2') or 'FALSE').upper() == 'TRUE'
+
+
+def mix_on(d: dict) -> bool:
+    """«Обложки по очереди» — поверх «Обложки v2» (без неё — ротация 08.12, она и так разная)."""
+    return v2_on(d) and str((d or {}).get('fx_cover_mix') or 'FALSE').upper() == 'TRUE'
 
 
 def _ep(eid: str) -> dict:
@@ -199,15 +224,15 @@ def same_topic(a, b) -> bool:
     return bool(A and B) and len(A & B) >= max(1, round(min(len(A), len(B)) / 2))
 
 
-def history(r: dict) -> list:
-    """Последние обложки направления (до 5, по одной на сценарий, сделанные раньше этого выпуска): шаблон, цвет, тема 1-й строки,
+def history(r: dict, n: int = 5) -> list:
+    """Последние обложки направления (до n, по одной на сценарий, сделанные раньше этого выпуска): шаблон, цвет, тема 1-й строки,
     отпечатки фото. Обложки до ротации — «два фото со швом» цвета канала."""
     if not db.table_exists('k_episodes'):
         return []
     sid = str((r.get('meta') or {}).get('script_id') or '')
     rows = db.q("""SELECT id, meta->'cover' AS cover, COALESCE(meta->>'script_id', id) AS sid FROM k_episodes
                    WHERE direction_id = %s AND id <> %s AND COALESCE(meta->>'script_id', '') <> %s AND meta ? 'cover'
-                     AND status = ANY(%s) AND created_at < %s ORDER BY created_at DESC LIMIT 40""",
+                     AND status = ANY(%s) AND created_at < %s ORDER BY created_at DESC LIMIT 60""",
                 (r.get('direction_id'), r['id'], sid or '—', list(HIST_STATUS), r.get('created_at') or dt.datetime.now(dt.timezone.utc)))
     out, seen = [], set()
     for x in rows:
@@ -220,7 +245,7 @@ def history(r: dict) -> list:
                     'color': c.get('color') if c.get('color') in COLORS else ('red' if tpl == 'two_photos' else ''),
                     'topic': str(c.get('topic') or (c.get('lines') or [''])[0] or '')[:160],
                     'hashes': [h for h in (c.get('hashes') or []) if isinstance(h, str)][:3]})
-        if len(out) >= 5:
+        if len(out) >= n:
             break
     return out
 
@@ -335,6 +360,14 @@ def _checker(ins, cands, host):
             elif t == 'main':
                 c['slots'] = [_pool(cands, ' '.join(ln[:2]), ph[:1])]
             return c
+        if t in ('wide', 'half', 'circle'):   # 29.12: те же две строки; снимок — к первой, в круг — человек из второй
+            if not ln:
+                return None
+            two = ln[1] if len(ln) > 1 else ln[0]
+            slots = [_pool(cands, ln[0], ph[:1])]
+            if t == 'circle':
+                slots.append(list(dict.fromkeys(_pool(cands, two, ph[1:2]) + [x['path'] for x in ins.get('person') or [] if _names(x['person']) & _toks(two)])))
+            return dict(c, lines=[x[:40] for x in ln[:2]], slots=slots, topic=ln[0])
         if t == 'three':
             if len(ln) < 3:
                 return None
@@ -406,11 +439,27 @@ def variants(r: dict, d: dict, p: dict, ins: dict, cands: list) -> list:
                         'w': .7, 'src': 'code'})
     if v2_on(d):   # v2: только шаблоны с фото; «главное» и «цифра» — только если к ним нашёлся снимок
         out = [c for c in out if c['template'] in V2_TEMPLATES and (c['template'] == 'two_photos' or any((c.get('slots') or [[]])[0]))]
+    if mix_on(d):   # 29.12: ещё три вида — из тех же строк и снимков, что Claude выбрал для «двух фото»
+        two = max((c for c in out if c['template'] == 'two_photos'), key=lambda c: c['w'], default=None)
+        if two:
+            for t in ('wide', 'circle', 'half'):
+                c = check({'template': t, 'lines': two['lines'], 'photos': two.get('photos') or [x['marker'] for x in p['photos']]})
+                if c and not c['slots'][0]:      # к первой строке снимок не нашёлся — любой живой снимок выпуска, первые — ближе к теме
+                    c['slots'][0] = [x['path'] for x in p['pool'] if x['kind'] == 'source_media'][:8]
+                if c and all(c['slots']):
+                    out.append(dict(c, w=1.0, src=two['src']))
+            out = [dict(c, lines=two['lines'][:2]) if c['template'] == 'main' and len(c.get('lines') or []) < 2 else c for c in out]
     best = {}
     for c in out:
         if c['template'] not in best or c['w'] > best[c['template']]['w']:
             best[c['template']] = c
     ed = cv.get('edits') if isinstance(cv.get('edits'), dict) else {}
+    if mix_on(d) and ed:   # 29.12: строки у пяти видов одни и те же — правка на одном действует и на остальных («Другой шаблон» не вернёт ошибку)
+        two = ('two_photos', 'wide', 'circle', 'half', 'main')
+        cur = str((meta.get('cover') if isinstance(meta.get('cover'), dict) else {}).get('template') or '')
+        base_ed = next((ed[t] for t in (cur, *two) if t in two and isinstance(ed.get(t), list) and any(_cl(x) for x in ed[t])), None)
+        if base_ed:
+            ed = dict({t: base_ed for t in two}, **ed)
     for t, e in ed.items():   # человек поправил строки шаблона — его слова главнее (проверки «дословно» для него нет)
         if t in best and isinstance(e, list) and any(_cl(x) for x in e):
             c = check(dict(best[t], lines=e, photos=best[t].get('photos') or []), human=True)
@@ -455,8 +504,31 @@ def order(r: dict, cand: list, hist: list, tired: list, v2: bool = False) -> lis
     return out
 
 
-def pick_color(r: dict, tpl: str, hist: list, v2: bool = False) -> str:
-    """Цвет шаблона: случайный из его палитры, но не как у последней обложки. v2 — всегда один (узнаваемость серии)."""
+def mix_order(r: dict, cand: list, hist: list, tired: list) -> list:
+    """«Обложки по очереди» (29.12): первым — вид, которого среди 12 последних обложек меньше всего (поровну — случайно, случай свой у выпуска:
+    иначе вид прилип бы к дню недели), вчерашний и позавчерашний — последними. «Усталая» тема, как везде, в самый конец.
+    level: 0 — можно, 2 и 3 — такой вид был позавчера и вчера, 4 — «усталая» тема."""
+    seq = [h['template'] for h in hist]
+    rnd = random.Random(int(hashlib.sha1((str(r['id']) + 'mix').encode()).hexdigest()[:8], 16))
+    luck = {t: rnd.random() for t in MIX_TEMPLATES}
+
+    def key(c):
+        t = c['template']
+        lv = 3 if t in seq[:1] else 2 if t in seq[:2] else 0
+        c['level'] = 4 if any(same_topic(c['topic'], x) for x in tired) else lv
+        return c['level'] == 4, lv, seq.count(t), luck.get(t, 1)
+    return sorted(cand, key=key)
+
+
+def pick_color(r: dict, tpl: str, hist: list, v2: bool = False, mix: bool = False) -> str:
+    """Цвет шаблона: случайный из его палитры, но не как у последней обложки. v2 — всегда один (узнаваемость серии); mix (29.12) — не как у двух
+    последних, из остальных — тот, которого не было дольше всех."""
+    if mix and tpl in MIX_COLORS:
+        last = [h['color'] for h in hist]
+        ago = {c: last.index(c) if c in last else 99 for c in MIX_COLORS[tpl]}
+        top = max(ago.values())
+        opts = [c for c in MIX_COLORS[tpl] if ago[c] == top]
+        return opts[random.Random(int(hashlib.sha1((str(r['id']) + tpl).encode()).hexdigest()[:8], 16)).randrange(len(opts))]
     if v2 and tpl in V2_COLORS:
         return V2_COLORS[tpl]
     rnd = random.Random(int(hashlib.sha1((str(r['id']) + tpl).encode()).hexdigest()[:8], 16))
@@ -470,13 +542,17 @@ def choose(r: dict, d: dict) -> dict:
     p = _plan(r, 0)
     cands = candidates(r)
     ins = inserts(r)
-    hist = history(r)
+    mix = mix_on(d) and worker_templates('cover_mix')   # сервер монтажа обновляется, когда свободен: старый новых видов не знает
+    if not mix and mix_on(d):
+        d = dict(d, fx_cover_mix='FALSE')
+    hist = history(r, 12 if mix else 5)
     mem = _script(r).get('memory')
     mem = mem if isinstance(mem, dict) else {}
     tired = [str(t) for t in (mem.get('fatigue') or []) if t] + \
         [str(x.get('title')) for x in (mem.get('stories') or []) if isinstance(x, dict) and x.get('fat') and x.get('title')]
-    return {'order': order(r, variants(r, d, p, ins, cands), hist, tired, v2_on(d)), 'hist': hist, 'plan': p, 'cands': cands, 'ins': ins,
-            'v2': v2_on(d)}
+    cand = variants(r, d, p, ins, cands)
+    return {'order': mix_order(r, cand, hist, tired) if mix else order(r, cand, hist, tired, v2_on(d)), 'hist': hist, 'plan': p, 'cands': cands,
+            'ins': ins, 'v2': v2_on(d), 'mix': mix}
 
 
 def _date_short(r: dict) -> str:
@@ -502,7 +578,7 @@ def _body(r: dict, d: dict, c: dict, ch: dict, sh: int, b64: bool = False, previ
         body.update(photos=[x['path'] for x in ph], lines=ln[:2], quote=ch['plan']['quote'] if c.get('src') == 'code' else '')
         if str(d.get('fx_cover_pick') if d.get('fx_cover_pick') is not None else 'FALSE').upper() == 'TRUE' and not sh:
             body['pool'] = [x['path'] for x in ch['plan']['pool']]
-    elif tpl in ('main', 'number', 'quote', 'three'):
+    elif tpl in ('main', 'number', 'quote', 'three', 'wide', 'circle', 'half'):
         slots = [list(x) for x in (c.get('slots') or [])]
         if sh:
             slots = [x[sh % len(x):] + x[:sh % len(x)] if x else x for x in slots]
@@ -524,21 +600,21 @@ def _body(r: dict, d: dict, c: dict, ch: dict, sh: int, b64: bool = False, previ
     return body
 
 
-_FEAT = {'at': 0.0, 'ok': False}
+_FEAT = {'at': 0.0, 'has': []}
 
 
-def worker_templates() -> bool:
-    """Умеет ли сервер монтажа шаблоны обложки (features: cover_templates). Сервер пересобирается, когда свободен, — до этого
-    Студия рисует прежнюю обложку, а не просит у старого сервера то, чего он не знает. Ответ помним 5 минут."""
+def worker_templates(name: str = 'cover_templates') -> bool:
+    """Умеет ли сервер монтажа шаблоны обложки (features: cover_templates; cover_mix — три вида от 29.12). Сервер пересобирается, когда свободен, —
+    до этого Студия рисует прежнюю обложку, а не просит у старого сервера то, чего он не знает. Ответ помним 5 минут."""
     now = time.time()
     if now - _FEAT['at'] > 300:
         try:
             h = httpx.get(config.WORKER_URL + '/health', headers={'X-Worker-Key': config.WORKER_KEY}, timeout=6).json()
-            _FEAT['ok'] = 'cover_templates' in (h.get('features') or [])
+            _FEAT['has'] = [str(x) for x in (h.get('features') or [])]
         except (httpx.HTTPError, ValueError, AttributeError):
-            _FEAT['ok'] = False
+            _FEAT['has'] = []
         _FEAT['at'] = now
-    return _FEAT['ok']
+    return name in _FEAT['has']
 
 
 def _post_worker(body: dict) -> tuple:
@@ -569,7 +645,7 @@ def _render_rot(r: dict, d: dict, old: dict, sh: int, step, actor: str, b64: boo
     for i in range(len(od)):
         j = (k + i) % len(od)
         c = od[j]
-        c['color'] = pick_color(r, c['template'], ch['hist'], ch.get('v2', False))
+        c['color'] = pick_color(r, c['template'], ch['hist'], ch.get('v2', False), ch.get('mix', False))
         code, res = _post_worker(_body(r, d, c, ch, sh, b64))
         if code == 409:
             errs.append(f"{TEMPLATES[c['template']]['name']}: {res.get('message') or res.get('error') or 'нет данных'}")
@@ -624,7 +700,7 @@ def preview(eid: str, template: str = '', lines: list | None = None, marker: str
         c = next((x for x in ch['order'] if x['template'] == template), None)
         if not c:
             raise CoverError(f'У выпуска нет данных для шаблона «{TEMPLATES[template]["name"]}»')
-    c['color'] = color if color in COLORS else pick_color(r, template, ch['hist'], ch.get('v2', False))
+    c['color'] = color if color in COLORS else pick_color(r, template, ch['hist'], ch.get('v2', False), ch.get('mix', False))
     code, res = _post_worker(_body(r, d, c, ch, 0, preview='pv_' + template))
     if code != 200:
         raise CoverError(res.get('message') or f'сервер монтажа ответил {code}')
@@ -649,7 +725,7 @@ def alternatives(eid: str, ws: str = config.WORKSPACE, actor: str = 'owner') -> 
         for c in [x for x in ch['order'] if x['template'] != cov.get('template')]:
             if len(files) >= 2:
                 break
-            c['color'] = pick_color(r, c['template'], ch['hist'], ch.get('v2', False))
+            c['color'] = pick_color(r, c['template'], ch['hist'], ch.get('v2', False), ch.get('mix', False))
             code, res = _post_worker(_body(r, d, c, ch, 0, preview='alt%d' % (len(files) + 1)))
             if code == 200 and res.get('template') == c['template']:
                 files.append({'template': c['template'], 'name': TEMPLATES[c['template']]['name'], 'color': c['color'],
@@ -800,7 +876,7 @@ def view(r: dict, ws: str = config.WORKSPACE) -> dict:
             'rotation': rotation_on(_dir(r, ws)), 'template': tpl if cov.get('at') else '', 'template_name': TEMPLATES[tpl]['name'],
             'color': cov.get('color') or '', 'color_name': COLORS.get(cov.get('color') or '', ('', ''))[1], 'lines': cov.get('lines') or [],
             'labels': TEMPLATES[tpl]['labels'], 'n': int(cov.get('n') or 0), 'alts': cov.get('alts') or [],
-            'uses_photos': tpl in ('two_photos', 'main', 'number', 'quote', 'three', 'face')}
+            'uses_photos': tpl in ('two_photos', 'main', 'number', 'quote', 'three', 'face', 'wide', 'circle', 'half')}
 
 
 def loop() -> None:

@@ -162,7 +162,7 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
     dur = _f(duration) or 0
     if not dur:
         st = meta.get('stats') if isinstance(meta.get('stats'), dict) else {}
-        dur = (_f(st.get('total_ms')) or 0) / 1000.0
+        dur = (_f(st.get('total_ms')) or 0) / 1000.0 or _f((meta.get('v_result') or {}).get('duration') if isinstance(meta.get('v_result'), dict) else None) or 0   # короткие: длина — в итоге сборки (29.12)
     pts = []
     for i, p in enumerate(curve or []):
         x, r = _f(p[0]), _f(p[1])
@@ -192,8 +192,8 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
 
     tl = Timeline(edl)
     words = _words(edl)
-    ins = _inserts(edl, tl)
-    chs = chapters(meta.get('chapters_text'))
+    ins = _inserts(edl, tl) or [(float(x[0]), float(x[1]), str(x[2]), str(x[3]) if len(x) > 3 else '') for x in (meta.get('screen') or []) if isinstance(x, list) and len(x) > 2 and x[2] not in ('stinger', 'chapter')]
+    chs = chapters(meta.get('chapters_text')) or chapters(((meta.get('vpub') or {}).get('youtube') or {}).get('description') if isinstance(meta.get('vpub'), dict) else '')   # у коротких темы — в описании
     yt_words = words   # уже время YouTube
     # (11.12, шаг 10, часть 0) тембр и подача голоса: ряд по секундам из meta.voice, вклейки — не голос ведущего
     vraw = meta.get('voice') if isinstance(meta.get('voice'), dict) else {}

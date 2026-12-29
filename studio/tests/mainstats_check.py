@@ -25,7 +25,10 @@ def check(cond, msg, extra=''):
     fails += 0 if cond else 1
 
 
-for t in ('studio_stats_yt', 'studio_stats_daily', 'studio_stats_eps', 'studio_stats', 'k_episodes'):
+from app import cuts as _cuts, peers as _peers  # noqa: E402
+_cuts.ensure()
+_peers.ensure()
+for t in ('studio_stats_yt', 'studio_stats_daily', 'studio_stats_eps', 'studio_stats', 'studio_stats_early', 'studio_stats_cuts', 'studio_stats_cuts_daily', 'k_episodes'):
     db.x(f'TRUNCATE {t} CASCADE')
 shorts.ensure()
 db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'news', 'Без сказок — новости') ON CONFLICT DO NOTHING")
@@ -104,6 +107,56 @@ check(by['views']['v'] == st.median([1900, 2100, 2500]) and 'Facebook 1,0 тыс
 check(by['pct']['v'] == st.median([63, 69, 71, 75]) and 'Facebook 50 %' in by['pct']['sub'], 'досмотр: YouTube и Facebook', by['pct'])
 check(by['coms']['v'] and 'у длинных' in by['coms']['sub'] and by['clicks']['v'] is None and 'выключен' in by['clicks']['sub'], 'комментарии против длинных; переходы не считаются — сказано', (by['coms'], by['clicks']))
 check(any('Досматривают' in x for x in r['say']) and any('Без короткого' in x for x in r['say']), 'выводы коротких', r['say'])
+
+# ---------- длинные, короткие и нарезки вместе (29.12, cuts.py) ----------
+from app import cuts, stats  # noqa: E402
+D0, D1 = T - dt.timedelta(days=29), T
+LONG = [e for e in db.q("SELECT id, meta FROM k_episodes WHERE direction_id = 'news' ORDER BY created_at DESC") if e['id'] in {x['id'] for x in ms._rows('news', D0, 'main')}]
+r0 = ms.together(D0, D1)
+nl, ns = (db.q1("SELECT count(*) AS n, coalesce(sum(s.views), 0)::int AS v, coalesce(sum(s.comments), 0)::int AS c FROM k_episodes e JOIN studio_stats s ON s.episode_id = e.id "
+                "WHERE e.direction_id = %s AND e.id = ANY(%s)", (d, [x['id'] for x in ms._rows(d, D0, 'main')])) for d in ('news', 'short_day'))
+R = {x['key']: x for x in r0['rows']}
+check(R['long']['views'] == nl['v'] and R['short']['views'] == ns['v'] and R['all']['views'] == nl['v'] + ns['v'] and R['all']['comments'] == nl['c'] + ns['c'], 'вместе: длинные плюс короткие, YouTube и Facebook',
+      (R['long'], nl, R['short'], ns))
+check(R['cuts']['n'] == 0 and r0['closed'] == 0 and r0['cut_median'] is None and len(r0['days']) == len({x['day'] for d in ('news', 'short_day') for x in ms._rows(d, D0, 'main')}), 'нарезок ещё нет — нули, дни — по выпускам', r0['days'][:1])
+a, b = LONG[0], LONG[1]
+for e, sh in ((a, {'short_1': 'CutA1', 'short_2': 'CutA2', 'short_3': 'CutA3'}), (b, {'short_1': 'CutB1'})):
+    m_ = dict(e['meta'], yt_shorts=sh, shorts=[{'name': 'short_1', 'title': 'Первая'}, {'name': 'short_2', 'title': 'Мнение', 'opinion': True}, {'name': 'short_3', 'title': 'Третья'}], threads_post_id='T1')
+    db.x('UPDATE k_episodes SET meta = %s WHERE id = %s', (Jsonb(m_), e['id']))
+db.x("INSERT INTO studio_stats (workspace_id, episode_id, platform, views, likes) VALUES ('main', %s, 'threads', 5000, 7) ON CONFLICT DO NOTHING", (a['id'],))
+for eid, item, age, v in ((a['id'], 'short_1', 600, 900), (a['id'], 'short_1', 1470, 1500), (a['id'], 'short_3', 1470, 1), (b['id'], 'short_1', 1440, 1700), (a['id'], 'short_2', 300, 40)):
+    db.x("INSERT INTO studio_stats_early (workspace_id, episode_id, platform, item, age_min, views, likes, comments) VALUES ('main', %s, 'youtube_short', %s, %s, %s, 2, 1) ON CONFLICT DO NOTHING", (eid, item, age, v))
+got = {c['item']: c for c in cuts.for_episodes([dict(id=a['id'], meta=dict(a['meta'], yt_shorts={'short_1': 'CutA1', 'short_2': 'CutA2', 'short_3': 'CutA3'}, shorts=[{'name': 'short_2', 'title': 'Мнение', 'opinion': True}]))])[a['id']]}
+check(got['short_1']['views'] == 1500 and got['short_1']['closed'] is False and got['short_3']['closed'] is True and got['short_2']['closed'] is None and got['short_2']['opinion'], 'К8 ещё не прислал — берём последний замер первых суток; закрыта — видно', got)
+r1 = ms.together(D0, D1)
+R1 = {x['key']: x for x in r1['rows']}
+check(R1['cuts'] | {} and (R1['cuts']['n'], R1['cuts']['views'], R1['cuts']['comments'], r1['closed']) == (4, 1500 + 1 + 1700 + 40, 4, 1), 'нарезки в сумме: четыре, одна закрыта', R1['cuts'])
+check(R1['all']['views'] == R['all']['views'] + 3241 and r1['threads'] == 5000 and R1['long']['views'] == R['long']['views'], 'Threads — отдельно, в просмотры роликов не входит', (R1['all'], r1['threads']))
+for vid, eid, item, v, pr in (('CutA1', a['id'], 'short_1', 2100, 'public'), ('CutA2', a['id'], 'short_2', 800, 'public'), ('CutA3', a['id'], 'short_3', 0, 'private'), ('CutB1', b['id'], 'short_1', 1650, 'unlisted')):
+    cuts.ingest({'video_id': vid, 'episode_id': eid, 'item': item, 'views': v, 'likes': 10, 'comments': 3, 'privacy': pr, 'seconds': 'PT1M2S', 'title': 'Нарезка ' + vid, 'extra': {'avg_pct': 61.5, 'subs': 2}})
+cuts.ingest({'video_id': 'CutA1', 'episode_id': a['id'], 'item': 'short_1', 'views': 0, 'likes': None, 'privacy': ''})      # закрыли на минуту: ноль и пустое прежнего не затирают
+r2 = ms.together(D0, D1)
+R2 = {x['key']: x for x in r2['rows']}
+check((R2['cuts']['views'], R2['cuts']['likes'], R2['cuts']['comments'], R2['cuts']['subs'], r2['closed']) == (2100 + 800 + 0 + 1650, 40, 12, 8, 2), 'числа К8 главнее ранних; не «для всех» — закрыта', (R2['cuts'], r2['closed']))
+c_ = db.q1("SELECT * FROM studio_stats_cuts WHERE video_id = 'CutA1'")
+check(c_['views'] == 2100 and c_['seconds'] == 62 and c_['privacy'] == 'public' and c_['title'] == 'Нарезка CutA1' and db.q1("SELECT count(*) AS n FROM studio_stats_cuts_daily WHERE video_id = 'CutA1'")['n'] == 1, 'нарезка: длина, доступ, история по дням', c_)
+check(cuts.first_day([a['id'], b['id']]) == [1500, 1700] and cuts.summary(cuts.for_episodes([dict(id=a['id'], meta={})])[a['id']])['median'] == 1450, 'первые сутки — только открытые; медиана открытых', cuts.first_day([a['id'], b['id']]))
+d_ = next(x for x in r2['days'] if x['long']['n'] and x['cuts']['n'] == 3)
+check(d_['all']['views'] == d_['long']['views'] + d_['short']['views'] + 2900, 'по дням: длинный, короткий, нарезки, вместе', d_)
+check(any('Больше всего просмотров дают' in x for x in r2['say']), 'вывод словами', r2['say'])
+pg = ms.page('news', 30, fresh=True)
+check(pg['together']['rows'][3]['key'] == 'all' and ms.page('short_day', 30, fresh=True)['together']['rows'][3]['views'] == pg['together']['rows'][3]['views'], '«Вместе» — и на длинных, и на коротких')
+try:
+    cuts.ingest({'video_id': 'x'})
+    check(False, 'нарезка без выпуска — отказ')
+except ValueError as e:
+    check('episode_id' in str(e), 'нарезка без выпуска — отказ')
+from app import meta as _meta  # noqa: E402
+db.set_setting(_meta.ckey('facebook', 'news'), {'page_id': 'P', 'pages': [{'id': 'P', 'enc': 'x'}]})
+check(stats._conn_dir('short_day', 'facebook') == 'news' and stats._conn_dir('news', 'facebook') == 'news', 'Facebook коротких забираем подключением новостей', stats._conn_dir('short_day', 'facebook'))
+db.set_setting(_meta.ckey('facebook', 'short_day'), {'page_id': 'Q', 'pages': [{'id': 'Q', 'enc': 'x'}]})
+check(stats._conn_dir('short_day', 'facebook') == 'short_day', 'своё подключение у коротких — главнее')
+db.x("DELETE FROM studio_settings WHERE key IN (%s, %s)", (_meta.ckey('facebook', 'news'), _meta.ckey('facebook', 'short_day')))
 
 # ---------- чем открыт выпуск (25.12): сводка ударов или событие; время — только когда темы днём и вечером одинаковые ----------
 S, E = monthpack.OPEN_KINDS

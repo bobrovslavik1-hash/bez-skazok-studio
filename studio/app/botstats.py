@@ -484,7 +484,7 @@ def a_month(did, ws, dates=None, send_pdf=True, rest='', **_) -> str:
 
 CMP_ROWS = (('Опубликован', lambda o: ddmm(o.get('published'))), ('YouTube на 7-й день', lambda o: num(o.get('yt_d7_views'))),
             ('YouTube за 1-е сутки', lambda o: num(o.get('yt_d1_views'))), ('CTR обложки', lambda o: pct(o.get('ctr_w1'))),
-            ('Обложка', lambda o: esc(o.get('cover_template') or '—')), ('Средний досмотр', lambda o: pct(o.get('ret_avg'))),
+            ('Обложка', lambda o: esc(cover_name(o.get('cover_template')) or '—')), ('Средний досмотр', lambda o: pct(o.get('ret_avg'))),
             ('Крючок (3-я точка)', lambda o: pct(o.get('ret_hook3'), 0)), ('Длина', lambda o: (num(o.get('minutes')) + ' мин') if o.get('minutes') else '—'),
             ('Сюжетов', lambda o: num(o.get('stories'))), ('Сюжет, медиана', lambda o: mmss(o.get('f_story_med_s')) or '—'),
             ('Слов в минуту', lambda o: num(o.get('f_wpm') or o.get('speech_wpm'))), ('Паразиты в минуту', lambda o: num(o.get('speech_fillers_per_min'))),
@@ -517,6 +517,11 @@ def a_compare(did, ws, dates=None, **_) -> str:
     return '\n'.join(lines)
 
 
+def cover_name(t) -> str:
+    from . import cover
+    return cover.name_ru(t)
+
+
 def a_covers(did, ws, **_) -> str:
     t = today()
     eps = [o for _, o in _period(did, ws, t - dt.timedelta(days=60), t)]
@@ -541,7 +546,7 @@ def a_covers(did, ws, **_) -> str:
         rows.append((sm, k, len(xs), len(hv)))
     for sm, k, n, nh in sorted(rows, reverse=True):
         verdict = 'пока непонятно' if nh < MIN_N else ('лучше среднего' if sm > base * 1.15 else 'хуже среднего' if sm < base * 0.85 else 'как все')
-        lines.append(f'• {esc(k)}: выпусков {n} (с CTR {nh}), сглаженный CTR <b>{pct(sm)}</b> — {verdict}')
+        lines.append(f'• {esc(cover_name(k))}: выпусков {n} (с CTR {nh}), сглаженный CTR <b>{pct(sm)}</b> — {verdict}')
     lines.append(f'Вывод — только от {MIN_N} выпусков с CTR и разницы больше ±15 %.')
     return '\n'.join(lines)
 

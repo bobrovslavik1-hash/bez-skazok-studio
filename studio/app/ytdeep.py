@@ -107,6 +107,13 @@ def _points(curve, width: int = 5) -> list:
     return sorted(pts, key=lambda q: q[0])
 
 
+def seconds_of(eid: str) -> int:
+    """Длина ролика по записи выпуска: у длинных — замер готового файла (stats.total_ms), у коротких — итог сборки (v_result.duration). 29.12: К8-Р
+    берёт только первое, и кривая короткого пришла бы без секунд."""
+    r = db.q1("SELECT meta->'stats'->>'total_ms' AS ms, meta->'v_result'->>'duration' AS vd FROM k_episodes WHERE id = %s", (eid,)) if eid and db.table_exists('k_episodes') else None
+    return int(round((_num((r or {}).get('ms')) or 0) / 1000 or _num((r or {}).get('vd')) or 0))
+
+
 def ingest(it: dict, ws: str = config.WORKSPACE) -> bool:
     """Одна запись от n8n: {kind: reach|retention|traffic, video_id, day, …}. Повтор того же дня — перезапись (YouTube
     присылает исправленные отчёты). kind: status — как прошёл сбор."""
@@ -128,7 +135,7 @@ def ingest(it: dict, ws: str = config.WORKSPACE) -> bool:
         pts = _points(it.get('curve'))
         if not pts:
             raise ValueError('retention: пустая кривая')
-        data = {'curve': pts, 'duration': _num(it.get('duration'), int)}
+        data = {'curve': pts, 'duration': _num(it.get('duration'), int) or seconds_of(str(it.get('episode_id') or '') or episode_of(vid)) or None}
         org = _points(it.get('organic'), 3)   # (10.12, шаг 4) та же кривая без рекламных показов
         if org:
             data['organic'] = org

@@ -1,0 +1,33 @@
+// К8, нарезки из длинных (29.12, задача 97): код узлов на подставных ответах YouTube и сама ветка в графе — node n8n/tests/k8_cuts_check.js
+const fs = require('fs');
+const path = require('path');
+const D = path.join(__dirname, '..');
+let bad = 0;
+const check = (c, m, x) => { console.log((c ? 'ОК  ' : 'ОШИБКА ') + m + (c ? '' : '  ' + JSON.stringify(x))); if (!c) bad++; };
+const run = (file, $, $input) => new Function('$', '$input', fs.readFileSync(path.join(D, file), 'utf8'))($, $input);
+const all = xs => ({ all: () => xs.map(json => ({ json })), first: () => ({ json: xs[0] }) });
+const old = new Date(Date.now() - 20 * 86400000).toISOString(), now = new Date().toISOString();
+const rows = [];
+for (let i = 0; i < 62; i++) rows.push({ episode_id: 'news-' + Math.floor(i / 3), item: 'short_' + (i % 3 + 1), video_id: 'V' + i, created_at: i < 51 ? now : old, yt_cred: i === 7 ? 'RrI6NYu65WD1L8nw' : '' });
+const packs = run('К8_Нарезки_пачки.js', null, all(rows)).map(x => x.json);
+check(packs.length === 2 && packs[0].ids.split(',').length === 50 && packs[1].ids.split(',').length === 11, 'пачки по 50, чужой канал пропущен', packs.map(p => p.ids.split(',').length));
+check(!packs.some(p => p.ids.split(',').includes('V7')) && packs[1].map.V61.episode_id === 'news-20' && packs[1].map.V61.item === 'short_2', 'карта: ролик → выпуск и ключ нарезки', packs[1].map.V61);
+check(packs.every(p => p.since <= p.until && /^\d{4}-\d\d-\d\d$/.test(p.since)) && packs[1].since < packs[0].since, 'окно аналитики: от самой ранней нарезки пачки до вчера', packs.map(p => [p.since, p.until]));
+check(run('К8_Нарезки_пачки.js', null, all([])).length === 0, 'нарезок нет — ветка тихо кончилась');
+const v = (id, st, views) => ({ id, snippet: { title: 'Нарезка ' + id, publishedAt: old }, status: { privacyStatus: st }, contentDetails: { duration: 'PT58S' }, statistics: views === null ? {} : { viewCount: String(views), likeCount: '3', commentCount: '1' } });
+const an = { columnHeaders: ['video', 'views', 'estimatedMinutesWatched', 'averageViewDuration', 'averageViewPercentage', 'subscribersGained', 'shares'].map(name => ({ name })), rows: [['V0', 1400, 900, 38, 66.1, 4, 2]] };
+const nodes = { 'Нарезки: пачки': all(packs), 'YouTube: нарезки': all([{ items: [v('V0', 'public', 1500), v('V1', 'private', 0), v('чужое', 'public', 9)] }, { error: { message: 'timeout' } }]) };
+const out = run('К8_Нарезки_в_формат.js', n => nodes[n], all([an, { error: { message: 'Forbidden' } }]));
+const it = out[0].json.items;
+check(it.length === 2 && it[0].kind === 'cut' && it[0].platform === 'cut' && it[0].episode_id === 'news-0' && it[0].views === 1500 && it[0].privacy === 'public' && it[0].seconds === 'PT58S', 'нарезка в формате Студии; чужой ролик и упавшая пачка пропущены', it);
+check(it[0].extra.subs === 4 && it[0].extra.avg_pct === 66.1 && Object.keys(it[1].extra).length === 0 && it[1].privacy === 'private' && it[1].views === 0, 'досмотр и подписки — у кого есть; закрытая видна', it[1]);
+nodes['YouTube: нарезки'] = all([{ error: { message: 'x' } }, { error: { message: 'x' } }]);
+check(run('К8_Нарезки_в_формат.js', n => nodes[n], all([an, an])).length === 0, 'YouTube не ответил — в Студию ничего не уходит');
+const g = JSON.parse(fs.readFileSync(path.join(D, '../studio/app/flow/graphs/Ap1dkyGC7V8tSNRu.json'), 'utf8'));
+const chain = ['В Студию']; for (;;) { const c = (((g.connections[chain[chain.length - 1]] || {}).main || [])[0] || [])[0]; if (!c) break; chain.push(c.node); }
+check(chain.join(' → ') === 'В Студию → Нарезки за 45 дней → Нарезки: пачки → YouTube: нарезки → YouTube Analytics: нарезки → Нарезки: в формат → Нарезки: в Студию', 'ветка — после основных чисел', chain);
+const N = Object.fromEntries(g.nodes.map(n => [n.name, n]));
+check(N['Нарезки: пачки'].parameters.jsCode === fs.readFileSync(path.join(D, 'К8_Нарезки_пачки.js'), 'utf8') && N['Нарезки: в формат'].parameters.jsCode === fs.readFileSync(path.join(D, 'К8_Нарезки_в_формат.js'), 'utf8'), 'код в графе — тот же, что в файлах');
+check(['YouTube: нарезки', 'YouTube Analytics: нарезки', 'Нарезки: в Студию'].every(n => N[n].onError === 'continueRegularOutput'), 'сбой площадки процесс не роняет');
+console.log(bad ? `ИТОГ: ошибок ${bad}` : 'ИТОГ: всё прошло');
+process.exit(bad ? 1 : 0);

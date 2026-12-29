@@ -2303,6 +2303,36 @@
       <section class="card"><div class="card-h"><h2>Слабые</h2></div><div class="card-b">${msList(d.worst, 'worst')}</div></section></div>`
     : (d.all || []).length ? `<section class="card"><div class="card-h"><h2>Выпуски</h2></div><div class="card-b">${msList(d.all)}</div></section>` : '';
   const dirShort = x => x.id === 'news' ? 'Длинные' : x.id === 'short_day' ? 'Короткие' : x.name;
+  // (29.12) длинные, короткие и нарезки вместе: одна таблица и по дням; «Что заходит» — отдельным запросом, чтобы страница не ждала
+  const tgRow = (x, t) => `<tr class="${x.key === 'all' ? 'tg-all' : ''}"><td>${esc(x.name)} <small class="faint">${ruN(x.n)}${x.key === 'cuts' && t && t.closed ? `, закрыто ${t.closed}` : ''}</small></td>
+      <td class="num"><b>${ruN(x.views)}</b></td><td class="num">${ruN(x.comments)}</td><td class="num">${ruN(x.subs)}</td></tr>`;
+  const tgHead = '<thead><tr><th></th><th>Просмотры</th><th>Коммент.</th><th>Подписки</th></tr></thead>';
+  function msTogether(t) {
+    const rows = ((t || {}).rows || []).filter(x => x.n);
+    if (rows.length < 3) return '';
+    const day = r => { const k = ['long', 'short', 'cuts'].filter(x => r[x].n); const nm = { long: 'длинный', short: 'короткий', cuts: 'нарезки' };
+      return `<li><span class="tg-d">${msDay(r.day)}</span><span class="faint">${k.map(x => `${nm[x]} ${ruN(r[x].views)}`).join(' · ')}</span><b class="num">${ruN(r.all.views)}</b></li>`; };
+    return `<section class="card tg-card"><div class="card-h"><h2>Всё вместе</h2><span class="faint">набрали к этой минуте</span></div><div class="card-b">
+        <table class="tg-tbl">${tgHead}<tbody>${rows.map(x => tgRow(x, t)).join('')}</tbody></table>
+        ${(t.say || []).map(x => `<p class="tg-say">${esc(x)}</p>`).join('')}
+        <details class="tg-days"><summary>По дням</summary><ol class="tg-list">${(t.days || []).map(day).join('')}</ol>${t.threads ? `<small class="faint">Threads — отдельно: ${ruN(t.threads)} просмотров постов.</small>` : ''}</details></div></section>`;
+  }
+  const wwLevel = x => `<span class="ww-lv ${x.level === 'уверенно' ? 'ok' : x.level === 'похоже' ? 'may' : 'no'}">${esc(x.level)}</span>`;
+  function wwHtml(d) {
+    const L = d.links || {}, S = (d.screen || {}).rows || [], sure = S.filter(x => x.level !== 'пока непонятно'), dim = S.filter(x => x.level === 'пока непонятно');
+    const line = x => `<li><span>${esc(x.name[0].toUpperCase() + x.name.slice(1))}: уходят ${x.pct < 0 ? `на ${-x.pct} % реже` : `на ${x.pct} % чаще`}, чем когда ты один в кадре</span>${wwLevel(x)}</li>`;
+    if (!(L.found || []).length && !sure.length && !(L.none || []).length) return '<p class="faint">Выпусков пока мало: первые связи — примерно с двенадцатого.</p>';
+    return `${(L.found || []).length ? `<ul class="ww-list">${L.found.map(x => `<li><span>${esc(x.text)}</span>${wwLevel(x)}</li>`).join('')}</ul>` : ''}
+      ${sure.length ? `<h3 class="ww-h">На экране</h3><ul class="ww-list">${sure.map(line).join('')}</ul>` : ''}
+      ${(L.none || []).length || dim.length ? `<details class="tg-days"><summary>Где разницы пока не видно</summary><p class="faint">${esc([...(L.none || []), ...dim.map(x => 'вставки: ' + x.name)].join(', '))}.</p></details>` : ''}
+      <p class="faint ww-note">«Похоже» — это подозреваемый, а не причина: проверяем через выпуск, по одной перемене.</p>`;
+  }
+  async function wwFill(did) {
+    const box = document.querySelector('[data-ww]');
+    if (!box) return;
+    try { const d = await api('/api/whatworks?direction=' + encodeURIComponent(did)); if (box.isConnected) box.innerHTML = wwHtml(d); }
+    catch (e) { if (box.isConnected) box.innerHTML = `<p class="faint">Не посчиталось: ${esc(e.message)}</p>`; }
+  }
   async function pageStatsMain(view, params) {
     const did = params.get('dir') || 'news', days = params.get('d') === '7' ? 7 : 30, q = encodeURIComponent;
     const url = (x, n) => `#/stats?dir=${q(x)}${n === 7 ? '&d=7' : ''}`;
@@ -2319,9 +2349,11 @@
       return;
     }
     const cmp = d.metrics.some(m => m.chg != null);
-    view.lastElementChild.outerHTML = pick + `<p class="ms-cap faint">${msDay(d.from)} – ${msDay(d.to)}, выпусков: ${d.episodes}${cmp ? `. Стрелки — против ${days} дней до этого` : ''}</p>` + msGrid(d.metrics)
+    view.lastElementChild.outerHTML = pick + `<p class="ms-cap faint">${msDay(d.from)} – ${msDay(d.to)}, выпусков: ${d.episodes}${cmp ? `. Стрелки — против ${days} дней до этого` : ''}</p>` + msGrid(d.metrics) + msTogether(d.together)
       + ((d.say || []).length ? `<section class="card ms-say"><div class="card-h"><h2>Что видно</h2></div><div class="card-b"><ul>${d.say.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></section>` : '')
+      + `<section class="card ww-card"><div class="card-h"><h2>Что заходит</h2><span class="faint">за 60 дней</span></div><div class="card-b" data-ww><p class="faint">Считаю…</p></div></section>`
       + msTop(d) + `<div class="actions ms-more"><a class="btn" href="#/stats?plat=1&dir=${q(did)}">Все выпуски по площадкам</a>${d.vertical ? '<a class="btn" href="#/stats?cmp=1">Сравнить с длинными</a>' : `<a class="btn" href="#/stats?month=1&dir=${q(did)}">Отчёт за месяц</a>`}</div>`;
+    wwFill(did);
   }
 
   async function pageStats(view, params) {
@@ -4333,6 +4365,7 @@
         ${row('Месячный отчёт сам', sw('fx_auto_report', v.fx_auto_report === true), '3-го числа в 06:00 Claude Opus пишет отчёт и стратегию за прошлый месяц по готовым числам (цифры подставляет код), код и Claude Sonnet проверяют, PDF приходит в Telegram и лежит в «Месяц · отчёт» с кнопками «Принять / Отклонить» у советов. Около $0,5–1 в месяц на направление (баланс Anthropic API). Выключи — отчёт не пишется, разбор вручную в чате')}
         ${row('Обложка: разные шаблоны', sw('fx_cover_rotation', v.fx_cover_rotation === true), '8 шаблонов: два фото со швом, главное, три сюжета, крупная цифра, цитата, скрин поста, карта, лицо ведущего. Каждый выпуск — не как вчера: шаблон не как у двух прошлых обложек, тема первой строки тоже, цвет не как у прошлой. Claude предлагает 3 варианта, код проверяет (цифра и цитата — только из выпуска) и выбирает. На странице выпуска — «Другой шаблон» и «Варианты для теста». Выключи — прежняя обложка «два фото со швом»')}
         ${row('Обложка v2: фото, лица, крупный текст', sw('fx_cover_v2', v.fx_cover_v2 === true), 'поверх «Разных шаблонов» (18.12): только шаблоны с фото — «два фото» (лицо ньюсмейкера + кадр события), «главное», «цифра» с фото; без «не как вчера»; 2 строки до 20 знаков о двух главных темах выпуска, буквы крупнее, правый нижний угол пустой — там YouTube пишет длительность. Выключи — ротация 08.12')}
+        ${row('Обложки по очереди: 6 видов', sw('fx_cover_mix', v.fx_cover_mix === true), 'поверх «Обложки v2» (29.12): два фото со швом, кадр на весь экран, событие и лицо в круге, цветная половина, «главное», цифра с фото — по кругу, не как у двух прошлых выпусков; цвет тоже меняется. Живые фото, две строки и плашка канала остаются. Недели через три видно, какой вид кликают чаще. Выключи — всегда «два фото» с красной лентой')}
         ${row('Обложка: лучшие фото', sw('fx_cover_pick', v.fx_cover_pick !== false), 'сервер смотрит на сами снимки: картинки с текстом и флаги меняет на живые фото, одно — с лицом (лицо справа). Выключи — фото, которые выбрал Claude по подписям')}
         ${row('Доступ к видео', sel('youtube_privacy', d.privacy, v.youtube_privacy))}
         ${row('Отметка «ИИ-контент»', sw('fx_ai_label', v.fx_ai_label !== false), 'если в выпуске стоят картинки ИИ, после загрузки YouTube получает отметку «изменённый или синтетический контент» — так требуют правила YouTube. Без картинок ИИ ничего не делает')}

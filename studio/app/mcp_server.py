@@ -506,7 +506,7 @@ async def memory_passports(direction: str = 'news', limit: int = 3, full: bool =
 async def cover_preview(episode_id: str, template: str = '', lines: str = '', marker: str = '', photos: str = '', color: str = ''):
     """Обложки по шаблонам (08.12, «Обложка: разные шаблоны»). Без template — что есть у выпуска для обложки: порядок шаблонов
     в ротации (уровень 0 — все правила соблюдены), вставки (цифры, цитаты, посты, карты), снимки, 5 прошлых обложек.
-    С template (two_photos, main, three, number, quote, post, map, face) — превью картинкой 640×360; обложка выпуска НЕ меняется.
+    С template (two_photos, main, three, number, quote, post, map, face, wide, circle, half) — превью картинкой 640×360; обложка выпуска НЕ меняется.
     Свой вариант: lines — строки через «|», marker — номер вставки (для number, quote, post, map), photos — номера снимков через
     запятую; проверяется так же, как вариант Claude (цифра и цитата — только из выпуска). color — red, yellow, orange, blue, cyan,
     violet, white."""
@@ -803,8 +803,20 @@ async def auto_report(direction: str = 'news', month: str = '', action: str = 'g
 async def stats_main(direction: str = 'news', days: int = 30) -> dict:
     """Статистика · «Главное» (25.12): восемь чисел направления за 7 или 30 дней против такого же отрезка до них (chg — на сколько
     изменилось, pp — в процентных пунктах, n — по скольким выпускам), выводы словами (say), лучшие и худшие выпуски. direction:
-    news — длинные, short_day — короткие. С этого начинай любой вопрос «как дела у канала»; подробно — month_pack, yt_deep."""
+    news — длинные, short_day — короткие. together (29.12) — длинные, короткие и нарезки из длинных вместе: ролики, просмотры, лайки,
+    комментарии, подписки, по дням; closed — сколько нарезок закрыто. С этого начинай любой вопрос «как дела у канала»; подробно —
+    month_pack, yt_deep, what_works."""
     return await _run(mainstats.page, direction, days)
+
+
+@mcp.tool()
+async def what_works(direction: str = 'news', days: int = 60) -> dict:
+    """Что заходит, а что нет (29.12): links — признаки выпусков (живость голоса, слова-паразиты, темп, длина, частота вставок, заголовок, час выхода…)
+    против просмотров и удержания: found — подозреваемые с уровнем «похоже», none — где разницы не видно, few — мало выпусков;
+    screen — что было на экране, когда уходили: pct — уход против «ведущий без вставки» (минус — уходят реже), se — разброс. Код, $0.
+    «похоже» — повод для опыта «через выпуск», а не причина."""
+    from . import whatworks
+    return await _run(whatworks.build, direction or 'news', 'main', max(30, min(180, int(days or 60))))
 
 
 @mcp.tool()

@@ -1,0 +1,222 @@
+{
+ "about": "29.12 (задача 97): К8 раз в час собирает и нарезки из длинных — просмотры, лайки, комментарии, доступ, досмотр. Раньше их числа были только за первые сутки (К8-Б) и в статистику не входили. Ветка встаёт после «В Студию» и на основные числа не влияет. Сначала — Студия с cuts.py, потом эта правка (n8n_edit_batch). Откат — n8n_undo.",
+ "К8": {
+  "id": "Ap1dkyGC7V8tSNRu",
+  "edits": [
+   {
+    "node": "В Студию",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Нарезки за 45 дней",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+       "postgres": {
+        "id": "MCI2CqUz3TyG0shK",
+        "name": "Postgres — память бота"
+       }
+      },
+      "parameters": {
+       "operation": "executeQuery",
+       "query": "-- К8: нарезки из длинных за 45 дней (29.12): ролики YouTube из meta.yt_shorts — просмотры, лайки, комментарии, открыта ли нарезка\nSELECT e.id AS episode_id, s.key AS item, s.value AS video_id, e.created_at, coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred\nFROM k_episodes e CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(e.meta->'yt_shorts') = 'object' THEN e.meta->'yt_shorts' ELSE '{}'::jsonb END) s\nLEFT JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = coalesce(e.direction_id, 'news')\nWHERE coalesce(s.value, '') <> '' AND coalesce(e.status, '') <> 'deleted' AND e.created_at > now() - interval '45 days'\nORDER BY e.created_at DESC LIMIT 200",
+       "options": {}
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "нарезки из длинных: полный учёт"
+   },
+   {
+    "node": "Нарезки за 45 дней",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Нарезки: пачки",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+       "jsCode": "// К8 · нарезки из длинных (29.12, задача 97): ролики этого YouTube-канала за 45 дней пачками по 50 — столько отдаёт один запрос (1 единица квоты).\n// Канал — «Без сказок» (вход пуст или Ayp26tMcBVjCtBBM). since / until — окно YouTube Analytics: от самой ранней нарезки пачки до вчера.\nconst CRED = ['', 'Ayp26tMcBVjCtBBM'];\nconst rows = $input.all().map(i => i.json).filter(r => r && r.video_id && CRED.includes(String(r.yt_cred || '')));\nconst day = d => d.toISOString().slice(0, 10);\nconst out = [];\nfor (let i = 0; i < rows.length; i += 50) {\n  const part = rows.slice(i, i + 50), map = {};\n  let first = Date.now();\n  for (const r of part) {\n    map[String(r.video_id)] = { episode_id: r.episode_id, item: r.item };\n    const t = r.created_at ? new Date(r.created_at).getTime() : NaN;\n    if (!isNaN(t) && t < first) first = t;\n  }\n  const until = Date.now() - 86400000;\n  out.push({ json: { ids: part.map(r => String(r.video_id)).join(','), map, since: day(new Date(Math.min(first - 2 * 86400000, until))), until: day(new Date(until)) } });\n}\nreturn out;\n"
+      }
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "нарезки из длинных: полный учёт"
+   },
+   {
+    "node": "Нарезки: пачки",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "YouTube: нарезки",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "credentials": {
+       "youTubeOAuth2Api": {
+        "id": "Ayp26tMcBVjCtBBM",
+        "name": "YouTube — канал «Без сказок»"
+       }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "youTubeOAuth2Api",
+       "options": {
+        "timeout": 30000
+       },
+       "queryParameters": {
+        "parameters": [
+         {
+          "name": "part",
+          "value": "statistics,status,contentDetails,snippet"
+         },
+         {
+          "name": "id",
+          "value": "={{ $json.ids }}"
+         },
+         {
+          "name": "fields",
+          "value": "items(id,snippet(title,publishedAt),status(privacyStatus),contentDetails(duration),statistics(viewCount,likeCount,commentCount))"
+         }
+        ]
+       },
+       "sendQuery": true,
+       "url": "https://www.googleapis.com/youtube/v3/videos"
+      }
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "нарезки из длинных: полный учёт"
+   },
+   {
+    "node": "YouTube: нарезки",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "YouTube Analytics: нарезки",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "credentials": {
+       "youTubeOAuth2Api": {
+        "id": "Ayp26tMcBVjCtBBM",
+        "name": "YouTube — канал «Без сказок»"
+       }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "youTubeOAuth2Api",
+       "options": {
+        "timeout": 30000
+       },
+       "queryParameters": {
+        "parameters": [
+         {
+          "name": "ids",
+          "value": "channel==MINE"
+         },
+         {
+          "name": "startDate",
+          "value": "={{ $('Нарезки: пачки').all()[$itemIndex].json.since }}"
+         },
+         {
+          "name": "endDate",
+          "value": "={{ $('Нарезки: пачки').all()[$itemIndex].json.until }}"
+         },
+         {
+          "name": "metrics",
+          "value": "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,shares"
+         },
+         {
+          "name": "dimensions",
+          "value": "video"
+         },
+         {
+          "name": "filters",
+          "value": "=video=={{ $('Нарезки: пачки').all()[$itemIndex].json.ids }}"
+         },
+         {
+          "name": "sort",
+          "value": "-views"
+         },
+         {
+          "name": "maxResults",
+          "value": "200"
+         }
+        ]
+       },
+       "sendQuery": true,
+       "url": "https://youtubeanalytics.googleapis.com/v2/reports"
+      }
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "нарезки из длинных: полный учёт"
+   },
+   {
+    "node": "YouTube Analytics: нарезки",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Нарезки: в формат",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+       "jsCode": "// К8 · нарезки из длинных (29.12, задача 97): YouTube → Студия, {kind: 'cut'} на каждую нарезку. Складывает studio/app/cuts.py.\n// privacy — открыта ли нарезка (public / private / unlisted). Аналитика не ответила — без неё, прежние числа в Студии остаются.\n// platform: 'cut' — чтобы Студия без cuts.py такую запись просто отбросила, а не приписала просмотры нарезки самому выпуску.\nconst packs = $('Нарезки: пачки').all(), vids = $('YouTube: нарезки').all(), ans = $input.all();\nconst num = x => (x === undefined || x === null || x === '') ? null : Number(x);\nconst rowsOf = r => {\n  if (!r || r.error || !Array.isArray(r.columnHeaders)) return {};\n  const cols = r.columnHeaders.map(c => c.name), out = {};\n  for (const row of (r.rows || [])) { const o = {}; cols.forEach((c, i) => { o[c] = row[i]; }); if (o.video) out[String(o.video)] = o; }\n  return out;\n};\nconst items = [];\npacks.forEach((p, i) => {\n  const map = (p.json || {}).map || {}, an = rowsOf((ans[i] || {}).json);\n  for (const v of (((vids[i] || {}).json || {}).items || [])) {\n    const m = map[String(v.id)];\n    if (!m) continue;\n    const s = v.statistics || {}, sn = v.snippet || {}, a = an[String(v.id)];\n    items.push({ kind: 'cut', platform: 'cut', video_id: String(v.id), episode_id: m.episode_id, item: m.item, title: sn.title || '', published_at: sn.publishedAt || null,\n      privacy: (v.status || {}).privacyStatus || '', seconds: (v.contentDetails || {}).duration || null, views: num(s.viewCount), likes: num(s.likeCount), comments: num(s.commentCount),\n      extra: a ? { an_views: num(a.views), watch_min: num(a.estimatedMinutesWatched), avg_s: num(a.averageViewDuration), avg_pct: num(a.averageViewPercentage), subs: num(a.subscribersGained), shares: num(a.shares) } : {} });\n  }\n});\nreturn items.length ? [{ json: { items } }] : [];\n"
+      }
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "нарезки из длинных: полный учёт"
+   },
+   {
+    "node": "Нарезки: в формат",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Нарезки: в Студию",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "iIalyrDIP0hwQiM2",
+        "name": "Конвейер — ключ сервера монтажа"
+       }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "authentication": "genericCredentialType",
+       "genericAuthType": "httpHeaderAuth",
+       "jsonBody": "={{ { items: $json.items } }}",
+       "method": "POST",
+       "options": {
+        "timeout": 30000
+       },
+       "sendBody": true,
+       "specifyBody": "json",
+       "url": "http://studio:8000/internal/stats"
+      }
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "нарезки из длинных: полный учёт"
+   }
+  ]
+ }
+}

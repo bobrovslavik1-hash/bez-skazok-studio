@@ -31,7 +31,7 @@ import time
 
 import httpx
 
-from . import config, db, monthpack, reportcheck
+from . import config, cover, db, monthpack, reportcheck
 from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.analyst')
@@ -327,10 +327,11 @@ def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: li
         for it in items or []:
             s = slug(it.get('key'))
             xs = [byid[i] for i in it.get('ids') or [] if i in byid]
-            put(f'grp.{g}.{s}.n', it.get('n'), f'{GROUP_RU.get(g, g)} «{it.get("key")}»: выпусков', 'шт.')
+            kn = cover.name_ru(it.get('key')) if g == 'cover_template' else it.get('key')      # «Кадр на весь экран», а не wide (29.12)
+            put(f'grp.{g}.{s}.n', it.get('n'), f'{GROUP_RU.get(g, g)} «{kn}»: выпусков', 'шт.')
             for m, v in (it.get('median') or {}).items():
                 lab, u = EP_LABEL.get(m, (m, ''))
-                put(f'grp.{g}.{s}.{m}', _val(m, v), f'{GROUP_RU.get(g, g)} «{it.get("key")}»: {lab}, медиана', u,
+                put(f'grp.{g}.{s}.{m}', _val(m, v), f'{GROUP_RU.get(g, g)} «{kn}»: {lab}, медиана', u,
                     n=(it.get('have') or {}).get(m), spread=_val(m, _mad(x.get(m) for x in xs)), metric=m)
     for i, g in enumerate(words_groups(pack), 1):   # (11.12, шаг 9) слова и упаковка: вердикт считал код (порог честности)
         nm = f'{g["label"]} (вердикт кода: {g.get("verdict_ru")})'
@@ -380,6 +381,24 @@ def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: li
         put(f'rec{rid}.change_pct', mn.get('change_pct'), f'совет {r.get("month")} «{r.get("title")}»: изменение', '%', n=n)
         put(f'rec{rid}.test_n', (res.get('test') or {}).get('n'), f'совет {r.get("month")}: выпусков после', 'шт.')
         put(f'rec{rid}.base_n', (res.get('base') or {}).get('n'), f'совет {r.get("month")}: выпусков до', 'шт.')
+    bt = pack.get('together') or {}   # (29.12) длинные, короткие и нарезки вместе
+    for x in bt.get('rows') or []:
+        nm = {'long': 'длинные выпуски', 'short': 'короткие новости (вертикальные, до 3 минут)', 'cuts': 'нарезки из длинных (шортсы)', 'all': 'всё вместе'}.get(x['key'], x['key'])
+        for f, lab, u in (('n', 'роликов', 'шт.'), ('views', 'просмотров к этой минуте', 'просм.'), ('youtube', 'из них YouTube', 'просм.'), ('facebook', 'из них Facebook', 'просм.'),
+                          ('likes', 'лайков', 'шт.'), ('comments', 'комментариев', 'шт.'), ('subs', 'подписок с роликов YouTube', 'подп.')):
+            if x.get(f) or f in ('n', 'views', 'comments'):
+                put(f'all.{x["key"]}.{f}', x.get(f), f'месяц, {nm}: {lab}', u)
+    if bt:
+        put('all.cuts.closed', bt.get('closed'), 'нарезки: сколько закрыто (не для всех)', 'шт.')
+        put('all.cuts.day1', bt.get('cut_median'), 'нарезка: просмотров за первые сутки, медиана открытых', 'просм.')
+        put('all.threads', bt.get('threads'), 'Threads: просмотров постов за месяц (в сумму роликов не входит)', 'просм.')
+    wk = pack.get('whatworks') or {}   # (29.12) что заходит — вывод уже сделал код
+    for i, x in enumerate((wk.get('links') or {}).get('found') or [], 1):
+        lab, u = x['what'], '%' if x['unit'] == 'pct' else 'просм.'
+        for side, nm in (('low', 'нижняя треть'), ('high', 'верхняя треть')):
+            put(f'link{i}.{side}', x[side], f'связь «{x["name"]}» с «{lab}» ({x["level"]}): {nm} по признаку, медиана', u, n=x['n'], ratio=x['unit'] == 'pct')
+    for i, x in enumerate((wk.get('screen') or {}).get('rows') or [], 1):
+        put(f'scr{i}.pct', x['pct'], f'на экране «{x["name"]}» ({x["level"]}): уход зрителей против «ведущий без вставки» (минус — уходят реже)', '%', n=x['episodes'], spread=x['se'])
     if ab is not None:
         put('ab.n', len(ab), 'A/B-тестов обложек YouTube с итогом за месяц', 'шт.')
         for k, lab in AB_RESULTS.items():
@@ -458,11 +477,11 @@ def system_prompt(pack: dict) -> str:
 
 Разделы (sections, по порядку, в каждом 2–5 коротких утверждений):
 - past — «Что советовали и что вышло»: по таблице ПАМЯТЬ СОВЕТОВ (итог считал код: вариант против базы). Нет таблицы — одно утверждение: это первый автоотчёт, советов ещё не было.
-- platforms — подписчики (начало → конец), просмотры (сумма и медиана на выпуск) по площадкам; всплески — отдельно, нормой не считать.
+- platforms — подписчики (начало → конец), просмотры (сумма и медиана на выпуск) по площадкам; всплески — отдельно, нормой не считать; длинные, короткие новости и нарезки рядом (ключи all.*): что даёт больше просмотров, комментариев, подписок.
 - episodes — топ-3 и анти-топ-3 (YouTube на 7-й день; если 7-го дня нет — по первым суткам с пометкой). У каждого ответ «тема или упаковка»:
   вырос CTR — упаковка; вырос % просмотра/досмотр — содержание; тема залетела на всех площадках — тема.
 - packaging — шаблоны и цвета обложек (CTR, % просмотра), A/B-тесты; слова заголовков, обложек и первых секунд — только по вердикту кода из раздела СЛОВА И УПАКОВКА (ключи words.*).
-- content — рубрики, длина, число сюжетов, новостной день, где уходят зрители, время записи и публикации.
+- content — рубрики, длина, число сюжетов, новостной день, где уходят зрители, время записи и публикации; ЧТО ЗАХОДИТ (связи и экран — вывод и уверенность уже поставил код, не усиливай: «похоже» — это повод для опыта, не причина).
 - speech — речь по неделям и за месяц.
 - production — от записи до публикации, сбои, вставки, стоимость ИИ на выпуск.
 - experiments — по каждому эксперименту журнала: «сработало / не сработало / мало данных». Нет экспериментов — так и скажи.
@@ -500,7 +519,7 @@ def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_s
     lines.append('\nВЫПУСКИ (ключи epN.*):')
     young = set(cp.get('young_episodes') or [])
     for i, e in enumerate(eps, 1):
-        tags = [x for x in (f'обложка {e.get("cover_template")}' if e.get('cover_template') else '', f'цвет {e.get("cover_color")}' if e.get('cover_color') else '',
+        tags = [x for x in (f'обложка «{cover.name_ru(e.get("cover_template"))}»' if e.get('cover_template') else '', f'цвет {e.get("cover_color")}' if e.get('cover_color') else '',
                             ('рубрики: ' + ', '.join(e.get('rubrics'))) if e.get('rubrics') else '', f'новостной день {e.get("news_day")}' if e.get('news_day') else '',
                             f'начало: {e.get("opening")}' if e.get('opening') else '', f'где сильнее уходят: глава «{e.get("ret_steepest_chapter")}»' if e.get('ret_steepest_chapter') else '',
                             f'главный трафик: {e.get("traffic_top")}' if e.get('traffic_top') else '', 'моложе 7 дней' if e['id'] in young else '',
@@ -513,6 +532,14 @@ def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_s
     for k, lab in (('top3', 'топ-3 на 7-й день'), ('bottom3', 'анти-топ-3 на 7-й день'), ('top3_d1', 'топ-3 за 1-е сутки'), ('bottom3_d1', 'анти-топ-3 за 1-е сутки')):
         xs = [nmap.get(x['id'], '?') for x in top.get(k) or []]
         lines.append(f'{lab}: {", ".join(xs) if xs else "нет (мало выпусков с числами)"}')
+    wk = pack.get('whatworks') or {}
+    ln, sc = wk.get('links') or {}, (wk.get('screen') or {}).get('rows') or []
+    if ln or sc:   # (29.12) слова — без чисел: числа ключами link* и scr*
+        lines.append('\nЧТО ЗАХОДИТ (считал код; «похоже» — подозреваемый, проверяется опытом):')
+        lines += [f'- link{i}: {x["name"]} ↔ {x["what"]}: {"больше признак — больше результат" if x["rho"] > 0 else "меньше признак — больше результат"} ({x["level"]})' for i, x in enumerate(ln.get('found') or [], 1)]
+        if ln.get('none'):
+            lines.append('- разницы не видно: ' + ', '.join(ln['none']))
+        lines += [f'- scr{i}: на экране «{x["name"]}» — {x["level"]}' for i, x in enumerate(sc, 1)]
     cmb = pack.get('comments') or {}
     if cmb.get('topics'):   # (11.12, шаг 6) темы без чисел: числа комментариев — только ключами пакета
         lines.append('\nТЕМЫ КОММЕНТАРИЕВ МЕСЯЦА (по убыванию; тон — чего больше):')
@@ -841,7 +868,7 @@ def _first_page(did: str, month: str, ws: str = config.WORKSPACE) -> dict:
     try:
         from . import mainstats
         x = mainstats.month(did, month, ws)
-        return {k: x.get(k) for k in ('metrics', 'say', 'best', 'worst', 'days', 'episodes')} if x.get('episodes') else {}
+        return {k: x.get(k) for k in ('metrics', 'say', 'best', 'worst', 'days', 'episodes', 'together')} if x.get('episodes') else {}
     except Exception as e:   # noqa — первая страница обойдётся словами
         log.warning('восемь чисел для отчёта %s %s: %s', did, month, e)
         return {}
@@ -1064,6 +1091,19 @@ def _num(m: dict, v) -> str:
     return reportcheck.fmt(v, '%' if m['unit'] == 'pct' else '')
 
 
+def together_html(t: dict | None) -> str:
+    """(29.12) Длинные, короткие и нарезки — одной таблицей на первой странице. Чего в месяце не было — без строки."""
+    rows = [x for x in (t or {}).get('rows') or [] if x.get('n')]
+    if len(rows) < 3:      # один вид роликов и «вместе» — то же самое
+        return ''
+    n = lambda v: H.escape(reportcheck.fmt(v or 0))      # noqa: E731
+    return ('<table><tr><th>Что вышло</th><th class="r">Роликов</th><th class="r">Просмотры</th><th class="r">Лайки</th><th class="r">Комментарии</th><th class="r">Подписки</th></tr>'
+            + ''.join(f'<tr><td>{"<b>" if x["key"] == "all" else ""}{H.escape(x["name"])}{"</b>" if x["key"] == "all" else ""}'
+                      + (f' <small>закрыто {t["closed"]}</small>' if x['key'] == 'cuts' and t.get('closed') else '')
+                      + f'</td><td class="r">{n(x["n"])}</td><td class="r"><b>{n(x["views"])}</b></td><td class="r">{n(x["likes"])}</td><td class="r">{n(x["comments"])}</td><td class="r">{n(x["subs"])}</td></tr>'
+                      for x in rows) + '</table>')
+
+
 def first_page(row: dict, recs: list) -> str:
     """Первая страница — «что изменилось, один вывод, один эксперимент» (Главный план 9.2). Остальное — со второй."""
     rep, mini, m = row.get('report') or {}, row.get('mini') or {}, row['month']
@@ -1079,6 +1119,7 @@ def first_page(row: dict, recs: list) -> str:
             v = _num(x, x.get('v'))
             cells.append(f'<div><span>{H.escape(x["label"])}</span><b{" class=t" if x["unit"] == "text" and len(v) > 9 else ""}>{H.escape(v)}</b>{arrow}<small>{H.escape(x.get("sub") or "")}</small></div>')
         out.append('<div class="k8">' + ''.join(cells) + '</div>')
+    out.append(together_html(f.get('together')))
     mc = main_claim(rep)
     chg = [c['text'] for c in rep.get('summary') or [] if not c.get('struck') and c.get('text') and not c['text'].lower().endswith(mc.lower() or '\n')][:3]
     if chg:
@@ -1261,6 +1302,19 @@ def due(now: dt.datetime, c: dict) -> str | None:
     return None
 
 
+def early(r: dict, m: str) -> bool:
+    """Отчёт за месяц m начат, когда месяц ещё шёл (по Софии): в нём не все выпуски, месяц он не закрывает."""
+    at = r.get('created_at')
+    return bool(at) and at.astimezone(TZ).strftime('%Y-%m') <= m
+
+
+MIN_EPISODES = 3      # меньше трёх выпусков за месяц — отчёта нет: ни одной группы, а Opus и PDF стоят денег («Автоматизация»: один ролик за декабрь)
+
+
+def episodes_n(did: str, m: str, ws: str = config.WORKSPACE) -> int:
+    return sum(1 for day, _it in monthpack._all_episodes(did, ws)[0] if day.strftime('%Y-%m') == m)
+
+
 def tick(now: dt.datetime | None = None, ws: str = config.WORKSPACE) -> list:
     ensure()
     now = now or dt.datetime.now(TZ)
@@ -1274,6 +1328,8 @@ def tick(now: dt.datetime | None = None, ws: str = config.WORKSPACE) -> list:
         if (ws, did, m) in _running:
             continue
         r = latest(did, m, ws)
+        if r and early(r, m):     # 29.12: пробный отчёт (10.12) и отчёт, собранный раньше по просьбе, — не итог месяца: итоговый собираем всё равно
+            r = None
         if r and r['status'] == 'sent':
             continue
         if r and r['status'] == 'ready':   # собран вручную, но не отправлен — отправляем
@@ -1288,6 +1344,8 @@ def tick(now: dt.datetime | None = None, ws: str = config.WORKSPACE) -> list:
         tries = db.q1("SELECT count(*)::int AS n FROM studio_reports WHERE workspace_id = %s AND direction_id = %s AND month = %s "
                       "AND (created_at AT TIME ZONE 'Europe/Sofia')::date = %s", (ws, did, m, now.date()))['n']
         if tries >= int(c.get('retries_per_day') or 2):
+            continue
+        if episodes_n(did, m, ws) < MIN_EPISODES:
             continue
         try:
             run(did, m, True, 'auto', ws)

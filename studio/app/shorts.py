@@ -232,6 +232,11 @@ def ensure(ws: str = config.WORKSPACE) -> None:
         db.x("UPDATE studio_directions SET hashtags = '#БезСказок #ГлавноеЗаДень #новости', updated_at = now(), updated_by = 'claude' "
              "WHERE workspace_id = %s AND id = 'short_day' AND hashtags = '#БезСказок #новости'", (ws,))
         db.set_setting('mig:short_day_tags_1912', True, ws)
+    if db.table_exists('studio_directions') and not db.get_setting('mig:short_day_speech_2912', None, ws):
+        # (29.12, Алекс: «вести статистику по словам-паразитам… не забывай статистику коротких») разбор речи коротких считает Студия
+        # (speech.shorts_collect). Один раз: выключишь — не включится снова
+        db.x("UPDATE studio_directions SET fx_speech_report = 'TRUE', updated_at = now(), updated_by = 'claude' WHERE workspace_id = %s AND id = 'short_day'", (ws,))
+        db.set_setting('mig:short_day_speech_2912', True, ws)
     if not db.table_exists('studio_layout_presets'):
         return
     p = default_preset()

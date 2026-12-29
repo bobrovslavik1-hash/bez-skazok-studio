@@ -282,7 +282,92 @@ def build(did: str, d0: dt.date, d1: dt.date, ws: str = config.WORKSPACE, age: s
            'metrics': ms, 'say': _say(vert, cur, prev, by, age, n - have, n) if cur else [], **_best(cur, vert, age)}
     if vert and not cur:
         out['next'] = _next_short(did, ws)
+    from . import shorts as _sh
+    if vert or did == _sh.PARENT:
+        try:
+            out['together'] = together(d0, d1, ws)
+        except Exception as e:   # noqa — сумма — дополнение, восемь чисел важнее
+            log.warning('длинные и короткие вместе: %s', e)
     return out
+
+
+# ---------- длинные, короткие и нарезки вместе (29.12, Алекс: «суммарно записывай — и короткие по 3 минуты, и длинные по 20») ----------
+TOGETHER = (('long', 'Длинные'), ('short', 'Короткие'), ('cuts', 'Нарезки из длинных'), ('all', 'Вместе'))
+VIDEO_PL = ('youtube', 'facebook', 'instagram', 'telegram')      # просмотры ролика; Threads — просмотры постов, их считаем отдельно
+
+
+def _zero() -> dict:
+    return {'n': 0, 'views': 0, 'likes': 0, 'comments': 0, 'shares': 0, 'subs': 0, **{p: 0 for p in VIDEO_PL}}
+
+
+def _plus(a: dict, b: dict) -> None:
+    for k in _zero():
+        a[k] += b.get(k) or 0
+
+
+def together(d0: dt.date, d1: dt.date, ws: str = config.WORKSPACE) -> dict | None:
+    """Всё, что вышло за d0…d1: длинные, короткие новости и нарезки из длинных — сколько роликов, просмотров, лайков, комментариев, подписок;
+    сумма и по дням. Просмотры — набранные к этой минуте. Нарезок нет в «числах выпусков» площадок — их ведёт cuts.py."""
+    from . import cuts, shorts, stats
+    vert = [r['id'] for r in db.q("SELECT id FROM studio_directions WHERE workspace_id = %s AND to_jsonb(studio_directions)->>'format' = 'vertical'", (ws,))]
+    nums, tot, days, closed, threads = stats._nums(ws), {k: _zero() for k, _ in TOGETHER}, {}, 0, 0
+    main = []
+    for did in [shorts.PARENT] + vert:
+        kind = 'short' if did in vert else 'long'
+        for day, it in monthpack._all_episodes(did, ws)[0]:
+            if not d0 <= day <= d1:
+                continue
+            r, dests, n = it['row'], it.get('dests') or {}, nums.get(it['row']['id']) or {}
+            x = _zero()
+            x['n'] = 1
+            for p in VIDEO_PL:
+                v = n.get(p) or {}
+                if p not in dests or not v:
+                    continue
+                x[p] = int(v.get('views') or 0)
+                x['views'] += x[p]
+                x['likes'] += int(v.get('likes') or 0)
+                x['comments'] += int(v.get('comments') or 0)
+                x['shares'] += int((v.get('extra') or {}).get('shares') or 0)
+            x['subs'] = int((((n.get('youtube') or {}).get('extra')) or {}).get('subs') or 0)
+            th = int((n.get('threads') or {}).get('views') or 0) if 'threads' in dests else 0
+            threads += th
+            row = days.setdefault(day, {k: _zero() for k, _ in TOGETHER})
+            _plus(tot[kind], x)
+            _plus(row[kind], x)
+            if kind == 'long':
+                main.append((day, r))
+    try:
+        by = cuts.for_episodes([r for _d, r in main], ws)
+        for day, r in main:
+            for c in by.get(r['id']) or []:
+                x = {**_zero(), 'n': 1, 'views': c.get('views') or 0, 'youtube': c.get('views') or 0, 'likes': c.get('likes') or 0, 'comments': c.get('comments') or 0,
+                     'shares': int(c.get('shares') or 0), 'subs': int(c.get('subs') or 0)}
+                closed += 1 if c.get('closed') else 0
+                _plus(tot['cuts'], x)
+                _plus(days[day]['cuts'], x)
+    except Exception as e:   # noqa — без нарезок остальное всё равно показываем
+        log.warning('нарезки в сумме: %s', e)
+    if not days:
+        return None
+    for t in [tot] + list(days.values()):
+        for k in ('long', 'short', 'cuts'):
+            _plus(t['all'], t[k])
+    median = None
+    try:
+        fd = cuts.first_day([r['id'] for _d, r in main], ws)
+        median = int(_med(fd)) if len(fd) >= MIN_N else None
+    except Exception as e:   # noqa
+        log.warning('медиана нарезок: %s', e)
+    say, a = [], tot['all']
+    if a['views']:
+        top = max(('long', 'short', 'cuts'), key=lambda k: tot[k]['views'])
+        nm = {'long': 'длинные', 'short': 'короткие', 'cuts': 'нарезки'}[top]
+        say.append(f"Больше всего просмотров дают {nm}: {_fmt(tot[top]['views'])} из {_fmt(a['views'])}".rstrip('.') + '.')      # «49 тыс.» уже с точкой
+    if closed and median:
+        say.append(f'Закрытых нарезок: {closed}. Открытая набирает за сутки около {_fmt(median)}'.rstrip('.') + '.')
+    return {'from': d0.isoformat(), 'to': d1.isoformat(), 'rows': [{'key': k, 'name': nm, **tot[k]} for k, nm in TOGETHER], 'threads': threads, 'closed': closed,
+            'cut_median': median, 'say': say, 'days': [{'day': d.isoformat(), **days[d]} for d in sorted(days, reverse=True)]}
 
 
 def dirs(ws: str = config.WORKSPACE) -> list:

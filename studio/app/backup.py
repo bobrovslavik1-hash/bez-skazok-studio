@@ -60,6 +60,8 @@ EXTRA = [
     ('studio_stats_daily', 'TRUE', 'workspace_id, day, episode_id, platform'),
     ('studio_stats_early', 'TRUE', 'workspace_id, episode_id, platform, item, age_min'),
     ('studio_stats_yt', 'TRUE', 'workspace_id, video_id, kind, day'),  # CTR, удержание, трафик YouTube
+    ('studio_stats_cuts', 'TRUE', 'workspace_id, video_id'),            # нарезки из длинных: числа и доступ (29.12)
+    ('studio_stats_cuts_daily', 'TRUE', 'workspace_id, day, video_id'),
     ('studio_followers', 'TRUE', 'workspace_id, day, direction_id, platform'),
     ('studio_daybook', 'TRUE', 'workspace_id, day, direction_id, kind'),
     ('studio_tg_daily', 'TRUE', 'workspace_id, day, direction_id'),
@@ -122,7 +124,7 @@ EXCLUDED = {
     'studio_host_backups': 'копии секретов и процессов n8n (18.12, Главный план 4.2) — сами уходят в Telegram каждую ночь',
 }
 # модули Студии, которые создают свои таблицы при первом обращении: на новом сервере их нужно создать до заливки
-LAZY = ('analyst', 'monthpack', 'words', 'funnel', 'peers', 'tgdeep', 'video_review', 'alerts', 'competitors', 'comments', 'flow.store')
+LAZY = ('analyst', 'monthpack', 'words', 'funnel', 'peers', 'tgdeep', 'video_review', 'alerts', 'competitors', 'comments', 'flow.store', 'cuts')
 
 
 def _ensure_all() -> list:

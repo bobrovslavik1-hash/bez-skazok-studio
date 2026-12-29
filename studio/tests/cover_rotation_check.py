@@ -79,7 +79,8 @@ def fake_worker(body):
 
 
 cover._post_worker = fake_worker
-cover.worker_templates = lambda: True   # сервер монтажа «новый»
+HAS = {'cover_templates', 'cover_mix'}
+cover.worker_templates = lambda name='cover_templates': name in HAS   # сервер монтажа «новый»
 r = cover._ep(eid)
 d = cover._dir(r, 'main')
 
@@ -247,6 +248,73 @@ sysp2, user2 = pubtexts._prompt(rr, meta, scr, dd, [])
 check('НЕ ДЛИННЕЕ 20 знаков' in sysp2 and '«Это абсурд»' in sysp2 and '"two_photos"' in sysp2 and 'Недавние обложки' not in sysp2,
       'v2: просьба к Claude — правила обложки v2, без «не повторяй недавние»')
 check('ЦИФРЫ' in user2 and 'ЦИТАТЫ' not in user2 and 'КАРТЫ' not in user2, 'v2: из списков — только цифры')
+
+# 10. 29.12 «Обложки по очереди» (задача 97): шесть видов с фото по кругу, каждый — раз за круг, не как у двух прошлых; цвет — тоже
+db.x("UPDATE studio_directions SET fx_cover_mix = 'TRUE' WHERE id = 'ctest'")
+d3 = cover._dir(cover._ep(eid), 'main')
+ch3 = cover.choose(cover._ep(eid), d3)
+od3 = [c['template'] for c in ch3['order']]
+check(ch3['mix'] and {'wide', 'circle', 'half', 'main', 'two_photos'} <= set(od3) <= set(cover.MIX_TEMPLATES) and od3[-1] == 'two_photos',
+      'по очереди: %s — «два фото» (были вчера) последними' % od3)
+two = next(c for c in ch3['order'] if c['template'] == 'two_photos')
+check(all(c['lines'][:2] == two['lines'][:2] and all(c['slots']) for c in ch3['order'] if c['template'] in ('wide', 'half', 'circle')),
+      'по очереди: строки те же, что у «двух фото», снимки нашлись')
+check([c['template'] for c in cover.choose(cover._ep(eid), d3)['order']] == od3, 'по очереди: при пересборке порядок тот же')
+HAS.discard('cover_mix')
+check(cover.choose(cover._ep(eid), d3)['order'][0]['template'] == 'two_photos', 'сервер монтажа старый — обложка как была (v2), новых видов не просим')
+HAS.add('cover_mix')
+no_ring = {'on': True}
+
+
+def worker_ring(body):   # лица для круга нет — 409, Студия берёт следующий вид
+    if body['template'] == 'circle' and no_ring['on']:
+        calls.append(body)
+        return 409, {'error': 'no_face', 'message': 'нет фото с лицом для круга'}
+    return fake_worker(body)
+
+
+cover._post_worker = worker_ring
+db.x("UPDATE k_episodes SET meta = meta - 'cover' WHERE id = %s", (eid,))
+calls.clear()
+cover.render(eid, 'main', 'test', None, False, od3.index('circle'))
+mx = cover._ep(eid)['meta']['cover']
+check(calls[0]['template'] == 'circle' and len(calls[0]['slots']) == 2 and mx['template'] != 'circle' and mx['skipped'], 'нет лица для круга → %s' % mx['template'])
+no_ring['on'] = False
+db.x("UPDATE k_episodes SET meta = meta - 'cover' WHERE id = %s", (eid,))
+calls.clear()
+cover.render(eid, 'main', 'test')
+mx = cover._ep(eid)['meta']['cover']
+check(mx['template'] == od3[0] and calls[-1]['v2'] is True and calls[-1]['lines'] == two['lines'][:2] or mx['template'] == 'number', 'обложка: %s, %s' % (mx['template'], mx['color']))
+pubtexts.save(eid, {'cover': {'template': mx['template'], 'lines': ['197 дронов за ночь', 'Бронь за 1%']}}, 'test')
+if mx['template'] != 'number':
+    cover.render(eid, 'main', 'test', None, False, mx['step'] + 1)
+    my = cover._ep(eid)['meta']['cover']
+    check(my['template'] != mx['template'] and (my['template'] == 'number' or my['lines'][0] == '197 дронов за ночь'), '«Другой шаблон» помнит правку строк: %s %s' % (my['template'], my['lines']))
+v3 = cover.view(cover._ep(eid), 'main')
+check(v3['template_name'] and v3['labels'] and v3['uses_photos'], 'страница выпуска: вид назван по-русски')
+# месяц вперёд: 60 выпусков подряд
+H, days, cols = [], [], []
+for i in range(60):
+    rr0 = {'id': 'mix-%d' % i}
+    cand = [{'template': t, 'topic': 'тема %d' % i, 'w': 1.0} for t in cover.MIX_TEMPLATES if t != 'number' or i % 3 == 0]
+    c = cover.mix_order(rr0, cand, H, [])[0]
+    col = cover.pick_color(rr0, c['template'], H, True, True)
+    days.append(c['template'])
+    cols.append(col)
+    H.insert(0, {'template': c['template'], 'color': col, 'topic': 'x', 'hashes': []})
+    H = H[:12]
+check(all(days[i] not in days[max(0, i - 2):i] for i in range(1, 60)), 'два месяца: вид никогда не как у двух прошлых')
+check(all(cols[i] not in cols[max(0, i - 2):i] for i in range(1, 60)), 'два месяца: цвет никогда не как у двух прошлых')
+n5 = [days.count(t) for t in cover.MIX_TEMPLATES if t != 'number']
+check(max(n5) - min(n5) <= 3 and min(n5) >= 8, 'два месяца: виды поровну: %s, цифра %d' % (n5, days.count('number')))
+wd = {t: max(sum(1 for i in range(60) if days[i] == t and i % 6 == w) for w in range(6)) / days.count(t) for t in cover.MIX_TEMPLATES if t != 'number'}
+check(max(wd.values()) <= .5, 'вид не прилипает к дню недели: самый частый день — не больше половины: %s' % {t: round(x, 2) for t, x in wd.items()})
+tr = cover.mix_order({'id': 'z'}, [{'template': 'wide', 'topic': 'Винница', 'w': 1}, {'template': 'half', 'topic': 'Бензин в России', 'w': 1}], [], ['Винница'])
+check(tr[-1]['template'] == 'wide' and tr[-1]['level'] == 4, '«усталая» тема — в самый конец')
+db.x("UPDATE studio_directions SET fx_cover_mix = 'FALSE' WHERE id = 'ctest'")
+check(cover.choose(cover._ep(eid), cover._dir(cover._ep(eid), 'main'))['order'][0]['template'] == 'two_photos', 'выключено — снова v2: «два фото»')
+cover._post_worker = fake_worker
+
 db.x("UPDATE studio_directions SET fx_cover_v2 = 'FALSE' WHERE id = 'ctest'")
 check(cover.choose(cover._ep(eid), cover._dir(cover._ep(eid), 'main'))['order'][0].get('level') is not None, 'v2 выключено — снова ротация 08.12')
 

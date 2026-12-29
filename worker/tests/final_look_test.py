@@ -66,6 +66,8 @@ r = app.do_render(ep, edl)
 fc = r['file_check']
 lk = fc.get('look') or {}
 check((lk.get('lips') or {}).get('ok', 0) >= 4 and abs(lk['lips']['lag_ms']) <= 40 and not fc['stop'], 'длинный: картинка в записи позже звука на 2 с, собрано верно — губы на месте, молчит', fc)
+scr = json.load(open(os.path.join(d, 'out', 'screen.json'), encoding='utf-8'))      # 29.12 (задача 97): что и когда на экране — для статистики
+check(scr['on'] == [[5.2, 8.7, 'photo', '', '1']] and abs(scr['len'] - r['duration_ms'] / 1000) < .05, 'длинный: что было на экране — записано', scr)
 check(all(not (5.0 < p['t'] < 8.8) and not (12.4 < p['t'] + L.WIN_S and p['t'] < 14.1) for p in lk['lips']['spots']), 'места — мимо вставки и вклейки', lk['lips']['spots'])
 check((lk.get('ears') or {}).get('heard') == 1.0 and HEARD and HEARD[-1][0].endswith('final.mp4'), 'длинный: послушал готовый файл, слова на месте', lk.get('ears'))
 os.replace(os.path.join(d, 'raw.mp4'), J('late.mp4'))
@@ -114,6 +116,11 @@ r = V.render(plan, work, out)
 fc = r['file_check'] or {}
 check((fc.get('lips') or {}).get('ok', 0) >= 2 and abs(fc['lips']['lag_ms']) <= 40 and not fc['stop'] and not fc['warn'], 'короткий: собрано верно — молчит', fc)
 check((fc.get('ears') or {}).get('heard') == 1.0 and HEARD[-1][0].endswith('audio.m4a'), 'короткий: дорожку послушал рядом с картинкой', fc.get('ears'))
+scr = json.load(open(os.path.join(os.path.dirname(out), 'screen.json'), encoding='utf-8'))
+lead = r['duration'] - total      # заставка-обложка сдвигает всё, что после неё; здесь её нет — сдвиг 0
+check(len(scr['on']) == 1 and scr['on'][0][2] == 'photo' and abs(scr['on'][0][0] - 10.2 - lead) < .06 and abs(scr['on'][0][1] - 14.4 - lead) < .06 and abs(scr['len'] - r['duration']) < .05,
+      'короткий: что было на экране — записано', (scr, lead, r.get('intro')))
+check(V.screen_note('/нет/папки', [(0, 1, 'photo', '', '1')], 5) == 0, 'не записалось — ролику всё равно')
 json.dump({'lag': 400, 'ok': 3, 'n': 4}, open(os.path.join(J('v'), 'copy_lips.json'), 'w'))
 r = V.render(dict(plan, sound_only=False), work, out)
 check(any('губы мимо голоса' in x for x in (r['file_check'] or {}).get('stop') or []), 'сдвиг в копии — стоп и у короткого', r['file_check'])

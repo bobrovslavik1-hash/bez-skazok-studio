@@ -307,14 +307,29 @@ check(analyst.due(dt.datetime(2027, 1, 7, 1, 0, tzinfo=analyst.TZ), c) == '2026-
       'догоняет до 7-го, 8-го уже нет')
 RUNS = []
 real_run = analyst.run
+real_n = analyst.episodes_n
 analyst.run = lambda did, m, send=False, actor='auto', ws='main': RUNS.append((did, m, send))
+analyst.episodes_n = lambda did, m, ws='main': 2
 db.x("DELETE FROM studio_reports WHERE direction_id = %s AND month = '2026-12'", (D,))
 analyst.tick(dt.datetime(2027, 1, 3, 6, 5, tzinfo=analyst.TZ))
+check(RUNS == [], 'два выпуска за месяц — отчёта нет, деньги целы')
+analyst.episodes_n = lambda did, m, ws='main': 20
+analyst.tick(dt.datetime(2027, 1, 3, 6, 5, tzinfo=analyst.TZ))
 check(RUNS == [(D, '2026-12', True)], 'расписание: только направления с переключателем, сразу с отправкой')
-db.x("INSERT INTO studio_reports (workspace_id, direction_id, month, status) VALUES ('main', %s, '2026-12', 'sent')", (D,))
+# 29.12: 10.12 был пробный отчёт за декабрь, отправлен — и 3 января Студия решила бы, что декабрь уже закрыт
+for st in ('sent', 'ready', 'error'):
+    db.x("DELETE FROM studio_reports WHERE direction_id = %s AND month = '2026-12'", (D,))
+    db.x("INSERT INTO studio_reports (workspace_id, direction_id, month, status, created_at) VALUES ('main', %s, '2026-12', %s, '2026-12-10 21:37+02')", (D, st))
+    RUNS.clear()
+    analyst.tick(dt.datetime(2027, 1, 3, 6, 5, tzinfo=analyst.TZ))
+    check(RUNS == [(D, '2026-12', True)], f'пробный отчёт из середины месяца ({st}) итоговому не мешает')
+db.x("DELETE FROM studio_reports WHERE direction_id = %s AND month = '2026-12'", (D,))
+db.x("INSERT INTO studio_reports (workspace_id, direction_id, month, status, created_at) VALUES ('main', %s, '2026-12', 'sent', '2027-01-01 00:20+02')", (D,))
 RUNS.clear()
 analyst.tick(dt.datetime(2027, 1, 3, 9, 0, tzinfo=analyst.TZ))
 check(RUNS == [], 'отправленный отчёт второй раз не пишется')
+check(analyst.early({'created_at': dt.datetime(2026, 12, 31, 21, 59, tzinfo=dt.timezone.utc)}, '2026-12') and not analyst.early({'created_at': dt.datetime(2026, 12, 31, 22, 1, tzinfo=dt.timezone.utc)}, '2026-12')
+      and not analyst.early({}, '2026-12'), 'месяц кончается в полночь по Софии')
 db.x("DELETE FROM studio_reports WHERE direction_id = %s AND month = '2026-12'", (D,))
 for _ in range(2):
     db.x("INSERT INTO studio_reports (workspace_id, direction_id, month, status, created_at) VALUES ('main', %s, '2026-12', 'error', '2027-01-03 06:10+02')", (D,))
@@ -322,7 +337,8 @@ analyst.tick(dt.datetime(2027, 1, 3, 12, 0, tzinfo=analyst.TZ))
 check(RUNS == [], 'после 2 неудач за день — ждёт следующего дня')
 analyst.tick(dt.datetime(2027, 1, 4, 6, 30, tzinfo=analyst.TZ))
 check(RUNS == [(D, '2026-12', True)], 'на следующий день — снова пробует')
-analyst.run = real_run
+analyst.run, analyst.episodes_n = real_run, real_n
+check(analyst.episodes_n(D, '2026-12') == 0, 'выпуски месяца считаются по дате публикации')
 
 # ошибка Claude — отчёт с причиной, а не тишина
 analyst._claude = lambda *a, **k: (_ for _ in ()).throw(analyst.AnalystError('В n8n нет включённого процесса «К10 · 🧮 Аналитик»'))

@@ -2319,7 +2319,28 @@ a.p-now:hover { text-decoration: none; border-color: var(--line); }
 .ms-chg { font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .ms-chg.up { color: var(--ok); }
 .ms-chg.dn { color: var(--err); }
-.ms-say { margin-bottom: 14px; }
+.ms-say, .tg-card, .ww-card { margin-bottom: 14px; }
+/* 29.12: длинные, короткие и нарезки вместе; что заходит */
+.tg-tbl { width: 100%; border-collapse: collapse; }
+.tg-tbl th { font-size: 12px; font-weight: 500; color: var(--faint); padding: 0 0 6px; }
+.tg-tbl td { padding: 9px 0; border-top: 1px solid var(--line-2); line-height: 1.35; vertical-align: baseline; }
+.tg-tbl th:first-child, .tg-tbl td:first-child { text-align: left; }
+.tg-tbl th:not(:first-child), .tg-tbl td:not(:first-child) { text-align: right; white-space: nowrap; padding-left: 14px; }
+.tg-tbl .tg-all td { font-weight: 700; border-top: 2px solid var(--line); }
+.tg-say { margin: 10px 0 0; line-height: 1.45; }
+.tg-days { margin-top: 10px; }
+.tg-days summary { cursor: pointer; padding: 10px 0; color: var(--muted, inherit); }
+.tg-list { margin: 0 0 8px; padding: 0; list-style: none; }
+.tg-list li { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line-2); }
+.ww-list { margin: 0; padding: 0; list-style: none; }
+.ww-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-2); line-height: 1.4; }
+.ww-list li:first-child { border-top: 0; }
+.ww-lv { flex: none; font-size: 12px; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line-2); white-space: nowrap; }
+.ww-lv.ok { color: var(--ok, #2f9e5b); border-color: currentColor; }
+.ww-lv.may { color: var(--warn, #b7791f); border-color: currentColor; }
+.ww-h { margin: 14px 0 4px; font-size: 14px; }
+.ww-note { margin: 10px 0 0; font-size: 13px; line-height: 1.4; }
+@media (max-width: 560px) { .tg-tbl th:nth-child(4), .tg-tbl td:nth-child(4) { display: none; } }
 .ms-say ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .ms-say li { line-height: 1.45; }
 .ms-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }

@@ -553,6 +553,15 @@ def _collect_tg(pub: list, ws: str) -> tuple:
     return ok, err
 
 
+def _conn_dir(did: str, kind: str, ws: str = config.WORKSPACE) -> str:
+    """Чьим подключением забирать числа: своё у направления — его; у вертикального без своего — старшего (новости), как при публикации."""
+    try:
+        from . import mainstats, shorts
+        return shorts.pub_dir(did, kind, ws) if mainstats.is_vertical(did, ws) else did
+    except Exception:   # noqa — не вышло: как раньше, своё
+        return did
+
+
 def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None, only: set | None = None, followers: bool = True) -> dict:
     """Собрать числа Facebook и Threads по опубликованным выпускам (fresh_hours — только записанные за последние N часов).
     Защищено: сбой одной площадки не мешает другим."""
@@ -577,10 +586,10 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None, only: se
     def tokens(did):
         did = did or meta.MAIN_DIR
         if did not in keys:
-            try:
-                fb = meta.conn('facebook', did, ws)
+            try:   # (29.12) короткие публикуются подключением новостей (shorts.pub_dir) — им же и числа забираем: у short_day своего нет
+                fb = meta.conn('facebook', _conn_dir(did, 'facebook', ws), ws)
                 page = next((p for p in fb.get('pages') or [] if p['id'] == fb.get('page_id')), None)
-                th = meta.conn('threads', did, ws)
+                th = meta.conn('threads', _conn_dir(did, 'threads', ws), ws)
                 keys[did] = (vault.unseal(page['enc']) if page and page.get('enc') else None, vault.unseal(th.get('enc')) if th.get('enc') else None)
             except Exception as e:  # noqa — направление с кривым id: просто без чисел
                 log.warning('ключи направления %s: %s', did, e)
@@ -588,7 +597,7 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None, only: se
         return keys[did]
     def tokens_ig(did):
         try:
-            ig = meta.conn('instagram', did or meta.MAIN_DIR, ws)
+            ig = meta.conn('instagram', _conn_dir(did or meta.MAIN_DIR, 'instagram', ws), ws)
             return (vault.unseal(ig.get('enc')), meta.ig_host(ig)) if ig.get('enc') else (None, '')
         except Exception:  # noqa
             return None, ''
@@ -624,7 +633,7 @@ def collect(ws: str = config.WORKSPACE, fresh_hours: int | None = None, only: se
             did_ = item['row'].get('direction_id') or meta.MAIN_DIR
             if did_ not in th_user:
                 try:
-                    th_user[did_] = str(meta.conn('threads', did_, ws).get('username') or '')
+                    th_user[did_] = str(meta.conn('threads', _conn_dir(did_, 'threads', ws), ws).get('username') or '')
                 except Exception:  # noqa
                     th_user[did_] = ''
             s = _threads_stats(d['threads']['id'], th_token, (item['row'].get('meta') or {}).get('threads_chain') or [], th_user[did_], deep_dirs[dd])
