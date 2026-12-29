@@ -2280,7 +2280,7 @@
   // две половины статистики: площадки (просмотры) и моя речь (как говоришь на записи)
   // (09.12) третья половина — «YouTube подробно»: CTR обложки, удержание, откуда пришли зрители (этап 3 плана)
   // (25.12, задача 85) «Главное» — первая: восемь чисел; на телефоне вкладки — одной строкой, листаются вбок
-  const STAT_TABS = [['main', '', 'Главное'], ['plat', 'plat=1', 'По выпускам'], ['yt', 'yt=1', 'YouTube подробно'], ['cmp', 'cmp=1', 'Длинные и короткие'], ['month', 'month=1', 'Месяц'],
+  const STAT_TABS = [['main', '', 'Главное'], ['twenty', 'twenty=1', '20 выпусков'], ['plat', 'plat=1', 'По выпускам'], ['yt', 'yt=1', 'YouTube подробно'], ['cmp', 'cmp=1', 'Длинные и короткие'], ['month', 'month=1', 'Месяц'],
     ['speech', 'speech=1', 'Моя речь'], ['tg', 'tg=1', 'Telegram'], ['comp', 'comp=1', 'Конкуренты']];
   const statModes = (cur, did) => `<nav class="seg-tabs st-mode" aria-label="Разделы статистики">${STAT_TABS.map(([k, key, t]) => {
     const h = [key, did && k !== 'cmp' ? 'dir=' + encodeURIComponent(did) : ''].filter(Boolean).join('&');
@@ -2361,8 +2361,53 @@
     wwFill(did);
   }
 
+  // ---------- «20 выпусков» (29.12, задача 99): длинные двадцатками — выводы обычным языком, под ними числа ----------
+  const twVal = (v, u) => v == null ? '—' : u === 'text' ? esc(v) : u === 'usd' ? '$' + Number(v).toFixed(2).replace('.', ',') : u === 'pct' ? `${v < 10 ? ru1(v) : Math.round(v)} %` : u === 'sec' ? mmss(v) : ruN(v);
+  const twBars = (xs, cls = '') => { const mx = Math.max(1, ...xs.map(x => x.v || 0));
+    return `<ul class="tw-bars ${cls}">${xs.map(x => `<li class="${x.dim ? 'dim' : ''}"><span>${x.html || esc(x.name)}</span><div><i style="width:${Math.max(.6, 78 * (x.v || 0) / mx).toFixed(1)}%"></i><b class="num">${ruN(x.v)}</b></div></li>`).join('')}</ul>`; };
+  const twCard = (title, sub, body) => `<section class="card tw-card"><div class="card-h"><h2>${title}</h2>${sub ? `<span class="faint">${sub}</span>` : ''}</div><div class="card-b">${body}</div></section>`;
+  function twText(t) {
+    if (!t) return '';
+    // вывод — строка, по которой жмут: на телефоне все выводы видны разом, подробности — под каждым
+    const item = (x, i) => `<li><details${i ? '' : ' open'}><summary><b>${esc(x.fact)}</b>${x.level ? wwLevel(x) : ''}</summary><div class="tw-in">${x.means ? `<p>${esc(x.means)}</p>` : ''}${x.do ? `<p class="tw-do"><b>Предлагаю:</b> ${esc(x.do)}</p>` : ''}</div></details></li>`;
+    const plan = (t.now || []).length || (t.test || []).length;
+    return twCard('Главное', t.at ? 'числа на ' + msDay(t.at) : '', `<ol class="tw-items">${t.items.map(item).join('')}</ol>`)
+      + (plan ? twCard('Что предлагаю', '', `${(t.now || []).length ? `<h3 class="ww-h">Сделать сразу</h3><ul class="ww-list">${t.now.map(x => `<li><span>${esc(x.text)}</span>${x.who ? `<span class="ww-lv">${esc(x.who)}</span>` : ''}</li>`).join('')}</ul>` : ''}
+        ${(t.test || []).length ? `<h3 class="ww-h">Проверить опытом, по одному</h3><ul class="ww-list">${t.test.map(x => `<li><span>${esc(x)}</span></li>`).join('')}</ul>` : ''}`) : '')
+      + (t.unknown ? twCard('Чего пока не видно', '', `<p class="tw-p">${esc(t.unknown)}</p>`) : '');
+  }
+  async function pageTwenty(view, params) {
+    const did = params.get('dir') || 'news', n = params.get('n') || '', q = encodeURIComponent;
+    view.innerHTML = head('Статистика', '', statModes('twenty', did)) + loading();
+    let d;
+    try { d = await api(`/api/twenty?direction=${q(did)}${n ? '&n=' + q(n) : ''}`); } catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
+    if (!(d.eps || []).length) { view.lastElementChild.outerHTML = '<div class="card"><div class="empty"><b>Длинные выпуски ещё не выходили</b>После первого здесь появятся числа, после двадцатого — выводы.</div></div>'; return; }
+    const pick = d.blocks.length > 1 ? `<div class="ms-pick"><nav class="seg-tabs ms-win" aria-label="Какие двадцать">${d.blocks.map(b => `<a href="#/stats?twenty=1&dir=${q(did)}&n=${b.no}" class="${b.no === d.no ? 'on' : ''}">${b.a}–${b.b}</a>`).join('')}</nav></div>` : '';
+    const cap = `${msDay(d.from)} – ${msDay(d.to)}. ${d.full ? 'Все двадцать вышли' : `Вышло ${d.n} из 20`}${d.metrics.some(m => m.chg != null) ? '. Стрелки — против прошлых двадцати' : ''}`;
+    const W = d.who || [], M = d.minute, O = d.open, H = d.halves || [], C = d.cuts;
+    const who = W.length ? twCard('Кто что принёс', 'набрали к этой минуте', `<table class="tw-tbl"><thead><tr><th></th><th>Просмотры</th><th>Часы</th><th>Подписки на 1000</th></tr></thead><tbody>${W.map(x =>
+      `<tr><td>${esc(x.name)}</td><td class="num"><b>${ruN(x.views)}</b></td><td class="num">${ruN(x.hours)}</td><td class="num">${x.per1000 == null ? '—' : ru1(x.per1000)}</td></tr>`).join('')}</tbody></table>`) : '';
+    const minute = M ? twCard('Первая минута и просмотры', 'YouTube, за неделю', twBars(M.rows.map((x, i) => ({ name: i ? `Остались ${x.lo}–${x.hi}` : `Через минуту остались ${x.lo}–${x.hi} из 100`, v: x.v })))
+      + `<p class="tw-p tw-note"><span>${M.level === 'пока непонятно' ? 'Связи пока не видно.' : 'Это связь, а не доказательство: сильная тема сама и держит, и разлетается.'}</span>${wwLevel(M)}</p>`) : '';
+    const open = O ? twCard('С чего начинался выпуск', 'YouTube, за неделю', twBars([{ name: `С события, ${O.n_event} ${plural(O.n_event, 'выпуск', 'выпуска', 'выпусков')}`, v: O.event }, { name: `Со сводки ударов, ${O.n_strike}`, v: O.strike, dim: true }])) : '';
+    const arrow = x => x.dir == null ? '' : x.dir > 0 ? '<i class="up" title="выросло">▲</i>' : x.dir < 0 ? '<i class="dn" title="упало">▼</i>' : '<i title="так же">=</i>';
+    const halves = H.length ? twCard('Первые десять и вторые десять', '', `<table class="tw-tbl tw-half"><thead><tr><th></th><th>1–10</th><th>11–${d.n}</th><th></th></tr></thead><tbody>${H.map(x =>
+      `<tr><td>${esc(x.name)}</td><td class="num">${twVal(x.a, x.unit)}</td><td class="num"><b>${twVal(x.b, x.unit)}</b></td><td>${arrow(x)}</td></tr>`).join('')}</tbody></table>`) : '';
+    const cut = x => ({ html: `<a href="https://youtu.be/${q(x.video_id)}" target="_blank" rel="noopener">${esc(x.title)}</a>`, v: x.v });
+    const cuts = C ? twCard('Нарезки', `открыто ${C.open} из ${C.n}`, `<p class="tw-p">Обычная открытая — ${ruN(C.median)} ${plural(C.median, 'просмотр', 'просмотра', 'просмотров')}${C.pct ? `, досматривают ${Math.round(C.pct)} %` : ''}.</p>
+      ${twBars([...C.best.map(cut), ...C.low.map(x => ({ ...cut(x), dim: true }))], 'cuts')}${C.low.length ? '<p class="tw-p faint">Серым — самые слабые.</p>' : ''}`) : '';
+    const top = k => new Set([...d.eps].filter(e => e[k]).sort((a, b) => b[k] - a[k]).slice(0, d.eps.length > 5 ? 3 : 0).map(e => e.id));
+    const T = { yt: top('yt'), fb: top('fb'), th: top('th') }, cell = (e, k) => `<td class="num">${T[k].has(e.id) ? `<b>${ruN(e[k])}</b>` : ruN(e[k])}</td>`;
+    const eps = twCard('Все выпуски', 'жирным — три лучших', `<table class="tw-tbl tw-eps"><thead><tr><th>Выпуск</th><th>YouTube</th><th>Face&shy;book</th><th>Threads</th><th>Через минуту</th></tr></thead><tbody>${d.eps.map(e =>
+      `<tr><td><a ${e.deleted ? '' : `href="#/episodes?id=${q(e.id)}"`}><span class="faint num">${msDay(e.day)}</span><span class="tw-t">${esc(e.title)}</span></a></td>${cell(e, 'yt')}${cell(e, 'fb')}${cell(e, 'th')}<td class="num">${e.at60 == null ? '—' : Math.round(e.at60 * 100)}</td></tr>`).join('')}</tbody></table>
+      <p class="tw-p faint">«Через минуту» — сколько зрителей YouTube из 100 ещё смотрят. Свежим выпускам YouTube отдаёт это через день-два.</p>`);
+    const wait = !d.text && d.full ? '<p class="tw-p faint tw-wait">Выводы словами к этой двадцатке ещё не написаны.</p>' : '';
+    view.lastElementChild.outerHTML = pick + `<p class="ms-cap faint">${cap}</p>` + twText(d.text) + wait + msGrid(d.metrics) + who + minute + open + halves + cuts + eps;
+  }
+
   async function pageStats(view, params) {
     if (params.get('speech') != null) return pageSpeech(view, params);
+    if (params.get('twenty') != null) return pageTwenty(view, params);   // (29.12) длинные двадцатками: выводы и числа
     if (params.get('yt') != null) return pageYtDeep(view, params);
     if (params.get('month') != null) return pageMonth(view, params);   // (10.12, этап 4) месячный пакет и журнал экспериментов
     if (params.get('tg') != null) return pageTgFunnel(view, params);   // (11.12, Аналитик шаг 7) Telegram-канал подробно и воронка
