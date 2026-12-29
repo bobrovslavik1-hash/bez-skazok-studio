@@ -370,7 +370,7 @@ check([s_ for s_ in shorts.STEPS if s_[0] == 9][0][3] == 'done', 'шаг 9 от�
 check([s_ for s_ in shorts.STEPS if s_[0] == 10][0][3] == 'done', 'шаг 10: заставка выбрана — сделан')
 
 # ---------- длинные и короткие рядом (19.12) ----------
-pd = (now - _dt.timedelta(days=2))
+pd = (now - _dt.timedelta(days=3))   # не 2: «Короткие B» вышли 26 часов назад, и с полуночи до двух ночи по Софии это тот же день — тест падал сам по себе
 for eid, did, mode, vr in (('news-20261217-1500-pl', 'news', 'rec', {}), ('short_day-20261217-1900-ps', 'short_day', 'vrec', {'duration': 170.0})):
     db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, script, meta, updated_at) VALUES (%s, %s, %s, 'published', %s, %s, %s, %s) "
          "ON CONFLICT (id) DO NOTHING", (eid, did, mode, 'Y' + eid[-2:], json.dumps({'yt_title': eid}),
