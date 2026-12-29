@@ -1297,7 +1297,7 @@
       else if (cs.at) cvFoot += `<span class="faint">на YouTube встанет сама после загрузки выпуска</span>`;
       const alts = rot && (cs.alts || []).length && img ? `<div class="pub-alts">${cs.alts.map(a => `<a href="${esc(img.replace(/cover\.jpg(\?.*)?$/, a.file) + '?v=' + encodeURIComponent(a.at))}" target="_blank" rel="noopener">`
         + `<img src="${esc(img.replace(/cover\.jpg(\?.*)?$/, a.file) + '?v=' + encodeURIComponent(a.at))}" alt="${esc(a.name)}" loading="lazy"><span>${esc(a.name)}</span></a>`).join('')}</div>`
-        + `<div class="faint pub-hint">Варианты для теста: открой картинку, сохрани и загрузи в YouTube Studio → выпуск → «Проверка и сравнение» вместе с обложкой выше. Победитель — по доле времени просмотра.</div>` : '';
+        + `<div class="faint pub-hint">Варианты для теста: открой картинку, сохрани и на компьютере в Творческой студии YouTube → видео → «Значок» → «A/B-тестирование» добавь вместе с обложкой выше. Победит та, с которой смотрят дольше.</div>` : '';
       const fields = rot
         ? `<div class="pub-tpl"><b>Шаблон: «${esc(cs.template_name)}»</b>${cs.color_name ? ` · ${esc(cs.color_name)}` : ''}${cs.n > 1 ? ` · в запасе ещё ${cs.n - 1}` : ''}</div>`
           + (cs.labels || []).map((lb, i) => pubFld('cover.l' + i, esc(lb), (cs.lines || [])[i], { lim: cs.template === 'quote' && i === 1 ? 110 : (cs.template === 'post' && i === 1 ? 160 : 44) })).join('')
