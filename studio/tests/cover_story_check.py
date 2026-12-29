@@ -223,6 +223,12 @@ got = C.prepare(episode('c'), ws, ask, work)
 check([a[0] for a in ASK] == ['cover_look', 'cover_find', 'cover_look'] and [p['id'] for p in got['2']['photos']] == ['w2-1'] and [p['id'] for p in got['5']['photos']] == ['v25'], 'не подошёл ни один — второй заход, только за этой новостью', got)
 check(all('СТРОКА 5' not in t for t in texts(ASK[2][3])), 'о второй строке второй раз не спрашиваем')
 
+ASK.clear(), turn.clear()
+C.CFG['budget_s'] = -1
+got = C.prepare(episode('c2'), ws, ask, work)
+check([a[0] for a in ASK] == ['cover_look'] and got['2']['photos'] == [] and got['5']['photos'], 'время вышло — чужие сайты не ждём, выбираем из того, что стоит в сюжете', [a[0] for a in ASK])
+C.CFG['budget_s'] = 150
+
 # ---------- 6. запасные ходы ----------
 ASK.clear()
 WANT['fail'] = 'cover_look'

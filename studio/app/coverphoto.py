@@ -19,6 +19,7 @@ import datetime as dt
 import logging
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -29,7 +30,7 @@ from . import config, db, media, memory
 log = logging.getLogger('studio.coverphoto')
 CFG = {'spare_hours': 36, 'spare_rows': 4000, 'spare_near': 24,        # сколько ленты смотрим и сколько записей на сюжет показываем Haiku
        'own': 4, 'feed': 6, 'arch': 4, 'look': 14, 'keep': 3, 'enough': 3, 'min_px': 800, 'tries': 2,
-       'model_find': 'claude-haiku-5-5', 'model_look': 'claude-sonnet-5-6', 'effort': 'medium', 'wait': 150}
+       'model_find': 'claude-haiku-5-5', 'model_look': 'claude-sonnet-5-6', 'effort': 'medium', 'wait': 150, 'get_s': 40, 'budget_s': 150}
 COMMONS = 'https://commons.wikimedia.org/w/api.php'
 UA = {'User-Agent': 'BezSkazokStudio/1.0 (news cover; https://github.com/bobrovslavik1-hash/bez-skazok-studio)'}
 PAIR = ('two_photos', 'circle')                  # шаблоны, где у каждой строки свой снимок
@@ -202,13 +203,15 @@ def more(e: dict, script: dict, need: dict, ask, ws: str) -> dict:
     return out
 
 
-def _files(sid: str, cand: list, work) -> list:
-    """Кандидаты → файлы-картинки: чужие адреса скачиваем, у видео берём два кадра. Одно не вышло — остальные идут дальше."""
+def _files(sid: str, cand: list, work, until: float) -> list:
+    """Кандидаты → файлы-картинки: чужие адреса скачиваем, у видео берём два кадра. Одно не вышло — остальные идут дальше; время вышло (until) — хватит тех, что есть."""
     def one(x):
         name = 'cov_' + re.sub(r'\W', '_', x['id'])
         try:
             if not x.get('path'):
-                x = dict(x, path=work('/download' if x.get('arch') else '/media', {'episode_id': sid, 'name': name, 'url': x['media']}, 90).get('path') or '')
+                if time.monotonic() > until:
+                    return []
+                x = dict(x, path=work('/download' if x.get('arch') else '/media', {'episode_id': sid, 'name': name, 'url': x['media']}, CFG['get_s']).get('path') or '')
             if media.IMAGE_RE.search(x['path']):
                 return [x]
             if not media.VIDEO_RE.search(x['path']):
@@ -284,14 +287,15 @@ def find(r: dict, script: dict, need: dict, ws: str, ask=None, work=None) -> dic
         except Exception as ex:  # noqa — новых не нашли: выбираем из того, что стоит в сюжете
             log.warning('обложка %s: новые снимки не искались: %s', r['id'], ex)
             return {}
+    until = time.monotonic() + CFG['budget_s']      # обложка не ждёт чужие сайты дольше двух с половиной минут
     cand = {n: of_story(r, script, n) for n in need}
     few = {n: ls for n, ls in need.items() if sum(not x['arch'] for x in cand[n]) < CFG['enough']}
     for n, xs in extra(few).items():
         cand[n] += xs
-    cand = {n: _files(sid, xs, work) for n, xs in cand.items()}
+    cand = {n: _files(sid, xs, work, until) for n, xs in cand.items()}
     got = look(r['id'], script, need, cand, ask, work)
     left = {n: ls for n, ls in need.items() if n not in few and not (got.get(n) or {}).get('photos')}      # снимки в сюжете были, но ни один не подошёл (картинки с текстом)
-    ext = {n: _files(sid, xs, work) for n, xs in extra(left).items()}
+    ext = {n: _files(sid, xs, work, until) for n, xs in extra(left if time.monotonic() < until else {}).items()}
     if any(ext.values()):
         for n, x in look(r['id'], script, left, ext, ask, work).items():
             got[n] = x
