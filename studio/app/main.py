@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import ahead, alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, cuts, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox, whatworks, twenty
+from . import ahead, alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, cuts, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox, whatworks
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -272,6 +272,7 @@ def mainstats_page(direction: str = 'news', days: int = 30, month: str = '', use
 @app.get('/api/twenty')
 def twenty_page(direction: str = 'news', n: int = 0, user=Depends(auth.current_user)):
     """(29.12, задача 99) «20 выпусков»: длинные выпуски двадцатками по порядку выхода — числа и выводы. n — номер двадцатки, 0 — последняя полная."""
+    from . import twenty
     return _src_errors(twenty.page, direction or 'news', n, user['workspace_id'])
 
 
