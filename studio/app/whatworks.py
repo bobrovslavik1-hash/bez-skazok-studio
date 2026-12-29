@@ -152,6 +152,26 @@ def _say(v, unit: str) -> str:
     return f'{v * 100:.0f}\u00a0%' if unit == 'pct' else f'{int(round(v)):,}'.replace(',', '\u00a0')      # неразрывный пробел: «1 368» и «34 %» не рвутся на строки
 
 
+# ---------- какую разницу вообще видно ----------
+SEE_DAYS, SEE_PER = 20, 7      # двадцать дней — около четырнадцати длинных: семь по-новому, семь по-старому
+SEE = (('ret_at30s', 'осталось через 30 секунд', 'pp'), ('ret_at180s', 'осталось через 3 минуты', 'pp'), ('ctr_w1', 'нажимают на обложку', 'pp'),
+       ('yt_d7_views', 'просмотры длинного за неделю', 'x'), ('cut_d1_views', 'просмотры нарезки за сутки', 'x'))
+
+
+def visible(eps: list) -> list:
+    """Наименьшая разница, которую видно за 20 дней «через раз» (7 на 7 выпусков; заметить с вероятностью 80 %, ошибиться — 5 %): 2,8 разброса на √(2/n).
+    pp — процентные пункты, x — во сколько раз. Просмотры длинных прыгают от темы (в декабре от 68 до 6197) — по ним видно только разницу в разы,
+    поэтому опыт на длинных меряют досмотром и нажатиями, а заголовки и крючки — нарезками."""
+    out = []
+    for key, name, unit in SEE:
+        v = [float(e[key]) for e in eps if _ok(e.get(key)) and (unit == 'pp' or e[key] > 0)]
+        if len(v) < 8:
+            continue
+        d = 2.8 * statistics.stdev([math.log(x) for x in v] if unit == 'x' else v) * math.sqrt(2 / SEE_PER)
+        out.append({'key': key, 'name': name, 'unit': unit, 'see': round(math.exp(d), 1) if unit == 'x' else round(d * 100, 1), 'n': len(v)})
+    return out
+
+
 # ---------- заголовки нарезок ----------
 HIT_RE = re.compile(r'удар|ракет|дрон|беспилот|взрыв|обстрел|\bбь[её]т|атак|разбит', re.I)
 CALL_RE = re.compile(r'отсроч|\bброн[ьи]\b|\bтцк\b|мобилиз|призыв|повестк', re.I)
@@ -392,6 +412,6 @@ def build(did: str = 'news', ws: str = config.WORKSPACE, days: int = DAYS, eps: 
         while m <= d1:
             eps += [e for e in monthpack.build(did, m.strftime('%Y-%m'), False, ws).get('episodes') or [] if e.get('published') and d0.isoformat() <= e['published'] <= d1.isoformat()]
             m = (m + dt.timedelta(days=32)).replace(day=1)
-    out = {'direction': did, 'from': d0.isoformat(), 'to': d1.isoformat(), 'links': links(eps), 'screen': screen(_load(did, d0, d1, ws)), 'titles': titles(did, d0, d1, ws)}
+    out = {'direction': did, 'from': d0.isoformat(), 'to': d1.isoformat(), 'links': links(eps), 'screen': screen(_load(did, d0, d1, ws)), 'titles': titles(did, d0, d1, ws), 'see': visible(eps)}
     _CACHE[key] = (now, out)
     return out

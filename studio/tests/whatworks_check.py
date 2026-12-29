@@ -155,6 +155,12 @@ hit = next(x for x in ts_['rows'] if x['key'] == 'hit')
 check(hit['level'] == 'уверенно' and hit['with'] > hit['without'] * 1.6 and hit['n_with'] == 12, 'удар в заголовке собирает вдвое больше — видно', hit)
 check(next(x for x in ts_['rows'] if x['key'] == 'own')['level'] == 'пока непонятно' and [x['key'] for x in ts_['rows']][0] == 'hit', 'мнение — пополам, вывода нет')
 check(w.title_stats(xs) == ts_ and w.title_stats(xs[:11])['rows'] == [], 'ответ один и тот же; одиннадцать нарезок — ещё рано')
+# ---------- какую разницу видно за 20 дней ----------
+R_ = random.Random(9)
+eps_ = [{'yt_d7_views': int(400 * R_.lognormvariate(0, 1.2)) + 1, 'ret_at30s': .78 + R_.gauss(0, .05), 'ctr_w1': None} for _ in range(20)]
+se_ = {x['key']: x for x in w.visible(eps_)}
+check(set(se_) == {'yt_d7_views', 'ret_at30s'} and se_['yt_d7_views']['see'] > 3 and 4 < se_['ret_at30s']['see'] < 12, 'просмотры прыгают — видно только разы, досмотр ровный — пункты', se_)
+check(w.visible(eps_[:7]) == [], 'семь выпусков — разброс ещё не посчитать')
 for i in range(6):
     sh_ = {f'short_{k}': f'wwcut{i}{k}' for k in (1, 2, 3)}
     db.x('UPDATE k_episodes SET meta = meta || %s WHERE id = %s', (Jsonb({'yt_shorts': sh_, 'shorts': [{'name': f'short_{k}', 'title': 'Ракета попала в мост' if k == 1 else 'Новый закон', 'opinion': k == 3} for k in (1, 2, 3)]}), f'ww-{i}'))
@@ -165,7 +171,13 @@ tt = w.titles('news', T - dt.timedelta(days=59), T)
 check(tt['n'] == 17 and tt['rows'][0]['key'] == 'hit' and tt['rows'][0]['n_with'] == 6 and tt['rows'][0]['level'] == 'похоже', 'из базы: первые сутки, закрытая — не в счёт', tt)
 check(w.build('news', fresh=True)['titles'] == tt and w.titles('short_day', T - dt.timedelta(days=59), T) == {'rows': [], 'n': 0}, 'в общей таблице; у коротких нарезок нет')
 pk = monthpack.build('news', T.strftime('%Y-%m'))
-check('titles' in pk['whatworks'], 'заголовки — и в месячном пакете')
+check('titles' in pk['whatworks'] and 'see' in pk['whatworks'], 'заголовки и «какую разницу видно» — и в месячном пакете')
+cd_ = {e['id']: e.get('cut_d1_views') for e in monthpack.build('news', T.strftime('%Y-%m'))['episodes']}
+cd_.update({e['id']: e.get('cut_d1_views') for e in monthpack.build('news', (T.replace(day=1) - dt.timedelta(days=1)).strftime('%Y-%m'))['episodes']})
+check(cd_['ww-1'] == 1220 and cd_['ww-0'] == 2100 and 'cut_d1_views' in monthpack.METRICS, 'нарезки выпуска: медиана открытых за сутки — метрика опыта', cd_)
+from app import analyst  # noqa: E402
+ks = analyst.keyed({'episodes': [], 'whatworks': {'see': [{'key': 'yt_d7_views', 'name': 'просмотры', 'unit': 'x', 'see': 5.9, 'n': 15}], 'titles': tt}}) if hasattr(analyst, 'keyed') else {}
+check(not ks or ks['see.yt_d7_views']['v'] == 5.9 and ks['ttl1.with']['v'] == tt['rows'][0]['with'], 'числа — ключами для отчёта', list(ks)[:8])
 check('whatworks' in pk and not [k for k in pk['errors'] if k in ('whatworks', 'together')], 'в месячном пакете', pk['errors'])
 
 # ---------- речь коротких: паразиты, запинки, темп (правила К9; на семи настоящих длинных сошлось до единицы) ----------

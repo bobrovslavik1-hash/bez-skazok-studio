@@ -64,7 +64,7 @@ METRICS = {'yt_d7_views': 'YouTube: просмотры на 7-й день', 'ctr
            'fb_d7_views': 'Facebook: просмотры на 7-й день', 'th_d7_views': 'Threads: просмотры на 7-й день',
            'th_d7_comments': 'Threads: ответы на 7-й день', 'yt_d1_views': 'YouTube: просмотры за сутки',
            'ret_hook3': 'смотрят в конце «крючка» (точка 3 кривой)', 'yt_d7_watch_min': 'YouTube: минуты просмотра на 7-й день',
-           'ret_at180s': 'смотрят через 3 минуты'}
+           'ret_at180s': 'смотрят через 3 минуты', 'cut_d1_views': 'нарезки выпуска: просмотры за сутки, медиана'}
 GROUP_METRICS = ('yt_d7_views', 'ctr_w1', 'ret_avg', 'yt_d7_avg_pct', 'fb_d7_views', 'yt_d1_views', 'ret_hook3', 'ret_at180s')
 RULES = ['Медианы вместо средних: один залетевший выпуск не делает формат хорошим.',
          'Сравнивать со своей базой прошлого месяца, а не с чужими каналами.',
@@ -454,6 +454,12 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
                 for f in ('likes', 'comments', 'shares', 'avg_pct', 'subs', 'watch_min', 'avg_s', 'complete', 'ret50', 'reposts', 'quotes', 'reactions', 'views_24h'):
                     if v.get(f) is not None:
                         o[f'{k}_d7_{f}'] = v[f]
+    if meta.get('yt_shorts'):   # (29.12) нарезки выпуска: просмотры за первые сутки, медиана открытых — по ним проверяют заголовки и крючки
+        from . import cuts
+        try:
+            o['cut_d1_views'] = _med(cuts.first_day([eid], ws))
+        except Exception as e:   # noqa — без нарезок выпуск всё равно в пакете
+            log.warning('нарезки %s: %s', eid, e)
     rc = s.get('reach') or {}
     w1 = rc.get('week1') or {}
     o.update(ctr_w1=w1.get('ctr'), impressions_w1=w1.get('impressions'), ctr_all=rc.get('ctr'), impressions_all=rc.get('impressions'))
@@ -868,7 +874,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
 
     def _ww():   # (29.12) что заходит: признаки выпусков против результатов; что было на экране, когда уходили
         from . import whatworks
-        return {'links': whatworks.links(eps), 'screen': whatworks.screen(whatworks._load(did, d0, last, ws)), 'titles': whatworks.titles(did, d0, last, ws)}
+        return {'links': whatworks.links(eps), 'screen': whatworks.screen(whatworks._load(did, d0, last, ws)), 'titles': whatworks.titles(did, d0, last, ws), 'see': whatworks.visible(eps)}
     ww = _block(errors, 'whatworks', _ww, {}) or {}
     # полнота: каких дней и цифр нет
     days_total = (last - d0).days + 1 if last >= d0 else 0
@@ -915,7 +921,7 @@ CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 
             'threads', 'experiments', 'news_day', 'news_items', 'news_strong',
             'yt_d1_views', 'yt_d7_views', 'yt_d30_views', 'yt_d7_likes', 'yt_d7_comments', 'yt_d7_avg_pct', 'yt_d7_subs', 'yt_d7_watch_min',
             'ctr_w1', 'impressions_w1', 'ret_at30s', 'ret_at60s', 'ret_at120s', 'ret_at180s', 'ret_at300s', 'ret_at50', 'ret_avg', 'ret_steepest_min', 'ret_steepest_chapter', 'traffic_top',
-            'fb_d1_views', 'fb_d7_views', 'fb_d7_likes', 'fb_d7_comments', 'fb_d7_shares', 'th_d1_views', 'th_d7_views', 'th_d7_likes', 'th_d7_comments',
+            'cut_d1_views', 'fb_d1_views', 'fb_d7_views', 'fb_d7_likes', 'fb_d7_comments', 'fb_d7_shares', 'th_d1_views', 'th_d7_views', 'th_d7_likes', 'th_d7_comments',
             'tg_d7_views', 'speech_fillers_per_min', 'speech_wpm', 'speech_stumbles_per_min', 'speech_stops_long', 'speech_facts_pct',
             'speech_opinion_own_pct', 'montage_cut_min', 'inserts_total', 'inserts_placed', 'inserts_missed', 'doubts', 'rec_to_pub_min', 'cost_usd',
             'yt_h1_views', 'yt_h3_views', 'yt_h6_views', 'yt_h24_views', 'yt_h24_x',

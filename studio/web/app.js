@@ -2328,6 +2328,8 @@
       ${sure.length ? `<h3 class="ww-h">На экране</h3><ul class="ww-list">${sure.map(line).join('')}</ul>` : ''}
       ${tSure.length ? `<h3 class="ww-h">Заголовки нарезок</h3><ul class="ww-list">${tSure.map(ttl).join('')}</ul>` : ''}
       ${(L.none || []).length || dim.length || tDim.length ? `<details class="tg-days"><summary>Где разницы пока не видно</summary><p class="faint">${esc([...(L.none || []), ...dim.map(x => 'вставки: ' + x.name), ...tDim.map(x => 'заголовок нарезки: ' + x.name)].join(', '))}.</p></details>` : ''}
+      ${(d.see || []).length ? `<details class="tg-days"><summary>Какую перемену видно за 20 дней</summary><p class="faint">Выпуск по-новому, выпуск по-старому, по семь. Меньшая разница — случайность:</p>
+        <ul class="ww-list">${d.see.map(x => `<li><span>${esc(x.name[0].toUpperCase() + x.name.slice(1))}</span><b class="num">${x.unit === 'x' ? `в ${ruN(x.see)} раза` : `${ruN(x.see)} пункта`}</b></li>`).join('')}</ul></details>` : ''}
       <p class="faint ww-note">«Похоже» — это подозреваемый, а не причина: проверяем через выпуск, по одной перемене.</p>`;
   }
   async function wwFill(did) {
