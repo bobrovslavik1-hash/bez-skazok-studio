@@ -2369,11 +2369,11 @@
   function twText(t) {
     if (!t) return '';
     // вывод — строка, по которой жмут: на телефоне все выводы видны разом, подробности — под каждым
-    const item = (x, i) => `<li><details${i ? '' : ' open'}><summary><b>${esc(x.fact)}</b>${x.level ? wwLevel(x) : ''}</summary><div class="tw-in">${x.means ? `<p>${esc(x.means)}</p>` : ''}${x.do ? `<p class="tw-do"><b>Предлагаю:</b> ${esc(x.do)}</p>` : ''}</div></details></li>`;
+    const item = (x, i) => `<li><details${i ? '' : ' open'}><summary><b>${esc(x.fact)}</b>${x.level ? wwLevel(x) : ''}</summary><div class="tw-in">${x.means ? `<p>${esc(x.means)}</p>` : ''}${x.do ? `<p class="tw-do"><b>Что делаем:</b> ${esc(x.do)}</p>` : ''}</div></details></li>`;
     const plan = (t.now || []).length || (t.test || []).length;
     return twCard('Главное', t.at ? 'числа на ' + msDay(t.at) : '', `<ol class="tw-items">${t.items.map(item).join('')}</ol>`)
-      + (plan ? twCard('Что предлагаю', '', `${(t.now || []).length ? `<h3 class="ww-h">Сделать сразу</h3><ul class="ww-list">${t.now.map(x => `<li><span>${esc(x.text)}</span>${x.who ? `<span class="ww-lv">${esc(x.who)}</span>` : ''}</li>`).join('')}</ul>` : ''}
-        ${(t.test || []).length ? `<h3 class="ww-h">Проверить опытом, по одному</h3><ul class="ww-list">${t.test.map(x => `<li><span>${esc(x)}</span></li>`).join('')}</ul>` : ''}`) : '')
+      + (plan ? twCard('Что меняем', '', `${(t.now || []).length ? `<h3 class="ww-h">Со следующей двадцатки</h3><ul class="ww-list">${t.now.map(x => `<li><span>${esc(x.text)}</span>${x.who ? `<span class="ww-lv">${esc(x.who)}</span>` : ''}</li>`).join('')}</ul>` : ''}
+        ${(t.test || []).length ? `<h3 class="ww-h">Проверяем опытом</h3><ul class="ww-list">${t.test.map(x => `<li><span>${esc(x)}</span></li>`).join('')}</ul>` : ''}`) : '')
       + (t.unknown ? twCard('Чего пока не видно', '', `<p class="tw-p">${esc(t.unknown)}</p>`) : '');
   }
   async function pageTwenty(view, params) {
@@ -2394,7 +2394,7 @@
     const halves = H.length ? twCard('Первые десять и вторые десять', '', `<table class="tw-tbl tw-half"><thead><tr><th></th><th>1–10</th><th>11–${d.n}</th><th></th></tr></thead><tbody>${H.map(x =>
       `<tr><td>${esc(x.name)}</td><td class="num">${twVal(x.a, x.unit)}</td><td class="num"><b>${twVal(x.b, x.unit)}</b></td><td>${arrow(x)}</td></tr>`).join('')}</tbody></table>`) : '';
     const cut = x => ({ html: `<a href="https://youtu.be/${q(x.video_id)}" target="_blank" rel="noopener">${esc(x.title)}</a>`, v: x.v });
-    const cuts = C ? twCard('Нарезки', `открыто ${C.open} из ${C.n}`, `<p class="tw-p">Обычная открытая — ${ruN(C.median)} ${plural(C.median, 'просмотр', 'просмотра', 'просмотров')}${C.pct ? `, досматривают ${Math.round(C.pct)} %` : ''}.</p>
+    const cuts = C ? twCard('Шортсы из длинных', `открыто ${C.open} из ${C.n}`, `<p class="tw-p">Обычный открытый набирает ${ruN(C.median)} ${plural(C.median, 'просмотр', 'просмотра', 'просмотров')}${C.pct ? `, досматривают ${Math.round(C.pct)}&nbsp;% ролика` : ''}.</p>
       ${twBars([...C.best.map(cut), ...C.low.map(x => ({ ...cut(x), dim: true }))], 'cuts')}${C.low.length ? '<p class="tw-p faint">Серым — самые слабые.</p>' : ''}`) : '';
     const top = k => new Set([...d.eps].filter(e => e[k]).sort((a, b) => b[k] - a[k]).slice(0, d.eps.length > 5 ? 3 : 0).map(e => e.id));
     const T = { yt: top('yt'), fb: top('fb'), th: top('th') }, cell = (e, k) => `<td class="num">${T[k].has(e.id) ? `<b>${ruN(e[k])}</b>` : ruN(e[k])}</td>`;

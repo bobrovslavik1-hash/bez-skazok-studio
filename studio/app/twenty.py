@@ -1,8 +1,8 @@
 """Статистика · «20 выпусков» (29.12, задача 99). Алекс: «Я хочу каждый 20-й выпуск… обычным языком, чтобы я понимал».
 
 Длинные выпуски направления по порядку выхода режутся на двадцатки: 1–20, 21–40… Экран показывает одну: кто что принёс (длинные на YouTube и
-Facebook, нарезки), сколько зрителей остаётся через минуту и дальше, первая минута против просмотров, чем открыт выпуск, первые десять против
-вторых, нарезки и все двадцать одной таблицей. Следующая полная двадцатка сама сравнивается с прошлой.
+Facebook, шортсы из них), сколько зрителей остаётся через минуту и дальше, первая минута против просмотров, чем открыт выпуск, первые десять против
+вторых, шортсы и все двадцать одной таблицей. Следующая полная двадцатка сама сравнивается с прошлой.
 
 Числа считает код, $0. Правила — как у месячного пакета: медианы, одинаковый возраст (сутки, неделя), мало выпусков — сравнения нет, нет данных —
 так и сказано. Выводы словами пишет Claude после разбора и кладёт через коннектор (twenty_tool, action='save') в studio_settings
@@ -39,6 +39,18 @@ def _text(did: str, no: int, ws: str) -> dict | None:
 
 
 # ---------- один выпуск ----------
+def _left(curve: list, dur, sec: float) -> float | None:
+    """Доля зрителей, дошедших до секунды sec. Точка кривой YouTube — КОНЕЦ куска (справка YouTube Analytics: exclusive end of the interval), а засчитан
+    в кусок каждый, кто его застал: число точки — сколько дошло до НАЧАЛА куска. Поэтому кривая ставится на кусок раньше, иначе «через минуту» завышено
+    на 13 секунд. Кривую, которая уже начинается с нуля, второй раз не двигаем."""
+    if not curve or not dur or dur <= sec * 1.5:
+        return None
+    if len(curve) > 1 and curve[0][0] > 0:
+        step = curve[1][0] - curve[0][0]
+        curve = [[round(p[0] - step, 6), p[1]] for p in curve]
+    return ytdeep.at_second(curve, dur, sec)
+
+
 def _one(no: int, pub, it: dict, nums: dict, ws: str) -> dict:
     r, dests = it['row'], it.get('dests') or {}
     eid, n, meta = r['id'], nums.get(r['id']) or {}, r.get('meta') or {}
@@ -49,13 +61,12 @@ def _one(no: int, pub, it: dict, nums: dict, ws: str) -> dict:
         s = {}
     snaps, lab, rt = s.get('snapshots') or {}, s.get('labels') or {}, s.get('retention') or {}
     curve, dur = rt.get('curve') or [], rt.get('duration') or 0
-    at = lambda sec: ytdeep.at_second(curve, dur, sec) if dur > sec * 1.5 else None      # noqa: E731
     now = {p['platform']: p.get('views') for p in stats._ep_platforms(dests, n)}
     ex = lambda p: (n.get(p) or {}).get('extra') or {}      # noqa: E731
-    age = lambda a, p: ((snaps.get(a) or {}).get(p) or {}).get('views')      # noqa: E731
+    age = lambda a, p, k='views': ((snaps.get(a) or {}).get(p) or {}).get(k)      # noqa: E731
     return {'no': no, 'id': eid, 'title': stats._title(r), 'day': pub.date().isoformat(), 'deleted': r.get('status') == 'deleted', 'script_id': meta.get('script_id'),
             'yt': now.get('youtube'), 'fb': now.get('facebook'), 'th': now.get('threads'), 'yt_d1': age('d1', 'youtube'), 'yt_d7': age('d7', 'youtube'), 'fb_d1': age('d1', 'facebook'),
-            'at60': at(60), 'at180': at(180), 'at600': at(600), 'avg_s': ex('youtube').get('avg_s'), 'subs': ex('youtube').get('subs'), 'yt_min': ex('youtube').get('watch_min'),
+            'at60': _left(curve, dur, 60), 'at180': _left(curve, dur, 180), 'at600': _left(curve, dur, 600), 'avg_d7': age('d7', 'youtube', 'avg_s'), 'subs': ex('youtube').get('subs'), 'yt_min': ex('youtube').get('watch_min'),
             'fb_min': ex('facebook').get('watch_min'), 'coms_yt': (n.get('youtube') or {}).get('comments'), 'coms_fb': (n.get('facebook') or {}).get('comments'),
             'open': monthpack.open_kind(lab.get('opening'))}
 
@@ -88,12 +99,12 @@ def _who(eps: list, cs: list) -> list:
     out = [row('yt', 'Длинные на YouTube', sum(e['yt'] is not None for e in eps), _sum(e['yt'] for e in eps), _sum(e['yt_min'] for e in eps), _sum(e['subs'] for e in eps),
                _sum(e['coms_yt'] for e in eps)),
            row('fb', 'Длинные на Facebook', sum(e['fb'] is not None for e in eps), _sum(e['fb'] for e in eps), _sum(e['fb_min'] for e in eps), None, _sum(e['coms_fb'] for e in eps)),
-           row('cuts', 'Нарезки', len(cs), _sum(c['views'] for c in cs), _sum(c.get('watch_min') for c in cs), _sum(c.get('subs') for c in cs), _sum(c['comments'] for c in cs))]
+           row('cuts', 'Шортсы', len(cs), _sum(c['views'] for c in cs), _sum(c.get('watch_min') for c in cs), _sum(c.get('subs') for c in cs), _sum(c['comments'] for c in cs))]
     return [x for x in out if x['n']]
 
 
 def _metrics(eps: list, cs: list, prev: list, pcs: list) -> list:
-    """Восемь чисел двадцатки. Суммы сравниваются, только если выпусков поровну; медианы — от трёх с каждой стороны."""
+    """Восемь чисел двадцатки (шортсы — ролики, которые Студия режет из длинного: в коде — нарезки, cuts). Суммы сравниваются, только если выпусков поровну; медианы — от трёх с каждой стороны."""
     same = len(prev) == len(eps)
     M, fmt, ru = mainstats._metric, mainstats._fmt, mainstats._ru
     tot = lambda key, label, now, was, sub: {'key': key, 'label': label, 'unit': 'n', 'v': int(now), 'pp': False, 'n': len(eps), 'sub': sub,      # noqa: E731
@@ -106,8 +117,8 @@ def _metrics(eps: list, cs: list, prev: list, pcs: list) -> list:
     usd = _med(e['usd'] for e in eps)
     return [tot('views', 'Просмотры длинных', views(eps), views(prev), f'YouTube {fmt(yt)} · Facebook {fmt(_sum(e["fb"] for e in eps))}'),
             tot('hours', 'Часов длинные смотрели', hours(eps), hours(prev), f'YouTube {fmt(_sum(e["yt_min"] for e in eps) / 60)} · Facebook {fmt(_sum(e["fb_min"] for e in eps) / 60)}'),
-            tot('cuts', 'Просмотры нарезок', cv, _sum(c['views'] for c in pcs), f'открыто {len(op)} из {len(cs)}' if cs else 'нарезок ещё нет'),
-            tot('subs', 'Подписались с длинных', subs, _sum(e['subs'] for e in prev), (f'{ru(1000.0 * subs / yt, 1)} на 1000 просмотров' if yt else '') + (f', с нарезок {ru(1000.0 * csub / cv, 1)}' if cv else '')),
+            tot('cuts', 'Просмотры шортсов', cv, _sum(c['views'] for c in pcs), f'открыто {len(op)} из {len(cs)}' if cs else 'шортсов ещё нет'),
+            tot('subs', 'Подписались с длинных', subs, _sum(e['subs'] for e in prev), (f'{ru(1000.0 * subs / yt, 1)} на 1000 просмотров' if yt else '') + (f', с шортсов {ru(1000.0 * csub / cv, 1)}' if cv else '')),
             M('d1', 'За первые сутки, YouTube', 'n', [e['yt_d1'] for e in eps], [e['yt_d1'] for e in prev], f'обычный выпуск · Facebook {fmt(_med(e["fb_d1"] for e in eps))}'),
             M('at60', 'Остались через минуту', 'pct', pct(eps, 'at60'), pct(prev, 'at60'), 'зрители YouTube', pp=True),
             M('at180', 'Остались через 3 минуты', 'pct', pct(eps, 'at180'), pct(prev, 'at180'), (lambda a: f'через 10 минут — {ru(a * 100)}\u00a0%' if a is not None else '')(_med(e['at600'] for e in eps)), pp=True),
@@ -121,9 +132,13 @@ def _minute(eps: list) -> dict | None:
     n = len(have)
     if n < 9:
         return None
-    k = n // 3
     pc = lambda v: int(round(v * 100))      # noqa: E731
-    rows = [{'hi': pc(g[0][0]), 'lo': pc(g[-1][0]), 'n': len(g), 'v': _med(v for _a, v in g)} for g in (have[:k], have[k:n - k], have[n - k:])]
+    k, m = n // 3, n - n // 3
+    while k < m and pc(have[k][0]) == pc(have[k - 1][0]):      # одинаковые на вид доли — в одной группе, иначе «55–62» и «51–55»
+        k += 1
+    while m > k and pc(have[m][0]) == pc(have[m - 1][0]):
+        m -= 1
+    rows = [{'hi': pc(g[0][0]), 'lo': pc(g[-1][0]), 'n': len(g), 'v': int(_med(v for _a, v in g))} for g in (have[:k], have[k:m], have[m:]) if g]
     r = whatworks.spearman([a for a, _v in have], [v for _a, v in have], random.Random(f'twenty|{n}'), n=2000)
     rho, p = r or (0, 1)
     return {'rows': rows, 'n': n, 'rho': round(rho, 2), 'p': round(p, 4), 'level': LEVELS[0] if p <= .01 and n >= 12 and abs(rho) >= .6 else LEVELS[1] if p <= .05 else LEVELS[2]}
@@ -134,11 +149,11 @@ def _open(eps: list) -> dict | None:
     a, b = ([e['yt_d7'] for e in eps if e['open'] == k and e['yt_d7'] is not None] for k in (monthpack.OPEN_KINDS[1], monthpack.OPEN_KINDS[0]))
     if min(len(a), len(b)) < MIN_N:
         return None
-    return {'event': _med(a), 'strike': _med(b), 'n_event': len(a), 'n_strike': len(b)}
+    return {'event': int(_med(a)), 'strike': int(_med(b)), 'n_event': len(a), 'n_strike': len(b)}
 
 
 def _halves(eps: list, cs: list) -> list:
-    """Первые десять против остальных. dir: 1 — выросло, -1 — упало, 0 — так же (меньше 8 % или 2 пунктов), None — не оцениваем."""
+    """Первые десять против остальных. Просмотры и среднее время — на одинаковый возраст: у старых выпусков набежало больше. dir: 1 — выросло, -1 — упало, 0 — так же (меньше 8 % или 2 пунктов), None — не оцениваем."""
     a, b = eps[:SIZE // 2], eps[SIZE // 2:]
     if len(b) < 5:
         return []
@@ -150,15 +165,15 @@ def _halves(eps: list, cs: list) -> list:
         if x is None or y is None:
             return
         d = None if not judge else 0 if (abs(y - x) < 2 if unit == 'pct' else abs(y - x) < .08 * max(x, y, 1e-9)) else 1 if y > x else -1
-        out.append({'name': name, 'unit': unit, 'a': x, 'b': y, 'dir': d})
+        out.append({'name': name, 'unit': unit, 'a': int(x) if unit == 'n' else x, 'b': int(y) if unit == 'n' else y, 'dir': d})
     m = lambda q, k, f=1: (lambda v: round(v * f, 1) if v is not None else None)(_med(e[k] for e in q))      # noqa: E731
     for name, unit, k, f in (('Первые сутки, YouTube', 'n', 'yt_d1', 1), ('Первые сутки, Facebook', 'n', 'fb_d1', 1), ('Остались через минуту', 'pct', 'at60', 100),
-                             ('Остались через 3 минуты', 'pct', 'at180', 100), ('Остались через 10 минут', 'pct', 'at600', 100), ('Смотрят в среднем', 'sec', 'avg_s', 1)):
+                             ('Остались через 3 минуты', 'pct', 'at180', 100), ('Остались через 10 минут', 'pct', 'at600', 100), ('Смотрят в среднем', 'sec', 'avg_d7', 1)):
         add(name, unit, m(a, k, f), m(b, k, f))
     if cs:
         o = lambda q: sum(not c.get('closed') for c in q)      # noqa: E731
-        out.append({'name': 'Открыто нарезок', 'unit': 'text', 'a': f'{o(ca)} из {len(ca)}', 'b': f'{o(cb)} из {len(cb)}', 'dir': None})
-        add('Просмотры нарезок', 'n', int(_sum(c['views'] for c in ca)), int(_sum(c['views'] for c in cb)))
+        out.append({'name': 'Открыто шортсов', 'unit': 'text', 'a': f'{o(ca)} из {len(ca)}', 'b': f'{o(cb)} из {len(cb)}', 'dir': None})
+        add('Просмотры шортсов', 'n', int(_sum(c['views'] for c in ca)), int(_sum(c['views'] for c in cb)))
     add('Цена выпуска, $', 'usd', m(a, 'usd'), m(b, 'usd'), judge=False)
     for x in out:
         if x['unit'] == 'usd':      # цена — с копейками

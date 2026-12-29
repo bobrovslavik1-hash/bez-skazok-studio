@@ -58,9 +58,11 @@ def add(i, yt1, yt7, yt, fb, at60, event=True, avg=200, subs=1, usd=1.0, young=F
     for age, y in ((1, yt1), (7, yt7)):
         if ago >= age:
             for p, v in (('youtube', y), ('facebook', fb)):
-                db.x("INSERT INTO studio_stats_daily (workspace_id, day, episode_id, platform, views, extra) VALUES ('main', %s, %s, %s, %s, '{}')", (pub + dt.timedelta(days=age), eid, p, v))
-    # кривая: точка — 1 % ролика (12 с); через минуту ровно at60, дальше по прямой вниз до 5 %
-    curve = [[round(k / 100, 2), round(1 - (1 - at60) * k / 5 if k <= 5 else max(.05, at60 - (k - 5) * .01), 4)] for k in range(0, 101)]
+                db.x("INSERT INTO studio_stats_daily (workspace_id, day, episode_id, platform, views, extra) VALUES ('main', %s, %s, %s, %s, %s)", (pub + dt.timedelta(days=age), eid, p, v, Jsonb({'avg_s': 200 + age} if p == 'youtube' else {})))
+    # кривая, как её отдаёт YouTube: 100 точек, точка — КОНЕЦ куска в 1 % ролика (12 с), а число — сколько дошло до его начала.
+    # До начала шестого куска (60-я секунда) доходят ровно at60, дальше по прямой вниз до 5 %
+    got = lambda k: round(1 - (1 - at60) * k / 5 if k <= 5 else max(.05, at60 - (k - 5) * .01), 4)      # noqa: E731
+    curve = [[round(k / 100, 2), got(k - 1)] for k in range(1, 101)]
     db.x("INSERT INTO studio_stats_yt (workspace_id, video_id, kind, day, episode_id, data) VALUES ('main', %s, 'retention', %s, %s, %s)", ('Y' + eid, pub, eid, Jsonb({'curve': curve, 'duration': dur})))
     db.x("INSERT INTO studio_costs (execution_id, node, run_index, at, episode_id, model, usd) VALUES (%s, 'x', 0, %s, %s, 'm', %s)", (eid, at, sid, usd))
     for k, item, v, pr in ((0, 'short_1', 1000 + i, 'public'), (1, 'short_2', 3, 'private' if i <= 15 else 'public')):
@@ -80,6 +82,8 @@ sy, sf = sum(e['yt'] for e in one), sum(e['fb'] for e in one)
 check(len(M) == 8 and M['views']['v'] == sy + sf and M['views']['chg'] is None, 'просмотры длинных: YouTube и Facebook, без Threads; прошлой двадцатки нет — сравнения нет', M['views'])
 check(M['hours']['v'] == int((sy * 3 + sf / 2) / 60) and M['subs']['v'] == sum(e['subs'] for e in one) and 'на 1000' in M['subs']['sub'], 'часы и подписки', (M['hours'], M['subs']))
 check(M['d1']['v'] == st.median([e['yt1'] for e in one]) and round(M['at60']['v'], 2) == round(st.median([e['at60'] for e in one]) * 100, 2) and M['at60']['pp'], 'медианы: первые сутки, через минуту', (M['d1'], M['at60']))
+check(tw._left([[0, 1], [.05, .6], [1, .1]], 1200, 60) == .6 and tw._left([[.05, 1], [.1, .6], [1, .1]], 1200, 60) == .6 and tw._left([[.01, 1], [1, .1]], 80, 60) is None,
+      'точка кривой — конец куска: сдвигаем один раз; ролик короче полутора минут — без «через минуту»')
 check(M['usd']['v'] == '$1,00' and M['cuts']['v'] == sum(1000 + i + 3 for i in range(1, 21)) and M['cuts']['sub'] == 'открыто 25 из 40', 'цена выпуска и нарезки', (M['usd'], M['cuts']))
 W = {x['key']: x for x in r['who']}
 check(W['yt']['views'] == sy and W['yt']['per1000'] == round(1000 * W['yt']['subs'] / sy, 1) and W['fb']['per1000'] is None and W['cuts']['hours'] == 20 and W['cuts']['subs'] == 40, 'кто что принёс', r['who'])
@@ -91,10 +95,14 @@ o = r['open']
 check(o['event'] == st.median([e['yt7'] for e in one if e['event']]) and o['strike'] == st.median([e['yt7'] for e in one if not e['event']]) and o['n_event'] == 10, 'событие против сводки ударов', o)
 Hv = {x['name']: x for x in r['halves']}
 check(Hv['Первые сутки, YouTube']['a'] == st.median([e['yt1'] for e in one[:10]]) and Hv['Первые сутки, YouTube']['dir'] == -1 and Hv['Первые сутки, Facebook']['dir'] == 0, 'первые десять против вторых: упало — видно, разница 3 % — «так же»', r['halves'])
-check(Hv['Открыто нарезок']['a'] == '10 из 20' and Hv['Открыто нарезок']['b'] == '15 из 20' and Hv['Цена выпуска, $'] == {'name': 'Цена выпуска, $', 'unit': 'usd', 'a': .8, 'b': 1.2, 'dir': None}, 'открытые нарезки по половинам; цена без оценки', r['halves'])
+check(Hv['Смотрят в среднем'] == {'name': 'Смотрят в среднем', 'unit': 'sec', 'a': 207.0, 'b': 207.0, 'dir': 0}, 'средний просмотр — на 7-й день, а не сегодняшний (в нём старые выпуски впереди)', Hv.get('Смотрят в среднем'))
+check(Hv['Открыто шортсов']['a'] == '10 из 20' and Hv['Открыто шортсов']['b'] == '15 из 20' and Hv['Цена выпуска, $'] == {'name': 'Цена выпуска, $', 'unit': 'usd', 'a': .8, 'b': 1.2, 'dir': None}, 'открытые шортсы по половинам; цена без оценки', r['halves'])
 c = r['cuts']
-check(c['open'] == 25 and c['median'] == int(st.median([1000 + i for i in range(1, 21)] + [3] * 5)) and c['best'][0]['v'] == 1020 and c['best'][0]['title'] == 'Нарезка 20a' and len(c['best']) == 5 and len(c['low']) == 3, 'нарезки: лучшие и слабые, заголовок без хэштегов', c)
+check(c['open'] == 25 and c['median'] == int(st.median([1000 + i for i in range(1, 21)] + [3] * 5)) and c['best'][0]['v'] == 1020 and c['best'][0]['title'] == 'Нарезка 20a' and len(c['best']) == 5 and len(c['low']) == 3, 'шортсы: лучшие и слабые, заголовок без хэштегов', c)
 check([e['no'] for e in r['eps']] == list(range(1, 21)) and r['eps'][0]['title'] == 'Выпуск 1' and r['eps'][4]['th'] == 5005 and r['eps'][0]['open'] == 'событие', 'все двадцать — по порядку выхода', r['eps'][:2])
+
+same = tw._minute([{'at60': a, 'yt_d7': v} for a, v in zip([.62, .58, .553, .549, .547, .52, .50, .48, .44], range(900, 0, -100))])
+check([(x['lo'], x['hi'], x['n']) for x in same['rows']] == [(55, 62, 5), (52, 52, 1), (44, 50, 3)], 'одинаковые на вид доли не делятся между группами', same)
 
 # ---------- вторая двадцатка началась ----------
 for i in range(21, 25):
