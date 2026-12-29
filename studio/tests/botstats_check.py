@@ -109,6 +109,18 @@ check('6.11' in t.replace('06.11', '6.11') and 'не было' in t and '05.11' 
 ask('/сегодня')
 t = ask('/неделя')
 check('выпусков' in t, '/неделя: число выпусков')
+# 29.12: «суммарно записывай» — длинные, короткие и нарезки одной строкой; кроме длинных ничего не было — строки нет
+from app import mainstats  # noqa: E402
+zero = {'n': 0, 'views': 0, 'likes': 0, 'comments': 0}
+_tg, sums = mainstats.together, {'long': dict(zero, n=1, views=1157, likes=4), 'short': dict(zero, n=1, views=1095, likes=4), 'cuts': dict(zero, n=3, views=4858, likes=17, comments=8)}
+sums['all'] = {k: sum(x[k] for x in sums.values()) for k in zero}
+mainstats.together = lambda d0, d1, ws='main': {'rows': [{'key': k, **v} for k, v in sums.items()], 'threads': 1707, 'closed': 1}
+ln = B.together_lines('news', 'main', base, base)
+check(len(ln) == 3 and 'роликов 5' in ln[0] and '7\u202f110' in ln[0] and 'нарезки 4\u202f858' in ln[0] and 'комментариев 8' in ln[0] and '1\u202f707' in ln[1] and 'нарезок: 1' in ln[2], 'всё вместе: %s' % ln)
+check(B.together_lines('avtomatizaciya-i-uroki', 'main', base, base) == [], 'у «Автоматизации» своей суммы нет')
+sums.update(short=dict(zero), cuts=dict(zero), all=dict(sums['long']))
+check(B.together_lines('news', 'main', base, base) == [], 'вышел только длинный — складывать нечего')
+mainstats.together = _tg
 check(B.month_arg('ноябрь', base) == '2026-11' and B.month_arg('2026-10', base) == '2026-10' and B.month_arg('11.2026', base) == '2026-11' and B.month_arg('прошлый', base) == '2026-10', 'месяц: ноябрь, 2026-10, 11.2026, прошлый')
 t = ask('/месяц ноябрь')
 check('Месяц 2026-11' in t and 'YouTube на 7-й день' in t, '/месяц: ноябрь, YouTube на 7-й день')

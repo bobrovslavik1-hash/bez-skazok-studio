@@ -338,6 +338,8 @@ def a_yesterday(did, ws, dates=None, **_) -> str:
         lines.append(f'Голос: {esc(o["v_label"])} ({num(o.get("v_pitch_st"))} полутона)')
     if o.get('cm_n'):
         lines.append(f'Комментариев: {num(o["cm_n"])}' + (f', негатив {pct(o.get("cm_neg"), 0)}' if o.get('cm_neg') is not None else ''))
+    day = next((d_ for d_, x in items if x is it), None)
+    lines += together_lines(did, ws, day, day) if day else []
     u = link(f'#/stats?yt=1&dir={did}&ep={o["id"]}')
     if u:
         lines.append(f'<a href="{u}">Подробно в Студии</a>')
@@ -387,6 +389,32 @@ def a_today(did, ws, dates=None, **_) -> str:
     return '\n'.join(x for x in lines if x)
 
 
+def together_lines(did, ws, d0: dt.date, d1: dt.date) -> list:
+    """«Вместе с короткими и нарезками»: сумма роликов, просмотров, лайков и комментариев (29.12, Алекс: «суммарно записывай») — у новостей и коротких."""
+    from . import mainstats, shorts
+    try:
+        if did != shorts.PARENT and not db.q1("SELECT 1 AS x FROM studio_directions WHERE workspace_id = %s AND id = %s "
+                                              "AND to_jsonb(studio_directions)->>'format' = 'vertical'", (ws, did)):
+            return []
+        t = mainstats.together(d0, d1, ws)
+    except Exception as e:   # noqa — без суммы ответ всё равно полезен
+        log.warning('бот: всё вместе: %s', e)
+        return []
+    if not t:
+        return []
+    rows = {r['key']: r for r in t['rows']}
+    a = rows['all']
+    if a['n'] <= max(rows['long']['n'], rows['short']['n']):      # кроме длинных (или коротких) ничего не выходило — складывать нечего
+        return []
+    parts = [f'{nm} {num(rows[k]["views"])}' for k, nm in (('long', 'длинные'), ('short', 'короткие'), ('cuts', 'нарезки')) if rows[k]['n']]
+    out = [f'🧮 Всё вместе: роликов {a["n"]}, просмотров <b>{num(a["views"])}</b> ({" · ".join(parts)}), лайков {num(a["likes"])}, комментариев {num(a["comments"])}']
+    if t.get('threads'):
+        out.append(f'Threads отдельно: {num(t["threads"])}')
+    if t.get('closed'):
+        out.append(f'Закрытых нарезок: {t["closed"]} — их никто не видит')
+    return out
+
+
 def _period(did, ws, d0, d1) -> list:
     items, arch = _episodes(did, ws)
     return [(day, _row(it, arch, ws, False)) for day, it in items if d0 <= day <= d1]
@@ -417,6 +445,7 @@ def a_week(did, ws, **_) -> str:
     ra = [o['ret_avg'] for _, o in eps if o.get('ret_avg') is not None]
     if ra:
         lines.append(f'Средний досмотр, медиана: {pct(statistics.median(ra))}')
+    lines += together_lines(did, ws, d0, t)
     u = link('#/stats' + (f'?dir={did}' if did else ''))
     if u:
         lines.append(f'<a href="{u}">Статистика в Студии</a>')
@@ -462,6 +491,8 @@ def a_month(did, ws, dates=None, send_pdf=True, rest='', **_) -> str:
         if isinstance(v, dict) and v.get('start') is not None:
             lab = dict((a, b) for a, b, _ in PLAT).get(p, p)
             lines.append(f'Подписчики {esc(lab)}: {num(v["start"])} → <b>{num(v["end"])}</b> ({"+" if v.get("delta", 0) >= 0 else ""}{num(v.get("delta"))})')
+    _m, m0, m1 = monthpack.month_range(month)
+    lines += together_lines(did, ws, m0, min(m1, t))
     rep = {}
     try:
         rep = (analyst.view(did, month, ws) or {}).get('report') or {}

@@ -264,6 +264,8 @@ def labels(eid: str, ws: str = config.WORKSPACE) -> dict:
     if cov.get('at'):
         out.update(cover_template=cov.get('template') or 'two_photos', cover_color=cov.get('color') or ('red' if not cov.get('template') else ''),
                    cover_by=cov.get('src') or ('legacy' if not cov.get('template') else ''), cover_level=cov.get('level'))
+        from . import cover
+        out['cover_face'] = cover.face_kind(cov)
     t = r.get('created_at')
     if isinstance(t, dt.datetime):
         loc = t.astimezone(ZoneInfo('Europe/Sofia'))

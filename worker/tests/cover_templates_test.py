@@ -166,6 +166,7 @@ async def main():
     # «Событие и лицо в круге»: в круг идёт снимок с лицом, даже если он не первый; лицо только у события — снимки меняются местами; лиц нет — 409
     res = await app.cover(Req(dict(CASES['circle'], preview='c1')))
     assert [os.path.basename(x) for x in res['used']] == ['photo_2.jpg', 'photo_4.jpg'], res['used']
+    assert len(res['faces']) == 2 and res['faces'][0] < app.RING_FACE <= res['faces'][1], ('метка «с лицом» для статистики', res['faces'])
     res = await app.cover(Req(dict(CASES['circle'], slots=[[photos[4]], [photos[0]]], preview='c2')))
     assert [os.path.basename(x) for x in res['used']] == ['photo_0.jpg', 'photo_4.jpg'], res['used']
     r = await app.cover(Req(dict(CASES['circle'], slots=[[photos[2]], [photos[0]]], preview='c3')))

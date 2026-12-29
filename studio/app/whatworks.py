@@ -12,12 +12,17 @@
    вставки — точка отсчёта. Разброс — «выкинь один выпуск» (складной нож). 27 шаблонов порознь на наших просмотрах не различить —
    поэтому семьями. Какая сцена стояла, пишет сервер монтажа (out/screen.json → meta.screen); у прежних выпусков — монтажный план.
 
+3. titles — о чём заголовок нарезки против просмотров за первые сутки (у всех одинаковый возраст, закрытые не в счёт). Нарезок до трёх в день, поэтому
+   заголовки и крючки проверяются на них быстрее, чем на длинных.
+
 Слова: «уверенно» — разброс мал и выпусков от восьми, «похоже» — указывает, но проверить, остальное — «пока непонятно»."""
 import datetime as dt
 import json
 import logging
+import math
 import os
 import random
+import re
 import statistics
 import time
 
@@ -145,6 +150,52 @@ def links(eps: list) -> dict:
 
 def _say(v, unit: str) -> str:
     return f'{v * 100:.0f}\u00a0%' if unit == 'pct' else f'{int(round(v)):,}'.replace(',', '\u00a0')      # неразрывный пробел: «1 368» и «34 %» не рвутся на строки
+
+
+# ---------- заголовки нарезок ----------
+HIT_RE = re.compile(r'удар|ракет|дрон|беспилот|взрыв|обстрел|\bбь[её]т|атак|разбит', re.I)
+CALL_RE = re.compile(r'отсроч|\bброн[ьи]\b|\bтцк\b|мобилиз|призыв|повестк', re.I)
+TITLES = (('hit', 'удар, ракета, дрон'), ('call', 'мобилизация, отсрочки, бронь'), ('name', 'имя политика'), ('num', 'цифра'), ('ask', 'вопрос'), ('own', 'мнение ведущего'))
+
+
+def title_marks(text: str, own: bool = False) -> dict:
+    """О чём заголовок нарезки: признаки из TITLES → да/нет."""
+    from . import words
+    t = re.sub(r'#\w+', '', str(text or ''))
+    return {'hit': bool(HIT_RE.search(t)), 'call': bool(CALL_RE.search(t)), 'name': bool(words.persons(t)), 'num': bool(words.has_number(t)), 'ask': '?' in t, 'own': bool(own)}
+
+
+def title_stats(xs: list) -> dict:
+    """xs — нарезки: {'v': просмотры за сутки, 't': заголовок, 'own': мнение ведущего}. Медиана с признаком и без; случайность — перестановками логарифмов."""
+    if len(xs) < MIN_N:
+        return {'rows': [], 'n': len(xs)}
+    marks, rows = [title_marks(x['t'], x.get('own')) for x in xs], []
+    for key, name in TITLES:
+        a, b = [x['v'] for x, m in zip(xs, marks) if m[key]], [x['v'] for x, m in zip(xs, marks) if not m[key]]
+        if min(len(a), len(b)) < 4:      # меньше четырёх с одной стороны — не сравниваем
+            continue
+        la, al = [math.log(v + 1) for v in a], [math.log(v + 1) for v in a + b]
+        d, rnd, hit, k = abs(statistics.fmean(la) - statistics.fmean(al[len(a):])), random.Random(f'{key}|{len(xs)}'), 0, len(a)
+        for _ in range(PERM * 3):
+            rnd.shuffle(al)
+            hit += abs(statistics.fmean(al[:k]) - statistics.fmean(al[k:])) >= d - 1e-9
+        p, small = (hit + 1) / (PERM * 3 + 1), min(len(a), len(b))
+        rows.append({'key': key, 'name': name, 'with': statistics.median(a), 'without': statistics.median(b), 'n_with': len(a), 'n_without': len(b), 'p': round(p, 4),
+                     'level': 'уверенно' if p <= .01 and small >= 10 else 'похоже' if p <= .05 and small >= 5 else 'пока непонятно'})
+    return {'rows': sorted(rows, key=lambda r: r['p']), 'n': len(xs)}
+
+
+def titles(did: str, d0: dt.date, d1: dt.date, ws: str = config.WORKSPACE) -> dict:
+    """Нарезки выпусков за d0…d1: заголовок против просмотров первых суток."""
+    from . import cuts, monthpack
+    rows = [it['row'] for day, it in monthpack._all_episodes(did, ws)[0] if d0 <= day <= d1 and it['row'].get('status') != 'deleted']
+    first, xs = cuts._early([r['id'] for r in rows], ws), []
+    for eid, cs in cuts.for_episodes(rows, ws).items():
+        for c in cs:
+            v, _l, _c, age = first.get((eid, c['item'])) or (0, 0, 0, 0)
+            if (age or 0) >= 1200 and (v or 0) > cuts.CLOSED_MAX and c.get('title'):
+                xs.append({'v': v, 't': c['title'], 'own': c.get('opinion')})
+    return title_stats(xs)
 
 
 # ---------- что на экране ----------
@@ -329,7 +380,7 @@ def _load(did: str, d0: dt.date, d1: dt.date, ws: str) -> list:
 
 
 def build(did: str = 'news', ws: str = config.WORKSPACE, days: int = DAYS, eps: list | None = None, d1: dt.date | None = None, fresh: bool = False) -> dict:
-    """Обе таблицы за последние days дней. Кэш 6 часов: кривые YouTube обновляются раз в сутки."""
+    """Все три таблицы за последние days дней. Кэш 6 часов: кривые YouTube обновляются раз в сутки."""
     from . import monthpack
     d1 = d1 or monthpack.today()
     key, now = (ws, did, days, d1), time.monotonic()
@@ -341,6 +392,6 @@ def build(did: str = 'news', ws: str = config.WORKSPACE, days: int = DAYS, eps: 
         while m <= d1:
             eps += [e for e in monthpack.build(did, m.strftime('%Y-%m'), False, ws).get('episodes') or [] if e.get('published') and d0.isoformat() <= e['published'] <= d1.isoformat()]
             m = (m + dt.timedelta(days=32)).replace(day=1)
-    out = {'direction': did, 'from': d0.isoformat(), 'to': d1.isoformat(), 'links': links(eps), 'screen': screen(_load(did, d0, d1, ws))}
+    out = {'direction': did, 'from': d0.isoformat(), 'to': d1.isoformat(), 'links': links(eps), 'screen': screen(_load(did, d0, d1, ws)), 'titles': titles(did, d0, d1, ws)}
     _CACHE[key] = (now, out)
     return out

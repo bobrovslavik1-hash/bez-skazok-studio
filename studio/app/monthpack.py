@@ -443,7 +443,7 @@ def _one(item: dict, arch: dict, ws: str, detail: bool) -> dict:
     lab = s.get('labels') or {}
     o.update(recorded_hour=lab.get('recorded_hour', rec.hour if rec else None), minutes=lab.get('minutes'), stories=lab.get('stories'),
              opening=lab.get('opening'), open_kind=open_kind(lab.get('opening')), rubrics=lab.get('rubrics') or [], memory=lab.get('memory') or {},
-             cover_template=lab.get('cover_template'), cover_color=lab.get('cover_color'), cover_by=lab.get('cover_by'),
+             cover_template=lab.get('cover_template'), cover_color=lab.get('cover_color'), cover_face=lab.get('cover_face'), cover_by=lab.get('cover_by'),
              threads=lab.get('threads') if 'threads' in dests else None, shorts=lab.get('shorts'), sources_mix=lab.get('sources_mix') or {})
     snaps = ytdeep.snapshots(eid, pub.date() if pub else None, ws)
     for age in ('d1', 'd7', 'd30'):
@@ -798,6 +798,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
     groups = {
         'cover_template': _group(eps, lambda e: e.get('cover_template'), 'шаблон обложки'),
         'cover_color': _group(eps, lambda e: e.get('cover_color'), 'цвет обложки'),
+        'cover_face': _group(eps, lambda e: e.get('cover_face'), 'лицо на обложке'),      # с 29.12: есть ли на снимках обложки лицо
         'threads_format': _group(eps, lambda e: e.get('threads'), 'формат Threads'),
         'rubric': _group(eps, lambda e: e.get('rubrics') or ['без рубрик'], 'рубрика'),
         'weekday': _group(eps, lambda e: ('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс')[e['weekday'] - 1] if e.get('weekday') else None, 'день недели'),
@@ -867,7 +868,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
 
     def _ww():   # (29.12) что заходит: признаки выпусков против результатов; что было на экране, когда уходили
         from . import whatworks
-        return {'links': whatworks.links(eps), 'screen': whatworks.screen(whatworks._load(did, d0, last, ws))}
+        return {'links': whatworks.links(eps), 'screen': whatworks.screen(whatworks._load(did, d0, last, ws)), 'titles': whatworks.titles(did, d0, last, ws)}
     ww = _block(errors, 'whatworks', _ww, {}) or {}
     # полнота: каких дней и цифр нет
     days_total = (last - d0).days + 1 if last >= d0 else 0
@@ -910,7 +911,7 @@ def build(did: str = 'news', month: str = '', detail: bool = False, ws: str = co
 
 
 # ---------- таблица CSV (для Excel / Google Таблиц: «;», запятая в дробях, BOM) ----------
-CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 'minutes', 'stories', 'opening', 'open_kind', 'rubrics', 'cover_template', 'cover_color',
+CSV_COLS = ['id', 'published', 'title', 'weekday', 'pub_hour', 'recorded_hour', 'minutes', 'stories', 'opening', 'open_kind', 'rubrics', 'cover_template', 'cover_color', 'cover_face',
             'threads', 'experiments', 'news_day', 'news_items', 'news_strong',
             'yt_d1_views', 'yt_d7_views', 'yt_d30_views', 'yt_d7_likes', 'yt_d7_comments', 'yt_d7_avg_pct', 'yt_d7_subs', 'yt_d7_watch_min',
             'ctr_w1', 'impressions_w1', 'ret_at30s', 'ret_at60s', 'ret_at120s', 'ret_at180s', 'ret_at300s', 'ret_at50', 'ret_avg', 'ret_steepest_min', 'ret_steepest_chapter', 'traffic_top',

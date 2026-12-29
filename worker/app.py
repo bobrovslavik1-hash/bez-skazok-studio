@@ -1354,7 +1354,7 @@ def cover_pick_images(chosen, pool, ep, root, avoid=None):
         f = face_info(im)
         sx, sy = (f[0], f[1]) if f else salient(im)
         out.append({'src': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'w': im.width, 'h': im.height,
-                    'x': sx, 'y': sy, 'path': c['path'], 'hash': c['h']})
+                    'x': sx, 'y': sy, 'path': c['path'], 'hash': c['h'], 'face': f[2] if f else 0})
     return out
 
 
@@ -1663,7 +1663,8 @@ async def cover(req: Request):
     out = os.path.join(epdir(ep, 'out'), ('cover_%s.jpg' % pv) if pv else 'cover.jpg')
     await shoot_cover(gfx.cover_page(d, b.get('brand') or {}), out)
     res = {'path': out, 'bytes': os.path.getsize(out), 'photos': len([i for i in imgs if i]), 'template': tpl,
-           'used': [i.get('path') for i in imgs if i and i.get('path')], 'hashes': [i.get('hash') for i in imgs if i and i.get('hash')]}
+           'used': [i.get('path') for i in imgs if i and i.get('path')], 'hashes': [i.get('hash') for i in imgs if i and i.get('hash')],
+           'faces': [round(float(i.get('face') or 0), 4) for i in imgs if i]}      # 29.12: есть ли на обложке лицо — метка для статистики «с лицом / без»
     if b.get('b64'):
         with open(out, 'rb') as f:
             res['b64'] = base64.b64encode(f.read()).decode()

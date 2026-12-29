@@ -92,6 +92,17 @@ def name_ru(t: str) -> str:
     return (TEMPLATES.get(str(t or '')) or {}).get('name') or str(t or '')
 
 
+FACE_SEEN = .008   # лицо занимает не меньше этой доли снимка (как RING_FACE у сервера монтажа)
+
+
+def face_kind(cov: dict) -> str | None:
+    """«с лицом» / «без лица» / «лицо ведущего» — для сравнения обложек (29.12). Сервер лиц не считал (обложки до 29.12) — None."""
+    if (cov or {}).get('template') == 'face':
+        return 'лицо ведущего'
+    f = (cov or {}).get('faces')
+    return None if not isinstance(f, list) else 'с лицом' if any(x >= FACE_SEEN for x in f) else 'без лица'
+
+
 def v2_on(d: dict) -> bool:
     return str((d or {}).get('fx_cover_v2') or 'FALSE').upper() == 'TRUE'
 
@@ -660,6 +671,7 @@ def _render_rot(r: dict, d: dict, old: dict, sh: int, step, actor: str, b64: boo
                'quote': ch['plan']['quote'] if tpl == 'two_photos' and c.get('src') == 'code' else '',
                'photos': [by_path[x] for x in (res.get('used') or []) if x in by_path], 'hashes': res.get('hashes') or [],
                'bytes': res.get('bytes'), 'yt': old.get('yt') or {}, 'picked': bool(res.get('used')), 'skipped': errs[:6],
+               'faces': [x for x in (res.get('faces') or []) if isinstance(x, (int, float))][:3] if isinstance(res.get('faces'), list) else None,
                'order': [x['template'] for x in od][:8], 'alts': []}
         db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('cover', %s::jsonb), updated_at = now() WHERE id = %s",
              (json.dumps(cov, ensure_ascii=False), r['id']))

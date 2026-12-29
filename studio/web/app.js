@@ -2320,11 +2320,14 @@
   const wwLevel = x => `<span class="ww-lv ${x.level === 'уверенно' ? 'ok' : x.level === 'похоже' ? 'may' : 'no'}">${esc(x.level)}</span>`;
   function wwHtml(d) {
     const L = d.links || {}, S = (d.screen || {}).rows || [], sure = S.filter(x => x.level !== 'пока непонятно'), dim = S.filter(x => x.level === 'пока непонятно');
+    const T = (d.titles || {}).rows || [], tSure = T.filter(x => x.level !== 'пока непонятно'), tDim = T.filter(x => x.level === 'пока непонятно');
+    const ttl = x => `<li><span>${esc(x.name[0].toUpperCase() + x.name.slice(1))} — ${ruN(Math.round(x.with))} за сутки, без этого — ${ruN(Math.round(x.without))}</span>${wwLevel(x)}</li>`;
     const line = x => `<li><span>${esc(x.name[0].toUpperCase() + x.name.slice(1))}: уходят ${x.pct < 0 ? `на ${-x.pct} % реже` : `на ${x.pct} % чаще`}, чем когда ты один в кадре</span>${wwLevel(x)}</li>`;
-    if (!(L.found || []).length && !sure.length && !(L.none || []).length) return '<p class="faint">Выпусков пока мало: первые связи — примерно с двенадцатого.</p>';
+    if (!(L.found || []).length && !sure.length && !(L.none || []).length && !T.length) return '<p class="faint">Выпусков пока мало: первые связи — примерно с двенадцатого.</p>';
     return `${(L.found || []).length ? `<ul class="ww-list">${L.found.map(x => `<li><span>${esc(x.text)}</span>${wwLevel(x)}</li>`).join('')}</ul>` : ''}
       ${sure.length ? `<h3 class="ww-h">На экране</h3><ul class="ww-list">${sure.map(line).join('')}</ul>` : ''}
-      ${(L.none || []).length || dim.length ? `<details class="tg-days"><summary>Где разницы пока не видно</summary><p class="faint">${esc([...(L.none || []), ...dim.map(x => 'вставки: ' + x.name)].join(', '))}.</p></details>` : ''}
+      ${tSure.length ? `<h3 class="ww-h">Заголовки нарезок</h3><ul class="ww-list">${tSure.map(ttl).join('')}</ul>` : ''}
+      ${(L.none || []).length || dim.length || tDim.length ? `<details class="tg-days"><summary>Где разницы пока не видно</summary><p class="faint">${esc([...(L.none || []), ...dim.map(x => 'вставки: ' + x.name), ...tDim.map(x => 'заголовок нарезки: ' + x.name)].join(', '))}.</p></details>` : ''}
       <p class="faint ww-note">«Похоже» — это подозреваемый, а не причина: проверяем через выпуск, по одной перемене.</p>`;
   }
   async function wwFill(did) {

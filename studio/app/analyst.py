@@ -179,7 +179,7 @@ EP_LABEL = {k: (lab, u) for k, lab, u in EP_KEYS}
 SPEECH_F = (('fillers_per_min', 'слова-паразиты в минуту', 'в мин'), ('wpm', 'темп речи', 'слов/мин'), ('stumbles_per_min', 'запинки в минуту', 'в мин'),
             ('stops_long', 'длинные паузы', 'шт.'), ('facts_pct', 'точность фактов', '%'), ('opinion_own_pct', 'свои слова в мнении', '%'),
             ('retakes_per_min', 'дубли в минуту', 'в мин'))
-GROUP_RU = {'cover_template': 'шаблон обложки', 'cover_color': 'цвет обложки', 'threads_format': 'формат Threads', 'rubric': 'рубрика',
+GROUP_RU = {'cover_template': 'шаблон обложки', 'cover_color': 'цвет обложки', 'cover_face': 'лицо на обложке', 'threads_format': 'формат Threads', 'rubric': 'рубрика',
             'weekday': 'день недели', 'recorded_hour': 'время записи', 'published_hour': 'время публикации', 'length': 'длина',
             'stories': 'число сюжетов', 'news_day': 'новостной день', 'open_kind': 'чем открыт выпуск', 'open_hour': 'чем открыт и когда вышел', 'hook': 'что в «крючке»', 'story_len': 'длина сюжета',
             'voice': 'подача голоса'}
@@ -399,6 +399,9 @@ def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: li
             put(f'link{i}.{side}', x[side], f'связь «{x["name"]}» с «{lab}» ({x["level"]}): {nm} по признаку, медиана', u, n=x['n'], ratio=x['unit'] == 'pct')
     for i, x in enumerate((wk.get('screen') or {}).get('rows') or [], 1):
         put(f'scr{i}.pct', x['pct'], f'на экране «{x["name"]}» ({x["level"]}): уход зрителей против «ведущий без вставки» (минус — уходят реже)', '%', n=x['episodes'], spread=x['se'])
+    for i, x in enumerate((wk.get('titles') or {}).get('rows') or [], 1):
+        for side, nm in (('with', 'есть'), ('without', 'нет')):
+            put(f'ttl{i}.{side}', x[side], f'заголовок нарезки, «{x["name"]}» — {nm} ({x["level"]}): просмотров за первые сутки, медиана', 'просм.', n=x['n_' + side])
     if ab is not None:
         put('ab.n', len(ab), 'A/B-тестов обложек YouTube с итогом за месяц', 'шт.')
         for k, lab in AB_RESULTS.items():
@@ -533,13 +536,14 @@ def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_s
         xs = [nmap.get(x['id'], '?') for x in top.get(k) or []]
         lines.append(f'{lab}: {", ".join(xs) if xs else "нет (мало выпусков с числами)"}')
     wk = pack.get('whatworks') or {}
-    ln, sc = wk.get('links') or {}, (wk.get('screen') or {}).get('rows') or []
-    if ln or sc:   # (29.12) слова — без чисел: числа ключами link* и scr*
+    ln, sc, tt = wk.get('links') or {}, (wk.get('screen') or {}).get('rows') or [], (wk.get('titles') or {}).get('rows') or []
+    if ln or sc or tt:   # (29.12) слова — без чисел: числа ключами link*, scr* и ttl*
         lines.append('\nЧТО ЗАХОДИТ (считал код; «похоже» — подозреваемый, проверяется опытом):')
         lines += [f'- link{i}: {x["name"]} ↔ {x["what"]}: {"больше признак — больше результат" if x["rho"] > 0 else "меньше признак — больше результат"} ({x["level"]})' for i, x in enumerate(ln.get('found') or [], 1)]
         if ln.get('none'):
             lines.append('- разницы не видно: ' + ', '.join(ln['none']))
         lines += [f'- scr{i}: на экране «{x["name"]}» — {x["level"]}' for i, x in enumerate(sc, 1)]
+        lines += [f'- ttl{i}: заголовок нарезки, «{x["name"]}»: {"собирает больше" if x["with"] > x["without"] else "собирает меньше"} ({x["level"]})' for i, x in enumerate(tt, 1)]
     cmb = pack.get('comments') or {}
     if cmb.get('topics'):   # (11.12, шаг 6) темы без чисел: числа комментариев — только ключами пакета
         lines.append('\nТЕМЫ КОММЕНТАРИЕВ МЕСЯЦА (по убыванию; тон — чего больше):')

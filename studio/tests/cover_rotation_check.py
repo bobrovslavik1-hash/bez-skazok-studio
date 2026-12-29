@@ -75,7 +75,7 @@ def fake_worker(body):
         return 409, {'error': 'no_face', 'message': 'нет записи с лицом ведущего'}
     used = (body.get('photos') or [])[:2] + [s[0] for s in (body.get('slots') or []) if s]
     return 200, {'path': '/x/out/' + ('cover_%s.jpg' % body['preview'] if body.get('preview') else 'cover.jpg'), 'template': body['template'],
-                 'used': used, 'hashes': ['%016x' % (len(calls) * 7919)], 'bytes': 1000, 'small': 'AAAA' if body.get('small') else None}
+                 'faces': [0.0, .05][:len(used)], 'used': used, 'hashes': ['%016x' % (len(calls) * 7919)], 'bytes': 1000, 'small': 'AAAA' if body.get('small') else None}
 
 
 cover._post_worker = fake_worker
@@ -290,6 +290,7 @@ if mx['template'] != 'number':
     cover.render(eid, 'main', 'test', None, False, mx['step'] + 1)
     my = cover._ep(eid)['meta']['cover']
     check(my['template'] != mx['template'] and (my['template'] == 'number' or my['lines'][0] == '197 дронов за ночь'), '«Другой шаблон» помнит правку строк: %s %s' % (my['template'], my['lines']))
+check(cover._ep(eid)['meta']['cover'].get('faces') is not None, 'лица на обложке записаны вместе с ней')
 v3 = cover.view(cover._ep(eid), 'main')
 check(v3['template_name'] and v3['labels'] and v3['uses_photos'], 'страница выпуска: вид назван по-русски')
 # месяц вперёд: 60 выпусков подряд
@@ -309,6 +310,8 @@ n5 = [days.count(t) for t in cover.MIX_TEMPLATES if t != 'number']
 check(max(n5) - min(n5) <= 3 and min(n5) >= 8, 'два месяца: виды поровну: %s, цифра %d' % (n5, days.count('number')))
 wd = {t: max(sum(1 for i in range(60) if days[i] == t and i % 6 == w) for w in range(6)) / days.count(t) for t in cover.MIX_TEMPLATES if t != 'number'}
 check(max(wd.values()) <= .5, 'вид не прилипает к дню недели: самый частый день — не больше половины: %s' % {t: round(x, 2) for t, x in wd.items()})
+check([cover.face_kind(x) for x in ({'faces': [0, .02]}, {'faces': [0.001]}, {'faces': []}, {}, {'template': 'face'})]
+      == ['с лицом', 'без лица', 'без лица', None, 'лицо ведущего'], 'метка обложки: с лицом, без лица, раньше не считали')
 tr = cover.mix_order({'id': 'z'}, [{'template': 'wide', 'topic': 'Винница', 'w': 1}, {'template': 'half', 'topic': 'Бензин в России', 'w': 1}], [], ['Винница'])
 check(tr[-1]['template'] == 'wide' and tr[-1]['level'] == 4, '«усталая» тема — в самый конец')
 db.x("UPDATE studio_directions SET fx_cover_mix = 'FALSE' WHERE id = 'ctest'")

@@ -95,7 +95,7 @@ short = w.screen([film(200 + i, {'map': 2.5}, dur=175) for i in range(10)])
 check({x['name']: x for x in short['rows']}['карта']['pct'] > 60, 'короткий на три минуты считается так же', short['rows'])
 
 # ---------- из базы ----------
-for t in ('studio_stats_yt', 'studio_stats', 'studio_speech', 'k_episodes'):
+for t in ('studio_stats_yt', 'studio_stats', 'studio_stats_early', 'studio_speech', 'k_episodes'):
     db.x(f'TRUNCATE {t} CASCADE')
 shorts.ensure()
 db.x("INSERT INTO studio_directions (workspace_id, id, name) VALUES ('main', 'news', 'Без сказок — новости') ON CONFLICT DO NOTHING")
@@ -142,7 +142,30 @@ check(len(sh) == 1 and sh[0]['duration'] == 176 and sh[0]['screen'][0][2] in w.F
 b = w.build('news', fresh=True)
 check(b['screen']['episodes'] == 6 and any(x['name'] == 'карточка с текстом' for x in b['screen']['rows']) and b['links']['found'] == [], 'обе таблицы вместе', b['screen']['rows'][:2])
 check(w.build('news') is b, 'второй раз — из памяти')
+# ---------- заголовки нарезок ----------
+m = w.title_marks('Ракета над Ленобластью: Пулково перенёс 22 рейса #shorts')
+check(m == {'hit': True, 'call': False, 'name': False, 'num': True, 'ask': False, 'own': False}, 'ракета и цифра', m)
+m = w.title_marks('Зеленский предупредил Трампа. Удар всё равно случился?', True)
+check(m['name'] and m['hit'] and m['ask'] and m['own'] and not m['num'], 'имя, удар, вопрос, мнение', m)
+check(w.title_marks('Отсрочки студентам: что в законопроекте')['call'] and w.title_marks('Бронь 100% за людей')['call'] and not w.title_marks('Бронежилеты для солдат')['call'], 'отсрочки и бронь — да, бронежилет — нет')
+R_ = random.Random(5)
+xs = [{'v': int((2600 if i % 2 else 1300) * R_.uniform(.8, 1.25)), 't': 'Удар по мосту' if i % 2 else 'Что сказали в суде', 'own': i % 3 == 0} for i in range(24)]
+ts_ = w.title_stats(xs)
+hit = next(x for x in ts_['rows'] if x['key'] == 'hit')
+check(hit['level'] == 'уверенно' and hit['with'] > hit['without'] * 1.6 and hit['n_with'] == 12, 'удар в заголовке собирает вдвое больше — видно', hit)
+check(next(x for x in ts_['rows'] if x['key'] == 'own')['level'] == 'пока непонятно' and [x['key'] for x in ts_['rows']][0] == 'hit', 'мнение — пополам, вывода нет')
+check(w.title_stats(xs) == ts_ and w.title_stats(xs[:11])['rows'] == [], 'ответ один и тот же; одиннадцать нарезок — ещё рано')
+for i in range(6):
+    sh_ = {f'short_{k}': f'wwcut{i}{k}' for k in (1, 2, 3)}
+    db.x('UPDATE k_episodes SET meta = meta || %s WHERE id = %s', (Jsonb({'yt_shorts': sh_, 'shorts': [{'name': f'short_{k}', 'title': 'Ракета попала в мост' if k == 1 else 'Новый закон', 'opinion': k == 3} for k in (1, 2, 3)]}), f'ww-{i}'))
+    for k in (1, 2, 3):
+        db.x("INSERT INTO studio_stats_early (workspace_id, episode_id, platform, item, age_min, views, likes, comments) VALUES ('main', %s, 'youtube_short', %s, 1440, %s, 1, 0) ON CONFLICT DO NOTHING",
+             (f'ww-{i}', f'short_{k}', 0 if (i, k) == (0, 2) else (3000 if k == 1 else 1200) + i * 20))
+tt = w.titles('news', T - dt.timedelta(days=59), T)
+check(tt['n'] == 17 and tt['rows'][0]['key'] == 'hit' and tt['rows'][0]['n_with'] == 6 and tt['rows'][0]['level'] == 'похоже', 'из базы: первые сутки, закрытая — не в счёт', tt)
+check(w.build('news', fresh=True)['titles'] == tt and w.titles('short_day', T - dt.timedelta(days=59), T) == {'rows': [], 'n': 0}, 'в общей таблице; у коротких нарезок нет')
 pk = monthpack.build('news', T.strftime('%Y-%m'))
+check('titles' in pk['whatworks'], 'заголовки — и в месячном пакете')
 check('whatworks' in pk and not [k for k in pk['errors'] if k in ('whatworks', 'together')], 'в месячном пакете', pk['errors'])
 
 # ---------- речь коротких: паразиты, запинки, темп (правила К9; на семи настоящих длинных сошлось до единицы) ----------
