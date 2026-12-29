@@ -15,6 +15,35 @@ for (const x of segs) {
   const op = raw.map(t => String(t || '').replace(/\s*\[\d+\]/g, '').replace(/^\s*(?:[•\-–—]|\d{1,2}[.)])\s*/, '').trim()).filter(t => t.length >= 3).slice(0, 6);
   if (op.length) x.opinion = op; else delete x.opinion;
 }
+// 29.12 «Начало по образцу А / Б» (fx_open_ab) и «Вопрос зрителю» (fx_ask), задача 101. Образец — в сценарий: по нему «Направления» считают, чья очередь, а Студия сравнивает.
+// Первая картинка — с первого слова выпуска: метку, которая встала дальше 20-го слова, переносим к концу первой фразы. Вопрос проверяем и, если модель забыла тезис, дописываем сами
+const PJ = $('Промпт сценария').first().json || {};
+let openNote = '', askNote = '';
+if (PJ.open_style === 'a' || PJ.open_style === 'b') {
+  s.open_style = PJ.open_style;
+  const k = (Number(PJ.open_n) || 0) % 5 + 1, name = PJ.open_style === 'a' ? '🅰️ Начало А: факт, который не сходится' : '🅱️ Начало Б: вопрос, который задаёт зритель';
+  openNote = (k === 1 && Number(PJ.open_n) > 0 ? '🔁 Пять выпусков позади — сегодня пробуем другое начало.\n' : '') + name + ' — выпуск ' + k + ' из 5. Читай сразу с первой фразы: названия первой новости в суфлёре нет, так и надо.\n';
+  try {
+    const g = segs[0], t = String(g.text || ''), m1 = t.match(/\s*\[(\d+)\]/), list = Array.isArray(s.inserts) ? s.inserts : [];
+    const it = m1 && list.find(x => x && String(x.marker) === m1[1]);
+    if (it) {
+      const n = w => String(w).split(/\s+/).filter(Boolean).length, end = (t.replace(/\s*\[\d+\]/g, '').match(/^[\s\S]*?[.!?…]["»”)]*(?=\s|$)/) || [''])[0];
+      if (n(t.slice(0, m1.index)) > 20 && end && n(end) <= 20 && ['source_media', 'wikimedia'].includes(String(it.kind))) g.text = end + ' [' + m1[1] + ']' + (t.slice(0, m1.index) + t.slice(m1.index + m1[0].length)).slice(end.length);
+      const head = String(g.text).split(/\s*\[\d+\]/)[0].trim();
+      if (n(head) <= 20) it.anchor = head;   // картинка стоит, пока звучит вся первая фраза
+    }
+  } catch (e) { /* осталось, как написала модель */ }
+}
+if (PJ.ask === true && s.viewer_question) {
+  const q = typeof s.viewer_question === 'object' ? s.viewer_question : { text: s.viewer_question };
+  const text = String(q.text || '').replace(/\s*\[\d+\]/g, '').replace(/^\s*спроси(те)? зрителя:?\s*/i, '').replace(/\s+/g, ' ').trim(), n = Math.round(Number(q.story));
+  if (text.length >= 8 && text.length <= 160 && /\?$/.test(text)) {
+    const si = n >= 1 && n <= segs.length ? n - 1 : Math.min(2, segs.length - 1), key = t => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (Array.isArray(segs[si].opinion) && !segs[si].opinion.some(t => key(t).includes(key(text)))) segs[si].opinion = segs[si].opinion.slice(0, 5).concat(['Спроси зрителя: ' + text]);
+    s.viewer_question = { text, story: si + 1 };
+    askNote = '❓ Вопрос зрителю в сюжете ' + (si + 1) + ': ' + text + ' Студия напишет его первым комментарием.\n';
+  } else delete s.viewer_question;
+} else delete s.viewer_question;
 const opN = segs.reduce((n, x) => n + (x && Array.isArray(x.opinion) ? x.opinion.length : 0), 0);
 const full = segs.map(x => String(x.text || '')).join('\n');
 const used = new Set([...full.matchAll(/\[(\d+)\]/g)].map(x => x[1]));
@@ -184,7 +213,7 @@ if (c.len_variant) s.len_variant = c.len_variant;
 const lenNote = c.len_variant === 'short' ? '🧪 Тест длины: длинный, но покороче — готовый ролик ≈ 12 мин (5–6 глав + «Коротко»). Читай бодро, без длинных отступлений.\n'
   : c.len_variant === 'long' ? '🧪 Тест длины: обычный выпуск — для сравнения с коротким.\n' : '';
 const dayNote = s.day_thought ? '💡 Мысль дня: ' + String(s.day_thought).slice(0, 200) + '\n' : '';   // 18.12 fx_day_thought
-const plainTxt = segs.map(x => (x.heading ? '— ' + String(x.heading).toUpperCase() + ' —\n\n' : '') + String(x.text || '').replace(/\s*\[\d+\]/g, ''));
+const plainTxt = segs.map((x, i) => (x.heading && !(i === 0 && s.open_style) ? '— ' + String(x.heading).toUpperCase() + ' —\n\n' : '') + String(x.text || '').replace(/\s*\[\d+\]/g, ''));
 const prompter = segs.map((x, i) => plainTxt[i] + (x && Array.isArray(x.opinion) ? '\n\n💬 СВОИМИ СЛОВАМИ:\n' + x.opinion.map(t => '• ' + t).join('\n') : '')).join('\n\n\n');
 const words = plainTxt.join(' ').split(/\s+/).filter(Boolean).length;   // мнение тезисами в слова не входит
 const estMin = Math.round(words / 130 + opN * 17 / 60);  // тезис мнения ведущий раскрывает примерно за 15–20 с
@@ -199,7 +228,7 @@ return [{
     title: s.title || '', words, facts_text: factsFit(4000 - memNote.length) + memNote, claims_total: claims.length, claims_risky: risky.length, est_min: estMin, inserts_count: inserts.length, shorts_count: (s.shorts || []).length,
     script_b64: b64(JSON.stringify(s, (k, v) => typeof v === 'string' ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') : v)),   // 07.12: половинка эмодзи (обрезанный заголовок источника) ломала запись в базу — убираем
     thin, story_n: storyN,
-    summary: '🎬 ДЛИННЫЙ · снимай горизонтально\n' + thinNote + lenNote + '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n' + dayNote + '⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
+    summary: '🎬 ДЛИННЫЙ · снимай горизонтально\n' + thinNote + lenNote + openNote + '📝 Сценарий готов: ' + (s.title || c.episode_id) + '\n' + dayNote + askNote + '⏱ ~' + estMin + ' мин (' + words + ' слов' + (opN ? ' + ' + opN + ' тезисов мнения' : '') + ') · вставок: ' + inserts.length + ' · шортсов: ' + (s.shorts || []).length + shortsNote + '\n🆔 ' + c.episode_id + '\n\nФайл для суфлёра — ниже. Вставки уже готовлю. Как запишешь — кинь видео в папку направления на Google Диске.'
   },
   binary: { data: { data: b64(prompter), mimeType: 'text/plain', fileName: 'ДЛИННЫЙ_суфлёр_' + c.episode_id + '.txt' } }
 }];
