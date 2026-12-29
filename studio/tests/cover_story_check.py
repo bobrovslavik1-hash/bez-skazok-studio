@@ -163,21 +163,21 @@ r, d = R(e), cover._dir(R(e), ws)
 ch = cover.choose(r, d)
 by = {c['template']: c for c in ch['order']}
 check(set(by) == {'two_photos', 'wide', 'circle', 'half', 'main', 'number'}, 'все шесть видов на месте', sorted(by))
-check([[N(p) for p in x] for x in by['two_photos']['pair']] == [['cov_v11_k2', 'ins_10'], ['ins_28', 'ins_25']], '«два фото»: слева — к первой строке, справа — ко второй', by['two_photos']['pair'])
-check([[N(p) for p in x] for x in by['circle']['slots']] == [['cov_v11_k2', 'ins_10'], ['ins_28', 'ins_25']], '«событие и круг»: событие первой строки, человек второй')
-check(all([N(p) for p in by[t]['slots'][0]] == ['cov_v11_k2', 'ins_10'] for t in ('wide', 'half', 'main')), 'виды с одним снимком — к первой строке, и у «Главного» с другими словами тоже', {t: by[t]['slots'] for t in ('wide', 'half', 'main')})
+check([[N(p) for p in x] for x in by['two_photos']['pair']] == [['cov2_v11_k2', 'ins_10'], ['ins_28', 'ins_25']], '«два фото»: слева — к первой строке, справа — ко второй', by['two_photos']['pair'])
+check([[N(p) for p in x] for x in by['circle']['slots']] == [['cov2_v11_k2', 'ins_10'], ['ins_28', 'ins_25']], '«событие и круг»: событие первой строки, человек второй')
+check(all([N(p) for p in by[t]['slots'][0]] == ['cov2_v11_k2', 'ins_10'] for t in ('wide', 'half', 'main')), 'виды с одним снимком — к первой строке, и у «Главного» с другими словами тоже', {t: by[t]['slots'] for t in ('wide', 'half', 'main')})
 check({SEG[N(p).split('_')[1]] for p in by['number']['slots'][0]} == {3}, '«цифра» — снимки сюжета этой цифры', by['number']['slots'])
 SENT.clear()
 cv = cover.render(e, ws, 'test', 0, False, next(i for i, c in enumerate(ch['order']) if c['template'] == 'two_photos'))
 b = SENT[-1]
-check(b['template'] == 'two_photos' and [N(x) for x in b['photos']] == ['cov_v11_k2', 'ins_28'] and [N(x[0]) for x in b['slots']] == ['cov_v11_k2', 'ins_28'] and 'pool' not in b and b['seen'] is True,
+check(b['template'] == 'two_photos' and [N(x) for x in b['photos']] == ['cov2_v11_k2', 'ins_28'] and [N(x[0]) for x in b['slots']] == ['cov2_v11_k2', 'ins_28'] and 'pool' not in b and b['seen'] is True,
       'серверу уходят снимки по местам, без общего списка на замену', b)
 check(cv['stories'] == [2, 5] and [(x['story'], x['id'], x['what']) for x in cv['shots']] == [(2, 'v11k2', 'пожар в Виннице'), (5, 'v28', 'солдаты КНДР')], 'у обложки записано, о каких сюжетах строки и что на снимках', cv)
 cover.render(e, ws, 'test', 1)
 check([N(x) for x in SENT[-1]['photos']] == ['ins_10', 'ins_25'], '«Другие фото» — следующие из тех же сюжетов', SENT[-1]['photos'])
 cover.worker_templates = lambda name='cover_templates': name != 'cover_story'
 cover.render(e, ws, 'test', 0)
-check('slots' not in SENT[-1] and [N(x) for x in SENT[-1]['photos']] == ['cov_v11_k2', 'ins_28'] and 'pool' not in SENT[-1], 'сервер монтажа ещё старый — те же снимки прежним способом')
+check('slots' not in SENT[-1] and [N(x) for x in SENT[-1]['photos']] == ['cov2_v11_k2', 'ins_28'] and 'pool' not in SENT[-1], 'сервер монтажа ещё старый — те же снимки прежним способом')
 cover.worker_templates = lambda name='cover_templates': True
 
 # ---------- 3. человек поправил строки ----------
@@ -187,7 +187,7 @@ db.x("UPDATE k_episodes SET meta = jsonb_set(meta, '{pub,cover,edits}', %s) WHER
 got = C.prepare(e, ws, ask, work)
 check(len(ASK) == 1 and set(got) == {'2', '4', '5'}, 'новая строка — ищем только для её сюжета, Винница уже есть', sorted(got))
 by = {c['template']: c for c in cover.choose(R(e), d)['order']}
-check([[N(p) for p in x] for x in by['two_photos']['pair']] == [['ins_22'], ['cov_v11_k2', 'ins_10']] and [N(p) for p in by['wide']['slots'][0]] == ['ins_22'], 'снимки переехали вслед за строками', by['two_photos']['pair'])
+check([[N(p) for p in x] for x in by['two_photos']['pair']] == [['ins_22'], ['cov2_v11_k2', 'ins_10']] and [N(p) for p in by['wide']['slots'][0]] == ['ins_22'], 'снимки переехали вслед за строками', by['two_photos']['pair'])
 
 # ---------- 4. снимков мало: источники, лента, архив ----------
 ASK.clear(), CALLS.clear()
@@ -201,8 +201,14 @@ got = C.prepare(e2, ws, ask, work)
 rows = texts(ASK[0][3])[0]
 check([a[0] for a in ASK] == ['cover_find', 'cover_look'] and ASK[0][1] == 'claude-haiku-5-5' and 'Винница: спасатели' in rows and 'Погода' not in rows, 'снимков мало — ищем в ленте только похожие записи', [a[0] for a in ASK])
 look_t = [t for t in texts(ASK[1][3]) if t.startswith('Снимок')]
+names = [b['name'] for p, b in CALLS if p in ('/media', '/download')]
+check(all(x.startswith(('cov2_', 'cov5_')) for x in names) and len(set(names)) == len(names), 'имя файла — с номером сюжета: снимки двух строк друг друга не затирают', names)
 check(any('к строке 2 — фото' in t and 'спасатели на месте' in t for t in look_t) and any('к строке 5 — АРХИВ, Викисклад' in t for t in look_t) and not any('dead' in t for t in look_t),
       'лента — с подписью, архив — с пометкой, не скачалось — пропустили', look_t)
+db.x("UPDATE k_inserts SET status = 'fail' WHERE episode_id = %s", (P + 's1',))
+kinds = {c['template'] for c in cover.choose(R(e2), d)['order']}
+db.x("UPDATE k_inserts SET status = 'ok' WHERE episode_id = %s", (P + 's1',))
+check({'two_photos', 'wide', 'circle', 'half', 'main'} <= kinds, 'снимков в выпуске нет, нашлись только в ленте и архиве — виды обложки все на месте', kinds)
 check(got['2']['photos'][0]['id'].startswith('p') and got['2']['photos'][0]['name'] == 'Канал 1' and got['5']['photos'][0]['arch'] is True, 'у снимка записано, откуда он', got)
 check({b.get('episode_id') for p, b in CALLS if p in ('/media', '/download')} == {P + 's1'} and {p for p, b in CALLS if 'arch' in b.get('url', '')} == {'/download'}, 'файлы — в папку сценария: её уберёт обычная уборка')
 
@@ -222,6 +228,12 @@ WANT['cover_look'] = lambda c: (turn.append(1), {'lines': [{'n': 2, 'photos': []
 got = C.prepare(episode('c'), ws, ask, work)
 check([a[0] for a in ASK] == ['cover_look', 'cover_find', 'cover_look'] and [p['id'] for p in got['2']['photos']] == ['w2-1'] and [p['id'] for p in got['5']['photos']] == ['v25'], 'не подошёл ни один — второй заход, только за этой новостью', got)
 check(all('СТРОКА 5' not in t for t in texts(ASK[2][3])), 'о второй строке второй раз не спрашиваем')
+WANT['cover_look'] = {'lines': [{'n': 2, 'photos': [], 'why': 'картинки с текстом'}, {'n': 5, 'photos': [{'id': 'v25', 'what': 'КНДР'}]}]}
+e3 = episode('c1')
+C.prepare(e3, ws, ask, work)
+by = {c['template']: c for c in cover.choose(R(e3), d)['order']}
+check([[N(p) for p in x] for x in by['two_photos']['pair']] == [['ins_25']] and not by['two_photos']['blind'] and 'circle' not in by and [N(p) for p in by['wide']['slots'][0]] == ['ins_25'],
+      'Claude смотрел и ничего не взял — забракованное не ставим: одно фото, к другой строке', by.get('two_photos'))
 
 ASK.clear(), turn.clear()
 C.CFG['budget_s'] = -1
@@ -262,7 +274,7 @@ C.CFG['enough'] = 3
 e6 = episode('f', same)
 C.prepare(e6, ws, ask, work)
 two = next(c for c in cover.choose(R(e6), d)['order'] if c['template'] == 'two_photos')
-check([[N(p) for p in x] for x in two['pair']] == [['ins_14'], ['cov_w2_1']], 'обе строки об одном сюжете — два разных снимка', two['pair'])
+check([[N(p) for p in x] for x in two['pair']] == [['ins_14'], ['cov2_w2_1']], 'обе строки об одном сюжете — два разных снимка', two['pair'])
 
 # ---------- 6а. репетиция через коннектор: ничего не меняет ----------
 C.CFG['enough'] = 1
@@ -315,7 +327,7 @@ check([x['url'] for x in w] == ['https://c/third', 'https://c/fifth'] and asked 
 from app import claude  # noqa: E402
 got = []
 claude.call = lambda body, purpose, eid='', timeout=600, **k: (got.append((body, purpose, eid, timeout)), {'content': [{'type': 'thinking', 'thinking': 'х'}, {'type': 'text', 'text': 'Вот: {"lines": [{"n": 1}]}'}]})[1]
-check(real_ask('cover_look', 'e', 'claude-sonnet-5-6', 'S', [{'type': 'text', 'text': 'т'}], 'medium') == {'lines': [{'n': 1}]} and got[0][1:] == ('cover_look', 'e', 150) and got[0][0]['output_config'] == {'effort': 'medium'}
-      and 'output_config' not in (real_ask('cover_find', 'e', 'claude-haiku-5-5', 'S', []), got[1][0])[1], 'запрос собран как у остальных, предел — 150 секунд', got)
+check(real_ask('cover_look', 'e', 'claude-sonnet-5-6', 'S', [{'type': 'text', 'text': 'т'}], 'medium') == {'lines': [{'n': 1}]} and got[0][1:] == ('cover_look', 'e', 90) and got[0][0]['output_config'] == {'effort': 'medium'}
+      and 'output_config' not in (real_ask('cover_find', 'e', 'claude-haiku-5-5', 'S', []), got[1][0])[1], 'запрос собран как у остальных, предел — 90 секунд', got)
 print(f'\nОШИБОК: {fails}' if fails else '\nВсё ОК')
 sys.exit(1 if fails else 0)

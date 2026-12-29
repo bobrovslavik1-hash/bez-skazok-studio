@@ -448,8 +448,9 @@ def variants(r: dict, d: dict, p: dict, ins: dict, cands: list) -> list:
         if mp:
             out.append({'template': 'map', 'lines': ln[:1], 'map': mp['path'], 'marker': mp['marker'], 'topic': mp['story'] or ln[0],
                         'w': .7, 'src': 'code'})
+    own = coverphoto.on(d)   # 29.12: снимки к строкам подберёт coverphoto.dress — вид обложки не выкидываем раньше времени
     if v2_on(d):   # v2: только шаблоны с фото; «главное» и «цифра» — только если к ним нашёлся снимок
-        out = [c for c in out if c['template'] in V2_TEMPLATES and (c['template'] == 'two_photos' or any((c.get('slots') or [[]])[0]))]
+        out = [c for c in out if c['template'] in V2_TEMPLATES and (own or c['template'] == 'two_photos' or any((c.get('slots') or [[]])[0]))]
     if mix_on(d):   # 29.12: ещё три вида — из тех же строк и снимков, что Claude выбрал для «двух фото»
         two = max((c for c in out if c['template'] == 'two_photos'), key=lambda c: c['w'], default=None)
         if two:
@@ -457,7 +458,7 @@ def variants(r: dict, d: dict, p: dict, ins: dict, cands: list) -> list:
                 c = check({'template': t, 'lines': two['lines'], 'photos': two.get('photos') or [x['marker'] for x in p['photos']]})
                 if c and not c['slots'][0]:      # к первой строке снимок не нашёлся — любой живой снимок выпуска, первые — ближе к теме
                     c['slots'][0] = [x['path'] for x in p['pool'] if x['kind'] == 'source_media'][:8]
-                if c and all(c['slots']):
+                if c and (own or all(c['slots'])):
                     out.append(dict(c, w=1.0, src=two['src']))
             out = [dict(c, lines=two['lines'][:2]) if c['template'] == 'main' and len(c.get('lines') or []) < 2 else c for c in out]
     best = {}

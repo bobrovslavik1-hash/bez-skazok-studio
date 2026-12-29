@@ -30,7 +30,7 @@ from . import config, db, media, memory
 log = logging.getLogger('studio.coverphoto')
 CFG = {'spare_hours': 36, 'spare_rows': 4000, 'spare_near': 24,        # сколько ленты смотрим и сколько записей на сюжет показываем Haiku
        'own': 4, 'feed': 6, 'arch': 4, 'look': 14, 'keep': 3, 'enough': 3, 'min_px': 800, 'tries': 2,
-       'model_find': 'claude-haiku-5-5', 'model_look': 'claude-sonnet-5-6', 'effort': 'medium', 'wait': 150, 'get_s': 40, 'budget_s': 150}
+       'model_find': 'claude-haiku-5-5', 'model_look': 'claude-sonnet-5-6', 'effort': 'medium', 'wait': 90, 'get_s': 40, 'budget_s': 150}
 COMMONS = 'https://commons.wikimedia.org/w/api.php'
 UA = {'User-Agent': 'BezSkazokStudio/1.0 (news cover; https://github.com/bobrovslavik1-hash/bez-skazok-studio)'}
 PAIR = ('two_photos', 'circle')                  # шаблоны, где у каждой строки свой снимок
@@ -203,10 +203,10 @@ def more(e: dict, script: dict, need: dict, ask, ws: str) -> dict:
     return out
 
 
-def _files(sid: str, cand: list, work, until: float) -> list:
+def _files(sid: str, n: int, cand: list, work, until: float) -> list:
     """Кандидаты → файлы-картинки: чужие адреса скачиваем, у видео берём два кадра. Одно не вышло — остальные идут дальше; время вышло (until) — хватит тех, что есть."""
     def one(x):
-        name = 'cov_' + re.sub(r'\W', '_', x['id'])
+        name = f'cov{n}_' + re.sub(r'\W', '_', x['id'])      # с номером сюжета: второй заход не затрёт снимок, уже выбранный к другой строке
         try:
             if not x.get('path'):
                 if time.monotonic() > until:
@@ -268,7 +268,7 @@ def look(eid: str, script: dict, need: dict, cand: dict, ask, work) -> dict:
 
 
 def _ask(purpose: str, eid: str, model: str, system: str, content: list, effort: str = '') -> dict:
-    """Claude через общий вход Студии. Ждём недолго: без просмотра обложка тоже рисуется, а без обложки выпуск не уйдёт красивым."""
+    """Claude через общий вход Студии. Ждём не дольше CFG['wait']: не ответил — обложка рисуется без просмотра, выпуск её не ждёт."""
     from . import claude, livevideo
     body = {'model': model, 'max_tokens': 16000, 'system': system, 'messages': [{'role': 'user', 'content': content}]}
     if effort and 'sonnet' in model:
@@ -292,15 +292,15 @@ def find(r: dict, script: dict, need: dict, ws: str, ask=None, work=None) -> dic
     few = {n: ls for n, ls in need.items() if sum(not x['arch'] for x in cand[n]) < CFG['enough']}
     for n, xs in extra(few).items():
         cand[n] += xs
-    cand = {n: _files(sid, xs, work, until) for n, xs in cand.items()}
+    cand = {n: _files(sid, n, xs, work, until) for n, xs in cand.items()}
     got = look(r['id'], script, need, cand, ask, work)
     left = {n: ls for n, ls in need.items() if n not in few and not (got.get(n) or {}).get('photos')}      # снимки в сюжете были, но ни один не подошёл (картинки с текстом)
-    ext = {n: _files(sid, xs, work, until) for n, xs in extra(left if time.monotonic() < until else {}).items()}
+    ext = {n: _files(sid, n, xs, work, until) for n, xs in extra(left if time.monotonic() < until else {}).items()}
     if any(ext.values()):
         for n, x in look(r['id'], script, left, ext, ask, work).items():
             got[n] = x
         cand = {n: xs + ext.get(n, []) for n, xs in cand.items()}
-    return {n: {'line': ls[0][:80], 'head': str(segs[n - 1].get('heading') or '')[:120], 'seen': len(cand[n]), **(got.get(n) or {'photos': [], 'why': 'снимков нет' if not cand[n] else 'снимки мелкие или не открылись'})}
+    return {n: {'line': ls[0][:80], 'head': str(segs[n - 1].get('heading') or '')[:120], 'looked': True, 'seen': len(cand[n]), **(got.get(n) or {'photos': [], 'why': 'снимков нет' if not cand[n] else 'снимки мелкие или не открылись'})}
             for n, ls in need.items()}
 
 
@@ -350,8 +350,10 @@ def dress(out: list, r: dict, script: dict) -> list:
 
     def ph(n):
         if n not in memo:
-            ps = paths(have.get(str(n))) if n else []
-            memo[n] = (ps, False) if ps or not n else ([x['path'] for x in sorted(of_story(r, script, n), key=lambda x: x['arch'])], True)      # не смотрели — что стоит в сюжете
+            x = have.get(str(n)) or {}
+            ps = paths(x)
+            no = not n or ps or x.get('looked') and not x.get('photos')      # Claude смотрел и ничего не взял — подходящих нет; не смотрел (сбой) — то, что стоит в сюжете
+            memo[n] = (ps, False) if no else ([y['path'] for y in sorted(of_story(r, script, n), key=lambda y: y['arch'])], True)
         return memo[n]
     res = []
     for c in out:
