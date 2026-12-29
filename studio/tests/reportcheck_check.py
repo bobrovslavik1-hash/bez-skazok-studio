@@ -151,6 +151,9 @@ check(keys['pl.youtube.d7_median']['n'] == 30 and keys['pl.youtube.d7_median'].g
       'ключ площадки: n, разброс и метрика')
 check(keys['ep1.ctr_w1']['v'] == 5.0 and keys['ep1.ctr_w1']['unit'] == '%', 'доли (CTR, досмотр) — в процентах')
 check(keys['prod.inserts_placed_share']['v'] == 95.08, 'доля вставок — в процентах')
+ln_ = [x for x in analyst.user_prompt(PACKS['2026-11'], keys, [], [], [], []).split('\n') if x.startswith('ep1.')]
+check(len(ln_) > 5 and not any('выпуск 01.11' in x for x in ln_) and 'выпуск 01.11' in keys[ln_[0].split(' = ')[0]]['label'],
+      'в запросе к Claude у ключей epN.* нет повтора даты и заголовка, в самих ключах они есть')
 check('grp.cover_template.two_photos.n' in keys and keys['grp.cover_template.two_photos.yt_d7_views']['n'] == 15, 'группы: n у медианы')
 check(any(k.startswith('grp.length.') for k in keys) and all(' ' not in k for k in keys), 'русские названия групп — латиницей в ключах')
 check('ab.n' in keys and keys['ab.n']['v'] == 0, 'A/B: ключ есть и без тестов')

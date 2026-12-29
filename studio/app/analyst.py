@@ -322,6 +322,8 @@ def keyed(pack: dict, prev: dict | None = None, recs: list | None = None, ab: li
         tag = f'выпуск {_date_ru(e.get("published"))} «{(e.get("title") or "")[:70]}»: '
         for k, lab, u in EP_KEYS:
             put(f'ep{i}.{k}', _val(k, e.get(k)), tag + lab, u)
+            if f'ep{i}.{k}' in K:      # 29.12: на декабре заголовок повторялся 1100 раз — две пятых запроса к Claude и его цены
+                K[f'ep{i}.{k}']['short'] = lab
     # группы: медианы с числом выпусков и разбросом
     byid = {e['id']: e for e in eps}
     for g, items in (pack.get('groups') or {}).items():
@@ -511,7 +513,8 @@ def _fmt_line(k, it):
         extra.append(f'n={it["n"]}')
     if it.get('spread') is not None:
         extra.append('±' + reportcheck.fmt(it['spread'], it.get('unit', '')))
-    return f'{k} = {reportcheck.fmt(it.get("v"), it.get("unit", ""))} | {it.get("label", "")}' + (f' | {", ".join(extra)}' if extra else '')
+    lab = it.get('short') or it.get('label') or ''      # у ключей epN.* — без даты и заголовка: они стоят в списке ВЫПУСКИ
+    return f'{k} = {reportcheck.fmt(it.get("v"), it.get("unit", ""))} | {lab}' + (f' | {", ".join(extra)}' if extra else '')
 
 
 def user_prompt(pack: dict, keys: dict, recs: list, ab: list, exps: list, prev_summary: list) -> str:
