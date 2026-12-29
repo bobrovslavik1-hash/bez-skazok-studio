@@ -65,7 +65,7 @@
     0
    ],
    "parameters": {
-    "jsCode": "// Что и куда публикуем. Повторное нажатие безопасно: уже загруженное (выпуск, шортсы) второй раз не грузим.\n// Тексты — со страницы выпуска в Студии (meta.pub: Claude пишет, человек правит); нет их — как раньше, из сценария.\nconst ep = $('Загрузить эпизод').first().json;\nconst on = v => String(v).toUpperCase() === 'TRUE';\nconst d = $('Направления').all().map(i => i.json).find(x => x && String(x.id) === String(ep.direction_id)) || {};\nconst s = typeof ep.script === 'string' ? JSON.parse(ep.script || '{}') : (ep.script || {});\nconst meta = typeof ep.meta === 'string' ? JSON.parse(ep.meta || '{}') : (ep.meta || {});\nconst pub = meta.pub && typeof meta.pub === 'object' ? meta.pub : {};\nconst pyt = pub.youtube || {};\nconst privacy = ['public', 'unlisted', 'private'].includes(String(d.youtube_privacy || '').toLowerCase()) ? String(d.youtube_privacy).toLowerCase() : 'public';\n// хэштеги: канала (Студия → «Направления») + по темам выпуска; без повторов, до 8\nconst tagsOf = (...lists) => {\n  const seen = new Set(), out = [];\n  for (const l of lists) for (const t0 of (Array.isArray(l) ? l : String(l || '').split(/[\\s,;]+/))) {\n    const t = String(t0 || '').trim().replace(/\\s+/g, '');\n    if (!t || t === '#') continue;\n    const h = t.startsWith('#') ? t : '#' + t;\n    if (!seen.has(h.toLowerCase())) { seen.add(h.toLowerCase()); out.push(h); }\n  }\n  return out.slice(0, 8).join(' ');\n};\n// хэштеги — в конце описания, и их не отрезает потолок длины\nconst withTags = (body, tags, max) => { const tail = tags ? '\\n\\n' + tags : ''; return body.slice(0, max - tail.length) + tail; };\n// описание: текст + главы + источники фактов + авторы вставок (лицензии) + хэштеги\nconst parts = [pyt.description || s.yt_description || ''];\nif (meta.chapters_text) parts.push(meta.chapters_text);\nconst srcs = (s.source_list || []).filter(x => x.url);\nif (srcs.length) parts.push('Источники:\\n' + srcs.slice(0, 25).map(x => '• ' + (x.source_name ? x.source_name + ': ' : '') + String(x.title || '').slice(0, 90) + ' — ' + x.url).join('\\n'));\nconst credits = [...new Set((meta.credits || []).filter(Boolean))];\nif (credits.length) parts.push('Фото и видео во вставках:\\n' + credits.slice(0, 20).join('\\n'));\n// (19.12) порядок хэштегов: #БезСказок, темы выпуска, потом общие канала — первые 3 YouTube показывает над заголовком\nconst dirTags = tagsOf(ep.dir_hashtags).split(' ').filter(Boolean);\nconst description = withTags(parts.filter(Boolean).join('\\n\\n'), tagsOf(dirTags.slice(0, 1), pyt.hashtags, dirTags.slice(1)), 4900);\nconst base = '/data/media/' + ep.id + '/out/';\nconst doneShorts = meta.yt_shorts || {};\n// (19.12, Алекс: «мало хэштегов на шортсах») хэштеги шортса: #БезСказок, потом темы шортса, потом общие канала — первые 3 YouTube\n// показывает над заголовком; одна тема — в заголовке перед #Shorts (видна в ленте Shorts); теги YouTube — темы шортса и выпуска\nconst brand = tagsOf(ep.dir_hashtags).split(' ').filter(Boolean);\nconst shortTitle = (t, topic) => { const x = String(t || '').trim(), add = (topic ? ' ' + topic : '') + ' #Shorts';\n  return (x + add).length <= 100 ? x + add : x.slice(0, 92).trim() + ' #Shorts'; };\nconst ytTags = (...lists) => { const m = new Map();\n  for (const t of lists.flat().map(t => String(t || '').replace(/^#/, '').trim()).filter(Boolean)) if (!m.has(t.toLowerCase())) m.set(t.toLowerCase(), t);\n  return [...m.values()].slice(0, 15).join(','); };\nconst allShorts = (meta.shorts || []).map(x => {\n  const ps = (pub.shorts || {})[x.name] || {};\n  const topics = tagsOf(ps.hashtags).split(' ').filter(Boolean);\n  const topic = topics.find(t => !brand.slice(0, 1).some(b => b.toLowerCase() === t.toLowerCase())) || '';\n  return { name: x.name, path: base + x.name + '.mp4', title: shortTitle(ps.title || x.title || s.yt_title || 'Шортс', topic),\n           desc: String(ps.description || ''), tags: tagsOf(brand.slice(0, 1), topics, brand.slice(1)),\n           yt_tags: ytTags(topics, s.tags || [], ['новости', 'Без сказок']) };\n});\n// (04.12) YouTube-канал — у каждого направления свой. Этот К6 грузит входом K6_YT («Без сказок»): только выпуски направления с этим входом.\n// У направления другой канал или нет своего — YouTube пропускаем (в чужой канал не грузим). Новости без отметки — свои, как раньше.\nconst K6_YT = 'Ayp26tMcBVjCtBBM';\nconst ytCred = String(d.yt_credential_id || (String(d.id) === 'news' ? K6_YT : ''));\nconst ytMine = ytCred === K6_YT;\nconst ytSkip = on(d.publish_youtube) && !ytMine ? (ytCred ? 'у направления свой YouTube-канал — его публикует свой процесс (скажи Claude подключить)' : 'у направления нет своего YouTube-канала (Студия → Подключения)') : '';\nreturn [{ json: {\n  episode_id: ep.id, youtube: on(d.publish_youtube) && ytMine, yt_skip: ytSkip, tiktok: on(d.publish_tiktok), privacy,\n  main_done: ep.youtube_id || '', title: (pyt.title || s.yt_title || s.title || ep.id).slice(0, 100), description, tags: (s.tags || []).slice(0, 15).join(','),\n  final_path: base + 'final.mp4', final_url: meta.final_url || '',\n  captions: on(d.fx_yt_captions), srt_path: base + 'subs.srt',\n  synthetic: on(d.fx_ai_label === undefined ? 'TRUE' : d.fx_ai_label) && Number(ep.ai_inserts) > 0, ai_inserts: Number(ep.ai_inserts) || 0,   // картинки ИИ в выпуске → отметка на YouTube (03.12)   // дорожка субтитров на YouTube (03.12, переключатель «Субтитры на YouTube»)\n  shorts: allShorts.filter(x => !doneShorts[x.name]), shorts_total: allShorts.length, shorts_done_before: doneShorts\n} }];\n"
+    "jsCode": "// Что и куда публикуем. Повторное нажатие безопасно: уже загруженное (выпуск, шортсы) второй раз не грузим.\n// Тексты — со страницы выпуска в Студии (meta.pub: Claude пишет, человек правит); нет их — как раньше, из сценария.\nconst ep = $('Загрузить эпизод').first().json;\nconst on = v => String(v).toUpperCase() === 'TRUE';\nconst d = $('Направления').all().map(i => i.json).find(x => x && String(x.id) === String(ep.direction_id)) || {};\nconst s = typeof ep.script === 'string' ? JSON.parse(ep.script || '{}') : (ep.script || {});\nconst meta = typeof ep.meta === 'string' ? JSON.parse(ep.meta || '{}') : (ep.meta || {});\nconst pub = meta.pub && typeof meta.pub === 'object' ? meta.pub : {};\nconst pyt = pub.youtube || {};\nconst privacy = ['public', 'unlisted', 'private'].includes(String(d.youtube_privacy || '').toLowerCase()) ? String(d.youtube_privacy).toLowerCase() : 'public';\n// хэштеги: канала (Студия → «Направления») + по темам выпуска; без повторов, до 8\nconst tagsOf = (...lists) => {\n  const seen = new Set(), out = [];\n  for (const l of lists) for (const t0 of (Array.isArray(l) ? l : String(l || '').split(/[\\s,;]+/))) {\n    const t = String(t0 || '').trim().replace(/\\s+/g, '');\n    if (!t || t === '#') continue;\n    const h = t.startsWith('#') ? t : '#' + t;\n    if (!seen.has(h.toLowerCase())) { seen.add(h.toLowerCase()); out.push(h); }\n  }\n  return out.slice(0, 8).join(' ');\n};\n// хэштеги — в конце описания, и их не отрезает потолок длины\nconst withTags = (body, tags, max) => { const tail = tags ? '\\n\\n' + tags : ''; return body.slice(0, max - tail.length) + tail; };\n// описание: текст + главы + источники фактов + авторы вставок (лицензии) + хэштеги\nconst parts = [pyt.description || s.yt_description || ''];\nif (meta.chapters_text) parts.push(meta.chapters_text);\nconst srcs = (s.source_list || []).filter(x => x.url);\nif (srcs.length) parts.push('Источники:\\n' + srcs.slice(0, 25).map(x => '• ' + (x.source_name ? x.source_name + ': ' : '') + String(x.title || '').slice(0, 90) + ' — ' + x.url).join('\\n'));\nconst credits = [...new Set((meta.credits || []).filter(Boolean))];\nif (credits.length) parts.push('Фото и видео во вставках:\\n' + credits.slice(0, 20).join('\\n'));\n// (19.12) порядок хэштегов: #БезСказок, темы выпуска, потом общие канала — первые 3 YouTube показывает над заголовком\nconst dirTags = tagsOf(ep.dir_hashtags).split(' ').filter(Boolean);\nconst description = withTags(parts.filter(Boolean).join('\\n\\n'), tagsOf(dirTags.slice(0, 1), pyt.hashtags, dirTags.slice(1)), 4900);\nconst base = '/data/media/' + ep.id + '/out/';\nconst doneShorts = meta.yt_shorts || {};\n// (19.12, Алекс: «мало хэштегов на шортсах») хэштеги шортса: #БезСказок, потом темы шортса, потом общие канала — первые 3 YouTube\n// показывает над заголовком; одна тема — в заголовке перед #Shorts (видна в ленте Shorts); теги YouTube — темы шортса и выпуска\nconst brand = tagsOf(ep.dir_hashtags).split(' ').filter(Boolean);\nconst shortTitle = (t, topic) => { const x = String(t || '').trim(), add = (topic ? ' ' + topic : '') + ' #Shorts';\n  return (x + add).length <= 100 ? x + add : x.slice(0, 92).trim() + ' #Shorts'; };\nconst ytTags = (...lists) => { const m = new Map();\n  for (const t of lists.flat().map(t => String(t || '').replace(/^#/, '').trim()).filter(Boolean)) if (!m.has(t.toLowerCase())) m.set(t.toLowerCase(), t);\n  return [...m.values()].slice(0, 15).join(','); };\nconst allShorts = (meta.shorts || []).map(x => {\n  const ps = (pub.shorts || {})[x.name] || {};\n  const topics = tagsOf(ps.hashtags).split(' ').filter(Boolean);\n  const topic = topics.find(t => !brand.slice(0, 1).some(b => b.toLowerCase() === t.toLowerCase())) || '';\n  return { name: x.name, path: base + x.name + '.mp4', title: shortTitle(ps.title || x.title || s.yt_title || 'Шортс', topic),\n           desc: String(ps.description || ''), tags: tagsOf(brand.slice(0, 1), topics, brand.slice(1)),\n           yt_tags: ytTags(topics, s.tags || [], ['новости', 'Без сказок']) };\n});\n// (04.12) YouTube-канал — у каждого направления свой. Этот К6 грузит входом K6_YT («Без сказок»): только выпуски направления с этим входом.\n// У направления другой канал или нет своего — YouTube пропускаем (в чужой канал не грузим). Новости без отметки — свои, как раньше.\nconst K6_YT = 'Ayp26tMcBVjCtBBM';\nconst ytCred = String(d.yt_credential_id || (String(d.id) === 'news' ? K6_YT : ''));\nconst ytMine = ytCred === K6_YT;\nconst ytSkip = on(d.publish_youtube) && !ytMine ? (ytCred ? 'у направления свой YouTube-канал — его публикует свой процесс (скажи Claude подключить)' : 'у направления нет своего YouTube-канала (Студия → Подключения)') : '';\nreturn [{ json: {\n  episode_id: ep.id, youtube: on(d.publish_youtube) && ytMine, yt_skip: ytSkip, tiktok: on(d.publish_tiktok), privacy,\n  main_done: ep.youtube_id || '', title: (pyt.title || s.yt_title || s.title || ep.id).slice(0, 100), description, tags: (s.tags || []).slice(0, 15).join(','),\n  final_path: base + 'final.mp4', final_url: meta.final_url || '',\n  open_long: on(d.fx_yt_open_long) && privacy !== 'public',   // (29.12) длинный откроется сам в конце; нарезки остаются с доступом направления\n  captions: on(d.fx_yt_captions), srt_path: base + 'subs.srt',\n  synthetic: on(d.fx_ai_label === undefined ? 'TRUE' : d.fx_ai_label) && Number(ep.ai_inserts) > 0, ai_inserts: Number(ep.ai_inserts) || 0,   // картинки ИИ в выпуске → отметка на YouTube (03.12)   // дорожка субтитров на YouTube (03.12, переключатель «Субтитры на YouTube»)\n  shorts: allShorts.filter(x => !doneShorts[x.name]), shorts_total: allShorts.length, shorts_done_before: doneShorts\n} }];\n"
    }
   },
   {
@@ -247,7 +247,7 @@
     0
    ],
    "parameters": {
-    "jsCode": "// Итог публикации: честно — что загрузилось, что нет. Частичный успех можно дожать повторным «Опубликовать».\nconst w = $('Что публикуем').first().json;\n// узел YouTube отдаёт номер видео в uploadId (а не в id) — берём любой\nconst vidOf = r => (r && (r.uploadId || r.id)) || '';\nlet vidNow = ''; try { vidNow = vidOf($('YouTube: выпуск').first().json); } catch (e) {}\nconst vid = vidNow || w.main_done || '';\nconst ytShorts = Object.assign({}, w.shorts_done_before || {});\nconst failed = [];\nif (w.youtube) try {\n  const sent = $('Шортсы списком').all().map(i => i.json);\n  const res = $('YouTube: шортс').all().map(i => i.json);\n  sent.forEach((sh, i) => { const r = res[i] || {}; if (vidOf(r) && !r.error) ytShorts[sh.name] = vidOf(r); else failed.push(sh.name); });\n} catch (e) { (w.shorts || []).forEach(sh => { if (!ytShorts[sh.name]) failed.push(sh.name); }); } // шортсы не отправлялись (их нет или выпуск выключен)\nconst mainOk = !w.youtube || !!vid;\nconst allOk = mainOk && (!w.youtube || failed.length === 0);\nconst status = !mainOk ? 'preview_ready' : (allOk ? 'published' : 'partial');\nconst head = status === 'published' ? '✅ <b>Опубликовано</b>' : (status === 'partial' ? '🟠 <b>Опубликовано частично</b>' : '❌ <b>Не опубликовано</b>');\nconst lines = [head + ' · ' + w.episode_id];\nif (w.yt_skip) lines.push('⚠️ YouTube пропущен: ' + w.yt_skip);\nif (vid) lines.push('▶️ https://youtu.be/' + vid + (w.privacy !== 'public' ? ' (' + w.privacy + ' — сделай публичным в YouTube Studio, когда проверишь)' : ''));\nObject.entries(ytShorts).forEach(([name, id]) => lines.push('📱 ' + name.replace('short_', 'Шортс ') + ': https://youtube.com/shorts/' + id));\nif (failed.length) lines.push('⚠️ Не загрузились: ' + failed.map(n => n.replace('short_', 'шортс ')).join(', ') + '. Нажми «Опубликовать» под превью ещё раз — загружу только недостающее.');\nif (w.youtube && !vid) lines.push('⚠️ YouTube не принял выпуск — проверь подключение YouTube в n8n (Credentials → «YouTube — канал») и нажми «Опубликовать» ещё раз.');\n// отметка «ИИ-контент» (если в выпуске картинки ИИ)\ntry { const ar = $('YouTube: отметка ИИ').first().json || {}; if (ar.status && ar.status.containsSyntheticMedia) lines.push('🤖 На YouTube отмечено: в выпуске картинки ИИ (' + w.ai_inserts + ')'); else lines.push('🤖 В выпуске картинки ИИ, но отметка не встала: ' + String((ar.error && (ar.error.message || ar.error)) || 'нет ответа').slice(0, 120) + '. Поставь в YouTube Studio: видео → Сведения → «Изменённый контент» → Да'); } catch (e) {}\n// дорожка субтитров (если грузили): не получилось — выпуск это не задевает\ntry { const cr = $('Субтитры: загрузить').first().json || {}; if (cr.id && !cr.error) lines.push('💬 Субтитры на YouTube загружены (кнопка «CC»)'); else lines.push('💬 Субтитры на YouTube не загрузились: ' + String((cr.error && (cr.error.message || cr.error.description || cr.error)) || 'нет ответа').slice(0, 150) + ' — выпуск это не задевает'); } catch (e) {}\nif (w.tiktok) lines.push('🎵 TikTok: шортсы и подписи — в Студии: «Выпуски» → «Подробнее» → «Публикация» («Скачать» и «Подпись для TikTok»).');\nconst metaPatch = Buffer.from(JSON.stringify({ yt_shorts: ytShorts, yt_main: vid }), 'utf8').toString('base64');\nreturn [{ json: { text: lines.join('\\n'), youtube_id: vid, episode_id: w.episode_id, status, main_ok: String(mainOk), all_ok: String(allOk), meta_b64: metaPatch } }];\n"
+    "jsCode": "// Итог публикации: честно — что загрузилось, что нет. Частичный успех можно дожать повторным «Опубликовать».\nconst w = $('Что публикуем').first().json;\n// узел YouTube отдаёт номер видео в uploadId (а не в id) — берём любой\nconst vidOf = r => (r && (r.uploadId || r.id)) || '';\nlet vidNow = ''; try { vidNow = vidOf($('YouTube: выпуск').first().json); } catch (e) {}\nconst vid = vidNow || w.main_done || '';\nconst openId = w.open_long && vidNow ? vidNow : '';   // (29.12) открываем только загруженный сейчас: повторное «Опубликовать» закрытое тобой видео не откроет\nconst ytShorts = Object.assign({}, w.shorts_done_before || {});\nconst failed = [];\nif (w.youtube) try {\n  const sent = $('Шортсы списком').all().map(i => i.json);\n  const res = $('YouTube: шортс').all().map(i => i.json);\n  sent.forEach((sh, i) => { const r = res[i] || {}; if (vidOf(r) && !r.error) ytShorts[sh.name] = vidOf(r); else failed.push(sh.name); });\n} catch (e) { (w.shorts || []).forEach(sh => { if (!ytShorts[sh.name]) failed.push(sh.name); }); } // шортсы не отправлялись (их нет или выпуск выключен)\nconst mainOk = !w.youtube || !!vid;\nconst allOk = mainOk && (!w.youtube || failed.length === 0);\nconst status = !mainOk ? 'preview_ready' : (allOk ? 'published' : 'partial');\nconst head = status === 'published' ? '✅ <b>Опубликовано</b>' : (status === 'partial' ? '🟠 <b>Опубликовано частично</b>' : '❌ <b>Не опубликовано</b>');\nconst lines = [head + ' · ' + w.episode_id];\nif (w.yt_skip) lines.push('⚠️ YouTube пропущен: ' + w.yt_skip);\nif (vid) lines.push('▶️ https://youtu.be/' + vid + (openId ? ' — пока закрыт, откроется сам через 2–5 минут, напишу отдельно' : w.privacy !== 'public' ? ' (' + w.privacy + ' — сделай публичным в YouTube Studio, когда проверишь)' : ''));\nObject.entries(ytShorts).forEach(([name, id]) => lines.push('📱 ' + name.replace('short_', 'Шортс ') + ': https://youtube.com/shorts/' + id));\nif (failed.length) lines.push('⚠️ Не загрузились: ' + failed.map(n => n.replace('short_', 'шортс ')).join(', ') + '. Нажми «Опубликовать» под превью ещё раз — загружу только недостающее.');\nif (w.youtube && !vid) lines.push('⚠️ YouTube не принял выпуск — проверь подключение YouTube в n8n (Credentials → «YouTube — канал») и нажми «Опубликовать» ещё раз.');\n// отметка «ИИ-контент» (если в выпуске картинки ИИ)\ntry { const ar = $('YouTube: отметка ИИ').first().json || {}; if (ar.status && ar.status.containsSyntheticMedia) lines.push('🤖 На YouTube отмечено: в выпуске картинки ИИ (' + w.ai_inserts + ')'); else lines.push('🤖 В выпуске картинки ИИ, но отметка не встала: ' + String((ar.error && (ar.error.message || ar.error)) || 'нет ответа').slice(0, 120) + '. Поставь в YouTube Studio: видео → Сведения → «Изменённый контент» → Да'); } catch (e) {}\n// дорожка субтитров (если грузили): не получилось — выпуск это не задевает\ntry { const cr = $('Субтитры: загрузить').first().json || {}; if (cr.id && !cr.error) lines.push('💬 Субтитры на YouTube загружены (кнопка «CC»)'); else lines.push('💬 Субтитры на YouTube не загрузились: ' + String((cr.error && (cr.error.message || cr.error.description || cr.error)) || 'нет ответа').slice(0, 150) + ' — выпуск это не задевает'); } catch (e) {}\nif (w.tiktok) lines.push('🎵 TikTok: шортсы и подписи — в Студии: «Выпуски» → «Подробнее» → «Публикация» («Скачать» и «Подпись для TikTok»).');\nconst metaPatch = Buffer.from(JSON.stringify({ yt_shorts: ytShorts, yt_main: vid }), 'utf8').toString('base64');\nreturn [{ json: { text: lines.join('\\n'), youtube_id: vid, episode_id: w.episode_id, status, main_ok: String(mainOk), all_ok: String(allOk), open_id: openId, meta_b64: metaPatch } }];\n"
    }
   },
   {
@@ -409,7 +409,7 @@
    "parameters": {
     "operation": "executeQuery",
     "options": {},
-    "query": "SELECT (row_number() OVER (ORDER BY sort, created_at, id) + 1)::int AS row_number, id, enabled, name, mode, sources_on, inserts, ai_images, language, minutes, words_per_min, shorts, drive_folder_id, brand_color, accent_color, logo_url, style_prompt, publish_youtube, publish_telegram, publish_tiktok, youtube_privacy, stock_sources, cut_pauses, pause_cut_ms, pause_keep_ms, cut_retakes, coalesce(to_jsonb(studio_directions)->>'fx_yt_captions', 'FALSE') AS fx_yt_captions, coalesce(to_jsonb(studio_directions)->>'fx_ai_label', 'TRUE') AS fx_ai_label, coalesce(to_jsonb(studio_directions)->>'yt_credential_id', '') AS yt_credential_id FROM studio_directions WHERE workspace_id = 'main' ORDER BY sort, created_at, id"
+    "query": "SELECT (row_number() OVER (ORDER BY sort, created_at, id) + 1)::int AS row_number, id, enabled, name, mode, sources_on, inserts, ai_images, language, minutes, words_per_min, shorts, drive_folder_id, brand_color, accent_color, logo_url, style_prompt, publish_youtube, publish_telegram, publish_tiktok, youtube_privacy, stock_sources, cut_pauses, pause_cut_ms, pause_keep_ms, cut_retakes, coalesce(to_jsonb(studio_directions)->>'fx_yt_captions', 'FALSE') AS fx_yt_captions, coalesce(to_jsonb(studio_directions)->>'fx_ai_label', 'TRUE') AS fx_ai_label, coalesce(to_jsonb(studio_directions)->>'fx_yt_open_long', 'FALSE') AS fx_yt_open_long, coalesce(to_jsonb(studio_directions)->>'yt_credential_id', '') AS yt_credential_id FROM studio_directions WHERE workspace_id = 'main' ORDER BY sort, created_at, id"
    },
    "credentials": {
     "postgres": {
@@ -707,6 +707,209 @@
      "value": {}
     }
    }
+  },
+  {
+   "name": "Открыть выпуск?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "k6o1",
+       "leftValue": "={{ !!$('Итог публикации').first().json.open_id }}",
+       "operator": {
+        "operation": "true",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000001",
+   "position": [
+    3440,
+    0
+   ]
+  },
+  {
+   "name": "Ждём YouTube",
+   "type": "n8n-nodes-base.wait",
+   "typeVersion": 1.1,
+   "parameters": {
+    "amount": 50
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000002",
+   "position": [
+    3700,
+    0
+   ]
+  },
+  {
+   "name": "YouTube: обработал?",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   },
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "url": "https://www.googleapis.com/youtube/v3/videos",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "part",
+       "value": "status,processingDetails"
+      },
+      {
+       "name": "id",
+       "value": "={{ $('Итог публикации').first().json.open_id }}"
+      }
+     ]
+    }
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000003",
+   "position": [
+    3960,
+    0
+   ]
+  },
+  {
+   "name": "Пора открывать?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "parameters": {
+    "jsCode": "// (29.12, задача 98) Открывать уже можно? Готов — YouTube обработал ролик; не ждём дольше 5 кругов (~4 мин): Threads ждёт открытое видео 6 минут.\n// Алекс успел открыть руками — повторное «открыть» ничего не меняет. Нет ответа YouTube — ещё круг.\nconst v = (($input.first().json || {}).items || [])[0] || {};\nconst st = v.status || {}, pr = v.processingDetails || {};\nconst ready = st.privacyStatus === 'public' || st.uploadStatus === 'processed' || pr.processingStatus === 'succeeded';\nreturn [{ json: { go: ready || $runIndex >= 4, ready, round: $runIndex + 1 } }];\n"
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000004",
+   "position": [
+    4220,
+    0
+   ]
+  },
+  {
+   "name": "Открываем?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.3,
+   "parameters": {
+    "conditions": {
+     "combinator": "and",
+     "conditions": [
+      {
+       "id": "k6o2",
+       "leftValue": "={{ $json.go }}",
+       "operator": {
+        "operation": "true",
+        "singleValue": true,
+        "type": "boolean"
+       },
+       "rightValue": ""
+      }
+     ],
+     "options": {
+      "version": 2,
+      "leftValue": "",
+      "caseSensitive": true,
+      "typeValidation": "loose"
+     }
+    },
+    "options": {}
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000005",
+   "position": [
+    4480,
+    0
+   ]
+  },
+  {
+   "name": "YouTube: открыть выпуск",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.4,
+   "credentials": {
+    "youTubeOAuth2Api": {
+     "id": "Ayp26tMcBVjCtBBM",
+     "name": "YouTube — канал «Без сказок»"
+    }
+   },
+   "onError": "continueRegularOutput",
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "parameters": {
+    "authentication": "predefinedCredentialType",
+    "nodeCredentialType": "youTubeOAuth2Api",
+    "options": {
+     "timeout": 60000
+    },
+    "method": "PUT",
+    "url": "https://www.googleapis.com/youtube/v3/videos?part=status",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ { id: $('Итог публикации').first().json.open_id, status: { privacyStatus: 'public', embeddable: true, license: 'youtube', publicStatsViewable: true, selfDeclaredMadeForKids: false, containsSyntheticMedia: !!$('Что публикуем').first().json.synthetic } } }}"
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000006",
+   "position": [
+    4740,
+    0
+   ]
+  },
+  {
+   "name": "Открылся?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "parameters": {
+    "jsCode": "// (29.12, задача 98) Открылся ли выпуск — по ответу YouTube, а не по тому, что мы попросили.\nconst r = $input.first().json || {};\nconst id = $('Итог публикации').first().json.open_id;\nconst ok = !r.error && (r.status || {}).privacyStatus === 'public';\nconst e = r.error || {};\nconst why = String((typeof e === 'object' ? e.description || e.message : e) || ((r.status || {}).privacyStatus ? 'YouTube оставил его закрытым' : 'нет ответа YouTube')).replace(/[<>&]/g, ' ').slice(0, 200);\nconst link = 'https://youtu.be/' + id;\nreturn [{ json: { ok, text: ok ? '🟢 Выпуск открыт на YouTube для всех: ' + link + '\\nНарезки остаются закрытыми — их выбираешь ты.'\n  : '🔴 Выпуск на YouTube сам не открылся: ' + why + '.\\nОткрой руками: YouTube Studio → Контент → видео → «Доступ» → «Открытый доступ». ' + link } }];\n"
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000007",
+   "position": [
+    5000,
+    0
+   ]
+  },
+  {
+   "name": "Сообщить: открыт",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "credentials": {
+    "telegramApi": {
+     "id": "j7YQP7bgNiiz4GXs",
+     "name": "Telegram — Продюсер (бот конвейера)"
+    }
+   },
+   "onError": "continueRegularOutput",
+   "parameters": {
+    "additionalFields": {
+     "appendAttribution": false,
+     "disable_web_page_preview": true,
+     "parse_mode": "HTML"
+    },
+    "chatId": "6293812767",
+    "text": "={{ $json.text }}"
+   },
+   "id": "c9820001-0000-4c3a-9d01-000000000008",
+   "position": [
+    5260,
+    0
+   ]
   }
  ],
  "connections": {
@@ -1015,6 +1218,101 @@
     [
      {
       "node": "Что публикуем",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Facebook и Threads": {
+   "main": [
+    [
+     {
+      "node": "Открыть выпуск?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Открыть выпуск?": {
+   "main": [
+    [
+     {
+      "node": "Ждём YouTube",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ждём YouTube": {
+   "main": [
+    [
+     {
+      "node": "YouTube: обработал?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: обработал?": {
+   "main": [
+    [
+     {
+      "node": "Пора открывать?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Пора открывать?": {
+   "main": [
+    [
+     {
+      "node": "Открываем?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Открываем?": {
+   "main": [
+    [
+     {
+      "node": "YouTube: открыть выпуск",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Ждём YouTube",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "YouTube: открыть выпуск": {
+   "main": [
+    [
+     {
+      "node": "Открылся?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Открылся?": {
+   "main": [
+    [
+     {
+      "node": "Сообщить: открыт",
       "type": "main",
       "index": 0
      }
