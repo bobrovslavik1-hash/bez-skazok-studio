@@ -72,6 +72,7 @@ EXTRA = [
     ('studio_comments', 'TRUE', 'workspace_id, platform, id'),
     ('studio_speech', 'TRUE', 'episode_id'),                           # голос: темп, паразиты, высота
     ('studio_words_emo', 'TRUE', 'workspace_id, h'),
+    ('studio_say', 'TRUE', 'workspace_id, w'),                         # ударения для суфлёра (29.12)
     ('studio_video_review', 'TRUE', 'id'),
     ('studio_media', 'TRUE', 'id'),                                    # медиатека: паспорта роликов и фото (23.12)
     ('studio_people', 'TRUE', 'id'),                                   # реестр людей: имена, должности, метки (23.12)

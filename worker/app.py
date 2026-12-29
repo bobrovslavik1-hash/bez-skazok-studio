@@ -5770,6 +5770,8 @@ def do_render(ep, edl):
         try:
             fc = ready('fc', check_final)
             fc['warn'] += shorts_check([{'name': x['name'], 'path': os.path.join(out, x['name'] + '.mp4')} for x in shorts])
+            first_ = first_minute(edl.get('review'), bleeps, total)
+            fc['warn'] += [first_] if first_ else []
             lag_ = (chunk_info or {}).get('lag_ms') or 0
             if abs(lag_) >= 100:   # 24.12: губы файл не выдаёт — ни чёрного кадра, ни тишины; считаем кадры
                 fc['warn'].append('губы расходятся с голосом до %.1f с (к %s) — посмотри это место' % (abs(lag_) / 1000.0, _mmss(chunk_info.get('lag_at_s') or 0)))
@@ -6099,6 +6101,22 @@ def do_final_look(b):
         raise RuntimeError('нет готового ролика, записи или кусков плана')
     return final_look(ep, final, rec, q['spans'], q.get('busy') or [], q.get('words') or [], q.get('beeps') or [], float(q.get('total') or probe(final)['duration']),
                       os.path.join(d, 'orig.mp4'))
+
+
+def first_minute(review, bleeps, total):
+    """29.12 (задача 100): первую минуту длинного слышат почти все, кто нажал, — о писке и о месте речи, в котором сервер не уверен (повтор, склейка дубля),
+    говорим отдельно и до публикации. Вставки под вопросом и свои вырезы сюда не идут. → строка для «Проверь файл» или ''."""
+    if total < 480:
+        return ''
+    P = [(float(b[0]), 'писк') for b in bleeps or () if float(b[0]) < 60]
+    for x in review or ():
+        w, t = str(x.get('why') or ''), float(x.get('at_ms') or 0) / 1000.0
+        if w and t < 60 and not w.startswith(('вставка', 'твой вырез')):
+            P.append((t, 'запинка или склейка'))
+    if not P:
+        return ''
+    P = [q for i, q in enumerate(sorted(P)) if not i or int(q[0]) != int(sorted(P)[i - 1][0]) or q[1] != sorted(P)[i - 1][1]]
+    return 'в первой минуте %s — послушай до публикации: начало слышат почти все' % ', '.join('%s (%s)' % (w, _mmss(t)) for t, w in P[:4])
 
 
 def shorts_check(shorts):

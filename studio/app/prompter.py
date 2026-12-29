@@ -15,7 +15,7 @@
 """
 import re
 
-from . import db, services
+from . import db, say, services
 
 WPM = 130          # слов в минуту по умолчанию — как words_per_min в настройках направления
 PAUSE_SEC = 1.5    # «//»
@@ -369,6 +369,10 @@ def script(eid: str) -> dict | None:
     except Exception:  # мнения из голосовых не должны ломать суфлёр
         voice = {}
     blocks, shorts = script_blocks(sc, voice)
+    try:      # 29.12 «Ударения у трудных имён»: знак — только на экране суфлёра
+        blocks = say.dress(blocks) if say.on(r['direction_id']) else blocks
+    except Exception:  # noqa — нет словаря: читаем без знаков
+        pass
     return {'kind': 'script', 'id': r['id'], 'title': sc.get('yt_title') or sc.get('title') or r['id'], 'subtitle': sc.get('title') or '',
             'direction': r['direction_id'], 'minutes': r['minutes'], 'status': r['status'],
             'status_label': services.STATUS.get(r['status'], r['status']), 'created_at': _iso(r['created_at']),

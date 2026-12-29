@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import ahead, alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, cuts, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox, whatworks
+from . import ahead, alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, cuts, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, say, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox, whatworks
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -64,6 +64,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=versions.loop, name='versions', daemon=True).start()
     threading.Thread(target=insfix.loop, name='insert-fix', daemon=True).start()   # ремонт вставок до записи (14.12, задача 47, fx_insert_fix)
     threading.Thread(target=ahead.loop, name='ahead', daemon=True).start()   # «Перелёт» к темам — до записи (28.12, задача 96)
+    threading.Thread(target=say.loop, name='say-marks', daemon=True).start()   # ударения у трудных имён в суфлёре (29.12, задача 100, fx_say_marks)
     threading.Thread(target=scenedir.loop, name='scene-director', daemon=True).start()   # живые сцены к каждому выпуску (28.12, задача 94, fx_scene_dir)
     threading.Thread(target=factory.loop, name='factory-short', daemon=True).start()   # вставки коротких 9:16 в коде (23.12, задача 79, fx_factory_py)
     threading.Thread(target=livevideo.loop, name='live-video', daemon=True).start()   # живое видео по сюжетам (23.12, задача 76, fx_live_video)

@@ -853,6 +853,14 @@ INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news
 UPDATE studio_directions SET fx_title_first = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_title_first_2912');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_title_first_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- fx_say_marks «Ударения у трудных имён» (say.py): знак виден только в суфлёре. studio_say — словарь: слово маленькими → оно же со знаком, '' — знак не нужен
+CREATE TABLE IF NOT EXISTS studio_say (
+  workspace_id TEXT NOT NULL DEFAULT 'main', w TEXT NOT NULL, say TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT 'claude',
+  at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, w));
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_say_marks TEXT NOT NULL DEFAULT 'FALSE';
+UPDATE studio_directions SET fx_say_marks = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id IN ('news', 'short_day') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:say_marks_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:say_marks_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
 -- 27.12 (задача 91) «Перелёт»: планета вместо «Радара» — в начале выпуска и между темами (сервер монтажа, worker/hop.py). «Да» Алекса 27.12 — на длинные

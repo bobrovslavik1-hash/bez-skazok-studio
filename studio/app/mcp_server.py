@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, scenedir, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox, scriptwork
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, scenedir, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox, scriptwork, say as say_marks
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -573,6 +573,18 @@ async def script_rehearsal(action: str = 'status', direction: str = 'news', with
         if action.strip() == 'start':
             return await _run(scriptwork.try_start, direction.strip() or 'news', with_)
         return await _run(scriptwork.try_state)
+    except Exception as e:  # noqa
+        return {'error': str(e)[-400:]}
+
+
+@mcp.tool()
+async def say_tool(action: str = 'list', word: str = '', say: str = '') -> dict:
+    """Ударения в суфлёре (29.12, say.py): у трудных имён и названий — знак ударения, только на экране суфлёра. action: list — сколько слов в словаре и последние
+    со знаком; set — поставить или поправить рукой: word «Сибига», say «Сиби́га» (знак U+0301 после гласной; каждая форма слова — отдельно); off — слово без знака."""
+    try:
+        if action.strip() in ('set', 'off'):
+            return await _run(say_marks.set_word, word, say if action.strip() == 'set' else '')
+        return await _run(say_marks.listing)
     except Exception as e:  # noqa
         return {'error': str(e)[-400:]}
 
