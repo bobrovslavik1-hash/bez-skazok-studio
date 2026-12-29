@@ -560,6 +560,13 @@ UPDATE studio_directions SET fx_cover_mix = 'FALSE' WHERE fx_cover_mix IS NULL;
 UPDATE studio_directions SET fx_cover_mix = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_mix_2912');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_mix_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 29.12, задача 98 «Длинный выпуск открывается сам» (Алекс 29.12: «чтобы он сразу постился, чтобы я не заходил каждый раз… а шорты так пусть
+-- и будут»): К6 грузит закрытым, ставит обложку и субтитры и в конце сам открывает длинный; нарезки остаются закрытыми. Вкл. у новостей один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_open_long TEXT;
+UPDATE studio_directions SET fx_yt_open_long = 'FALSE' WHERE fx_yt_open_long IS NULL;
+UPDATE studio_directions SET fx_yt_open_long = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_open_long_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_open_long_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 18.12, задача 57 «Ведущий крупно, вставка в углу» (Алекс 17.12 по кадру Наки): каждое 2-е фото и скрин статьи — маленькой карточкой
 -- справа сверху, ведущий на весь кадр (К5 «Монтажный план» layout 'corner', сервер монтажа). Вкл. у новостей один раз
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_corner TEXT;

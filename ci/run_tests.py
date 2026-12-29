@@ -107,7 +107,7 @@ STUDIO = [
 ]
 
 N8N = [(n, None, [['node', N + n + '.js']]) for n in (
-    'error_alert_check', 'k13_check', 'k2_hold_check', 'k2_stats_check', 'k8_check', 'k8_cuts_check', 'k8b_check', 'k8k_check', 'k8r_check',
+    'error_alert_check', 'k13_check', 'k2_hold_check', 'k2_stats_check', 'k6_open_check', 'k8_check', 'k8_cuts_check', 'k8b_check', 'k8k_check', 'k8r_check',
     'memory_1012_check', 'memory_check', 'qc_parse_check')] + [
     ('opinion_check', None, [['node', N + 'opinion_check.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('retake_check', None, [['node', N + 'retake_check.js', K5, N + 'data_2026-12-10.json.gz']]),

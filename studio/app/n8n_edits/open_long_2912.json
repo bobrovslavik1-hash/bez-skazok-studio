@@ -1,0 +1,304 @@
+{
+ "about": "29.12 (задача 98, Алекс: «вот длинный я хотел бы, чтобы он сразу постился… шорты так пусть и будут»): К6 грузит всё закрытым, как раньше, а после обложки, субтитров и соцсетей ждёт обработку YouTube (до ~4 мин) и сам открывает длинный. Нарезки не трогает. Переключатель fx_yt_open_long у направления; откат — выключить его или n8n_undo. Запрет YouTube на открытые загрузки из непроверенных проектов снят 02.11.2026.",
+ "К6": {
+  "id": "C8kXFSVvCkAlO0lt",
+  "edits": [
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "coalesce(to_jsonb(studio_directions)->>'fx_ai_label', 'TRUE') AS fx_ai_label,",
+    "new": "coalesce(to_jsonb(studio_directions)->>'fx_ai_label', 'TRUE') AS fx_ai_label, coalesce(to_jsonb(studio_directions)->>'fx_yt_open_long', 'FALSE') AS fx_yt_open_long,",
+    "why": "переключатель «Длинный выпуск открывается сам»"
+   },
+   {
+    "node": "Что публикуем",
+    "field": "parameters.jsCode",
+    "old": "  captions: on(d.fx_yt_captions), srt_path",
+    "new": "  open_long: on(d.fx_yt_open_long) && privacy !== 'public',   // (29.12) длинный откроется сам в конце; нарезки остаются с доступом направления\n  captions: on(d.fx_yt_captions), srt_path",
+    "why": "кого открывать"
+   },
+   {
+    "node": "Итог публикации",
+    "field": "parameters.jsCode",
+    "old": "(w.privacy !== 'public' ? ' (' + w.privacy",
+    "new": "(openId ? ' — пока закрыт, откроется сам через 2–5 минут, напишу отдельно' : w.privacy !== 'public' ? ' (' + w.privacy",
+    "why": "сообщение"
+   },
+   {
+    "node": "Итог публикации",
+    "field": "parameters.jsCode",
+    "old": "const vid = vidNow || w.main_done || '';",
+    "new": "const vid = vidNow || w.main_done || '';\nconst openId = w.open_long && vidNow ? vidNow : '';   // (29.12) открываем только загруженный сейчас: повторное «Опубликовать» закрытое тобой видео не откроет",
+    "why": "только что загруженный"
+   },
+   {
+    "node": "Итог публикации",
+    "field": "parameters.jsCode",
+    "old": "all_ok: String(allOk), meta_b64",
+    "new": "all_ok: String(allOk), open_id: openId, meta_b64",
+    "why": "номер видео дальше по цепочке"
+   },
+   {
+    "node": "Facebook и Threads",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Открыть выпуск?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "parameters": {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "k6o1",
+          "leftValue": "={{ !!$('Итог публикации').first().json.open_id }}",
+          "operator": {
+           "operation": "true",
+           "singleValue": true,
+           "type": "boolean"
+          },
+          "rightValue": ""
+         }
+        ],
+        "options": {
+         "version": 2,
+         "leftValue": "",
+         "caseSensitive": true,
+         "typeValidation": "loose"
+        }
+       },
+       "options": {}
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000001"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   },
+   {
+    "node": "Открыть выпуск?",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Ждём YouTube",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "parameters": {
+       "amount": 50
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000002"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   },
+   {
+    "node": "Ждём YouTube",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "YouTube: обработал?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "credentials": {
+       "youTubeOAuth2Api": {
+        "id": "Ayp26tMcBVjCtBBM",
+        "name": "YouTube — канал «Без сказок»"
+       }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "youTubeOAuth2Api",
+       "options": {
+        "timeout": 60000
+       },
+       "url": "https://www.googleapis.com/youtube/v3/videos",
+       "sendQuery": true,
+       "queryParameters": {
+        "parameters": [
+         {
+          "name": "part",
+          "value": "status,processingDetails"
+         },
+         {
+          "name": "id",
+          "value": "={{ $('Итог публикации').first().json.open_id }}"
+         }
+        ]
+       }
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000003"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   },
+   {
+    "node": "YouTube: обработал?",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Пора открывать?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+       "jsCode": "// (29.12, задача 98) Открывать уже можно? Готов — YouTube обработал ролик; не ждём дольше 5 кругов (~4 мин): Threads ждёт открытое видео 6 минут.\n// Алекс успел открыть руками — повторное «открыть» ничего не меняет. Нет ответа YouTube — ещё круг.\nconst v = (($input.first().json || {}).items || [])[0] || {};\nconst st = v.status || {}, pr = v.processingDetails || {};\nconst ready = st.privacyStatus === 'public' || st.uploadStatus === 'processed' || pr.processingStatus === 'succeeded';\nreturn [{ json: { go: ready || $runIndex >= 4, ready, round: $runIndex + 1 } }];\n"
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000004"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   },
+   {
+    "node": "Пора открывать?",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Открываем?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "parameters": {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "k6o2",
+          "leftValue": "={{ $json.go }}",
+          "operator": {
+           "operation": "true",
+           "singleValue": true,
+           "type": "boolean"
+          },
+          "rightValue": ""
+         }
+        ],
+        "options": {
+         "version": 2,
+         "leftValue": "",
+         "caseSensitive": true,
+         "typeValidation": "loose"
+        }
+       },
+       "options": {}
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000005"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   },
+   {
+    "node": "Открываем?",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "YouTube: открыть выпуск",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "credentials": {
+       "youTubeOAuth2Api": {
+        "id": "Ayp26tMcBVjCtBBM",
+        "name": "YouTube — канал «Без сказок»"
+       }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "youTubeOAuth2Api",
+       "options": {
+        "timeout": 60000
+       },
+       "method": "PUT",
+       "url": "https://www.googleapis.com/youtube/v3/videos?part=status",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ { id: $('Итог публикации').first().json.open_id, status: { privacyStatus: 'public', embeddable: true, license: 'youtube', publicStatsViewable: true, selfDeclaredMadeForKids: false, containsSyntheticMedia: !!$('Что публикуем').first().json.synthetic } } }}"
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000006"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   },
+   {
+    "node": "Открываем?",
+    "field": "__link__",
+    "old": "",
+    "new": {
+     "to": "Ждём YouTube",
+     "output": 1
+    },
+    "why": "ещё круг"
+   },
+   {
+    "node": "YouTube: открыть выпуск",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Открылся?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+       "jsCode": "// (29.12, задача 98) Открылся ли выпуск — по ответу YouTube, а не по тому, что мы попросили.\nconst r = $input.first().json || {};\nconst id = $('Итог публикации').first().json.open_id;\nconst ok = !r.error && (r.status || {}).privacyStatus === 'public';\nconst e = r.error || {};\nconst why = String((typeof e === 'object' ? e.description || e.message : e) || ((r.status || {}).privacyStatus ? 'YouTube оставил его закрытым' : 'нет ответа YouTube')).replace(/[<>&]/g, ' ').slice(0, 200);\nconst link = 'https://youtu.be/' + id;\nreturn [{ json: { ok, text: ok ? '🟢 Выпуск открыт на YouTube для всех: ' + link + '\\nНарезки остаются закрытыми — их выбираешь ты.'\n  : '🔴 Выпуск на YouTube сам не открылся: ' + why + '.\\nОткрой руками: YouTube Studio → Контент → видео → «Доступ» → «Открытый доступ». ' + link } }];\n"
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000007"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   },
+   {
+    "node": "Открылся?",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Сообщить: открыт",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "credentials": {
+       "telegramApi": {
+        "id": "j7YQP7bgNiiz4GXs",
+        "name": "Telegram — Продюсер (бот конвейера)"
+       }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "additionalFields": {
+        "appendAttribution": false,
+        "disable_web_page_preview": true,
+        "parse_mode": "HTML"
+       },
+       "chatId": "6293812767",
+       "text": "={{ $json.text }}"
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000008"
+     },
+     "before": "",
+     "output": 0
+    },
+    "why": "длинный открывается сам"
+   }
+  ]
+ }
+}

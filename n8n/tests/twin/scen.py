@@ -33,7 +33,7 @@ class YT:
         self.reset()
 
     def reset(self, **fail):
-        self.n, self.got, self.fail = 0, {}, fail
+        self.n, self.got, self.fail, self.asked = 0, {}, fail, 0
 
     def __call__(self, r):
         p = r['path']
@@ -56,6 +56,16 @@ class YT:
             return 200, {}, None, {'Location': f'{MOCK}/google/capsession/1'}
         if p == '/google/capsession/1':
             return 200, {'kind': 'youtube#caption', 'id': 'cap1'}
+        if p == '/google/youtube/v3/videos' and r['method'] == 'GET' and 'processingDetails' in str(r['query'].get('part')):   # 29.12: обработан ли выпуск
+            self.asked += 1
+            if self.fail.get('state') == 'error':
+                return 500, {'error': {'code': 500, 'message': 'backendError'}}
+            ok = self.asked > int(self.fail.get('slow') or 0)
+            return 200, {'items': [{'id': r['query'].get('id'), 'status': {'uploadStatus': 'processed' if ok else 'uploaded', 'privacyStatus': 'private'}, 'processingDetails': {'processingStatus': 'succeeded' if ok else 'processing'}}]}
+        if p == '/google/youtube/v3/videos' and r['method'] == 'PUT' and self.fail.get('open') and json.loads(r['body'])['status'].get('privacyStatus') == 'public':
+            if self.fail['open'] == 'kept':
+                return 200, {'id': json.loads(r['body'])['id'], 'status': {'privacyStatus': 'private'}}
+            return 403, {'error': {'code': 403, 'message': 'The request cannot be <b>completed</b> because you have exceeded your quota.'}}
         if p == '/google/youtube/v3/videos' and r['method'] == 'PUT':
             return 200, {'id': json.loads(r['body'])['id'], 'status': json.loads(r['body'])['status']}
         if p == '/google/youtube/v3/channels':

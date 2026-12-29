@@ -26,6 +26,23 @@ T.case('К6: YouTube не принял выпуск', K6, IN, D + [SC, ep()], re
 T.case('К6: не прошёл второй шортс', K6, IN, D + [SC, ep()], reset=rs(video=3), **KW)
 T.case('К6: YouTube не принимает ничего', K6, IN, D + [SC, ep()], reset=rs(video='all'), **KW)
 T.case('К6: субтитры нельзя', K6, IN, D + [SC, ep()], reset=rs(captions=True), **KW)
+# 29.12 (задача 98): длинный открывается сам, нарезки остаются закрытыми
+OD = [row('studio_directions', **dict(NEWS, fx_yt_open_long='TRUE')), row('studio_directions', **AUTO), row('studio_directions', **SHORT)]
+def told(want):   # что Алекс увидит в Telegram
+    def go(en, es, a, b):
+        txt = json.dumps(a, ensure_ascii=False)
+        ok = want in txt if want else ('🟢' not in txt and '🔴' not in txt)
+        T.good += ok; T.bad += not ok
+        print('       ' + ('ок  ' if ok else 'НЕ ТО ') + (want or 'не открываем'), flush=True)
+    return go
+T.case('К6 сам открывает: с картинками ИИ', K6, IN, OD + [SC, ep(edl=EDL)], reset=rs(), after=told('🟢'), **KW)
+T.case('К6 сам открывает: YouTube обрабатывает долго', K6, IN, OD + [SC, ep()], reset=rs(slow=2), after=told('🟢'), **KW)
+T.case('К6 сам открывает: так и не обработал — открываем', K6, IN, OD + [SC, ep()], reset=rs(slow=99), after=told('🟢'), **KW)
+T.case('К6 сам открывает: YouTube не отвечает про обработку', K6, IN, OD + [SC, ep()], reset=rs(state='error'), after=told('🟢'), **KW)
+T.case('К6 сам открывает: отказ', K6, IN, OD + [SC, ep()], reset=rs(open='403'), after=told('🔴'), **KW)
+T.case('К6 сам открывает: оставил закрытым', K6, IN, OD + [SC, ep()], reset=rs(open='kept'), after=told('🔴'), **KW)
+T.case('К6 сам открывает: выпуск уже был загружен', K6, IN, OD + [SC, ep(youtube_id='oldmain0001', meta=dict(META, yt_shorts={'short_1': 'old1'}))], reset=rs(), after=told(''), **KW)
+T.case('К6 сам открывает: выпуск не загрузился', K6, IN, OD + [SC, ep()], reset=rs(video=1), after=told(''), **KW)
 files('news-1', ['final.mp4', 'short_1.mp4', 'short_3.mp4'])
 T.case('К6: нет файла шортса и субтитров', K6, IN, D + [SC, ep()], reset=rs(), **KW)
 files('news-1', [])
