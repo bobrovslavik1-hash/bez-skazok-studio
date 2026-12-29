@@ -1,0 +1,64 @@
+{
+ "about": "К5 «Монтаж» 30.12 (задача 101, «да» Алекса 29.12): «Картинка с первой секунды» за переключателем fx_first40 — в начале длинного нет заставки и 3,8 с тишины, первая картинка с нулевой секунды, в первые 40 секунд ведущий один в кадре не дольше 10 с. Выключен или колонки ещё нет — план прежний. Внести после выкладки Студии и сервера монтажа: n8n_edit_node(К5, «Монтажный план», «__file__», «k5_3012.json»), сначала old «dry». Откат — выключить переключатель или n8n_undo.",
+ "К5": {
+  "id": "AZq1S2T4y61hvIFi",
+  "edits": [
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const STING = FXN('fx_stinger');\n",
+    "new": "const STING = FXN('fx_stinger');\n// 29.12 «Картинка с первой секунды» (fx_first40, задача 101, «да» Алекса): за первые 13 секунд уходят 18 зрителей из 100, а первые 3,3–3,8 с из них — тишина под заставкой: К5 нарочно оставлял\n// её перед первым словом. Включено — заставки в начале нет, голос звучит сразу, первая картинка стоит с нулевой секунды, а в первые 40 секунд ведущий один в кадре не дольше 10\nconst F40 = FXN('fx_first40');\n",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "const full = [Math.max(0, W[0].s - (STING ? 3800 : 250)), W[W.length - 1].e + 400];\n",
+    "new": "const full = [Math.max(0, W[0].s - (STING && !F40 ? 3800 : 250)), W[W.length - 1].e + 400];\n",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "if (MAXH && HOST_CAM) try {\n",
+    "new": "if ((MAXH || F40) && HOST_CAM) try {\n",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  const cover = inserts.map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((a, b) => a[0] - b[0]);\n",
+    "new": "  const nextPic = (si) => { const c = (pool[si] || []).filter(x => (x.pri < 1 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0]; if (c) c.used++; return c; };\n  const fillOf = (c, at, dur) => { const spec = typeof c.file.spec === 'string' ? JSON.parse(c.file.spec || '{}') : (c.file.spec || {});\n    return { marker: c.pri < 1 ? c.mk : c.mk + 'п' + c.used, kind: c.file.kind, path: c.file.path, at_ms: Math.round(at), dur_ms: Math.round(dur), layout: 'full_pip', badge: spec.badge || '', conf: 1, fill: true }; };\n  if (F40) {   // первые 40 секунд: картинка с нулевой, один в кадре — не дольше 10 с (готовые картинки этой же новости по 5 с)\n    const H = 40000, ALONE = 10000, LEN = 5000, main = inserts.filter(p => !['chapter', 'stinger', 'lower', 'callout'].includes(p.kind)), f = main[0];\n    const shut = inserts.filter(p => !['lower', 'callout'].includes(p.kind));   // заставка темы — тоже не «один в кадре»: поверх неё картинку не ставим\n    if (f && f.at_ms <= 4000 && PICT.includes(f.kind)) { f.dur_ms = Math.min(f.dur_ms + f.at_ms, Math.max(f.dur_ms, 9000)); f.at_ms = 0; f.layout = 'full_pip'; }\n    else if (!f || f.at_ms >= 2300) { const c = nextPic(segAtT(0)); if (c) fills.push(fillOf(c, 0, f ? Math.min(LEN, f.at_ms - 300) : LEN)); }\n    const holes = []; let end = 0;\n    for (const [a, b] of shut.concat(fills).map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((x, y) => x[0] - y[0])) { if (a - end > ALONE && end < H) holes.push([end, a]); end = Math.max(end, b); }\n    if (end < H && total - end > ALONE) holes.push([end, total]);\n    for (const [a, b] of holes) for (let t0 = a; t0 < H && b - t0 > ALONE;) {\n      const at = t0 + Math.min(4000, (b - t0 - LEN) / 2);\n      if (at + LEN > b - 1000 || at > total - 4000) break;\n      const c = nextPic(segAtT(at)); if (!c) break;\n      fills.push(fillOf(c, at, LEN)); t0 = at + LEN;\n    }\n  }\n  const cover = inserts.concat(fills).map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((a, b) => a[0] - b[0]);\n",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  for (const [a, b] of cover) { if (a - last > LIMIT) free.push([last, a]); last = Math.max(last, b); }\n  if (total - last > LIMIT) free.push([last, total]);\n",
+    "new": "  if (MAXH) { for (const [a, b] of cover) { if (a - last > LIMIT) free.push([last, a]); last = Math.max(last, b); } if (total - last > LIMIT) free.push([last, total]); }\n",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "  stinger_intro: STING,   // 05.12: заставка выпуска — «Радар» (сервер монтажа)\n",
+    "new": "  stinger_intro: STING && !F40, ...(F40 ? { no_intro: true } : {}),   // 05.12: заставка выпуска — «Радар» (сервер монтажа)\n",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   },
+   {
+    "node": "Монтажный план",
+    "field": "parameters.jsCode",
+    "old": "if (SKIP) stats.skipped = [...UNREAD].sort((a, b) => a - b).map(i => ({ n: i + 1, title: String(segs[i].heading || '').slice(0, 120) }));   // 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков\n",
+    "new": "if (SKIP) stats.skipped = [...UNREAD].sort((a, b) => a - b).map(i => ({ n: i + 1, title: String(segs[i].heading || '').slice(0, 120) }));   // 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков\nif (F40) stats.first40 = inserts.filter(p => p.at_ms < 40000 && !['chapter', 'stinger', 'lower', 'callout'].includes(p.kind)).length;   // 29.12: картинок в первые 40 секунд\n",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   },
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "AS fx_hop, (SELECT jsonb_object_agg",
+    "new": "AS fx_hop, coalesce(to_jsonb(studio_directions)->>'fx_first40', 'FALSE') AS fx_first40, (SELECT jsonb_object_agg",
+    "why": "задача 101: картинка с первой секунды (fx_first40)"
+   }
+  ]
+ }
+}

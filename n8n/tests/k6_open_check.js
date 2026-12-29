@@ -38,4 +38,16 @@ check(/quota/.test(say({ error: { message: 'quota <b>x</b>' } }).text) && !/<b>/
 const put = JSON.stringify(node('YouTube: открыть выпуск').parameters);
 check(/open_id/.test(put) && /synthetic/.test(put) && !/short/i.test(put), 'открываем только длинный; отметка «ИИ» не стирается');
 check(g.connections['Открываем?'].main[1][0].node === 'Ждём YouTube' && Number(node('Ждём YouTube').parameters.amount) < 65, 'не готов — снова ждём; пауза короче 65 с (n8n не выгружает запуск в базу)');
+// 29.12 (задача 101): вопрос зрителю — первым комментарием
+const Q = { script: { yt_title: 'Т', viewer_question: { text: ' Вам уже приходило такое письмо? ', story: 3 } } };
+check(plan({}, Q).ask === 'Вам уже приходило такое письмо?' && plan().ask === '', 'вопрос берём из сценария; нет его — пусто', [plan({}, Q).ask, plan().ask]);
+const ex = (n, f) => JSON.stringify(node(n).parameters);
+const ev = (code, $json, data) => new Function('$json', '$', 'return ' + code.replace(/^=\{\{/, '').replace(/\}\}$/, ''))($json, n => ({ first: () => ({ json: data[n] }) }));
+const cond = node('Есть вопрос?').parameters.conditions.conditions[0].leftValue;
+check(ev(cond, { ok: true }, { 'Что публикуем': { ask: 'Вам?' } }) === true && ev(cond, { ok: true }, { 'Что публикуем': { ask: '' } }) === false && ev(cond, { ok: false }, { 'Что публикуем': { ask: 'Вам?' } }) === false, 'пишем, только если выпуск открылся и вопрос есть');
+const body = ev(node('YouTube: первый комментарий').parameters.jsonBody, {}, { 'Итог публикации': { open_id: 'vid00000001' }, 'Что публикуем': { ask: 'Вам?' } });
+check(body.snippet.videoId === 'vid00000001' && body.snippet.topLevelComment.snippet.textOriginal === 'Вам?' && node('YouTube: первый комментарий').onError === 'continueRegularOutput', 'комментарий — к этому выпуску, сбой ничего не останавливает', body);
+const txt = j => ev(node('Сообщить: открыт').parameters.text, j, { 'Открылся?': { text: 'ОТКРЫТ' }, 'Что публикуем': { ask: 'Вам <b>?' } });
+check(txt({ ok: true, text: 'ОТКРЫТ' }) === 'ОТКРЫТ' && /первым комментарием: Вам  b ?/.test(txt({ snippet: {} })) && /не вышел/.test(txt({ error: { message: 'x' } })), 'в сообщении — вышел вопрос или нет; без вопроса — как раньше', [txt({ ok: true }), txt({ snippet: {} }), txt({ error: 1 })]);
+check(g.connections['Есть вопрос?'].main[1][0].node === 'Сообщить: открыт' && g.connections['YouTube: первый комментарий'].main[0][0].node === 'Сообщить: открыт', 'сообщение приходит в любом случае');
 process.exit(bad ? 1 : 0);

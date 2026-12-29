@@ -48,19 +48,26 @@ fix = E3[-1]
 TG = [e for e in json.loads((ROOT / 'n8n' / 'Сообщения_правки_26.12.json').read_text('utf-8'))['К3']['edits'] if e['field'] == 'parameters.jsCode']      # «Лист фактов» целыми пунктами (задача 87)
 
 
-NEW = json.loads((ROOT / 'n8n' / 'К3_правки_29.12.json').read_text('utf-8'))['К3']['edits']      # «Первая нарезка — главная новость» (задача 100)
+NEW = [json.loads((ROOT / 'n8n' / f).read_text('utf-8'))['К3']['edits'] for f in ('К3_правки_29.12.json', 'К3_правки_30.12.json')]      # «Первая нарезка — главная новость» (задача 100), начало по образцу (101)
 
 
 def dressed(name, code):
     """Код живого узла со всеми правками из файлов; уже внесённая в n8n — второй раз не накладывается."""
-    for e in ([fix] + TG if name == 'Разбор сценария' else []) + [e for e in NEW if e['node'] == name]:
+    for e in [fix] + TG if name == 'Разбор сценария' else []:
         code = code if e['new'] in code else code.replace(e['old'], e['new'])
+    for pack in NEW:      # пачка, которая уже внесена в n8n целиком, второй раз не накладывается: следующая могла поменять её же строки
+        mine = [e for e in pack if e['node'] == name]
+        if mine and all(e['old'] in code for e in mine) and not all(e['new'] in code for e in mine):
+            for e in mine:
+                code = code.replace(e['old'], e['new'])
     return code
 
 
 check(all(dressed(n, live[n]['parameters']['jsCode']).strip() == repo[n].strip() for n in JS), 'узлы репозитория = живой процесс К3 (с правками из файлов)',
       [n for n in JS if dressed(n, live[n]['parameters']['jsCode']).strip() != repo[n].strip()])
 check((ROOT / 'studio' / 'app' / 'n8n_edits' / 'k3_2912.json').read_text('utf-8') == (ROOT / 'n8n' / 'К3_правки_29.12.json').read_text('utf-8'), 'файл правок 29.12 в Студии = файл в репозитории')
+check(all((ROOT / 'studio' / 'app' / 'n8n_edits' / a).read_text('utf-8') == (ROOT / 'n8n' / b).read_text('utf-8') for a, b in (('k3_3012.json', 'К3_правки_30.12.json'), ('k5_3012.json', 'К5_правки_30.12.json'), ('k6_3012.json', 'К6_правки_30.12.json'))),
+      'файлы правок 30.12 в Студии = файлы в репозитории')
 sql = {n: (S.DIR / ('К3_' + n.replace(' ', '_') + '.sql')).read_text('utf-8').strip() for n in SQLS}
 check(all(sql[n] == dressed(n, live[n]['parameters']['query']).strip() for n in SQLS), 'запросы к базе = живой процесс К3 (с правками из файлов)',
       [n for n in SQLS if sql[n] != dressed(n, live[n]['parameters']['query']).strip()])

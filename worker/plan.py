@@ -1133,6 +1133,7 @@ class Plan:
     def stinger_places(self):
         s, e, N, norm = self.s, self.e, self.n, self.norm
         self.STING = self.fxn('fx_stinger')
+        self.F40 = self.fxn('fx_first40')      # 29.12 «Картинка с первой секунды» (задача 101): без заставки и тишины в начале
         self.STING_GAP = self.STING and self.fxn('fx_stinger_gap')
         self.seg_plain = [' '.join(norm(_MARK.sub(' ', _t(sg, 'text')))) for sg in self.segs]
         self.sting_at, self.sting_gap = {}, {}   # номер слова, после которого пауза под «Радар»; номер слова, ПЕРЕД которым вклейка (порядок — как нашлись)
@@ -1202,7 +1203,7 @@ class Plan:
     # ================= что остаётся от записи и время в готовом ролике =================
     def timeline(self):
         s, e, N = self.s, self.e, self.n
-        self.full = [max(0, s[0] - (3800 if self.STING else 250)), e[N - 1] + 400]
+        self.full = [max(0, s[0] - (3800 if self.STING and not self.F40 else 250)), e[N - 1] + 400]
         merged = []
         for a, b in sorted(self.cuts, key=lambda c: c[0]):
             if b <= a:
@@ -1831,7 +1832,8 @@ class Plan:
     # Любая ошибка — монтаж как без этого правила.
     def fill_host(self):
         self.fills = fills = []
-        if not (self.fxn('fx_max_host') and self.HOST_CAM):
+        maxh = self.fxn('fx_max_host')
+        if not ((maxh or self.F40) and self.HOST_CAM):
             return
         limit, fill, total = 30000, 6000, self.total
         try:
@@ -1863,13 +1865,61 @@ class Plan:
                 if isinstance(si, int) and not isinstance(si, bool) and si >= 0 and x.get('path'):
                     pool.setdefault(si, []).append({'mk': 'ф%d' % i, 'file': {'kind': 'source_media', 'path': js_str(x['path']), 'spec': {'badge': js_str(_or(x.get('badge'), ''))}},
                                                     'pri': .5, 'used': 0})
+
+            def seg_at(tt):
+                si = starts[0][1] if starts else 0
+                for t, k in starts:
+                    if t <= tt:
+                        si = k
+                return si
+
+            def next_pic(si):
+                c = min((x for x in pool.get(si, ()) if x['used'] < (1 if x['pri'] < 1 else 2)), key=lambda x: (x['pri'], x['used']), default=None)
+                if c:
+                    c['used'] += 1
+                return c
+
+            def fill_of(c, at, dur):
+                return {'marker': c['mk'] if c['pri'] < 1 else '%sп%d' % (c['mk'], c['used']), 'kind': c['file'].get('kind'), 'path': c['file'].get('path'),
+                        'at_ms': jround(at), 'dur_ms': jround(dur), 'layout': 'full_pip', 'badge': _or(self.spec_of(c['file']).get('badge'), ''), 'conf': 1, 'fill': True}
+            if self.F40:   # первые 40 секунд: картинка с нулевой, один в кадре — не дольше 10 с (готовые картинки этой же новости по 5 с)
+                h, alone, ln = 40000, 10000, 5000
+                main = [p for p in self.inserts if p['kind'] not in ('chapter', 'stinger', 'lower', 'callout')]
+                f = main[0] if main else None
+                shut = [p for p in self.inserts if p['kind'] not in ('lower', 'callout')]      # заставка темы — тоже не «один в кадре»
+                if f and f['at_ms'] <= 4000 and f['kind'] in ('source_media', 'wikimedia', 'stock', 'map'):
+                    f['dur_ms'] = min(f['dur_ms'] + f['at_ms'], max(f['dur_ms'], 9000))
+                    f['at_ms'], f['layout'] = 0, 'full_pip'
+                elif not f or f['at_ms'] >= 2300:
+                    c = next_pic(seg_at(0))
+                    if c:
+                        fills.append(fill_of(c, 0, min(ln, f['at_ms'] - 300) if f else ln))
+                holes, end = [], 0
+                for a, b in sorted(((p['at_ms'], p['at_ms'] + p['dur_ms']) for p in shut + fills), key=lambda x: x[0]):
+                    if a - end > alone and end < h:
+                        holes.append((end, a))
+                    end = max(end, b)
+                if end < h and total - end > alone:
+                    holes.append((end, total))
+                for a, b in holes:
+                    t0 = a
+                    while t0 < h and b - t0 > alone:
+                        at = t0 + min(4000, (b - t0 - ln) / 2)
+                        if at + ln > b - 1000 or at > total - 4000:
+                            break
+                        c = next_pic(seg_at(at))
+                        if not c:
+                            break
+                        fills.append(fill_of(c, at, ln))
+                        t0 = at + ln
             free, last = [], 0
-            for a, b in sorted(((p['at_ms'], p['at_ms'] + p['dur_ms']) for p in self.inserts), key=lambda x: x[0]):
-                if a - last > limit:
-                    free.append((last, a))
-                last = max(last, b)
-            if total - last > limit:
-                free.append((last, total))
+            if maxh:
+                for a, b in sorted(((p['at_ms'], p['at_ms'] + p['dur_ms']) for p in self.inserts + fills), key=lambda x: x[0]):
+                    if a - last > limit:
+                        free.append((last, a))
+                    last = max(last, b)
+                if total - last > limit:
+                    free.append((last, total))
             for a, b in free:
                 t0 = a
                 while b - t0 > limit:
@@ -2125,7 +2175,7 @@ class Plan:
                **({'say': [_cut((js_str(sg['heading']) + '. ' if _or(sg.get('heading'), '') else '') + js_str(_or(sg.get('text'), '')), 20000) for sg in self.segs]}
                   if fxn('fx_sub_fix') else {}),   # 23.12 «Субтитры по сценарию»; 25.12 — и заголовки сюжетов: их читают вслух
                'short_look': 2 if fxn('fx_short_inserts') else 1,   # 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
-               'stinger_intro': self.STING,               # 05.12: заставка выпуска — «Радар»
+               'stinger_intro': self.STING and not self.F40, **({'no_intro': True} if self.F40 else {}),               # 05.12: заставка выпуска — «Радар»
                'gaps': [{'at_ms': jround(h), 'dur_ms': GAP_MS} for _T, h in self.GAPS],   # 05.12: вклейки под «Радар» без паузы
                'soft_cuts': fx('fx_soft_cuts'),           # мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс
                'file_check': fxn('fx_file_check'),        # проверка готового файла FFmpeg (03.12, 10д п. 3)
@@ -2156,6 +2206,8 @@ class Plan:
             stats['ear'] = _or(self.EAR.get('stats'), None)   # 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
         if self.SKIP:   # 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков
             stats['skipped'] = [{'n': i + 1, 'title': _cut(_t(self.segs[i], 'heading'), 120)} for i in sorted(self.UNREAD)]
+        if self.F40:   # 29.12: картинок в первые 40 секунд
+            stats['first40'] = sum(1 for p in self.inserts if p['at_ms'] < 40000 and p['kind'] not in ('chapter', 'stinger', 'lower', 'callout'))
         stats['host_fills'] = len(self.fills)   # 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
         stats['stingers'] = sum(1 for p in inserts if p['kind'] == 'stinger')   # 05.12: сколько «Радаров» встало между темами
         stats['stinger_gaps'] = len(self.GAPS)

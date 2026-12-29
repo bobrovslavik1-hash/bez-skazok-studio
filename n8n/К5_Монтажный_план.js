@@ -459,6 +459,9 @@ if (EAR) {
 // только там, где ты сам сделал паузу ≥ 2,3 с: из неё оставляем 2 с тишины, поверх — «Радар» 1,7 с. Паузы нет — «Радара» нет
 // (речь не режем и не накрываем). В начале ролика — «Радар» вместо обычной заставки; помолчал после «запись» до 4 с — он на тишине.
 const STING = FXN('fx_stinger');
+// 29.12 «Картинка с первой секунды» (fx_first40, задача 101, «да» Алекса): за первые 13 секунд уходят 18 зрителей из 100, а первые 3,3–3,8 с из них — тишина под заставкой: К5 нарочно оставлял
+// её перед первым словом. Включено — заставки в начале нет, голос звучит сразу, первая картинка стоит с нулевой секунды, а в первые 40 секунд ведущий один в кадре не дольше 10
+const F40 = FXN('fx_first40');
 const segPlain = segs.map(sg => norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).join(' '));
 // сюжет по якорю — тот, что с него начинается (28.12: «The New York…» есть и внутри чужого сюжета), иначе — где эти слова есть
 const segIdxOf = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); if (!a) return -1; const i = segPlain.findIndex(x => (x + ' ').startsWith(a + ' ')); return i >= 0 ? i : segPlain.findIndex(x => x.includes(a)); };
@@ -535,7 +538,7 @@ if (STING) try {
   });
 } catch (e) { stingAt.clear(); stingGap.clear(); }
 if (CUT_PAUSES) for (let i = 0; i < W.length - 1; i++) { const gap = W[i + 1].s - W[i].e; if (gap > PAUSE_MS) { cuts.push(stingAt.has(i) ? [W[i].e + KEEP_MS, W[i + 1].s - 2100] : [W[i].e + KEEP_MS, W[i + 1].s - KEEP_MS]); pauses.push(cuts[cuts.length - 1]); } }
-const full = [Math.max(0, W[0].s - (STING ? 3800 : 250)), W[W.length - 1].e + 400];
+const full = [Math.max(0, W[0].s - (STING && !F40 ? 3800 : 250)), W[W.length - 1].e + 400];
 cuts.sort((a, b) => a[0] - b[0]);
 const merged = []; for (const c of cuts) { if (c[1] <= c[0]) continue; const l = merged[merged.length - 1]; if (l && c[0] <= l[1]) l[1] = Math.max(l[1], c[1]); else merged.push([c[0], c[1]]); }
 let keep = []; let pos = full[0];
@@ -941,7 +944,7 @@ for (const p of placed) if (p.dur_ms < 2000 && p.kind !== 'stinger') missed.push
 // Любая ошибка — монтаж как без этого правила.
 const MAXH = FXN('fx_max_host');
 const fills = [];
-if (MAXH && HOST_CAM) try {
+if ((MAXH || F40) && HOST_CAM) try {
   const LIMIT = 30000, FILL = 6000;
   const PICT = ['source_media', 'wikimedia', 'stock', 'map'];
   const segOfMk = {}; segs.forEach((sg, i) => { for (const mm of String(sg.text || '').matchAll(/\[(\d+)\]/g)) segOfMk[mm[1]] = i; });
@@ -955,10 +958,27 @@ if (MAXH && HOST_CAM) try {
   for (const p of inserts) addC(p.marker, byMarker[String(p.marker)], 1);
   // 23.12 (задача 77, fx_media) свежие фото того же сюжета (script.spares, медиатека Студии) — раньше, чем второй показ уже виденного
   if (FXN('fx_media') && Array.isArray(script.spares)) script.spares.forEach((x, i) => { const si = x && typeof x.seg === 'number' ? x.seg : -1; if (Number.isInteger(si) && si >= 0 && x.path) (pool[si] = pool[si] || []).push({ mk: 'ф' + (i + 1), file: { kind: 'source_media', path: String(x.path), spec: { badge: String(x.badge || '') } }, pri: 0.5, used: 0 }); });
-  const cover = inserts.map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((a, b) => a[0] - b[0]);
+  const nextPic = (si) => { const c = (pool[si] || []).filter(x => (x.pri < 1 ? x.used < 1 : x.used < 2)).sort((x, y) => x.pri - y.pri || x.used - y.used)[0]; if (c) c.used++; return c; };
+  const fillOf = (c, at, dur) => { const spec = typeof c.file.spec === 'string' ? JSON.parse(c.file.spec || '{}') : (c.file.spec || {});
+    return { marker: c.pri < 1 ? c.mk : c.mk + 'п' + c.used, kind: c.file.kind, path: c.file.path, at_ms: Math.round(at), dur_ms: Math.round(dur), layout: 'full_pip', badge: spec.badge || '', conf: 1, fill: true }; };
+  if (F40) {   // первые 40 секунд: картинка с нулевой, один в кадре — не дольше 10 с (готовые картинки этой же новости по 5 с)
+    const H = 40000, ALONE = 10000, LEN = 5000, main = inserts.filter(p => !['chapter', 'stinger', 'lower', 'callout'].includes(p.kind)), f = main[0];
+    const shut = inserts.filter(p => !['lower', 'callout'].includes(p.kind));   // заставка темы — тоже не «один в кадре»: поверх неё картинку не ставим
+    if (f && f.at_ms <= 4000 && PICT.includes(f.kind)) { f.dur_ms = Math.min(f.dur_ms + f.at_ms, Math.max(f.dur_ms, 9000)); f.at_ms = 0; f.layout = 'full_pip'; }
+    else if (!f || f.at_ms >= 2300) { const c = nextPic(segAtT(0)); if (c) fills.push(fillOf(c, 0, f ? Math.min(LEN, f.at_ms - 300) : LEN)); }
+    const holes = []; let end = 0;
+    for (const [a, b] of shut.concat(fills).map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((x, y) => x[0] - y[0])) { if (a - end > ALONE && end < H) holes.push([end, a]); end = Math.max(end, b); }
+    if (end < H && total - end > ALONE) holes.push([end, total]);
+    for (const [a, b] of holes) for (let t0 = a; t0 < H && b - t0 > ALONE;) {
+      const at = t0 + Math.min(4000, (b - t0 - LEN) / 2);
+      if (at + LEN > b - 1000 || at > total - 4000) break;
+      const c = nextPic(segAtT(at)); if (!c) break;
+      fills.push(fillOf(c, at, LEN)); t0 = at + LEN;
+    }
+  }
+  const cover = inserts.concat(fills).map(p => [p.at_ms, p.at_ms + p.dur_ms]).sort((a, b) => a[0] - b[0]);
   const free = []; let last = 0;
-  for (const [a, b] of cover) { if (a - last > LIMIT) free.push([last, a]); last = Math.max(last, b); }
-  if (total - last > LIMIT) free.push([last, total]);
+  if (MAXH) { for (const [a, b] of cover) { if (a - last > LIMIT) free.push([last, a]); last = Math.max(last, b); } if (total - last > LIMIT) free.push([last, total]); }
   for (const [a, b] of free) {
     let t0 = a;
     while (b - t0 > LIMIT) {
@@ -1088,7 +1108,7 @@ const edl = { episode_id: ep.id, source: 'raw.mp4', keep: keep.map(([a, b, sp]) 
   pip_look: FXN('fx_ins_look') ? 2 : 1,   // 23.12 «Новый вид вставок»: окошко ведущего со скруглением, лицо крупнее
   ...(FXN('fx_sub_fix') ? { say: segs.map(sg => ((sg.heading ? String(sg.heading) + '. ' : '') + String(sg.text || '')).slice(0, 20000)) } : {}),   // 23.12 «Субтитры по сценарию»: имена, названия и числа на экране — как в сценарии; 25.12 — и заголовки сюжетов: их читают вслух
   short_look: FXN('fx_short_inserts') ? 2 : 1,   // 23.12 «Вставки в шортсах»: шортс собирается со вставками длинного, шаблоны 9:16
-  stinger_intro: STING,   // 05.12: заставка выпуска — «Радар» (сервер монтажа)
+  stinger_intro: STING && !F40, ...(F40 ? { no_intro: true } : {}),   // 05.12: заставка выпуска — «Радар» (сервер монтажа)
   gaps: GAPS.map(g => ({ at_ms: Math.round(g.h), dur_ms: GAP_MS })),   // 05.12: вклейки под «Радар» без паузы (сервер монтажа)
   soft_cuts: FX('fx_soft_cuts'),   // мягкие склейки (04.12): звук на стыке плавно уходит и возвращается за 15 мс
   file_check: FXN('fx_file_check'),   // проверка готового файла FFmpeg на сервере монтажа (03.12, 10д п. 3)
@@ -1109,6 +1129,7 @@ if (SALIGN) stats.script_align = SA ? { jumps: SA.jumps, found: saFound.length, 
 stats.local_asr = (() => { try { const l = tr.local_asr; if (!l) return null; return { status: l.status, model: l.model, asr_s: l.asr_s, waited_s: l.waited_s, speed_x: l.speed_x, retimed: l.retimed_n, inserted: l.inserted_n, suspect: l.suspect || null, error: l.error ? String(l.error).slice(0, 200) : null, inserted_at: (l.inserted || []).slice(0, 20).map(x => ({ at_ms: Math.round(toOut(x.at)), text: x.text, why: x.why })) }; } catch (e) { return null; } })();
 if (EAR) stats.ear = EAR.stats || null;   // 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
 if (SKIP) stats.skipped = [...UNREAD].sort((a, b) => a - b).map(i => ({ n: i + 1, title: String(segs[i].heading || '').slice(0, 120) }));   // 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков
+if (F40) stats.first40 = inserts.filter(p => p.at_ms < 40000 && !['chapter', 'stinger', 'lower', 'callout'].includes(p.kind)).length;   // 29.12: картинок в первые 40 секунд
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
 stats.stingers = inserts.filter(p => p.kind === 'stinger').length; stats.stinger_gaps = GAPS.length;   // 05.12: сколько «Радаров» встало между темами
 stats.repeats = repeats.map(r => ({ at_ms: Math.round(toOut(r.at)), kind: r.kind, text: r.text.slice(0, 100) }));   // повторы вне сценария (04.12)   // дубли (перечитанные фразы) — для разбора речи

@@ -861,6 +861,18 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_say_marks TEXT NOT NUL
 UPDATE studio_directions SET fx_say_marks = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id IN ('news', 'short_day') AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:say_marks_2912');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:say_marks_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 29.12 (задача 101; Алекс 20:08 по итогу «Большой статистики»: «слова, картинки и звук — давай менять… я говорю да на весь список») — с выпуска 30.12, первого во второй двадцатке:
+-- fx_open_ab — начало по образцу А «факт, который не сходится» / Б «вопрос зрителя», по пять выпусков (К3; в суфлёре нет заголовка первой новости); fx_say_round — дробные числа круглыми;
+-- fx_ask — вопрос зрителю: последним тезисом и первым комментарием на YouTube (К3, К6); fx_first40 — картинка с первой секунды, без заставки и тишины в начале (К5, сервер монтажа);
+-- fx_shorts_out — шортс, открытый на YouTube, сам уходит на Facebook и в Threads (shortsout.py). Включены у новостей один раз; выключит человек — сами не вернутся
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_open_ab TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_say_round TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_ask TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_first40 TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_shorts_out TEXT NOT NULL DEFAULT 'FALSE';
+UPDATE studio_directions SET fx_open_ab = 'TRUE', fx_say_round = 'TRUE', fx_ask = 'TRUE', fx_first40 = 'TRUE', fx_shorts_out = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_second20_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_second20_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
 -- 27.12 (задача 91) «Перелёт»: планета вместо «Радара» — в начале выпуска и между темами (сервер монтажа, worker/hop.py). «Да» Алекса 27.12 — на длинные

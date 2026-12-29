@@ -233,7 +233,7 @@ def script_blocks(script: dict, voice: dict | None = None) -> tuple:
     blocks, wi = [], 0
     for si, seg in enumerate(segs):
         seg = seg or {}
-        if seg.get('heading'):
+        if seg.get('heading') and not (si == 0 and script.get('open_style')):   # 29.12 «Начало по образцу»: названия первой новости ведущий не читает
             blocks.append({'type': 'section', 'text': str(seg['heading'])[:200]})
         for line in str(seg.get('text') or '').split('\n'):
             items = []
@@ -383,9 +383,9 @@ def script(eid: str) -> dict | None:
 def script_plain(sc: dict) -> str:
     """Сценарий в разметке своего текста — для «Сделать копию и править»: без меток вставок."""
     parts = []
-    for seg in sc.get('segments') or []:
+    for si, seg in enumerate(sc.get('segments') or []):
         seg = seg or {}
-        if seg.get('heading'):
+        if seg.get('heading') and not (si == 0 and sc.get('open_style')):
             parts.append('# ' + str(seg['heading']).strip())
         body = re.sub(r'[ \t]*\[\d+\]', '', str(seg.get('text') or '')).strip()
         if body:

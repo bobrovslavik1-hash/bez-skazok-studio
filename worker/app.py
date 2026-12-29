@@ -1,7 +1,7 @@
 """«Без сказок» — сервер монтажа (worker) для конвейера n8n.
 Контракт API — в README конвейера. Тяжёлое (скачивание записи, рендер, доработка) выполняется строго по одному.
 Доступ: заголовок X-Worker-Key. Внешние адреса: только http(s), внутренние/частные сети запрещены (защита от SSRF)."""
-import contextlib, io, os, re, sys, gzip, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
+import contextlib, io, math, os, re, sys, gzip, json, time, uuid, html, shutil, socket, base64, hashlib, asyncio, datetime, tempfile, threading, ipaddress, subprocess, urllib.parse
 import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -3248,8 +3248,10 @@ def soft_cut_chain(bounds):
 
 def cut_audio(expr, denoise=False, bounds=None):
     """Звук по плану; denoise — чистка голоса: срез гула ниже 70 Гц и шумодав (afftdn) перед выравниванием громкости.
-    bounds — склейки в новом времени: на каждой мягкий переход (edl.soft_cuts)."""
-    return ("aresample=48000:async=1:first_pts=0,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,%s%sloudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+    bounds — склейки в новом времени: на каждой мягкий переход (edl.soft_cuts).
+    measured_thresh=-99 (29.12, задача 101): первые 3 секунды тише −70 LUFS (пауза перед первым словом после шумодава) — и loudnorm начинал с усиления 1
+    и прибавлял по 0,5 дБ в секунду: 10, 22 и 24.12 первые полминуты голос был вдвое тише остального выпуска. С порогом −99 громкость верна сразу."""
+    return ("aresample=48000:async=1:first_pts=0,asetnsamples=n=1600:p=0,aselect='%s',asetpts=N/SR/TB,%s%sloudnorm=I=-14:TP=-1.5:LRA=11:measured_thresh=-99,aresample=48000"
             % (expr, soft_cut_chain(bounds or []), 'highpass=f=70,afftdn=nr=10:nf=-40:tn=1,' if denoise else ''))
 
 
@@ -4897,7 +4899,7 @@ def do_render(ep, edl):
             warn('Заставка «Радар» не собралась — монтирую без неё')
             edl['inserts'] = [i for i in (edl.get('inserts') or []) if str(i.get('kind') or '') != 'stinger']
     ins = [dict(i) for i in (edl.get('inserts') or []) if i.get('path') and os.path.exists(i['path'])]
-    intro_s = INTRO_S if bumpers else 0.0
+    intro_s = INTRO_S if bumpers and not edl.get('no_intro') else 0.0      # 29.12 «Картинка с первой секунды»: заставки в начале нет, голос и картинка — сразу
     if intro_s:  # вставка не должна прятаться под заставкой: начало сдвигаем за неё
         for it in ins:
             a0 = it.get('at_ms', 0) / 1000.0
@@ -4920,8 +4922,8 @@ def do_render(ep, edl):
     th = GFX_THEMES[sum(str(th_seed).encode()) % len(GFX_THEMES)]  # та же тема, что у карточек этого выпуска
     jobs = []
     if bumpers:
-        jobs += [('intro', bumper_html('intro', brand, th, str(brand.get('title') or '').strip()), INTRO_S),
-                 ('outro', bumper_html('outro', brand, th), OUTRO_ANIM_S)]
+        jobs += ([('intro', bumper_html('intro', brand, th, str(brand.get('title') or '').strip()), INTRO_S)] if intro_s else []) + \
+                [('outro', bumper_html('outro', brand, th), OUTRO_ANIM_S)]
     if cta_at is not None:
         jobs.append(('cta', gfx.subscribe(brand, CTA_S), CTA_S))
     ov = {}
@@ -5041,7 +5043,8 @@ def do_render(ep, edl):
         except Exception as e:  # не посчиталось — звук как раньше
             print('тишина под «Радаром» не посчиталась:', e, flush=True)
             quiet = []
-    has_bump = 'intro' in ov and 'outro' in ov
+    has_intro = 'intro' in ov
+    has_bump = 'outro' in ov and (has_intro or bool(edl.get('no_intro')))
     vtotal = total + (OUTRO_EXT_S if has_bump else 0.0)   # длина видео: с энд-картой — на 5 с дольше
     # звуки монтажа (секунда, звук, громкость) — по всем вставкам сразу: в монтаже по кускам видео собирается частями, а звук — целиком
     sfx_ev = []
@@ -5075,7 +5078,7 @@ def do_render(ep, edl):
         sfx_ev += [(cta_at + .08, 'pop', .14), (cta_at + .9, 'pop', .07), (cta_at + 1.48, 'click', .2), (cta_at + 2.18, 'click', .2),
                    (cta_at + 2.84, 'click', .2), (cta_at + 2.9, 'ding', .1)]
     if has_bump:
-        sfx_ev += ([(0.0, hop.load(hop_r['intro'][1]), HOP_GAIN)] if hop_intro else [(INTRO_S - 1.0, 'whoosh', .13)]) + ([(total, hop.load(end_wav), HOP_GAIN)] if end_wav and hop is not None else [(total - .1, 'whoosh', .12)])
+        sfx_ev += ([] if not has_intro else [(0.0, hop.load(hop_r['intro'][1]), HOP_GAIN)] if hop_intro else [(INTRO_S - 1.0, 'whoosh', .13)]) + ([(total, hop.load(end_wav), HOP_GAIN)] if end_wav and hop is not None else [(total - .1, 'whoosh', .12)])
         if radar_intro and stinger is not None:   # заставка выпуска — «Радар»: писк точек и вжух в начале
             sfx_ev += [(0.0, 'whoosh', .12)] + [(pt, 'ping%d' % pk, .1) for pt, pk in stinger.ping_times()]
     # субтитры снизу на длинном видео — из нашей же расшифровки (бесплатно)
@@ -5447,7 +5450,7 @@ def do_render(ep, edl):
             vlast = 'vout'
         # заставка и энд-карта в теме выпуска. Тайминги не сдвигаются: заставка — поверх первых секунд, энд-карта — после конца
         if has_bump:
-            if z0 < INTRO_S:
+            if has_intro and z0 < INTRO_S:
                 args += IN1 + ['-i', ov['intro']]
                 fl.append(('[%d:v]format=yuva420p,settb=AVTB,setpts=PTS-STARTPTS-' + '%.4f/TB[bi]' % hop.EARLY) % nin if hop_intro else '[%d:v]format=rgba,setpts=PTS-STARTPTS[bi]' % nin)
                 nin += 1
@@ -5910,10 +5913,16 @@ MASTER_LIMIT_MIN = -4.0   # ниже потолок не опускаем: лу�
 MASTER_GAIN_MAX = 6.0     # поправка громкости не больше ±6 дБ (больше — что-то не так с записью, не «чиним» молча)
 
 
-def _loudness(src, timeout=1800):
-    """(громкость LUFS, истинный пик dBTP) звуковой дорожки файла — ebur128, как в file_check."""
-    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-v', 'info', '-i', src, '-map', '0:a:0', '-af', 'ebur128=peak=true',
+HEAD_S, HEAD_STEP, HEAD_FROM_DB, HEAD_MAX_DB = 48.0, 6.0, 2.5, 10.0      # 29.12: ровная громкость начала — где смотрим, шаг, с какой разницы правим, сколько добавим
+
+
+def _loudness(src, timeout=1800, curve=None):
+    """(громкость LUFS, истинный пик dBTP) звуковой дорожки файла — ebur128, как в file_check. curve — список: сюда же, тем же проходом, громкость по 0,1 с [(секунда, LUFS)]."""
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-v', 'info', '-i', src, '-map', '0:a:0', '-af', 'ebur128=peak=true' + (
+                        ':metadata=1,ametadata=mode=print:key=lavfi.r128.M:file=-' if curve is not None else ''),
                         '-f', 'null', '-'], capture_output=True, text=True, timeout=timeout)
+    if curve is not None:
+        curve += [(float(t), float(m)) for t, m in re.findall(r'pts_time:([\d.]+)\s+lavfi\.r128\.M=(-?[\d.]+)', r.stdout or '')]
     log = r.stderr or ''
     if r.returncode:
         raise RuntimeError('ffmpeg: ' + log.strip()[-300:])
@@ -5922,6 +5931,34 @@ def _loudness(src, timeout=1800):
     i = float(m_i[-1]) if m_i and m_i[-1] != '-inf' else None
     tp = float(m_p[-1]) if m_p and m_p[-1] != '-inf' else None
     return i, tp
+
+
+def head_level(curve):
+    """Начало ролика тише остального? → (на сколько дБ тише первые 30 с, [(секунда, сколько дБ добавить)] — или пусто: ровно).
+    Меряем только речь (паузы не в счёт) кусками по 6 секунд против следующих пяти минут. Правим только с самого начала и подряд: тихая фраза посреди минуты — это подача, её не трогаем."""
+    def lev(a, b):
+        v = [10 ** (m / 10) for t, m in curve if a <= t < b and m > -45]
+        return 10 * math.log10(sum(v) / len(v)) if len(v) >= 10 else None
+    body, head = lev(HEAD_S + 12, HEAD_S + 312), lev(0, 30)
+    if body is None or head is None:
+        return None, []
+    env = []
+    for k in range(int(HEAD_S / HEAD_STEP)):
+        x = lev(k * HEAD_STEP, (k + 1) * HEAD_STEP)
+        d = body - x if x is not None else (env[-1][1] if env else 0.0)
+        if d < (HEAD_FROM_DB if not env else 1.0):
+            break
+        env.append(((k + .5) * HEAD_STEP, round(min(HEAD_MAX_DB, d), 2)))
+    return round(body - head, 1), env
+
+
+def head_filter(env):
+    """Плавная прибавка по точкам env: до первой — как в первой, после последней — за один шаг к нулю."""
+    if not env:
+        return ''
+    p = [(0.0, env[0][1])] + list(env) + [(env[-1][0] + HEAD_STEP, 0.0)]
+    parts = ['between(t,%.2f,%.2f)*(%.3f+(%.3f)*(t-%.2f)/%.2f)' % (a, b - 1e-3, x, y - x, a, max(.01, b - a)) for (a, x), (b, y) in zip(p, p[1:])]
+    return "asetnsamples=n=480:p=0,volume=eval=frame:volume='pow(10,(%s)/20)'," % '+'.join(parts)
 
 
 def master_filter(gain_db, limit_db=MASTER_LIMIT_DB):
@@ -5936,8 +5973,15 @@ def audio_master(src, dst, target_i=MASTER_I, limit_db=MASTER_LIMIT_DB):
     То же с пиком (22.12): сжатие в AAC само поднимает пики, поэтому мерим уже сжатый звук и, если вышло громче −1 dBTP, опускаем потолок.
     Видео не пережимается (копия). Пики 16–18.12 были +0,2…+0,6 dBFS («может хрипеть»): первый проход loudnorm идёт по кускам
     голоса, а звуки монтажа ложатся сверху уже после него. Ошибка — исключение: вызывающий оставляет ролик как был."""
-    t0 = time.time()
-    i_in, tp_in = _loudness(src)
+    t0, cur = time.time(), []
+    i_in, tp_in = _loudness(src, curve=cur)
+    try:      # 29.12: начало тише остального — поднимаем его тем же проходом
+        head_db, env = head_level(cur)
+    except Exception as x:  # noqa — не посчиталось: громкость как раньше
+        print('громкость начала не посчиталась:', str(x)[:200], flush=True)
+        head_db, env = None, []
+    if env:
+        print('начало тише остального на %s дБ — поднимаю: %s' % (head_db, env), flush=True)
     if i_in is None or i_in < -45:
         raise RuntimeError('звука почти нет — громкость не трогаю')
     aud = dst + '.a.m4a'
@@ -5947,7 +5991,7 @@ def audio_master(src, dst, target_i=MASTER_I, limit_db=MASTER_LIMIT_DB):
     try:
         for tries in (1, 2, 3):
             gain, limit_db = nxt
-            sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-map', '0:a:0', '-vn', '-af', master_filter(gain, limit_db),
+            sh(['ffmpeg', '-y', '-v', 'error', '-i', src, '-map', '0:a:0', '-vn', '-af', head_filter(env) + master_filter(gain, limit_db),
                 '-c:a', 'aac', '-b:a', '160k', aud], timeout=1800)
             i_out, tp_out = _loudness(aud)
             nxt = (gain if i_out is None or abs(target_i - i_out) <= 0.5 else clamp(gain + target_i - i_out),   # лимитер «съел» часть громкости
@@ -5964,7 +6008,7 @@ def audio_master(src, dst, target_i=MASTER_I, limit_db=MASTER_LIMIT_DB):
         raise RuntimeError('после выравнивания звука длина %.1f с вместо %.1f' % (d1, d0))
     rnd = lambda v: None if v is None else round(v, 1)
     return {'i_in': rnd(i_in), 'tp_in': rnd(tp_in), 'gain_db': round(gain, 2), 'i_out': rnd(i_out), 'tp_out': rnd(tp_out),
-            'tries': tries, 'limit_db': round(limit_db, 2), 'secs': int(time.time() - t0)}
+            'tries': tries, 'limit_db': round(limit_db, 2), 'secs': int(time.time() - t0), 'head_db': head_db, **({'head_up': env} if env else {})}
 
 
 def file_check(final, expect_s, shorts=(), speedups=0, screen=False, tail_s=0.0):

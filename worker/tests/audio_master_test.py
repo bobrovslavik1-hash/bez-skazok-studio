@@ -111,7 +111,7 @@ real = app._loudness, app.sh, app.probe
 
 def seq(*vals):
     q, made = list(vals), []
-    app._loudness = lambda p, timeout=0: q.pop(0)
+    app._loudness = lambda p, timeout=0, **k: q.pop(0)
     app.sh = lambda cmd, timeout=0: made.append([x for x in cmd if 'alimiter' in str(x)])
     app.probe = lambda p: {'duration': 10.0}
     try:

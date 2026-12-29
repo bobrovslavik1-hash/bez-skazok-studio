@@ -1,0 +1,107 @@
+{
+ "about": "К6 «Публикация» 30.12 (задача 101, «да» Алекса 29.12): когда длинный сам открылся на YouTube, вопрос зрителю из сценария (viewer_question) уходит первым комментарием от имени канала. Вопроса нет (fx_ask выключен) или выпуск не открылся — как раньше. Комментарий не вышел — выпуск открыт, в сообщении строка. Повторное «Опубликовать» второй раз не пишет: выпуск уже открыт, эта ветка не идёт. Внести: n8n_edit_node(К6, «Открылся?», «__file__», «k6_3012.json»), сначала old «dry». Откат — n8n_undo.",
+ "К6": {
+  "id": "C8kXFSVvCkAlO0lt",
+  "edits": [
+   {
+    "node": "Что публикуем",
+    "field": "parameters.jsCode",
+    "old": "  open_long: on(d.fx_yt_open_long) && privacy !== 'public',",
+    "new": "  ask: String((s.viewer_question || {}).text || '').trim().slice(0, 300),   // (29.12, задача 101) вопрос зрителю из сценария — первым комментарием, когда выпуск откроется\n  open_long: on(d.fx_yt_open_long) && privacy !== 'public',",
+    "why": "вопрос зрителю"
+   },
+   {
+    "node": "Открылся?",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "Есть вопрос?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "parameters": {
+       "conditions": {
+        "combinator": "and",
+        "conditions": [
+         {
+          "id": "k6q1",
+          "leftValue": "={{ !!$json.ok && !!$('Что публикуем').first().json.ask }}",
+          "operator": {
+           "operation": "true",
+           "singleValue": true,
+           "type": "boolean"
+          },
+          "rightValue": ""
+         }
+        ],
+        "options": {
+         "version": 2,
+         "leftValue": "",
+         "caseSensitive": true,
+         "typeValidation": "loose"
+        }
+       },
+       "options": {}
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000009"
+     },
+     "before": "Сообщить: открыт",
+     "output": 0
+    },
+    "why": "вопрос первым комментарием"
+   },
+   {
+    "node": "Есть вопрос?",
+    "field": "__insert__",
+    "old": "",
+    "new": {
+     "node": {
+      "name": "YouTube: первый комментарий",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "credentials": {
+       "youTubeOAuth2Api": {
+        "id": "Ayp26tMcBVjCtBBM",
+        "name": "YouTube — канал «Без сказок»"
+       }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "youTubeOAuth2Api",
+       "options": {
+        "timeout": 60000
+       },
+       "method": "POST",
+       "url": "https://www.googleapis.com/youtube/v3/commentThreads?part=snippet",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ { snippet: { videoId: $('Итог публикации').first().json.open_id, topLevelComment: { snippet: { textOriginal: $('Что публикуем').first().json.ask } } } } }}"
+      },
+      "id": "c9820001-0000-4c3a-9d01-000000000010"
+     },
+     "before": "Сообщить: открыт",
+     "output": 0
+    },
+    "why": "вопрос первым комментарием"
+   },
+   {
+    "node": "Есть вопрос?",
+    "field": "__link__",
+    "old": "",
+    "new": {
+     "to": "Сообщить: открыт",
+     "output": 1
+    },
+    "why": "вопроса нет — сразу сообщение"
+   },
+   {
+    "node": "Сообщить: открыт",
+    "field": "parameters.text",
+    "old": "={{ $json.text }}",
+    "new": "={{ $('Открылся?').first().json.text + ($json.snippet ? '\\n💬 Вопрос зрителю — первым комментарием: ' + String($('Что публикуем').first().json.ask).replace(/[<>&]/g, ' ') : $json.error ? '\\n💬 Вопрос первым комментарием не вышел.' : '') }}",
+    "why": "сообщение об открытии"
+   }
+  ]
+ }
+}
