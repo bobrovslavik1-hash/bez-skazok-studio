@@ -32,6 +32,15 @@ def fake_call(method, url, params=None, data=None, **kw):
     if url.endswith('/video_insights'):
         if mode['ins'] == 'err':
             raise meta.MetaError('Meta ответила ошибкой: (#200) requires read_insights')
+        if mode['ins'].startswith('reels'):   # 29.12: видео страницы — Reels, по прежним именам пусто
+            if 'post_video_avg_time_watched' not in p.get('metric', ''):
+                return {'data': [] if mode['ins'] != 'reels_none' else [{'name': 'total_video_avg_time_watched', 'values': [{'value': None}]}]}
+            if mode['ins'] == 'reels_bad':
+                raise meta.MetaError('Meta ответила ошибкой: (#100) invalid metric')
+            if mode['ins'] == 'reels_empty':
+                return {'data': []}
+            return {'data': [{'name': 'post_video_avg_time_watched', 'values': [{'value': 21400}]}, {'name': 'post_video_view_time', 'values': [{'value': 1_200_000}]},
+                             {'name': 'post_video_retention_graph', 'values': [{'value': {str(i): 100 - i * 2 for i in range(40)}}]}]}
         return {'data': [{'name': 'total_video_avg_time_watched', 'values': [{'value': 48500}]},
                          {'name': 'total_video_view_total_time', 'values': [{'value': 3_600_000}]},
                          {'name': 'total_video_complete_views', 'values': [{'value': 7}]},
@@ -72,6 +81,16 @@ check('impressions' not in str(ex) and 'total_video_impressions' not in [m for u
 mode['ins'] = 'err'
 s2 = stats._fb_stats('FBV', 'tok', True)
 check(s2['views'] == 1234 and 'avg_s' not in s2['extra'] and 'read_insights' in s2['extra']['ins_err'], 'нет права read_insights — числа выпуска целы, причина в extra')
+for m in ('reels', 'reels_none'):
+    mode['ins'] = m
+    x = stats._fb_stats('FBV', 'tok', True)['extra']
+    check(x['avg_s'] == 21.4 and x['watch_min'] == 20.0 and 'complete' not in x and x['ins_err'] == '', 'Reels: по прежним именам пусто — берём их именами (%s)' % m, )
+    check(x['ret50'] == 0.6 and x['ret_graph'].startswith('1,0.98'), 'Reels: удержание в процентах → доли (%s)' % m)
+mode['ins'] = 'reels_bad'
+x = stats._fb_stats('FBV', 'tok', True)
+check(x['views'] == 1234 and x['extra']['ins_err'].startswith('Reels: ') and 'avg_s' not in x['extra'], 'Reels: отказ — числа выпуска целы, причина видна')
+mode['ins'] = 'reels_empty'
+check('пустой' in stats._fb_stats('FBV', 'tok', True)['extra']['ins_err'], 'Reels: пусто и так — так и пишем')
 mode['ins'] = 'ok'
 
 # 2. Threads: shares отдельно; не отдали — остальное цело

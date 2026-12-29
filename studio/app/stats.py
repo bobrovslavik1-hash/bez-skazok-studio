@@ -377,6 +377,10 @@ def _fb_stats(video_id: str, token: str, deep: bool = False) -> dict | None:
 
 
 FB_INS = 'total_video_avg_time_watched,total_video_view_total_time,total_video_complete_views,total_video_retention_graph'
+# (29.12, задача 98) Видео страницы Facebook теперь считает Reels: по прежним именам отвечает пустым списком без ошибки. У Reels свои имена,
+# досмотров среди них нет
+FB_INS_REELS = {'post_video_avg_time_watched': 'total_video_avg_time_watched', 'post_video_view_time': 'total_video_view_total_time',
+                'post_video_retention_graph': 'total_video_retention_graph'}
 
 
 def fb_insights(video_id: str, token: str) -> dict:
@@ -388,10 +392,18 @@ def fb_insights(video_id: str, token: str) -> dict:
     except Exception as e:  # noqa — нет права read_insights у страницы и т. п.: числа выпуска собираются как раньше
         log.info('FB video_insights %s: %s', video_id, e)
         return {'ins_err': str(e)[:200]}
+    if not any((m.get('values') or [{}])[0].get('value') for m in rows):   # пусто — это Reels: спрашиваем их именами
+        try:
+            rows = meta._call('GET', meta.GRAPH + f'/{video_id}/video_insights', {'metric': ','.join(FB_INS_REELS), 'period': 'lifetime', 'access_token': token}).get('data') or []
+        except Exception as e:  # noqa
+            log.info('FB video_insights, Reels %s: %s', video_id, e)
+            return {'ins_err': ('Reels: ' + str(e))[:200]}
+        if not rows:
+            return {'ins_err': 'Facebook пока не отдал время просмотра (ответ пустой)'}
     val = {}
     for m in rows:
         v = m.get('values') or []
-        val[m.get('name')] = v[0].get('value') if v and isinstance(v[0], dict) else None
+        val[FB_INS_REELS.get(m.get('name'), m.get('name'))] = v[0].get('value') if v and isinstance(v[0], dict) else None
     out = {'ins_err': ''}
     if isinstance(val.get('total_video_avg_time_watched'), (int, float)):
         out['avg_s'] = round(val['total_video_avg_time_watched'] / 1000.0, 1)
@@ -402,6 +414,8 @@ def fb_insights(video_id: str, token: str) -> dict:
     g = val.get('total_video_retention_graph')
     if isinstance(g, dict) and g:
         pts = [float(g[k]) for k in sorted(g, key=lambda k: int(k)) if isinstance(g[k], (int, float))]
+        if pts and max(pts) > 1.5:   # Reels могут отдать проценты, а не доли
+            pts = [p / 100 for p in pts]
         if pts:
             out['ret_graph'] = ','.join(f'{p:.2f}'.rstrip('0').rstrip('.') for p in pts)[:290]
             out['ret50'] = round(pts[len(pts) // 2], 3)
