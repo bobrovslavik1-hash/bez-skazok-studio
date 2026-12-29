@@ -8,11 +8,14 @@
 Как включено: К3 после «Конфига» спрашивает Студию (`/internal/script`) и ждёт. Готово — К3 только доставляет: суфлёр и лист фактов в бот, запись
 выпуска, вставки. Выключено, выпуск по теме (`/topic`), проба отбора, любая ошибка — К3 пишет сценарий сам, как раньше.
 Что видно: аудит `script` — сколько шёл каждый шаг, что вернул отбор, какие статьи не открылись, сколько знаков и чем кончился ответ Claude."""
+import base64
 import datetime as dt
 import decimal
+import json
 import logging
 import pathlib
 import re
+import secrets
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -174,3 +177,59 @@ def run(start: dict, cfg: dict, ws: str = config.WORKSPACE, **kw) -> dict:
     if r.get('empty'):
         return {'ok': False, 'why': 'в источниках ничего нет'}
     return {'ok': True, 'item': r['item'], 'memory_text': r['memory_text'], 'took': round(time.time() - t)}
+
+
+# ---------- проба сценария (29.12, задача 100): как пишут новые правила — без выпуска, без сообщений и без вставок ----------
+TRY = 'script:try'
+
+
+def try_state(ws: str = config.WORKSPACE) -> dict:
+    """Последняя проба: идёт, готова (что получилось) или чем кончилась."""
+    return db.get_setting(TRY, None, ws) or {}
+
+
+def _seen(item: dict) -> dict:
+    """Готовый сценарий → то, что надо проверить глазами: заголовок, порядок, начало целиком, мнение первого сюжета, шортсы."""
+    s = json.loads(base64.b64decode(item['json']['script_b64']).decode('utf-8'))
+    text = [re.sub(r'\s*\[\d+\]', '', str(g.get('text') or '')).strip() for g in s.get('segments') or []]
+    return {'title': s.get('title'), 'yt_title': s.get('yt_title'), 'day_thought': s.get('day_thought'), 'cold_open_end': s.get('cold_open_end'), 'words': item['json'].get('words'),
+            'stories': [{'n': i, 'heading': g.get('heading'), 'words': len(t.split()), 'text': t if i == 1 else t[:260] + ('…' if len(t) > 260 else ''),
+                         'opinion': (g.get('opinion') or []) if i == 1 else len(g.get('opinion') or [])} for i, (g, t) in enumerate(zip(s.get('segments') or [], text), 1)],
+            'shorts': [{k: x.get(k) for k in ('title', 'start_anchor', 'end_anchor', 'opinion_of', 'main', 'main_auto') if x.get(k)} for x in s.get('shorts') or []]}
+
+
+def try_write(did: str = 'news', with_: tuple = (), ws: str = config.WORKSPACE, **kw) -> dict:
+    """Сценарий по сегодняшним материалам с переключателями направления (with_ — ещё не включённые, только на эту пробу). В базу выпусков ничего не пишет."""
+    dirs = [dict(d, **{k: 'TRUE' for k in with_}) if str(d.get('id')) == did else d for d in sql('Направления')]
+    start = {'mode': 'sources', 'direction_id': did, 'chat_id': '0'}
+    fl = Flow()
+    fl.put('Старт', [start])
+    conf = fl.run('Конфиг', node('Конфиг'), dirs)[0]['json']
+    conf['episode_id'] = 'try-' + secrets.token_hex(4)
+    r = write(start, conf, dirs=dirs, **kw)
+    return {'empty': True, 'trace': r['trace']} if r.get('empty') else {**_seen(r['item']), 'trace': r['trace']}
+
+
+def try_start(did: str = 'news', with_: str = '', ws: str = config.WORKSPACE, wait: bool = False, **kw) -> dict:
+    """Запустить пробу в фоне (3–8 минут, ≈ доллар). Вторую одновременно не запускаем."""
+    was, now = try_state(ws), dt.datetime.now(dt.timezone.utc)
+    if was.get('state') == 'running' and now - dt.datetime.fromisoformat(was['at']) < dt.timedelta(minutes=25):
+        return {'error': 'проба уже идёт', **was}
+    flags = tuple(x for x in re.split(r'[\s,]+', with_ or '') if re.fullmatch(r'fx_[a-z0-9_]+', x))
+    head = {'at': now.isoformat(), 'direction': did, 'with': list(flags)}
+    db.set_setting(TRY, {**head, 'state': 'running'}, ws)
+
+    def go():
+        t = time.time()
+        try:
+            out = {'state': 'done', **try_write(did, flags, ws, **kw)}
+        except Exception as e:   # noqa — проба никого не касается: ошибку видно в её состоянии
+            log.exception('проба сценария')
+            out = {'state': 'error', 'error': (type(e).__name__ + ': ' + str(e))[:400]}
+        db.set_setting(TRY, {**head, **out, 'took': round(time.time() - t)}, ws)
+    th = threading.Thread(target=go, name='script-try', daemon=True)
+    th.start()
+    if wait:
+        th.join()
+        return try_state(ws)
+    return {**head, 'state': 'running'}

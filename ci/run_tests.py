@@ -129,6 +129,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
     ('k3_no_repeat_check', None, [['node', N + 'no_repeat_check.js']]),   # 25.12 задача 85: «Без повторов и воды» в К3 (выключено — как раньше)
+    ('k3_open_fast_check', None, [['node', N + 'open_fast_check.js']]),   # 29.12 задача 100: сразу первая новость, заголовок — из трёх первых (К3)
     ('k3_short_main_check', None, [['node', N + 'short_main_check.js']]),   # 29.12 задача 100: первая нарезка — главная новость (К3)
     ('k3_len_test_check', None, [['node', N + 'len_test_check.js']]),   # 18.12 задача 66: тест длины и мысль дня в К3 («Конфиг», «Промпт сценария», «Разбор»)   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
     ('k3_compact_check', None, [['node', N + 'k3_compact_check.js']]),   # 22.12 задача 69: ответ сценария без пустых полей — тот же сценарий после разбора
@@ -139,6 +140,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
+    'cta_time_test',   # 29.12 задача 100: плашка «подпишись» — на третьей минуте длинного
     'file_check_test', 'keyframes_test', 'voice_test', 'word_zoom_test', 'keyguard_test', 'chunk_cache_test',
     'progress_test', 'chunk_cuts_test', 'cover_templates_test', 'silence_map_test',
     'chunk_jobs_test',   # 25.12 задача 85: два куска сразу, звук и проверки рядом — ролик тот же; запасные ходы

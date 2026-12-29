@@ -842,6 +842,17 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_short_main TEXT NOT NU
 UPDATE studio_directions SET fx_short_main = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_short_main_2912');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_short_main_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 29.12 (задача 100, Алекс 18:30: «люди уходят после 30 секунд… давай сегодня сделаем, чтобы завтрашний выпуск был уже совсем по-новому») — два правила сценария (К3):
+-- fx_open_fast «Сразу первая новость»: без перечисления тем в начале, темы — одной фразой после первой новости; fx_title_first «Заголовок — из трёх первых новостей»,
+-- третья — про самого зрителя. Включены у новостей один раз; выключит человек — сами не вернутся
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_open_fast TEXT NOT NULL DEFAULT 'FALSE';
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_title_first TEXT NOT NULL DEFAULT 'FALSE';
+UPDATE studio_directions SET fx_open_fast = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_open_fast_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_open_fast_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+UPDATE studio_directions SET fx_title_first = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_title_first_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_title_first_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
 -- 27.12 (задача 91) «Перелёт»: планета вместо «Радара» — в начале выпуска и между темами (сервер монтажа, worker/hop.py). «Да» Алекса 27.12 — на длинные

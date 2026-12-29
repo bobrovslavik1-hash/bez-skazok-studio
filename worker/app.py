@@ -3622,6 +3622,7 @@ def srt_to_ass_wide(srt, path, shift_ms=None, span_ms=None):
 HOP_GAIN = .28      # «Перелёт» в тишине между темами: тише голоса
 INTRO_S, OUTRO_ANIM_S, OUTRO_EXT_S = 3.6, 1.45, 5.0  # заставка поверх первых секунд; энд-карта — 5 с после конца (минимум под конечную заставку YouTube)
 CTA_S = 5.0  # плашка «лайк и подписка» поверх видео
+CTA_LONG_S = 150.0  # 29.12 (задача 100): в длинном выпуске плашка — на третьей минуте. Раньше вставала на 45-й секунде, а в первую минуту и так уходят 42 зрителя из 100
 
 
 def bumper_html(kind, brand, theme, title=''):
@@ -3692,7 +3693,7 @@ def cta_time(srt, ins, total, intro_s):
             for t in (a, a + 1.0, a - 1.0, a + 2.0):
                 if free(t):
                     return round(t, 2)
-    for start in (max(lo, min(45.0, total * 0.22)), lo):
+    for start in (max(lo, CTA_LONG_S if total >= 480 else min(45.0, total * 0.22)), lo):
         t = start
         while t <= hi:
             if free(t):

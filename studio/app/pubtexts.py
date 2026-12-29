@@ -50,6 +50,10 @@ COVER_STORY_RULE = (
     'И photos — только снимки своего сюжета; живого в нём нет — вместо номера пустая строка: Студия найдёт фото этой новости сама.\n')
 # 29.12 «Открывать событием» (fx_open_event): выпуск начинается с самой сильной новости дня — о ней и обложка
 COVER_OPEN_RULE = '  · Выпуск открывает главная новость дня — сюжет №1. 1-я строка обложки — о нём, 2-я — о самой сильной теме из остальных.\n'
+# 29.12 «Заголовок — из трёх первых новостей» (fx_title_first): заголовок и обложка обещают только то, что зритель услышит сразу. К3 так пишет сценарий, здесь — итоговый заголовок
+TITLE_TOP3_RULE = (' Заголовок обещает только сюжеты 1, 2 и 3 из списка СЮЖЕТЫ: зритель нажимает из-за темы и ждёт её сразу, а тему, которая идёт четвёртой или позже, '
+                   'дожидается каждый пятый. Первая часть — о сюжете 1. Яркая тема из середины выпуска — в описании, не в заголовке.')
+COVER_TOP3_RULE = '  · Обложка — как и заголовок — только о сюжетах 1–3: 1-я строка о сюжете 1, 2-я — о сюжете 2 или 3, о том, который сильнее.\n'
 LIM = {'yt_title': 100, 'yt_desc': 3000, 'short_title': 90, 'short_desc': 600, 'tiktok': 1500, 'fb': 3000,
        'th_post': 500, 'th_posts': 8, 'tags': 5, 'tg': 800, 'cover_line': 34, 'cover_quote': 70}   # tg — чтобы к подписи (до 1024) влезли заголовок, ссылка и хэштеги
 TG_LINKS = ('auto', 'youtube', 'facebook', 'none')
@@ -84,7 +88,9 @@ def _ctx(eid: str, ws: str) -> tuple:
         script = s['script'] if s and isinstance(s.get('script'), dict) else None
     d = db.q1('SELECT name, style_prompt, hashtags, fx_cover_rotation, host_on_camera, '
               "COALESCE(to_jsonb(studio_directions)->>'fx_cover_v2', 'FALSE') AS fx_cover_v2, "
-              "COALESCE(to_jsonb(studio_directions)->>'fx_threads_hook', 'FALSE') AS fx_threads_hook FROM studio_directions WHERE workspace_id = %s AND id = %s",
+              "COALESCE(to_jsonb(studio_directions)->>'fx_threads_hook', 'FALSE') AS fx_threads_hook, "
+              "COALESCE(to_jsonb(studio_directions)->>'fx_cover_story', 'FALSE') AS fx_cover_story, COALESCE(to_jsonb(studio_directions)->>'fx_open_event', 'FALSE') AS fx_open_event, "
+              "COALESCE(to_jsonb(studio_directions)->>'fx_title_first', 'FALSE') AS fx_title_first FROM studio_directions WHERE workspace_id = %s AND id = %s",
               (ws, r['direction_id'])) or {}
     return r, meta, script or {}, d
 
@@ -239,6 +245,7 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
     from . import coverphoto
     story = v2 and coverphoto.on(d) and bool(script.get('segments'))   # 29.12: выключено — просьба прежняя, слово в слово
     first = v2 and str(d.get('fx_open_event') or 'FALSE').upper() == 'TRUE'
+    top3 = str(d.get('fx_title_first') or 'FALSE').upper() == 'TRUE' and len(script.get('segments') or []) > 3
     rot_rule, rot_parts, rot_json = '', [], ''
     if rot:
         ins = cover.inserts(r)
@@ -291,7 +298,7 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
         f'Хэштеги канала ({ctags}) не повторяй — Студия добавит их сама.\n'
         'Что написать:\n'
         '- youtube.title — заголовок до 95 знаков; youtube.description — 3–6 строк: о чём выпуск и почему его смотреть '
-        '(главы, источники и ссылки Студия добавит сама); youtube.hashtags.\n'
+        '(главы, источники и ссылки Студия добавит сама); youtube.hashtags.' + (TITLE_TOP3_RULE if top3 else '') + '\n'
         '- shorts — для КАЖДОГО шортса из списка, с тем же name: title — до 80 знаков, цепляет с первых слов; '
         'description — 1–2 строки; tiktok — подпись для TikTok: 1–2 живых предложения, можно вопрос к зрителю; hashtags — 2–3.\n'
         '- facebook.text — 2–4 строки над видео на странице.\n'
@@ -301,7 +308,7 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
            f'- threads — цепочка из {n} постов, каждый до 450 знаков. 1-й — заход: главное за день и зачем читать дальше '
            '(к нему прикрепится ссылка на видео). Дальше — по посту на сюжет: факт из выпуска и короткий вывод ведущего '
            '(«на мой взгляд…»). Последний — короткий итог и приглашение посмотреть выпуск.\n')
-        + (COVER_V2_RULE + (COVER_STORY_RULE if story else '') + (COVER_OPEN_RULE if first else '') if v2 else
+        + (COVER_V2_RULE + (COVER_STORY_RULE if story else '') + (COVER_TOP3_RULE if top3 else COVER_OPEN_RULE if first else '') if v2 else
            '- cover — обложка YouTube, крупный текст поверх фото: lines — 2 строки по 2–4 слова (до 26 знаков каждая): '
            '1-я — главная тема выпуска, 2-я — вторая по силе. Цепко, как заголовок на первой полосе, но честно: только то, что есть в выпуске. '
            'Обычным регистром, без кавычек и точки в конце (заглавными их сделает обложка). photos — номера 1–2 снимков из списка '
@@ -318,7 +325,7 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
     if script.get('yt_description'):
         parts.append('ЧЕРНОВИК ОПИСАНИЯ ОТ СЦЕНАРИСТА:\n' + str(script['yt_description']))
     heads = [str(c.get('heading') or '') for c in (script.get('chapters') or []) if isinstance(c, dict) and c.get('heading')]
-    if story:
+    if story or top3:
         parts.append('СЮЖЕТЫ (номер — о чём):\n' + '\n'.join(f"{i}. {str(g.get('heading') or 'без заголовка')}" for i, g in enumerate(script['segments'], 1) if isinstance(g, dict)))
     elif heads:
         parts.append('СЮЖЕТЫ:\n' + '\n'.join('- ' + h for h in heads))

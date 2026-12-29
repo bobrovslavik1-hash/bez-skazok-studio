@@ -198,6 +198,21 @@ a = db.q1("SELECT detail FROM studio_audit WHERE action = 'script' ORDER BY id D
 check(a['ok'] is True and [x['name'] for x in a['steps']] == ['материалы', 'промпт отбора', 'отбор сюжетов', 'статьи', 'промпт сценария', 'сценарий', 'разбор'], 'аудит: шаги с временем', a)
 
 
+# ---------- проба сценария: видно, что напишут новые правила, а выпусков и сообщений нет ----------
+asked.clear()
+before = db.q1('SELECT count(*) AS n FROM k_episodes')['n']
+was_f = db.q1("SELECT fx_open_fast AS f FROM studio_directions WHERE workspace_id = %s AND id = 'news'", (ws,))['f']
+t = S.try_start('news', 'fx_open_fast, fx_title_first DROP;', ws, wait=True, ask=ask, load=load)
+sys_w = asked[-1]['body']['system']
+check(t['state'] == 'done' and t['with'] == ['fx_open_fast', 'fx_title_first'] and t['cold_open_end'] is None and t['stories'][0]['heading'] == LONG['segments'][0]['heading'] and len(t['stories'][0]['text']) > 600
+      and isinstance(t['stories'][0]['opinion'], list) and '[' not in t['stories'][0]['text'] and t['yt_title'] == LONG['yt_title'], 'проба: заголовок, порядок и начало целиком', {k: v for k, v in t.items() if k not in ('stories', 'trace')})
+check('НАЧАЛО ВЫПУСКА — сразу первая новость' in sys_w and 'ЗАГОЛОВОК = ТРИ ПЕРВЫХ СЮЖЕТА' in sys_w and asked[-1]['eid'].startswith('try-'), 'переключатели — только на эту пробу')
+check(db.q1('SELECT count(*) AS n FROM k_episodes')['n'] == before and db.q1("SELECT fx_open_fast AS f FROM studio_directions WHERE workspace_id = %s AND id = 'news'", (ws,))['f'] == was_f, 'выпусков не прибавилось, у направления переключатель прежний')
+db.set_setting(S.TRY, {'state': 'running', 'at': now.isoformat()}, ws)
+check('error' in S.try_start('news', '', ws, ask=ask, load=load), 'вторую пробу одновременно не запускаем')
+db.set_setting(S.TRY, None, ws)
+
+
 def boom(*x, **k):
     raise claude.ClaudeError('Claude: перегружен')
 

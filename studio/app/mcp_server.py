@@ -5,7 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, scenedir, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox
+from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, scenedir, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox, scriptwork
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -560,6 +560,19 @@ async def shorts_rehearsal(action: str = 'status', episode_id: str = '', with_: 
     не меняется. Занимает сервер монтажа на 15–30 минут — не запускать перед записью Алекса."""
     try:
         return await _run(_rehearsal, action.strip() or 'status', episode_id.strip(), with_.strip())
+    except Exception as e:  # noqa
+        return {'error': str(e)[-400:]}
+
+
+@mcp.tool()
+async def script_rehearsal(action: str = 'status', direction: str = 'news', with_: str = '') -> dict:
+    """Проба сценария длинного (29.12): как пишут правила К3 после правки — по сегодняшним материалам, без выпуска, без сообщений и без вставок.
+    action: start — написать (в фоне, 3–8 минут, ≈ доллар Claude; лучше после публикации); status — что получилось: заголовок, порядок сюжетов, начало целиком, шортсы.
+    with_ — переключатели, которые ещё выключены, только на эту пробу («fx_len_test» — короткий выпуск); у направления ничего не меняется."""
+    try:
+        if action.strip() == 'start':
+            return await _run(scriptwork.try_start, direction.strip() or 'news', with_)
+        return await _run(scriptwork.try_state)
     except Exception as e:  # noqa
         return {'error': str(e)[-400:]}
 

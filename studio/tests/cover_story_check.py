@@ -300,6 +300,15 @@ check('stories — номера сюжетов' in on_s and '"stories":[1,2]' in
 check(on_s.replace(pubtexts.COVER_STORY_RULE, '').replace(',"stories":[1,2]', '') == off_s and 'stories' not in off_s and '- Новая атака на Винницу' in off_u, 'выключено — просьба прежняя, слово в слово')
 op_s, _ = pubtexts._prompt(r, meta, sc, dict(off, fx_open_event='TRUE'), [])
 check(op_s.replace(pubtexts.COVER_OPEN_RULE, '') == off_s and pubtexts.COVER_OPEN_RULE in op_s, '«Открывать событием» — первая строка обложки о первом сюжете')
+# 29.12, вечер: «Заголовок — из трёх первых новостей» — итоговый заголовок и обложка обещают только сюжеты 1–3
+t3_s, t3_u = pubtexts._prompt(r, meta, sc, dict(off, fx_title_first='TRUE', fx_open_event='TRUE'), [])
+check(t3_s.replace(pubtexts.TITLE_TOP3_RULE, '').replace(pubtexts.COVER_TOP3_RULE, '') == off_s and pubtexts.COVER_OPEN_RULE not in t3_s and 'СЮЖЕТЫ (номер — о чём)' in t3_u, 'заголовок и обложка — только о первых трёх сюжетах, сюжеты с номерами')
+check(pubtexts._prompt(r, meta, dict(sc, segments=sc['segments'][:3]), dict(off, fx_title_first='TRUE'), [])[0].count(pubtexts.TITLE_TOP3_RULE) == 0, 'сюжетов всего три — правило не нужно')
+# …и переключатели до этой просьбы доходят: раньше запрос брал не все столбцы, и правила обложки в деле не включались бы
+db.x("UPDATE studio_directions SET fx_cover_rotation = 'TRUE', fx_cover_v2 = 'TRUE', fx_cover_story = 'TRUE', fx_open_event = 'TRUE', fx_title_first = 'TRUE' WHERE workspace_id = %s AND id = %s", (ws, DID))
+ctx = pubtexts._ctx(e, ws)
+real_s = pubtexts._prompt(*ctx, [])[0]
+check(all(x in real_s for x in (pubtexts.COVER_STORY_RULE, pubtexts.COVER_TOP3_RULE, pubtexts.TITLE_TOP3_RULE)), 'настоящий ход: включено в «Направлениях» — правила есть в просьбе к Claude', {k: v for k, v in ctx[3].items() if k.startswith('fx_')})
 nm = pubtexts._norm({'cover': {'lines': ['а', 'б'], 'photos': ['1', ''], 'stories': ['2', 5, 7]}}, [])['cover']
 check(nm['stories'] == [2, 5] and nm['photos'] == ['1'] and 'stories' not in pubtexts._norm({'cover': {'lines': ['а'], 'stories': 'x'}}, [])['cover'], 'номера сюжетов хранятся, мусор — нет', nm)
 C.prepare = lambda *a, **k: None
