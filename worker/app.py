@@ -1400,13 +1400,14 @@ def _cover_dict(im, path=None, sharpen=True, h=None, point=None):
 RING_FACE = .008   # лицо занимает не меньше этой доли снимка — тогда в круге его видно (29.12)
 
 
-def cover_slots(slots, ep, avoid=None, face=None):
+def cover_slots(slots, ep, avoid=None, face=None, trust=False):
     """Фото по местам шаблона (главное фото, фото к цифре или цитате, три полосы «Трёх сюжетов»): slots — для каждого места
     список снимков по порядку (первым — что выбрал Claude, дальше — снимки того же сюжета). На место идёт первый живой снимок
     (не картинка с текстом, не флаг), не похожий на фото прошлых обложек и на уже взятые; нет такого — первый, что открылся.
     Место без снимков — None (шаблон нарисует там тёмный фон со свечением).
     face — номер места, где нужно лицо (29.12, «Событие и лицо в круге»): туда идёт первый живой снимок с лицом; на остальные
-    места — по возможности снимок без крупного лица (фон под строками)."""
+    места — по возможности снимок без крупного лица (фон под строками).
+    trust — снимки уже смотрел Claude (29.12, «Фото обложки — из своей новости»): дрон на ровном небе — не «картинка с текстом», берём по порядку."""
     root = os.path.realpath(MEDIA)
     tmp, cache, out, used, hs = [], {}, [], set(), list(avoid or [])
 
@@ -1429,7 +1430,7 @@ def cover_slots(slots, ep, avoid=None, face=None):
                 if not it:
                     continue
                 first = first or it
-                if it['q']['graphic'] or similar_photo(it['h'], hs):
+                if (it['q']['graphic'] and not trust) or similar_photo(it['h'], hs):
                     continue
                 if face is not None and (it['q']['face'] >= RING_FACE) != (n == face):   # в круг — с лицом, фоном — без
                     live = live or it
@@ -1636,10 +1637,10 @@ async def cover(req: Request):
         imgs = [f]
     elif tpl in ('main', 'number', 'quote', 'three', 'wide', 'circle', 'half'):
         slots = [x for x in (b.get('slots') or []) if isinstance(x, list)][:3]
-        imgs = await bg(cover_slots, slots, ep, avoid, 1 if tpl == 'circle' else None) if slots else []
+        imgs = await bg(cover_slots, slots, ep, avoid, 1 if tpl == 'circle' else None, bool(b.get('seen'))) if slots else []
         if tpl == 'circle' and len([x for x in imgs if x]) > 1:      # 29.12: в круге — лицо; лицо только на первом снимке — меняем местами
             a, b2 = [x for x in imgs if x][:2]
-            if a['face'] >= RING_FACE > b2['face']:
+            if a['face'] >= RING_FACE > b2['face'] and not b.get('own'):      # own — у каждой строки свой снимок (fx_cover_story): местами не меняем, пусть будет другой вид
                 a, b2 = b2, a
             if b2['face'] < RING_FACE:
                 return JSONResponse({'error': 'no_face', 'message': 'нет фото с лицом для круга'}, status_code=409)
@@ -1650,6 +1651,9 @@ async def cover(req: Request):
             imgs = [x for x in imgs if x]
     elif tpl == 'post':
         imgs = []
+    elif [x for x in (b.get('slots') or []) if isinstance(x, list) and x]:      # 29.12: «два фото», у каждой строки свои снимки — слева к первой, справа ко второй, без обмена
+        imgs = [x for x in await bg(cover_slots, [x for x in b['slots'] if isinstance(x, list)][:2], ep, avoid, None, bool(b.get('seen'))) if x]
+        imgs = imgs or await bg(cover_images, b.get('photos') or [], ep, None, avoid)
     else:
         imgs = await bg(cover_images, b.get('photos') or [], ep, b.get('pool') or None, avoid)
     pst = b.get('post') if isinstance(b.get('post'), dict) else {}
@@ -7649,7 +7653,7 @@ async def vertical_preset():
 
 
 # что умеет этот сервер монтажа — по /health видно, обновился ли он после правок (К5 может ждать нужную возможность)
-FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'cover_mix', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'skip_story', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
+FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cover_v2', 'cover_mix', 'cover_story', 'corner_cards', 'tidy_shots', 'pip_docs', 'pip_look', 'who_card', 'short_inserts', 'sub_fix', 'skip_story', 'media_photos', 'exit_fx', 'locator_map', 'post_card', 'file_check', 'chunk_cache', 'chunk_cuts', 'pdf',
             'light_stream', 'insert_frames', 'gaps', 'reuse_fetched', 'map3') + (('stinger',) if stinger is not None else ('stinger_missing',)) + \
            (('hop',) if (hop is not None and hop.ready()) else ('hop_missing',)) + (('smart_sound',) if mix is not None and np is not None else ()) + \
            (('progress',) if PROGRESS_ON else ()) + ('storage', 'trim_chunks', 'trim_fb', 'keyframes', 'voice') + (('multicam',) if multicam is not None else ('multicam_missing',)) + ('word_zoom',) + \

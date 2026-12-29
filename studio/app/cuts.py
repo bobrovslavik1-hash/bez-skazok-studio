@@ -84,6 +84,37 @@ def _early(ids: list, ws: str) -> dict:
         "WHERE workspace_id = %s AND platform = 'youtube_short' AND episode_id = ANY(%s) GROUP BY episode_id, item", (ws, ids))}
 
 
+def _norm(t) -> str:
+    import re
+    return ' '.join(re.findall(r'\w+', re.sub(r'\[\d+\]', ' ', str(t or '')).lower().replace('ё', 'е')))
+
+
+def about_main(shorts: list, first: str, second: str = '', opened: str = '') -> list:
+    """Какие нарезки — о главной новости дня (29.12, задача 100, тест «Первая нарезка — главная новость»): да / нет / None — не понять, по порядку shorts.
+    first, second — тексты двух первых сюжетов, opened — последние слова вступления: вступление отдельной главой — главный сюжет второй."""
+    a, end = _norm(first), _norm(opened)
+    i = a.find(end) if end else -1
+    alone = i >= 0 and len(a[i + len(end):].split()) < 40
+    n, text = (2, _norm(second)) if alone else (1, a)
+    out = []
+    for x in shorts or []:
+        x = x if isinstance(x, dict) else {}
+        k, w = _num(x.get('opinion_of')) or 0, _norm(x.get('start_anchor'))
+        out.append(True if x.get('main') else k == n if k else (w in text) if w and text else None)
+    return out
+
+
+def _mains(rows: list) -> dict:
+    """{выпуск: [нарезка short_1 — о главной новости?, short_2…]} — по сценарию выпуска."""
+    sid = {r['id']: str((r.get('meta') or {}).get('script_id') or r['id']) for r in rows}
+    if not sid:
+        return {}
+    got = {x['id']: about_main(x['shorts'], x['a'], x['b'], x['c']) for x in db.q(
+        "SELECT id, script->'shorts' AS shorts, script->'segments'->0->>'text' AS a, script->'segments'->1->>'text' AS b, script->>'cold_open_end' AS c "
+        "FROM k_episodes WHERE id = ANY(%s) AND jsonb_typeof(script->'shorts') = 'array'", (sorted(set(sid.values())),))}
+    return {e: got[s] for e, s in sid.items() if s in got}
+
+
 def for_episodes(rows: list, ws: str = config.WORKSPACE) -> dict:
     """{id выпуска: [нарезка, …]} для строк выпусков (id, meta). closed: True — закрыта, False — открыта, None — неизвестно."""
     ids = [r['id'] for r in rows]
@@ -93,7 +124,7 @@ def for_episodes(rows: list, ws: str = config.WORKSPACE) -> dict:
     own = {}
     for c in db.q('SELECT * FROM studio_stats_cuts WHERE workspace_id = %s AND episode_id = ANY(%s)', (ws, ids)):
         own[(c['episode_id'], c['item'])] = c
-    early, out = _early(ids, ws), {}
+    early, out, mains = _early(ids, ws), {}, _mains(rows)
     for r in rows:
         eid, m = r['id'], r.get('meta') or {}
         names = {str(s.get('name') or ''): s for s in (m.get('shorts') or []) if isinstance(s, dict)}
@@ -103,6 +134,8 @@ def for_episodes(rows: list, ws: str = config.WORKSPACE) -> dict:
             c, e, s = own.get((eid, k)), early.get((eid, k)), names.get(k) or {}
             x = {'episode_id': eid, 'item': k, 'video_id': (c or {}).get('video_id') or str(sh.get(k) or ''), 'title': (c or {}).get('title') or str(s.get('title') or ''),
                  'opinion': bool(s.get('opinion')), 'seconds': (c or {}).get('seconds'), 'src': 'now' if c else 'day1' if e else ''}
+            no = int(k[6:]) - 1 if k[:6] == 'short_' and k[6:].isdigit() else -1
+            x['main'] = mains[eid][no] if 0 <= no < len(mains.get(eid) or []) else None      # о главной новости дня (29.12)
             if c:
                 ex = c.get('extra') or {}
                 x.update(views=c['views'], likes=c['likes'], comments=c['comments'], closed=c['privacy'] != 'public' if c['privacy'] else None,

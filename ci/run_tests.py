@@ -42,6 +42,7 @@ STUDIO = [
     ('comments_check', 'pg', [[PY, T + 'comments_check.py']]),
     ('competitors_check', 'pg', [[PY, T + 'competitors_check.py']]),
     ('cover_rotation_check', 'pg', [[PY, T + 'cover_rotation_check.py']]),
+    ('cover_story_check', 'pg', [[PY, T + 'cover_story_check.py']]),   # 29.12 задача 100: фото обложки — из своей новости (coverphoto.py)
     ('funnel_check', 'pg', [[PY, T + 'funnel_check.py']]),
     ('live_check', 'pg', [[PY, T + 'live_check.py']]),
     ('memory_check', 'pg', [[PY, T + 'memory_check.py']]),
@@ -128,6 +129,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
     ('speech_check', None, [['node', N + 'speech_check.js', 'n8n/К9_Разбор_речи.js', K5, N + 'data_2026-12-01.json.gz']]),
     ('k3_select_retry_check', None, [['node', N + 'k3_select_retry_check.js']]),
     ('k3_no_repeat_check', None, [['node', N + 'no_repeat_check.js']]),   # 25.12 задача 85: «Без повторов и воды» в К3 (выключено — как раньше)
+    ('k3_short_main_check', None, [['node', N + 'short_main_check.js']]),   # 29.12 задача 100: первая нарезка — главная новость (К3)
     ('k3_len_test_check', None, [['node', N + 'len_test_check.js']]),   # 18.12 задача 66: тест длины и мысль дня в К3 («Конфиг», «Промпт сценария», «Разбор»)   # 18.12 задача 63: отбор вернул 1 сюжет — повтор и «⚠️ МАЛО»
     ('k3_compact_check', None, [['node', N + 'k3_compact_check.js']]),   # 22.12 задача 69: ответ сценария без пустых полей — тот же сценарий после разбора
     ('kn1_check', None, [['node', N + 'kn1_check.js']]),   # 18.12 задача 68: короткие новости, шаг 6 — КН1, сценарий 2:50 из сценария длинных

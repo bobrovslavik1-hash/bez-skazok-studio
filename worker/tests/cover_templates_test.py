@@ -90,6 +90,9 @@ assert [os.path.basename(x['path']) for x in got] == ['photo_1.jpg', 'photo_2.jp
 got = app.cover_slots([[flat]], EP)
 assert got[0] and got[0]['path'] == flat, 'нет живых — берём что есть'
 assert app.cover_slots([[]], EP) == [None]
+# 29.12 (задача 100): снимки уже смотрел Claude — ровное небо не «картинка с текстом», берём по порядку; фото с прошлой обложки всё равно пропускаем
+got = app.cover_slots([[flat, photos[1]], [photos[0], photos[2]]], EP, avoid=[h0], trust=True)
+assert [os.path.basename(x['path']) for x in got] == ['flat_text.png', 'photo_2.jpg'], [x and x['path'] for x in got]
 print('места для фото: ок')
 
 
@@ -174,6 +177,20 @@ async def main():
     im = Image.open((await app.cover(Req(dict(CASES['circle'], slots=[[dark2], [photos[4]]], lines=long2, preview='c4'))))['path']).convert('L')
     assert max(im.crop(zone).getdata()) < 110, 'круг: текст или круг заходят под длительность'
     print('круг: лицо на месте, без лица — 409, угол пустой')
+    # 29.12 (задача 100) «Фото обложки — из своей новости»: у «двух фото» снимок первой строки — слева, второй — справа, даже если лицо только слева;
+    # картинку с текстом меняем снимком своей же строки; у круга снимки строк местами не меняются — лица у второй строки нет, значит другой вид
+    two = dict(CASES['two_photos'], photos=[flat, photos[0]], slots=[[flat, photos[4]], [photos[0], photos[2]]], own=True, preview='own')
+    res = await app.cover(Req(two))
+    assert [os.path.basename(x) for x in res['used']] == ['photo_4.jpg', 'photo_0.jpg'] and res['faces'][0] > res['faces'][1], res
+    res = await app.cover(Req(dict(two, seen=True)))
+    assert [os.path.basename(x) for x in res['used']] == ['flat_text.png', 'photo_0.jpg'], res['used']
+    one = await app.cover(Req(dict(two, slots=[[photos[2]]], lines=['Строка один', 'Строка два'])))
+    assert [os.path.basename(x) for x in one['used']] == ['photo_2.jpg'], one['used']
+    lost = await app.cover(Req(dict(two, slots=[['/нет/такого.jpg'], ['/и/такого.jpg']], photos=[photos[1]])))
+    assert lost['photos'] == 1 and os.path.getsize(lost['path']) > 20000, lost
+    r = await app.cover(Req(dict(CASES['circle'], slots=[[photos[4]], [photos[0]]], own=True, preview='c5')))
+    assert getattr(r, 'status_code', 0) == 409, r
+    print('снимки своих строк: местами не меняются, чужие не подставляются')
     for name in ('two_photos', 'main', 'number'):   # v2 рисуется у всех трёх шаблонов с фото
         body = dict(CASES[name], v2=True, preview='v2_' + name)
         if name == 'two_photos':

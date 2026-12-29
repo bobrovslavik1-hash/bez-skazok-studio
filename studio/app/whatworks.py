@@ -176,6 +176,7 @@ def visible(eps: list) -> list:
 HIT_RE = re.compile(r'удар|ракет|дрон|беспилот|взрыв|обстрел|\bбь[её]т|атак|разбит', re.I)
 CALL_RE = re.compile(r'отсроч|\bброн[ьи]\b|\bтцк\b|мобилиз|призыв|повестк', re.I)
 TITLES = (('hit', 'удар, ракета, дрон'), ('call', 'мобилизация, отсрочки, бронь'), ('name', 'имя политика'), ('num', 'цифра'), ('ask', 'вопрос'), ('own', 'мнение ведущего'))
+MAIN = ('main', 'о главной новости дня')      # 29.12 (задача 100): тест «Первая нарезка — главная новость» — против двух других нарезок того же выпуска
 
 
 def title_marks(text: str, own: bool = False) -> dict:
@@ -183,6 +184,27 @@ def title_marks(text: str, own: bool = False) -> dict:
     from . import words
     t = re.sub(r'#\w+', '', str(text or ''))
     return {'hit': bool(HIT_RE.search(t)), 'call': bool(CALL_RE.search(t)), 'name': bool(words.persons(t)), 'num': bool(words.has_number(t)), 'ask': '?' in t, 'own': bool(own)}
+
+
+def main_stats(xs: list) -> dict | None:
+    """Нарезка о главной новости против остальных нарезок ТОГО ЖЕ выпуска: день у них один, поэтому тема дня сравнению не мешает. xs — нарезки с полями ep, main, v.
+    Случайность — перестановками внутри выпуска: «какая из трёх могла быть главной»."""
+    by: dict = {}
+    for x in xs:
+        if x.get('main') is not None and x.get('ep'):
+            by.setdefault(x['ep'], []).append(x)
+    eps = [ys for _e, ys in sorted(by.items()) if 0 < sum(bool(y['main']) for y in ys) < len(ys)]
+    if len(eps) < 4:
+        return None
+    logs = [([math.log(y['v'] + 1) for y in ys], [i for i, y in enumerate(ys) if y['main']]) for ys in eps]
+    gap = lambda ls, ix: statistics.fmean(ls[i] for i in ix) - statistics.fmean(v for i, v in enumerate(ls) if i not in ix)      # noqa: E731
+    d, rnd, hit = abs(statistics.fmean(gap(*x) for x in logs)), random.Random(f'main|{len(eps)}'), 0
+    for _ in range(PERM * 3):
+        hit += abs(statistics.fmean(gap(ls, rnd.sample(range(len(ls)), len(ix))) for ls, ix in logs)) >= d - 1e-9
+    a, b = [y['v'] for ys in eps for y in ys if y['main']], [y['v'] for ys in eps for y in ys if not y['main']]
+    p, n = (hit + 1) / (PERM * 3 + 1), len(eps)
+    return {'key': MAIN[0], 'name': MAIN[1], 'with': statistics.median(a), 'without': statistics.median(b), 'n_with': len(a), 'n_without': len(b), 'p': round(p, 4), 'episodes': n,
+            'better': sum(gap(*x) > 0 for x in logs), 'level': 'уверенно' if p <= .01 and n >= 10 else 'похоже' if p <= .05 and n >= 5 else 'пока непонятно'}
 
 
 def title_stats(xs: list) -> dict:
@@ -202,6 +224,7 @@ def title_stats(xs: list) -> dict:
         p, small = (hit + 1) / (PERM * 3 + 1), min(len(a), len(b))
         rows.append({'key': key, 'name': name, 'with': statistics.median(a), 'without': statistics.median(b), 'n_with': len(a), 'n_without': len(b), 'p': round(p, 4),
                      'level': 'уверенно' if p <= .01 and small >= 10 else 'похоже' if p <= .05 and small >= 5 else 'пока непонятно'})
+    rows += [r for r in [main_stats(xs)] if r]
     return {'rows': sorted(rows, key=lambda r: r['p']), 'n': len(xs)}
 
 
@@ -214,7 +237,7 @@ def titles(did: str, d0: dt.date, d1: dt.date, ws: str = config.WORKSPACE) -> di
         for c in cs:
             v, _l, _c, age = first.get((eid, c['item'])) or (0, 0, 0, 0)
             if (age or 0) >= 1200 and (v or 0) > cuts.CLOSED_MAX and c.get('title'):
-                xs.append({'v': v, 't': c['title'], 'own': c.get('opinion')})
+                xs.append({'v': v, 't': c['title'], 'own': c.get('opinion'), 'main': c.get('main'), 'ep': eid})
     return title_stats(xs)
 
 

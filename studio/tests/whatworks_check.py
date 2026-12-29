@@ -170,6 +170,28 @@ for i in range(6):
 tt = w.titles('news', T - dt.timedelta(days=59), T)
 check(tt['n'] == 17 and tt['rows'][0]['key'] == 'hit' and tt['rows'][0]['n_with'] == 6 and tt['rows'][0]['level'] == 'похоже', 'из базы: первые сутки, закрытая — не в счёт', tt)
 check(w.build('news', fresh=True)['titles'] == tt and w.titles('short_day', T - dt.timedelta(days=59), T) == {'rows': [], 'n': 0}, 'в общей таблице; у коротких нарезок нет')
+# ---------- 29.12, задача 100: нарезка о главной новости против двух других того же выпуска ----------
+from app import cuts  # noqa: E402
+FIRST = 'Мост снова под ударом. [1] Ещё в выпуске: бронь и паспорта. Всё по порядку, начинаем с моста. Агентство пишет: мост атаковали ночью, движение остановили. [2] ' + 'Дальше подробности удара. ' * 20
+am = cuts.about_main([{'start_anchor': 'Агентство пишет: мост атаковали'}, {'start_anchor': 'Правительство меняет бронь'}, {'opinion_of': 1}, {'opinion_of': 3}, {'main': True}, {}, None], FIRST, 'Правительство меняет бронь с 1 января', 'начинаем с моста')
+check(am == [True, False, True, False, True, None, None], 'главная новость — по началу куска или номеру мнения', am)
+am = cuts.about_main([{'start_anchor': 'Агентство пишет: мост'}, {'opinion_of': 2}, {'opinion_of': 1}], 'Коротко о дне. Всё по порядку, начинаем с моста.', 'Агентство пишет: мост атаковали ночью', 'начинаем с моста')
+check(am == [True, True, False], 'вступление отдельной главой — главный сюжет второй', am)
+check(cuts.about_main([{'start_anchor': 'Агентство пишет'}], '', '', '') == [None] and cuts.about_main(None, 'а') == [], 'нет текста — не гадаем')
+R_ = random.Random(3)
+day = [R_.uniform(200, 9000) for _ in range(20)]      # выпуски разные в десятки раз — на сравнение внутри выпуска это не влияет
+xs = [{'ep': f'e{i}', 'v': int(v * (1.7 if k == 0 else 1) * R_.uniform(.7, 1.4)), 't': 'Заголовок', 'main': k == 0} for i, v in enumerate(day) for k in range(3)]
+ms_ = w.main_stats(xs)
+check(ms_['level'] == 'уверенно' and ms_['episodes'] == 20 and ms_['better'] >= 15 and ms_['with'] > ms_['without'], 'в 1,7 раза больше — видно за 20 выпусков, хотя дни разные', ms_)
+flat_ = w.main_stats([dict(x, v=int(day[int(x['ep'][1:])] * R_.uniform(.7, 1.4))) for x in xs])
+check(flat_['level'] == 'пока непонятно', 'разницы нет — так и сказано', flat_)
+check(w.main_stats(xs[:9]) is None and w.main_stats([dict(x, main=None) for x in xs]) is None and w.main_stats([dict(x, main=True) for x in xs]) is None, 'трёх выпусков мало; не с чем сравнить — строки нет')
+for i in range(6):
+    db.x('UPDATE k_episodes SET script = %s WHERE id = %s', (Jsonb({'cold_open_end': 'начинаем с моста', 'segments': [{'heading': 'Мост', 'text': FIRST}, {'heading': 'Бронь', 'text': 'Правительство меняет бронь'}],
+                                                                   'shorts': [{'start_anchor': 'Агентство пишет: мост'}, {'start_anchor': 'Правительство меняет'}, {'opinion_of': 2}]}), f'ww-{i}'))
+tm = {x['key']: x for x in w.titles('news', T - dt.timedelta(days=59), T)['rows']}
+check(tm['main']['n_with'] == 6 and tm['main']['better'] == 6 and tm['main']['level'] == 'похоже' and tm['main']['name'] == 'о главной новости дня', 'из базы — строкой в «Что заходит»', tm.get('main'))
+db.x("UPDATE k_episodes SET script = '{}' WHERE id LIKE 'ww-_'")
 pk = monthpack.build('news', T.strftime('%Y-%m'))
 check('titles' in pk['whatworks'] and 'see' in pk['whatworks'], 'заголовки и «какую разницу видно» — и в месячном пакете')
 cd_ = {e['id']: e.get('cut_d1_views') for e in monthpack.build('news', T.strftime('%Y-%m'))['episodes']}

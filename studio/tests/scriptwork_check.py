@@ -48,17 +48,22 @@ fix = E3[-1]
 TG = [e for e in json.loads((ROOT / 'n8n' / 'Сообщения_правки_26.12.json').read_text('utf-8'))['К3']['edits'] if e['field'] == 'parameters.jsCode']      # «Лист фактов» целыми пунктами (задача 87)
 
 
-def dressed(code):
+NEW = json.loads((ROOT / 'n8n' / 'К3_правки_29.12.json').read_text('utf-8'))['К3']['edits']      # «Первая нарезка — главная новость» (задача 100)
+
+
+def dressed(name, code):
     """Код живого узла со всеми правками из файлов; уже внесённая в n8n — второй раз не накладывается."""
-    for e in [fix] + TG:
+    for e in ([fix] + TG if name == 'Разбор сценария' else []) + [e for e in NEW if e['node'] == name]:
         code = code if e['new'] in code else code.replace(e['old'], e['new'])
     return code
 
 
-check(all(live[n]['parameters']['jsCode'].strip() == repo[n].strip() for n in JS if n != 'Разбор сценария')
-      and dressed(live['Разбор сценария']['parameters']['jsCode']).strip() == repo['Разбор сценария'].strip(), 'узлы репозитория = живой процесс К3 (с правками из файлов)')
-check(all((S.DIR / ('К3_' + n.replace(' ', '_') + '.sql')).read_text('utf-8').strip() == live[n]['parameters']['query'].strip() for n in SQLS), 'запросы к базе = живой процесс К3',
-      [n for n in SQLS if (S.DIR / ('К3_' + n.replace(' ', '_') + '.sql')).read_text('utf-8').strip() != live[n]['parameters']['query'].strip()])
+check(all(dressed(n, live[n]['parameters']['jsCode']).strip() == repo[n].strip() for n in JS), 'узлы репозитория = живой процесс К3 (с правками из файлов)',
+      [n for n in JS if dressed(n, live[n]['parameters']['jsCode']).strip() != repo[n].strip()])
+check((ROOT / 'studio' / 'app' / 'n8n_edits' / 'k3_2912.json').read_text('utf-8') == (ROOT / 'n8n' / 'К3_правки_29.12.json').read_text('utf-8'), 'файл правок 29.12 в Студии = файл в репозитории')
+sql = {n: (S.DIR / ('К3_' + n.replace(' ', '_') + '.sql')).read_text('utf-8').strip() for n in SQLS}
+check(all(sql[n] == dressed(n, live[n]['parameters']['query']).strip() for n in SQLS), 'запросы к базе = живой процесс К3 (с правками из файлов)',
+      [n for n in SQLS if sql[n] != dressed(n, live[n]['parameters']['query']).strip()])
 
 # ---------- данные: материалы 8.12, паспорта прошлых выпусков, ответ модели — настоящий сценарий 18.12 ----------
 FX = json.load(gzip.open(ROOT / 'n8n' / 'tests' / 'memory_0812.json.gz'))

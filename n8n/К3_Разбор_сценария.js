@@ -116,6 +116,41 @@ try {
     return out;
   });
   if (fixed.length) shortsNote = '\n✂️ Шортс ' + fixed.join('; ');
+  // 29.12 «Первая нарезка — главная новость» (fx_short_main, задача 100, тест на 20 выпусков): shorts[0] — из первого сюжета, после вступления. Модель поставила такой не первым —
+  // переставляем; не дала или залезла во вступление — берём начало сюжета сами, место уступает последний шортс из текста (мнение среди остальных остаётся). Сбой — шортсы как были
+  if ($('Промпт сценария').first().json.short_main === true) {
+    const was = s.shorts, noteWas = shortsNote;
+    try {
+      const last = (w) => { let k = w; while (k + 1 < flat.length && tSeg[wTok[k + 1]] === tSeg[wTok[w]]) k++; return k; };
+      const co = nw(s.cold_open_end), cp = seek(co, 0);
+      let from = cp >= 0 && cp < 260 ? cp + co.length : 0;
+      if (!from) for (let w = 50; w < Math.min(130, flat.length); w++) if (isEnd(w)) { from = w + 1; break; }   // конца вступления модель не назвала — первый конец фразы после ≈50 слов
+      if (from < flat.length && last(from) - from < 40) from = last(from) + 1;   // вступление — отдельной главой: главный сюжет — следующий
+      if (from < flat.length) {
+        const mi = tSeg[wTok[from]], end = last(from);
+        const at = (sh) => { const p = seek(nw(sh && sh.start_anchor), 0); return p >= from && p <= end; };
+        let k = s.shorts.findIndex(sh => sh && !(Number(sh.opinion_of) >= 1) && at(sh));
+        if (k < 0) k = s.shorts.findIndex(sh => sh && Number(sh.opinion_of) === mi + 1);
+        if (k >= 0) s.shorts = [Object.assign({}, s.shorts[k], { main: true }), ...s.shorts.filter((_, i) => i !== k)];
+        else {
+          let e = -1;
+          for (let w = Math.min(from + 140, end); w >= from + 60; w--) if (isEnd(w)) { e = w; break; }
+          if (e < 0) for (let w = Math.min(from + 200, end); w >= from + 30; w--) if (isEnd(w)) { e = w; break; }
+          if (e < 0) e = Math.min(from + 110, end);
+          const own = { title: String((segs[mi] && segs[mi].heading) || s.title || '').trim().slice(0, 90), start_anchor: verb(from, Math.min(e, from + 5)), end_anchor: verb(Math.max(from, e - 5), e), main: true, main_auto: true };
+          const rest = s.shorts.slice(), max = Math.max(1, Number(c.shorts) || 3);
+          const text = (sh) => !(sh && Number(sh.opinion_of) >= 1);
+          while (rest.length >= max) {
+            const weak = rest.findIndex(sh => text(sh) && seek(nw(sh && sh.start_anchor), 0) < from);   // на вылет первым: начала нет в тексте (-1) или шортс из вступления — в нём «меню» выпуска
+            const tail = rest.map(text).lastIndexOf(true);
+            rest.splice(weak >= 0 ? weak : tail >= 0 ? tail : rest.length - 1, 1);
+          }
+          s.shorts = [own, ...rest];
+        }
+        shortsNote += '\n✂️ 1-я нарезка — о главной новости' + (s.shorts[0].main_auto ? ' (кусок выбрал сам: в сценарии его не было)' : '') + '. Тест на 20 выпусков';
+      }
+    } catch (e) { s.shorts = was; shortsNote = noteWas; }
+  }
 } catch (e) { shortsNote = ''; }
 // 08.12 «Память выпусков» / «Второй эшелон»: что решил отбор — в сценарий (Студия: паспорт выпуска, карточка, подсказка обложке)
 let memNote = '';

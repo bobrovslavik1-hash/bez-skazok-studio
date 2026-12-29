@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import config, db, memory
+from . import config, coverphoto, db, memory
 from .flow import runs as flow   # процесс ведёт n8n или Студия — решает движок (23.12, задача 80)
 
 log = logging.getLogger('studio.cover')
@@ -562,6 +562,8 @@ def choose(r: dict, d: dict) -> dict:
     tired = [str(t) for t in (mem.get('fatigue') or []) if t] + \
         [str(x.get('title')) for x in (mem.get('stories') or []) if isinstance(x, dict) and x.get('fat') and x.get('title')]
     cand = variants(r, d, p, ins, cands)
+    if coverphoto.on(d):   # 29.12: снимок к строке — только из её сюжета (fx_cover_story)
+        cand = coverphoto.dress(cand, r, _script(r))
     return {'order': mix_order(r, cand, hist, tired) if mix else order(r, cand, hist, tired, v2_on(d)), 'hist': hist, 'plan': p, 'cands': cands,
             'ins': ins, 'v2': v2_on(d), 'mix': mix}
 
@@ -583,7 +585,14 @@ def _body(r: dict, d: dict, c: dict, ch: dict, sh: int, b64: bool = False, previ
             'avoid': [h for x in ch['hist'][:3] for h in x['hashes']], 'shift': sh}
     if ch.get('v2'):   # 18.12: сервер рисует крупнее и оставляет пустым правый нижний угол (длительность ролика на YouTube)
         body['v2'] = True
-    if tpl == 'two_photos':
+    if c.get('stories'):   # 29.12, «Фото обложки — из своей новости»: own — снимки строк местами не менять; seen — их уже смотрел Claude, брать по порядку
+        body.update(own=True, **({} if c.get('blind') else {'seen': True}))
+    if tpl == 'two_photos' and c.get('pair'):     # слева — к первой строке, справа — ко второй; чужими сервер их не меняет
+        ps = [x[sh % len(x):] + x[:sh % len(x)] for x in c['pair']]
+        body.update(photos=[x[0] for x in ps], lines=ln[:2], quote=ch['plan']['quote'] if c.get('src') == 'code' else '')
+        if worker_templates('cover_story'):       # сервер монтажа постарше мест у «двух фото» не знает — берёт первые снимки
+            body['slots'] = ps
+    elif tpl == 'two_photos':
         p = _plan(r, sh) if sh else ch['plan']
         ph = p['photos'] if sh else ([by_m[m] for m in (c.get('photos') or []) if m in by_m] or p['photos'])
         body.update(photos=[x['path'] for x in ph], lines=ln[:2], quote=ch['plan']['quote'] if c.get('src') == 'code' else '')
@@ -673,8 +682,11 @@ def _render_rot(r: dict, d: dict, old: dict, sh: int, step, actor: str, b64: boo
                'bytes': res.get('bytes'), 'yt': old.get('yt') or {}, 'picked': bool(res.get('used')), 'skipped': errs[:6],
                'faces': [x for x in (res.get('faces') or []) if isinstance(x, (int, float))][:3] if isinstance(res.get('faces'), list) else None,
                'order': [x['template'] for x in od][:8], 'alts': []}
+        if c.get('stories'):   # 29.12: о каких сюжетах строки и что на снимках — для страницы выпуска и разбора
+            cov.update(stories=c['stories'], shots=coverphoto.used(r, res.get('used') or [x[sh % len(x)] for x in c.get('pair') or []]))
         db.x("UPDATE k_episodes SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('cover', %s::jsonb), updated_at = now() WHERE id = %s",
              (json.dumps(cov, ensure_ascii=False), r['id']))
+        coverphoto.sign(r['id'], cov.get('shots'))
         db.audit(actor, 'cover_render', {'id': r['id'], 'template': tpl, 'color': cov['color'], 'step': j, 'shift': sh}, ws)
         if b64:
             cov['b64'] = res.get('b64') or ''
@@ -693,6 +705,8 @@ def preview(eid: str, template: str = '', lines: list | None = None, marker: str
     if template and not worker_templates():
         raise CoverError('Сервер монтажа ещё не обновился (нет cover_templates) — подожди, пока он освободится')
     d = _dir(r, ws)
+    if template == 'story':   # 29.12: что нашлось к строкам — «Фото обложки — из своей новости», ничего не меняя
+        return coverphoto.rehearse(r, d, lines, ws)
     ch = choose(r, d)
     info = {'order': [{'template': c['template'], 'name': TEMPLATES[c['template']]['name'], 'level': c.get('level'), 'src': c.get('src'),
                        'lines': c.get('lines'), 'topic': c.get('topic')} for c in ch['order']],
@@ -752,6 +766,7 @@ def render(eid: str, ws: str = config.WORKSPACE, actor: str = 'auto', shift: int
     """Нарисовать обложку (сервер монтажа). shift=None — как в прошлый раз (или 0); число — «Другие фото».
     step — «Другой шаблон» (номер в порядке ротации); None — как в прошлый раз. Ротация — если у направления включено
     «Обложка: разные шаблоны»; иначе как раньше: «два фото со швом» цвета канала."""
+    coverphoto.prepare(eid, ws)   # 29.12: снимки к сюжетам строк (fx_cover_story); выключено или уже есть — сразу дальше
     with _lock:
         r = _ep(eid)
         meta = r.get('meta') or {}
@@ -888,7 +903,7 @@ def view(r: dict, ws: str = config.WORKSPACE) -> dict:
             'rotation': rotation_on(_dir(r, ws)), 'template': tpl if cov.get('at') else '', 'template_name': TEMPLATES[tpl]['name'],
             'color': cov.get('color') or '', 'color_name': COLORS.get(cov.get('color') or '', ('', ''))[1], 'lines': cov.get('lines') or [],
             'labels': TEMPLATES[tpl]['labels'], 'n': int(cov.get('n') or 0), 'alts': cov.get('alts') or [],
-            'uses_photos': tpl in ('two_photos', 'main', 'number', 'quote', 'three', 'face', 'wide', 'circle', 'half')}
+            'shots': cov.get('shots') or [], 'uses_photos': tpl in ('two_photos', 'main', 'number', 'quote', 'three', 'face', 'wide', 'circle', 'half')}
 
 
 def loop() -> None:

@@ -509,7 +509,8 @@ async def cover_preview(episode_id: str, template: str = '', lines: str = '', ma
     С template (two_photos, main, three, number, quote, post, map, face, wide, circle, half) — превью картинкой 640×360; обложка выпуска НЕ меняется.
     Свой вариант: lines — строки через «|», marker — номер вставки (для number, quote, post, map), photos — номера снимков через
     запятую; проверяется так же, как вариант Claude (цифра и цитата — только из выпуска). color — red, yellow, orange, blue, cyan,
-    violet, white."""
+    violet, white. template='story' (29.12) — репетиция «Фото обложки — из своей новости»: какие снимки нашлись к строкам обложки (или к своим lines) и
+    как это выглядит; выпуск не меняется, ≈ 3 цента."""
     ln = [x.strip() for x in lines.split('|')] if lines.strip() else None
     ph = [x.strip() for x in photos.split(',') if x.strip()] if photos.strip() else None
     try:

@@ -560,6 +560,13 @@ UPDATE studio_directions SET fx_cover_mix = 'FALSE' WHERE fx_cover_mix IS NULL;
 UPDATE studio_directions SET fx_cover_mix = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_mix_2912');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_mix_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 29.12, задача 100 «Фото обложки — из своей новости» (Алекс 29.12: «если написано про дроны… чтобы про дроны… про вора — про вора»): поверх «Обложки v2»
+-- снимок к каждой строке — только из её сюжета, живого нет — той же новости из ленты или архива, Claude смотрит сами снимки (coverphoto.py). Вкл. у новостей один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_cover_story TEXT;
+UPDATE studio_directions SET fx_cover_story = 'FALSE' WHERE fx_cover_story IS NULL;
+UPDATE studio_directions SET fx_cover_story = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_cover_story_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_cover_story_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 29.12, задача 98 «Длинный выпуск открывается сам» (Алекс 29.12: «чтобы он сразу постился, чтобы я не заходил каждый раз… а шорты так пусть
 -- и будут»): К6 грузит закрытым, ставит обложку и субтитры и в конце сам открывает длинный; нарезки остаются закрытыми. Вкл. у новостей один раз
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_yt_open_long TEXT;
@@ -825,6 +832,16 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_script_py TEXT NOT NUL
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_no_repeat TEXT NOT NULL DEFAULT 'FALSE';
 -- 25.12 (задача 85) «Открывать событием»: первый сюжет — событие с последствиями, сводка ударов — второй (К3). Выключено: включает Алекс
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_open_event TEXT NOT NULL DEFAULT 'FALSE';
+-- 29.12 (задача 100, «да» Алекса: «первая идёт самая сильная новость дня. Согласен»): включено у новостей один раз; выключит человек — само не вернётся
+UPDATE studio_directions SET fx_open_event = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_open_event_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_open_event_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 29.12 (задача 100) «Первая нарезка — главная новость»: из трёх нарезок длинного первая — из первого сюжета, две другие Claude выбирает как раньше (К3).
+-- Тест Алекса на 20 выпусков, запись — в журнале экспериментов: включено у новостей один раз
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_short_main TEXT NOT NULL DEFAULT 'FALSE';
+UPDATE studio_directions SET fx_short_main = 'TRUE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_short_main_2912');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_short_main_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
 -- 27.12 (задача 91) «Перелёт»: планета вместо «Радара» — в начале выпуска и между темами (сервер монтажа, worker/hop.py). «Да» Алекса 27.12 — на длинные

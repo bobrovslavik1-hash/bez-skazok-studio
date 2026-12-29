@@ -44,6 +44,12 @@ COVER_V2_RULE = (
     'или лицо того, о ком она; 2-й — лицо узнаваемого человека из 2-й темы (Зеленский, Трамп, Путин, министр, генерал…), если по фразе ведущего '
     'видно, что на снимке он, иначе живой кадр 2-й темы. Снимок — к своей строке (смотри фразу, к которой он стоит). Нельзя: скриншоты '
     'статей, картинки с текстом, флаги, логотипы, документы, карты.\n')
+# 29.12 «Фото обложки — из своей новости» (fx_cover_story, задача 100): к каждой строке — номер её сюжета; снимки Студия берёт только из него (coverphoto.py)
+COVER_STORY_RULE = (
+    '  · stories — номера сюжетов из списка СЮЖЕТЫ: [о каком 1-я строка, о каком 2-я]. Снимок к строке будет только из этого сюжета, поэтому номер — точно того, о котором она. '
+    'И photos — только снимки своего сюжета; живого в нём нет — вместо номера пустая строка: Студия найдёт фото этой новости сама.\n')
+# 29.12 «Открывать событием» (fx_open_event): выпуск начинается с самой сильной новости дня — о ней и обложка
+COVER_OPEN_RULE = '  · Выпуск открывает главная новость дня — сюжет №1. 1-я строка обложки — о нём, 2-я — о самой сильной теме из остальных.\n'
 LIM = {'yt_title': 100, 'yt_desc': 3000, 'short_title': 90, 'short_desc': 600, 'tiktok': 1500, 'fb': 3000,
        'th_post': 500, 'th_posts': 8, 'tags': 5, 'tg': 800, 'cover_line': 34, 'cover_quote': 70}   # tg — чтобы к подписи (до 1024) влезли заголовок, ссылка и хэштеги
 TG_LINKS = ('auto', 'youtube', 'facebook', 'none')
@@ -148,10 +154,10 @@ def shorts(meta: dict, script: dict) -> list:
                 k = int(n.group(1)) - 1 if n else i
                 m = sc[k] if 0 <= k < len(sc) else {}
             out.append({'name': str(x['name']), 'title': str(x.get('title') or m.get('title') or ''),
-                        'text': str(x.get('text') or '') or _between(script, m)})
+                        'text': str(x.get('text') or '') or _between(script, m), 'main': bool(m.get('main'))})   # main — о главной новости дня (29.12, fx_short_main)
     else:
         for i, s in enumerate(sc):
-            out.append({'name': f'short_{i + 1}', 'title': str(s.get('title') or ''), 'text': _between(script, s)})
+            out.append({'name': f'short_{i + 1}', 'title': str(s.get('title') or ''), 'text': _between(script, s), 'main': bool(s.get('main'))})
     return out
 
 
@@ -230,6 +236,9 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
     from . import cover
     rot = cover.rotation_on(d)
     v2 = rot and cover.v2_on(d)   # 18.12 «Обложка v2» — поверх ротации (без неё — прежняя просьба, слово в слово)
+    from . import coverphoto
+    story = v2 and coverphoto.on(d) and bool(script.get('segments'))   # 29.12: выключено — просьба прежняя, слово в слово
+    first = v2 and str(d.get('fx_open_event') or 'FALSE').upper() == 'TRUE'
     rot_rule, rot_parts, rot_json = '', [], ''
     if rot:
         ins = cover.inserts(r)
@@ -292,7 +301,7 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
            f'- threads — цепочка из {n} постов, каждый до 450 знаков. 1-й — заход: главное за день и зачем читать дальше '
            '(к нему прикрепится ссылка на видео). Дальше — по посту на сюжет: факт из выпуска и короткий вывод ведущего '
            '(«на мой взгляд…»). Последний — короткий итог и приглашение посмотреть выпуск.\n')
-        + (COVER_V2_RULE if v2 else
+        + (COVER_V2_RULE + (COVER_STORY_RULE if story else '') + (COVER_OPEN_RULE if first else '') if v2 else
            '- cover — обложка YouTube, крупный текст поверх фото: lines — 2 строки по 2–4 слова (до 26 знаков каждая): '
            '1-я — главная тема выпуска, 2-я — вторая по силе. Цепко, как заголовок на первой полосе, но честно: только то, что есть в выпуске. '
            'Обычным регистром, без кавычек и точки в конце (заглавными их сделает обложка). photos — номера 1–2 снимков из списка '
@@ -304,12 +313,14 @@ def _prompt(r: dict, meta: dict, script: dict, d: dict, sh: list) -> tuple:
         '{"youtube":{"title":"","description":"","hashtags":["#…"]},'
         '"shorts":[{"name":"short_1","title":"","description":"","tiktok":"","hashtags":["#…"]}],'
         '"facebook":{"text":""},"telegram":{"text":""},"threads":["…"],'
-        '"cover":{"lines":["",""],"photos":["номер"]' + rot_json + '}}')
+        '"cover":{"lines":["",""],"photos":["номер"]' + (',"stories":[1,2]' if story else '') + rot_json + '}}')
     parts = ['НАЗВАНИЕ ВЫПУСКА: ' + str(script.get('yt_title') or script.get('title') or r['id'])]
     if script.get('yt_description'):
         parts.append('ЧЕРНОВИК ОПИСАНИЯ ОТ СЦЕНАРИСТА:\n' + str(script['yt_description']))
     heads = [str(c.get('heading') or '') for c in (script.get('chapters') or []) if isinstance(c, dict) and c.get('heading')]
-    if heads:
+    if story:
+        parts.append('СЮЖЕТЫ (номер — о чём):\n' + '\n'.join(f"{i}. {str(g.get('heading') or 'без заголовка')}" for i, g in enumerate(script['segments'], 1) if isinstance(g, dict)))
+    elif heads:
         parts.append('СЮЖЕТЫ:\n' + '\n'.join('- ' + h for h in heads))
     segs = _plain(script)
     if segs:
@@ -414,6 +425,9 @@ def _norm(raw: dict, sh: list) -> dict:
     out['cover'] = {'lines': [x for x in (_s(v, LIM['cover_line']).strip('«»"., ') for v in (cv.get('lines') or [])[:2]) if x],
                     'quote': _s(cv.get('quote'), LIM['cover_quote']).strip('«»" '),
                     'photos': [str(m).strip() for m in (cv.get('photos') or []) if str(m).strip()][:2]}
+    st = [int(x) if str(x).strip().isdigit() else 0 for x in (cv.get('stories') if isinstance(cv.get('stories'), list) else [])[:2]]
+    if any(st):   # 29.12: о каких сюжетах строки (coverphoto.py)
+        out['cover']['stories'] = st
     # 08.12, ротация шаблонов: варианты Claude под разные шаблоны (проверяет и выбирает cover.py) и правки человека по шаблонам
     vs = []
     for v in (cv.get('variants') if isinstance(cv.get('variants'), list) else [])[:4]:
@@ -489,7 +503,7 @@ def save(eid: str, data: dict, actor: str = 'owner', ws: str = config.WORKSPACE)
             merged['cover'].update(lines=lines[:2], quote=str(data['cover'].get('quote', ocv.get('quote')) or ''))
     elif isinstance(data.get('cover'), dict) and 'photos' not in data['cover']:
         merged['cover'] = dict(data['cover'], photos=ocv.get('photos') or [], variants=ocv.get('variants') or [],
-                               edits=ocv.get('edits') or {})
+                               edits=ocv.get('edits') or {}, stories=ocv.get('stories') or [])
     tgx = merged.get('telegram') if isinstance(merged.get('telegram'), dict) else {}
     if len(str(tgx.get('text') or '').strip()) > LIM['tg']:
         raise ValueError(f'Telegram: текст длиннее {LIM["tg"]} знаков — к нему ещё добавятся заголовок, ссылка и хэштеги')
@@ -530,7 +544,7 @@ def view(eid: str, ws: str = config.WORKSPACE) -> dict:
                      'chat': (tg.get('chat') or {}).get('title') or (tg.get('chat') or {}).get('username') or '',
                      'links': {'youtube': bool(lk['youtube']), 'youtube_open': lk['youtube_open'], 'facebook': bool(lk['facebook'])},
                      'auto': 'youtube' if lk['youtube'] and lk['youtube_open'] else 'facebook' if lk['facebook'] else 'none'},
-        'shorts': [{'name': s['name'], 'title': s['title'], 'file': s['name'] in files} for s in sh],
+        'shorts': [{'name': s['name'], 'title': s['title'], 'file': s['name'] in files, 'main': s.get('main', False)} for s in sh],
         'cover': _cover_view(r, ws),
         'all': _all_view(r, ws),   # кнопка «Опубликовать везде» под видео (04.12)
         'can_write': bool(script.get('segments') or meta.get('final_url')),
