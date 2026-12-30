@@ -144,6 +144,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
+    'geo_cues_test',   # 30.12 задача 101: место на карте по названию, строка субтитров не висит
     'first40_test', 'head_level_test',   # 29.12 задача 101: картинка и голос с первой секунды, ровная громкость начала
     'cta_time_test',   # 29.12 задача 100: плашка «подпишись» — на третьей минуте длинного
     'file_check_test', 'keyframes_test', 'voice_test', 'word_zoom_test', 'keyguard_test', 'chunk_cache_test',
@@ -198,7 +199,7 @@ LONG = {'final_look_test': 100, 'fast_short_test': 60, 'lips_test': 65, 'long_sy
         'vertical_intro_test': 191, 'chunk_cuts_test': 189, 'progress_test': 185, 'hop_frames_test': 172, 'sceny_test': 142, 'short_look_test': 130,
         'steps_test': 96, 'live_video_test': 95, 'vertical_sync_test': 89, 'vertical_test': 72, 'vertical_tail_test': 65, 'vertical_bleep_test': 61,
         'vertical_phone_test': 56, 'vertical_sound_test': 46, 'cover_templates_test': 46, 'ins_look_test': 40, 'plan_ear_test': 37, 'corner_layout_test': 35,
-        'audio_master_test': 27, 'head_level_test': 60, 'first40_test': 40}
+        'audio_master_test': 27, 'head_level_test': 60, 'first40_test': 40, 'geo_cues_test': 3}
 
 
 def share(items, k, n):
