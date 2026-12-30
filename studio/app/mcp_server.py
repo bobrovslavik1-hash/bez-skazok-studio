@@ -846,6 +846,20 @@ async def what_works(direction: str = 'news', days: int = 60) -> dict:
 
 
 @mcp.tool()
+async def twenty_tool(action: str = 'get', direction: str = 'news', n: int = 0, text: str = '') -> dict:
+    """«20 выпусков» (29.12, задача 99; twenty.py): длинные выпуски двадцатками по порядку выхода. action: get — двадцатка n (0 — последняя полная): восемь чисел
+    (chg — против прошлой двадцатки), who — кто что принёс, minute — первая минута против просмотров за неделю, open — событие против сводки ударов, halves — первые
+    десять против вторых, cuts — шортсы из длинных, eps — все выпуски, text — выводы словами. save — записать выводы двадцатки n; text — JSON:
+    {"title", "at": "2026-12-29", "items": [{"fact": цифра словами, "means": что значит, "do": что делаем, "level": уверенно | похоже | пока непонятно}],
+    "now": [{"text", "who": "Студия" | "Алекс, один раз"}] — что меняем, "test": [что проверяем опытом], "unknown": чего не видно}. Обычным языком: это читает Алекс;
+    ежедневных дел ему не давать. Пустые items — убрать выводы."""
+    from . import twenty
+    if action == 'save':
+        return await _run(twenty.save, direction or 'news', n, text)
+    return await _run(twenty.page, direction or 'news', n, 'main', True)
+
+
+@mcp.tool()
 async def month_pack(direction: str = 'news', month: str = '', detail: bool = False, fmt: str = 'json') -> dict:
     """Месячный пакет для месячного разбора (10.12, этап 4; инструкция — docs/МЕСЯЧНЫЙ_РАЗБОР.md). month — '2026-12'; пусто — прошлый
     месяц, если сегодня 1–7 число, иначе текущий. Числа считает код: выпуски месяца (числа на 1/7/30 день по площадкам, CTR 1-й недели,

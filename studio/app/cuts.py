@@ -139,7 +139,7 @@ def for_episodes(rows: list, ws: str = config.WORKSPACE) -> dict:
             if c:
                 ex = c.get('extra') or {}
                 x.update(views=c['views'], likes=c['likes'], comments=c['comments'], closed=c['privacy'] != 'public' if c['privacy'] else None,
-                         avg_pct=ex.get('avg_pct'), subs=ex.get('subs'), shares=ex.get('shares'))
+                         avg_pct=ex.get('avg_pct'), subs=ex.get('subs'), shares=ex.get('shares'), watch_min=ex.get('watch_min'))
             elif e:
                 x.update(views=e[0], likes=e[1], comments=e[2], closed=(e[0] or 0) <= CLOSED_MAX if (e[3] or 0) >= 1200 else None)
             else:

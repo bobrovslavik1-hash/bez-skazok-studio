@@ -270,6 +270,13 @@ def mainstats_page(direction: str = 'news', days: int = 30, month: str = '', use
     return _src_errors(mainstats.month, direction or 'news', month, ws) if month else _src_errors(mainstats.page, direction or 'news', days, ws)
 
 
+@app.get('/api/twenty')
+def twenty_page(direction: str = 'news', n: int = 0, user=Depends(auth.current_user)):
+    """(29.12, задача 99) «20 выпусков»: длинные выпуски двадцатками по порядку выхода — числа и выводы. n — номер двадцатки, 0 — последняя полная."""
+    from . import twenty
+    return _src_errors(twenty.page, direction or 'news', n, user['workspace_id'])
+
+
 @app.get('/api/stats/{did}')
 def stats_direction(did: str, user=Depends(auth.current_user)):
     """Выпуски направления с числами по площадкам."""
