@@ -269,7 +269,8 @@ def _exp_out(r: dict) -> dict:
 
 # 18.12 (задача 66): эксперименты, в которых вариант выпуска ставит сам конвейер — метки «вариант / база» по полю сценария записи
 # (К3 «Разбор сценария» пишет script.len_variant при «Тесте длины»). Ручная метка (experiment_mark) не перезаписывается.
-AUTO_ARMS = {'len1215': ('len_variant', {'short': 'test', 'long': 'base'})}
+AUTO_ARMS = {'len1215': ('len_variant', {'short': 'test', 'long': 'base'}), 'len-week': ('len_variant', {'short': 'test', 'long': 'base'}),      # 30.12: с 4 января — по понедельникам и средам
+             'open-ab': ('open_style', {'b': 'test', 'a': 'base'})}      # 30.12 (задача 101): начало по образцу Б против А
 
 
 def auto_marks(rows: list, ws: str = config.WORKSPACE) -> int:

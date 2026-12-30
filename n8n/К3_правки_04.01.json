@@ -1,0 +1,22 @@
+{
+ "about": "К3 «Сценарий» 30.12 вечером (задача 101, пункт 9, «да» Алекса 29.12) — ПОВЕРХ k3_3012.json: с 4 января длинный по понедельникам и средам короче (готовый ролик 10–12 минут), в остальные дни обычный. Тот же переключатель fx_len_test, только вариант — по дню недели, а не через выпуск. Внести: n8n_edit_node(К3, «Направления», «__file__», «k3_0401.json»), сначала old «dry». Откат — выключить переключатель.",
+ "К3": {
+  "id": "3EI9DdyKU9o7XyfK",
+  "edits": [
+   {
+    "node": "Направления",
+    "field": "parameters.query",
+    "old": "CASE WHEN coalesce(to_jsonb(studio_directions)->>'fx_len_test', 'FALSE') = 'TRUE' THEN coalesce((SELECT CASE WHEN s.script->>'len_variant' = 'short' THEN 'long' ELSE 'short' END FROM k_episodes r LEFT JOIN k_episodes s ON s.id = r.meta->>'script_id' WHERE r.direction_id = studio_directions.id AND r.mode = 'rec' AND coalesce(r.status, '') <> 'superseded' AND r.created_at < (date_trunc('day', now() AT TIME ZONE 'Europe/Sofia') AT TIME ZONE 'Europe/Sofia') ORDER BY r.created_at DESC LIMIT 1), 'short') ELSE '' END",
+    "new": "CASE WHEN coalesce(to_jsonb(studio_directions)->>'fx_len_test', 'FALSE') = 'TRUE' THEN CASE WHEN (now() AT TIME ZONE 'Europe/Sofia')::date >= DATE '2027-01-04' AND extract(isodow FROM now() AT TIME ZONE 'Europe/Sofia') IN (1, 3) THEN 'short' ELSE 'long' END ELSE '' END",
+    "why": "задача 101: короткий — по понедельникам и средам"
+   },
+   {
+    "node": "Конфиг",
+    "field": "parameters.jsCode",
+    "old": "// «Направления» отдаёт len_next — вариант после прошлой записи этого направления (до сегодняшнего дня); первый — короткий.\n",
+    "new": "// «Направления» отдаёт len_next: 30.12 (задача 101) — по дню недели: с 4 января понедельник и среда короткие, остальные обычные (18.12 было через выпуск).\n",
+    "why": "пояснение в коде"
+   }
+  ]
+ }
+}

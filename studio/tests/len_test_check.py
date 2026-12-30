@@ -1,7 +1,7 @@
 """18.12 (задача 66) «Тест длины: 12–15 мин через выпуск» (fx_len_test) на Postgres:
 - миграция: у новостей «Тест длины» и «Подача: мысль дня» включены, у других направлений — нет;
-- запрос К3 «Направления» (n8n/К3_Направления.sql) отдаёт len_next: выключено — пусто; записей нет — short; прошлая запись (до сегодня)
-  короткая — long, обычная — short; сегодняшняя запись и «Заменён новым» не считаются (пересборка в тот же день — тот же вариант);
+- запрос К3 «Направления» (n8n/К3_Направления.sql) отдаёт len_next: выключено — пусто; с 4 января (30.12, задача 101) понедельник и среда — short,
+  остальные дни — long; день — по Софии, прошлые записи не влияют;
 - журнал экспериментов: у эксперимента «len1215» (метки) Студия сама ставит метки по script.len_variant записи: short → вариант,
   long → база; запись без варианта и «Заменён новым» — без метки; ручную метку не перезаписывает.
 Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=studio python3 studio/tests/len_test_check.py"""
@@ -45,8 +45,10 @@ def clean():
     db.x("DELETE FROM studio_directions WHERE id = %s", (D,))
 
 
-def len_next():
-    rows = [r for r in db.q(SQL) if r['id'] == D]
+def len_next(when=None):
+    """Вариант дня; when — «сейчас» по Софии вместо настоящего."""
+    q = SQL if when is None else SQL.replace('now()', "(TIMESTAMP '%s' AT TIME ZONE 'Europe/Sofia')" % when)
+    rows = [r for r in db.q(q) if r['id'] == D]
     return rows[0]['len_next'] if rows else None
 
 
@@ -65,7 +67,7 @@ clean()
 # 1. миграция
 news = db.q1("SELECT fx_day_thought, fx_len_test FROM studio_directions WHERE id = 'news'")
 if news:
-    check(news['fx_day_thought'] == 'TRUE' and news['fx_len_test'] == 'FALSE', 'миграции: у новостей «Мысль дня» включена, «Тест длины» выключен (Алекс 18.12 вечером)')
+    check(news['fx_day_thought'] == 'TRUE' and news['fx_len_test'] == 'TRUE', 'миграции: у новостей «Мысль дня» включена, «Короче по понедельникам и средам» — тоже (Алекс 18.12 вечером)')
 others = db.q("SELECT id, fx_len_test FROM studio_directions WHERE id <> 'news'")
 check(all(r['fx_len_test'] != 'TRUE' for r in others), 'у остальных направлений «Тест длины» выключен')
 db.x("INSERT INTO studio_directions (workspace_id, id, name, mode, fx_len_test) VALUES ('main', %s, 'Тест длины', 'sources', 'FALSE')", (D,))
@@ -73,15 +75,14 @@ db.x("INSERT INTO studio_directions (workspace_id, id, name, mode, fx_len_test) 
 # 2. запрос К3 «Направления»
 check(len_next() == '', 'выключено — len_next пусто')
 db.x("UPDATE studio_directions SET fx_len_test = 'TRUE' WHERE id = %s", (D,))
-check(len_next() == 'short', 'включено, записей нет — первый короткий')
-rec(1, 3)   # обычный выпуск до теста (без варианта)
-check(len_next() == 'short', 'прошлая запись до теста (без варианта) — короткий')
+week = [len_next(d + ' 13:10') for d in ('2026-12-30', '2026-12-31', '2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08', '2027-01-11')]
+check(week == ['long', 'long', 'short', 'long', 'short', 'long', 'long', 'short'], 'с 4 января понедельник и среда короткие, до этого и в другие дни — обычный: %s' % week)
+check(len_next('2027-01-04 00:05') == 'short' and len_next('2027-01-03 23:55') == 'long', 'день — по Софии')
+rec(1, 3)
 r2 = rec(2, 1, 'short')
-check(len_next() == 'long', 'вчера был короткий — сегодня обычный')
-rec(3, 0, 'long')   # сегодняшняя запись (пересборка / второй заход того же дня)
-check(len_next() == 'long', 'сегодняшняя запись не меняет вариант дня (пересборка — тот же)')
+rec(3, 0, 'long')
 db.x("UPDATE k_episodes SET created_at = now() - interval '30 hours', status = 'superseded' WHERE id = %s", (f'{D}-r3',))
-check(len_next() == 'long', '«Заменён новым» не считается')
+check(len_next('2027-01-06 13:10') == 'short', 'прошлые записи на вариант дня не влияют')
 
 # 3. метки эксперимента
 exp = monthpack.exp_save({'title': 'Длина: 12–15 против 25–30', 'code': 'len1215', 'direction_id': D, 'mode': 'marks', 'status': 'running',
