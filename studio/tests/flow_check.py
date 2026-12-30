@@ -235,9 +235,9 @@ db.x("DELETE FROM studio_settings WHERE key LIKE 'key:login:%%' OR key LIKE 'flo
 
 # ---------- 1. графы = живые процессы, всё в них движок знает ----------
 DIFF = {'kp9CvIgXSqh4ADTH': 'ветка со старой Google-таблицей убрана: о молчащих источниках сообщает Студия (alerts.py)'}
-EDITS = ['k2_2612.json', 'k4_2312.json', 'k3_2312.json', 'k5_2612.json', 'tg_2612.json', 'look_2812.json', 'topic_2812.json', 'k3_3012b.json', 'k6_3012b.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12, hop_2712 — 27.12, k3_2912, k3_3012, k5_3012, k6_3012 и k8k_3012 — 30.12
+EDITS = ['k2_2612.json', 'k4_2312.json', 'k3_2312.json', 'k5_2612.json', 'tg_2612.json', 'look_2812.json', 'topic_2812.json', 'k3_3012c.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12, hop_2712 — 27.12, k3_2912, k3_3012, k3_3012b, k5_3012, k6_3012, k6_3012b и k8k_3012 — 30.12
 # 30.12 снимки К3, К5 и К6 свежие: всё, что внесено в n8n с 25.12, в них уже есть. Поверх такого снимка кладём только то, чего в n8n нет
-IN_LIVE = {'3EI9DdyKU9o7XyfK': ('k3_2312.json', 'k3_3012b.json'), 'AZq1S2T4y61hvIFi': (), 'C8kXFSVvCkAlO0lt': ('k6_3012b.json',)}
+IN_LIVE = {'3EI9DdyKU9o7XyfK': ('k3_2312.json', 'k3_3012c.json'), 'AZq1S2T4y61hvIFi': (), 'C8kXFSVvCkAlO0lt': ()}
 live = {}
 for p in glob.glob(os.path.join(ROOT, 'n8n', 'живые', '*.json')):
     g = json.loads(open(p, encoding='utf-8').read().replace(runs.OLD_HOME, config.PUBLIC_URL))      # 25.12: Студия сама ставит нынешний адрес вместо записанного в узлах
