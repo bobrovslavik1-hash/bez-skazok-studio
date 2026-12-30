@@ -1,0 +1,29 @@
+{
+ "about": "К8-К «Комментарии YouTube» 30.12 (задача 101, пункт 11): комментарии под открытыми шортсами тоже собираются — к выпуску, из которого шортс. Раньше Студия их не видела. Внести: n8n_edit_node(К8-К, «Выпуски за 14 дней», «__file__», «k8k_3012.json»), сначала old «dry». Откат — n8n_undo.",
+ "К8-К": {
+  "id": "X3DrCWXchLhqqIS6",
+  "edits": [
+   {
+    "node": "Выпуски за 14 дней",
+    "field": "parameters.query",
+    "old": "-- К8-К: ролики YouTube за 14 дней у направлений с «Комментарии, Facebook и Threads подробно» (fx_comments)\nSELECT e.id AS episode_id, e.youtube_id, coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred\nFROM k_episodes e JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = coalesce(e.direction_id, 'news')\nWHERE coalesce(e.youtube_id, '') <> '' AND coalesce(to_jsonb(d)->>'fx_comments', 'FALSE') = 'TRUE' AND e.status <> 'deleted'\n  AND e.created_at > now() - interval '14 days'\nORDER BY e.created_at DESC LIMIT 40",
+    "new": "-- К8-К: ролики YouTube за 14 дней у направлений с «Комментарии, Facebook и Threads подробно» (fx_comments); с 30.12 (задача 101) — и открытые шортсы, под которыми уже есть комментарии\nSELECT episode_id, youtube_id, yt_cred FROM (\n  SELECT e.id AS episode_id, e.youtube_id, coalesce(to_jsonb(d)->>'yt_credential_id', '') AS yt_cred, e.created_at, 0 AS k\n  FROM k_episodes e JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = coalesce(e.direction_id, 'news')\n  WHERE coalesce(e.youtube_id, '') <> '' AND coalesce(to_jsonb(d)->>'fx_comments', 'FALSE') = 'TRUE' AND e.status <> 'deleted'\n    AND e.created_at > now() - interval '14 days'\n  UNION ALL\n  SELECT c.episode_id, c.video_id, coalesce(to_jsonb(d)->>'yt_credential_id', ''), e.created_at, 1\n  FROM studio_stats_cuts c JOIN k_episodes e ON e.id = c.episode_id JOIN studio_directions d ON d.workspace_id = 'main' AND d.id = coalesce(e.direction_id, 'news')\n  WHERE c.workspace_id = 'main' AND c.privacy = 'public' AND coalesce(c.comments, 0) > 0 AND coalesce(to_jsonb(d)->>'fx_comments', 'FALSE') = 'TRUE'\n    AND e.status <> 'deleted' AND e.created_at > now() - interval '14 days'\n) x ORDER BY k, created_at DESC LIMIT 60",
+    "why": "комментарии под шортсами"
+   },
+   {
+    "node": "Собрать id",
+    "field": "parameters.jsCode",
+    "old": "rows.slice(0, 30)",
+    "new": "rows.slice(0, 60)",
+    "why": "комментарии под шортсами"
+   },
+   {
+    "node": "Собрать id (Автоматизация)",
+    "field": "parameters.jsCode",
+    "old": "rows.slice(0, 30)",
+    "new": "rows.slice(0, 60)",
+    "why": "комментарии под шортсами"
+   }
+  ]
+ }
+}

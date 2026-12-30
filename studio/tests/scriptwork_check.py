@@ -66,7 +66,7 @@ def dressed(name, code):
 check(all(dressed(n, live[n]['parameters']['jsCode']).strip() == repo[n].strip() for n in JS), 'узлы репозитория = живой процесс К3 (с правками из файлов)',
       [n for n in JS if dressed(n, live[n]['parameters']['jsCode']).strip() != repo[n].strip()])
 check((ROOT / 'studio' / 'app' / 'n8n_edits' / 'k3_2912.json').read_text('utf-8') == (ROOT / 'n8n' / 'К3_правки_29.12.json').read_text('utf-8'), 'файл правок 29.12 в Студии = файл в репозитории')
-check(all((ROOT / 'studio' / 'app' / 'n8n_edits' / a).read_text('utf-8') == (ROOT / 'n8n' / b).read_text('utf-8') for a, b in (('k3_3012.json', 'К3_правки_30.12.json'), ('k5_3012.json', 'К5_правки_30.12.json'), ('k6_3012.json', 'К6_правки_30.12.json'))),
+check(all((ROOT / 'studio' / 'app' / 'n8n_edits' / a).read_text('utf-8') == (ROOT / 'n8n' / b).read_text('utf-8') for a, b in (('k3_3012.json', 'К3_правки_30.12.json'), ('k5_3012.json', 'К5_правки_30.12.json'), ('k6_3012.json', 'К6_правки_30.12.json'), ('k8k_3012.json', 'К8К_правки_30.12.json'))),
       'файлы правок 30.12 в Студии = файлы в репозитории')
 sql = {n: (S.DIR / ('К3_' + n.replace(' ', '_') + '.sql')).read_text('utf-8').strip() for n in SQLS}
 check(all(sql[n] == dressed(n, live[n]['parameters']['query']).strip() for n in SQLS), 'запросы к базе = живой процесс К3 (с правками из файлов)',
