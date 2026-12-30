@@ -136,7 +136,16 @@ with sync_playwright() as p:
     pg.keyboard.press(' ')
     pg.wait_for_timeout(1500)
     check(st()['playing'] and b1 <= st()['t'] < b1 + 8, f"пробел — таймер едет со следующего сюжета без отсчёта ({st()['t']:.1f})")
-    check(line_ok(), 'таймер: строка чтения на месте')
+    head_ok = lambda: pg.evaluate("""(() => { const i = Math.floor(document.querySelector('.pp').prompter.state().t); const h = document.querySelector('.pp-track .pp-sec[data-sec-at="' + i + '"]');
+      const st = document.querySelector('.pp-stage'); if (!h) return false; const y = h.getBoundingClientRect().top - st.getBoundingClientRect().top; return Math.abs(y - st.clientHeight * 0.36) < 60; })()""")
+    check(head_ok(), 'под стрелками сначала название новой темы: его читаешь вслух')
+    pg.wait_for_timeout(4200)
+    check(st()['t'] > b1 + 0.5 and line_ok(), f"прочитал название — текст поехал дальше сам ({st()['t']:.1f}), строка чтения на месте")
+    pg.keyboard.press(' ')
+    pg.evaluate("document.querySelector('.pp').prompter.jump(1)"); pg.wait_for_timeout(250)
+    check(head_ok() and not st()['playing'], 'стрелка «следующий сюжет» — тоже к названию')
+    pg.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); pg.mouse.wheel(0, 40); pg.wait_for_timeout(700)
+    check(line_ok(), 'покрутил колесом — название больше не держится')
 
     # --- простой вид (30.12, задача 101): вопросы, чужие слова, прежний вид одной кнопкой ---
     pg.evaluate("document.querySelector('.pp').prompter.close()")

@@ -5065,7 +5065,11 @@
       for (const i of qEnd) holds[i] += 0.8;   // простой вид: задал вопрос — секунда тишины, суфлёр ждёт вместе с тобой
       holdLeft = new Float32Array(N + 1);  // сумма пауз от слова i до конца — для «осталось»
       for (let i = N - 1; i >= 0; i--) holdLeft[i] = holdLeft[i + 1] + holds[i];
-      secs = [...track.querySelectorAll('.pp-sec')].map(s => ({ at: +s.dataset.secAt, title: s.textContent }));
+      secs = [...track.querySelectorAll('.pp-sec')].map(s => ({ at: +s.dataset.secAt, title: s.textContent, y: null, n: s.textContent.split(/\s+/).filter(x => pNorm(x)).length }));
+      if (S.easy) {   // простой вид ждёт, пока читаешь название темы, — это время тоже в «осталось»
+        let sum = 0;
+        for (const x of [...secs].reverse()) x.rest = (sum += x.n / S.wpm * 60 + 0.4);   // тишина перед темой уже посчитана в holds
+      }
       style();
     }
     function style() {
@@ -5089,6 +5093,7 @@
         const L = lines.length - 1; lines[L].n++; lineOf[i] = L;
       });
       lineH = S.size * 1.45;
+      track.querySelectorAll('.pp-sec').forEach((e, i) => { if (secs[i]) secs[i].y = e.getBoundingClientRect().top - base; });
       smooth();
       seen = -1;
       paint(true);
@@ -5115,6 +5120,17 @@
       const i = Math.max(0, Math.min(N, Math.floor(x)));
       return i >= N ? yS[N] : yS[i] + (yS[i + 1] - yS[i]) * (x - i);
     };
+    // простой вид, новая тема: под стрелками сначала её название — его читаешь вслух; суфлёр ждёт (тишина перед темой и само название), потом едет дальше.
+    // Раньше стрелки вставали сразу на первую фразу, а название оставалось выше, в затемнении
+    let hd = null, off = 0;
+    const headSec = x => (x.at > 0 && S.secHold ? 1.5 : 0) + x.n / S.wpm * 60 + 0.4;
+    function arrive(at, glide) {
+      const x = S.easy && secs.find(q => q.at === at && q.y != null);
+      hd = x || null;
+      if (!hd) return;
+      hold = headSec(hd);
+      if (!glide) off = hd.y - yShow(t);
+    }
     // позиция (в пикселях дорожки) для «прочитано t слов»: плавно внутри строки
     function yAt(t) {
       if (!lines.length) return 0;
@@ -5136,7 +5152,7 @@
     let t = 0, target = 0, playing = false, hold = 0, last = 0, raf = 0, seen = -1, voiceOn = false, rec = null, hideT = 0, lock = null, closed = false, fresh = true;
     const readY = () => stage.clientHeight * 0.36;
     function paint(force) {
-      const y = yShow(t);
+      const y = yShow(t) + off;
       track.style.transform = `translate(-50%, ${Math.round((readY() - y - lineH * 0.55) * 10) / 10}px)`;
       const idx = Math.floor(t);
       if (idx !== seen || force) {
@@ -5148,7 +5164,8 @@
         hudSec.textContent = s ? s.title : (doc.title || '');
       }
       hudProg.style.width = (N ? (t / N) * 100 : 0) + '%';
-      const left = (N - t) / S.wpm * 60 + (holdLeft[Math.min(N, Math.ceil(t))] || 0);
+      const nx = S.easy && secs.find(x => x.at > t);
+      const left = (N - t) / S.wpm * 60 + (holdLeft[Math.min(N, Math.ceil(t))] || 0) + (nx ? nx.rest || 0 : 0);
       hudLeft.textContent = clock(Math.floor(t) < N ? left : 0) + ' осталось';
     }
     function frame(ts) {
@@ -5157,20 +5174,25 @@
       last = ts;
       if (voiceOn) {
         if (Math.abs(target - t) > 0.01) t += (target - t) * Math.min(1, dt * 5);
+        hd = (S.easy && secs.find(x => x.y != null && Math.abs(target - x.at) < 0.01)) || null;   // голос дошёл до новой темы — название под стрелками, пока не пошёл текст
         if (!opWait) { const g = opB.find(([a]) => target >= a - 0.01 && target < a + 0.5); if (g) setOpWait(g); }   // дочитал до мнения — стоп
       } else if (playing) {
-        if (hold > 0) hold -= dt;
+        if (hold > 0) { hold -= dt; if (hold < 0.4) hd = null; }
         else {
           const prev = Math.floor(t);
           t += dt * S.wpm / 60;
           for (let k = prev; k < Math.floor(t) && k < N; k++) {
             const g = S.opStop3 && opB.find(([a]) => a === k + 1);
             if (g) { t = target = k + 1; setPlay(false); setOpWait(g); break; }   // дошли до мнения — встаём, говори своими словами
+            if (S.easy && secs.some(x => x.at === k + 1)) { t = k + 1; arrive(k + 1, true); break; }
             if (holds[k] > 0) { hold = holds[k]; t = k + 1; break; }
           }
           if (t >= N) { t = N; setPlay(false); doneBox.classList.remove('hidden'); }
         }
       }
+      if (!voiceOn && !(hold > 0)) hd = null;   // сдвинул текст рукой — название больше не держим
+      const want = hd ? hd.y - yShow(t) : 0;
+      off = Math.abs(want - off) < 0.5 ? want : off + (want - off) * Math.min(1, dt * 7);
       paint(false);
       raf = requestAnimationFrame(frame);
     }
@@ -5203,7 +5225,7 @@
       const ob = opWait || opAt(x) || (voiceOn ? opB.find(([a]) => a - x >= -0.01 && a - x <= 8) : null);   // голос мог не расслышать последние слова перед мнением
       if (!ob) return false;
       t = target = ob[1]; hold = 0; vPend = null;
-      clearOpWait();
+      clearOpWait(); arrive(ob[1]);
       if (!voiceOn) { fresh = false; setPlay(true); }
       return true;
     }
@@ -5218,7 +5240,7 @@
         return;
       }
       if (playing) { setPlay(false); return; }
-      if (t >= N) { t = 0; hold = 0; fresh = true; }
+      if (t >= N) { t = 0; hold = 0; fresh = true; arrive(0); }
       if (fresh) {  // первый пуск (с начала или с выбранного места) — отсчёт, чтобы успеть сесть и посмотреть в камеру
         fresh = false;
         const c = $('.pp-count', el); let n = 3;
@@ -5240,10 +5262,10 @@
       const idx = Math.floor(t) + (dir < 0 ? -2 : 0);
       const s = dir > 0 ? secs.find(x => x.at > idx) : [...secs].reverse().find(x => x.at <= idx);
       t = target = s ? s.at : (dir < 0 ? 0 : t); hold = 0; vPend = null;
-      doneBox.classList.add('hidden'); clearOpWait();
+      doneBox.classList.add('hidden'); clearOpWait(); if (s) arrive(s.at);
     };
     const speed = d => { S.wpm = Math.max(60, Math.min(260, S.wpm + d)); pSave(S); $('[data-v="wpm"]', el).textContent = S.wpm; };
-    const restart = () => { t = target = 0; hold = 0; fresh = true; vPend = null; setPlay(false); el.classList.remove('started'); doneBox.classList.add('hidden'); clearOpWait(); };
+    const restart = () => { t = target = 0; hold = 0; fresh = true; vPend = null; setPlay(false); el.classList.remove('started'); doneBox.classList.add('hidden'); clearOpWait(); arrive(0); };
     // абзац назад: сбился — к началу абзаца (если только начал его — к предыдущему); пуск не прерывается
     const backPara = () => {
       const cur = Math.floor(t);
@@ -5308,7 +5330,7 @@
     panel.addEventListener('click', ev => {
       ev.stopPropagation();
       const b = ev.target.closest('button'); if (!b) return;
-      if (b.dataset.sec != null) { t = target = secs[+b.dataset.sec].at; hold = 0; vPend = null; clearOpWait(); panel.classList.add('hidden'); return; }
+      if (b.dataset.sec != null) { t = target = secs[+b.dataset.sec].at; hold = 0; vPend = null; clearOpWait(); arrive(t); panel.classList.add('hidden'); return; }
       const [k, v] = String(b.dataset.p || '').split(':');
       if (k === 'restart') { restart(); panel.classList.add('hidden'); return; }
       if (k === 'voice') { if (voiceOn) voiceStop(); else voiceStart(); drawPanel(); return; }
@@ -5317,7 +5339,7 @@
       else if (k === 'fs') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else el.requestFullscreen().catch(() => {}); setTimeout(drawPanel, 300); return; }
       else if (k in S) S[k] = !S[k];
       pSave(S);
-      if (k === 'hints' || k === 'secHold' || k === 'opStop3' || k === 'easy') { const keep = t; build(); t = target = keep; el.classList.toggle('easy', !!S.easy); } else style();
+      if (k === 'hints' || k === 'secHold' || k === 'opStop3' || k === 'easy') { const keep = t; if (hd) hold = 0; hd = null; off = 0; build(); t = target = keep; el.classList.toggle('easy', !!S.easy); } else style();
       drawPanel();
     });
 
@@ -5373,7 +5395,7 @@
       else if (k === 'PageDown' || k === 'F5' || k === 'b' || k === 'B' || k === 'и' || k === 'И' || k === '.' || k === 'ю') { ev.preventDefault(); toggle(); }
       else if (k === 'PageUp') { ev.preventDefault(); backPara(); }
       else if (k === 'Home') { ev.preventDefault(); restart(); }
-      else if (/^[1-9]$/.test(k) && secs[+k - 1]) { ev.preventDefault(); t = target = secs[+k - 1].at; hold = 0; vPend = null; clearOpWait(); doneBox.classList.add('hidden'); }
+      else if (/^[1-9]$/.test(k) && secs[+k - 1]) { ev.preventDefault(); t = target = secs[+k - 1].at; hold = 0; vPend = null; clearOpWait(); arrive(t); doneBox.classList.add('hidden'); }
       else if (k === 'Escape' && playing) { ev.preventDefault(); setPlay(false); }
       else if (k === 'ArrowUp') { ev.preventDefault(); speed(10); }
       else if (k === 'ArrowDown') { ev.preventDefault(); speed(-10); }
@@ -5444,13 +5466,14 @@
     build();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!closed) measure(); });   // шрифт догрузился — строки другие
     if (opts.from > 0) { t = target = Math.min(N, opts.from); }  // «Читать отсюда» — с выбранного сюжета
+    arrive(t);
     wake();
     if (!N) doneBox.classList.remove('hidden');
     raf = requestAnimationFrame(frame);
     remoteSync();
     // для проверки и будущих кнопок (Студия, расширения): управление суфлёром снаружи
     el.prompter = { toggle, jump, speed, close, back: backPara, cmd: doCmd, state: () => ({ t, N, playing, wpm: S.wpm, voice: voiceOn, target, remote: remoteOn, size: S.size, mirror: !!S.mirror }),
-      seek: v => { t = target = Math.max(0, Math.min(N, v)); vPend = null; clearOpWait(); },
+      seek: v => { t = target = Math.max(0, Math.min(N, v)); vPend = null; clearOpWait(); if (hd) { hd = null; hold = 0; off = 0; } },
       hear: text => { if (!voiceOn) { setPlay(false); voiceOn = true; target = t; } follow(text); } };  // то же, что делает микрофон: для проверки без голоса
   }
 
