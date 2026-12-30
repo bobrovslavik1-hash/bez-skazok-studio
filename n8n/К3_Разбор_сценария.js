@@ -39,7 +39,12 @@ if (PJ.ask === true && s.viewer_question) {
   const text = String(q.text || '').replace(/\s*\[\d+\]/g, '').replace(/^\s*спроси(те)? зрителя:?\s*/i, '').replace(/\s+/g, ' ').trim(), n = Math.round(Number(q.story));
   if (text.length >= 8 && text.length <= 160 && /\?$/.test(text)) {
     const si = n >= 1 && n <= segs.length ? n - 1 : Math.min(2, segs.length - 1), key = t => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-    if (Array.isArray(segs[si].opinion) && !segs[si].opinion.some(t => key(t).includes(key(text)))) segs[si].opinion = segs[si].opinion.slice(0, 5).concat(['Спроси зрителя: ' + text]);
+    if (Array.isArray(segs[si].opinion)) {      // вопрос — последним тезисом; в первом сюжете последним остаётся «Дальше: …»
+      const op = segs[si].opinion.some(t => key(t).includes(key(text))) ? segs[si].opinion.slice() : segs[si].opinion.slice(0, 5).concat(['Спроси зрителя: ' + text]);
+      const next = op.findIndex(t => /^дальше\s*[:—-]/i.test(String(t || ''))), at = op.findIndex(t => key(t).includes(key(text)));
+      if (next >= 0 && at > next) op.splice(next, 0, op.splice(at, 1)[0]);
+      segs[si].opinion = op;
+    }
     s.viewer_question = { text, story: si + 1 };
     askNote = '❓ Вопрос зрителю в сюжете ' + (si + 1) + ': ' + text + ' Студия напишет его первым комментарием.\n';
   } else delete s.viewer_question;
