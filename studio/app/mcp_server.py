@@ -557,8 +557,11 @@ async def shorts_rehearsal(action: str = 'status', episode_id: str = '', with_: 
     episode_id (номер выпуска-монтажа не старше 7 дней; идёт монтаж — откажет) сервер вырезает 7 кусков в вертикальный файл «как с iPhone»,
     дальше всё само, превью — в бот; status — ход и итог (время шагов — montage.meta.timeline, итог — meta.v_result); done — убрать репетицию
     («Отменён»). with_ — новое, что ещё выключено, попробовать только в этой репетиции («fx_scenes» — «Сцены по словам»); у направления ничего
-    не меняется. Занимает сервер монтажа на 15–30 минут — не запускать перед записью Алекса."""
+    не меняется. Занимает сервер монтажа на 15–30 минут — не запускать перед записью Алекса.
+    script, script_status — то же, что script_rehearsal (проба сценария длинного): чат, открытый до 30.12, нового инструмента не видит."""
     try:
+        if action.strip() in ('script', 'script_status'):
+            return await _run(scriptwork.try_start, 'news', with_) if action.strip() == 'script' else await _run(scriptwork.try_state)
         return await _run(_rehearsal, action.strip() or 'status', episode_id.strip(), with_.strip())
     except Exception as e:  # noqa
         return {'error': str(e)[-400:]}
