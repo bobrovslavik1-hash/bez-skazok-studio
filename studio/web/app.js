@@ -4509,7 +4509,7 @@
   // section — раздел, para — абзац; в абзаце строки — слова, объекты — метки (вставка, пауза, шортс).
   // opinion — мнение «своими словами» (03.12): тезисы-подсказки другим цветом; голос в нём не прыгает, таймер после него встаёт.
   const PKEY = 'studio.prompter.v1';
-  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true, opStop3: true };
+  const P_DEFAULTS = { wpm: 130, size: 46, width: 820, mirror: false, secHold: true, hints: true, opStop3: true, easy: true };
   const OP_SEC = 17;   // тезис мнения ведущий раскрывает своими словами примерно за 15–20 с (так же считают К3 и prompter.py)
   const CLAIM = { confirmed: ['ok', 'подтверждено'], single: ['warn', 'один источник'], unconfirmed: ['err', 'не подтверждено'] };
   const pNorm = w => String(w).toLowerCase().replace(/ё/g, 'е').replace(/[^0-9a-zа-яіїєґ]+/g, '');
@@ -4704,38 +4704,149 @@
     try { readDoc(await loadDoc(key)); } catch (e) { toast(e.message, true); }
   }
 
-  // текст блоками → HTML (и для просмотра на странице, и для плеера)
-  function blocksHtml(blocks, { counter, hints = true } = {}) {
+  // >>> простой вид: разбор абзаца (30.12, просьба Алекса: «пометки, где вопрос, где не вопрос»). Проверка — studio/tests/prompter_easy_check.js
+  const P_ABBR = new Set('г гг ул им тыс млн млрд трлн руб грн долл стр др пр см ст обл р проф ген полк св пос с д кв км мин сек чел т п н э ок напр'.split(' '));
+  // после этого слова предложение кончилось? next — следующее слово абзаца
+  function pEnds(w, next) {
+    const m = /[.!?…]+[»"”)]*$/.exec(w);
+    if (!m) return false;
+    if (next == null) return true;
+    if (/^[«"„“(]*[a-zа-яёіїєґ]/.test(next)) return false;                       // дальше с маленькой буквы — это ещё то же предложение
+    const bare = w.slice(0, m.index).replace(/^[«"„“(]+/, '').toLowerCase();
+    return !(/^\.(?!\.)/.test(m[0]) && (P_ABBR.has(bare) || /^[a-zа-яёіїєґ]$/.test(bare)));      // «ул. Крещатик», «С. Лавров»
+  }
+  // items абзаца → предложения [{ items, end }]; у слова-строки рядом пометки: q — вопрос, cit — чужие слова, qs — здесь вопрос начинается
+  function pSentences(items) {
+    const at = [], W = [];
+    (items || []).forEach((x, i) => { if (typeof x === 'string') { at.push(i); W.push(x); } });
+    const N = W.length, q = new Array(N).fill(false), qs = new Array(N).fill(false), cit = new Array(N).fill(false), from = new Array(N).fill(0), end = new Array(N).fill(false);
+    // цитаты: от « до »; из трёх слов и больше — чужие слова, короче — просто название
+    const open = [], pairs = [];
+    W.forEach((w, i) => { for (const c of w) { if (c === '«') open.push(i); else if (c === '»' && open.length) pairs.push([open.pop(), i]); } });
+    for (const [a, b] of pairs) if (b - a >= 2) for (let i = a; i <= b; i++) cit[i] = true;
+    let start = 0;
+    for (let i = 0; i < N; i++) {
+      from[i] = start;
+      if (pEnds(W[i], W[i + 1])) { end[i] = true; start = i + 1; }
+    }
+    // вопрос: всё предложение до «?»; знак стоит внутри кавычек («Где мы?») — только сама цитата
+    for (let i = 0; i < N; i++) {
+      if (!/\?[!?…]*[»"”)]*[,.]?(\s*—)?$/.test(W[i])) continue;
+      const p = W[i].lastIndexOf('»') > W[i].lastIndexOf('?') || !W[i].includes('»') ? pairs.filter(([a, b]) => a <= i && i <= b).sort((x, y) => y[0] - x[0])[0] : null;
+      let a = Math.max(from[i], p ? p[0] : 0);
+      for (let k = i - 1; k >= a; k--) if (q[k] || end[k]) { a = k + 1; break; }
+      for (let k = a; k <= i; k++) q[k] = true;
+      qs[a] = true;
+    }
+    const out = [];
+    let cur = { items: [], end: false };
+    const flush = () => { if (cur.items.length) out.push(cur); cur = { items: [], end: false }; };
+    let k = 0;
+    (items || []).forEach(x => {
+      if (typeof x === 'string') {
+        if (cur.end) flush();
+        cur.items.push({ w: x, q: q[k], qs: qs[k], cit: cit[k] && !q[k], ask: q[k] && end[k] });
+        if (end[k]) cur.end = true;
+        k++;
+      } else if (x.short && cur.end) { flush(); cur.items.push(x); }              // шортс начинается со следующего предложения
+      else cur.items.push(x);
+    });
+    flush();
+    return out;
+  }
+  // короткое служебное слово или число не отрываем от следующего слова: строка не кончается на «в», «на», «223»
+  const P_GLUE = new Set('в во на и а но о об у к ко с со по за из от до не ни под над для без при про как что это их его её мы вы он она они ты я'.split(' '));
+  const pShort = w => P_GLUE.has(w.toLowerCase().replace(/^[«"„“(]+/, ''));
+  // какие слова держать на одной строке: [с какого, по какое] включительно, не длиннее 18 знаков — на телефоне строка около 20
+  function pGroups(W) {
+    const out = [];
+    for (let i = 0; i < W.length; i++) {
+      let j = i, len = W[i].length;
+      while (j + 1 < W.length && (pShort(W[j]) || (/^[«"„“(]*\d[\d:.,–-]*%?$/.test(W[j]) && !pShort(W[j + 1]))) && len + 1 + W[j + 1].length <= 18) { j++; len += 1 + W[j].length; }
+      if (j > i) { out.push([i, j]); i = j; }
+    }
+    return out;
+  }
+  // <<< простой вид: разбор абзаца
+
+  // слово в тексте; простой вид — со своими пометками
+  const wSpan = (x, wi, cls) => `<span class="w${cls}" data-i="${wi}">${esc(x)} </span>`;
+  // абзац простого вида: каждое предложение с новой строки, перед вопросом — знак
+  function easyPara(b, st) {
+    let html = '<p>';
+    for (const s of pSentences(b.items)) {
+      const live = s.items.find(x => x.short);
+      if (live && st.wi > 0) html += `<span class="pp-live" title="${esc(live.title || '')}">▶ отсюда — шортс: чуть живее</span>`;   // в самом начале шортс всегда — отдельно не пишем
+      if (live) st.inShort = live.short;
+      html += `<span class="pp-s${st.inShort ? ' sh' : ''}">`;
+      const G = pGroups(s.items.filter(x => x.w != null).map(x => x.w)), open = new Set(G.map(g => g[0])), shut = new Set(G.map(g => g[1]));
+      let k = 0;
+      for (const x of s.items) {
+        if (x.w != null) {
+          if (x.qs) html += '<span class="pp-qm" aria-hidden="true">?</span>';
+          if (open.has(k)) html += '<span class="nb">';
+          html += wSpan(x.w, st.wi, (x.q ? ' q' : '') + (x.cit ? ' cit' : ''));
+          if (shut.has(k)) html += '</span> ';
+          if (st.counter) st.counter.push(x.w);
+          if (x.ask && st.qEnd) st.qEnd.push(st.wi);
+          st.wi++; k++;
+        } else if (x.pause) html += '<span class="pp-pz" title="Пауза">⏸</span> ';
+        else if (x.short_end) st.inShort = 0;
+      }
+      html += '</span>';
+    }
+    return html + '</p>';
+  }
+  const insChip = it => `<span class="pp-ins${it.src ? ' src' : ''}" title="${esc(it.detail || 'Здесь на экране появится вставка')}">${esc(it.cue || INS_KIND[it.kind] || 'вставка')}</span> `;
+
+  // текст блоками → HTML (и для просмотра на странице, и для плеера). easy — простой вид, start — «начало» над первой фразой сценария,
+  // qEnd — сюда складываем, после какого слова кончается вопрос (плеер там ждёт секунду)
+  function blocksHtml(blocks, { counter, hints = true, easy = false, start = false, qEnd = null } = {}) {
     let html = '', wi = 0, inShort = 0;
+    const secN = (blocks || []).filter(b => b.type === 'section').length, first = (blocks || [])[0] && blocks[0].type !== 'section' ? 1 : 0;
+    let secK = first;
+    if (easy && start && first) html += '<div class="pp-topic">Начало · сразу с первой фразы, без приветствия</div>';
     for (const b of blocks || []) {
       if (b.type === 'section') {
-        if (wi > 0) html += '<div class="pp-pause">⏸ пауза 2–3 с</div>';   // 05.12: перед новой темой помолчи — туда встанет «Радар»
+        secK++;
+        if (easy) html += `<div class="pp-topic">${wi > 0 ? 'помолчи 2 секунды · ' : ''}тема ${secK} из ${secN + first} · прочитай название</div>`;
+        else if (wi > 0) html += '<div class="pp-pause">⏸ пауза 2–3 с</div>';   // 05.12: перед новой темой помолчи — туда встанет «Радар»
         html += `<div class="pp-sec" data-sec-at="${wi}">${esc(b.text)}</div>`;
         continue;
       }
       if (b.type === 'opinion') {  // мнение своими словами: тезисы-подсказки, весь блок может быть шортсом
         html += `<div class="pp-op${b.short ? ' sh' : ''}${b.voice ? ' voice' : ''}" data-op-at="${wi}"><div class="pp-op-h">${b.voice ? '🎙 твоё мнение — из голосового' : '💬 своими словами'}${b.short ? ` <span class="pp-shs" title="${esc(b.title || '')}">▶ шортс ${b.short} — весь блок</span>` : ''}</div>`;
         for (const th of b.theses || []) {
-          html += '<div class="pp-op-t">';
+          // простой вид: вопрос зрителю — в жёлтой рамке, «Дальше» — отдельной пометкой; слова те же, по ним считается место в тексте
+          const kind = !easy || b.voice ? '' : /^спроси(те)? зрителя\s*:/i.test(th) ? 'ask' : /^дальше\s*:/i.test(th) ? 'next' : '';
+          let head = kind === 'ask' ? 2 : kind === 'next' ? 1 : 0;
+          html += `<div class="pp-op-t${kind ? ' ' + kind : ''}">` + (head ? '<span class="pp-op-l">' : '');
           for (const x of String(th).split(/\s+/)) {
             if (!pNorm(x)) { if (x) html += esc(x) + ' '; continue; }
             html += `<span class="w op${b.short ? ' sh' : ''}" data-i="${wi}">${esc(x)} </span>`;
             if (counter) counter.push(x);
             wi++;
+            if (head && !--head) html += '</span>';
           }
           html += '</div>';
         }
         html += (b.short ? `<span class="pp-she" title="Конец шортса">■</span>` : '') + '</div>';
         continue;
       }
+      if (easy) {
+        const st = { wi, inShort, counter, qEnd };
+        html += easyPara(b, st);
+        wi = st.wi; inShort = st.inShort;
+        continue;
+      }
       html += '<p>';
       for (const it of b.items || []) {
         if (typeof it === 'string') {
-          html += `<span class="w${inShort ? ' sh' : ''}" data-i="${wi}">${esc(it)} </span>`;
+          html += wSpan(it, wi, inShort ? ' sh' : '');
           if (counter) counter.push(it);
           wi++;
         } else if (it.ins) {
-          if (hints) html += `<span class="pp-ins${it.src ? ' src' : ''}" title="${esc(it.detail || 'Здесь на экране появится вставка')}">${esc(it.cue || INS_KIND[it.kind] || 'вставка')}</span> `;
+          if (hints) html += insChip(it);
         } else if (it.pause) {
           html += `<span class="pp-pz" title="Пауза">⏸</span> `;
         } else if (it.short) {
@@ -4818,8 +4929,9 @@
           <p>Пустая строка — новый абзац.</p></div></div>`);
     view.innerHTML = shoot + head(esc(d.title), meta.map(esc).join(' · '), actions) + `
       <div class="pp-view">
-        <div class="card"><div class="card-h"><h2>Текст</h2>${isScript ? `<span class="faint">◆ вставка · <span class="pp-ins src">источник на экране</span> · ⏸ пауза · <span class="pp-shs">▶ шортс</span>${d.theses ? ' · <span class="pp-op-k">💬 своими словами</span>' : ''}</span>` : ''}</div>
-          <div class="card-b"><div class="pp-preview">${blocksHtml(d.blocks)}</div></div></div>
+        <div class="card"><div class="card-h"><h2>Текст</h2>${pS.easy ? `<span class="faint pp-leg"><i class="pp-qm">?</i>вопрос · <span class="pp-cit-k">чужие слова</span>${d.theses ? ' · <span class="pp-op-k">💬 своими словами</span>' : ''}</span>`
+            : isScript ? `<span class="faint">◆ вставка · <span class="pp-ins src">источник на экране</span> · ⏸ пауза · <span class="pp-shs">▶ шортс</span>${d.theses ? ' · <span class="pp-op-k">💬 своими словами</span>' : ''}</span>` : ''}</div>
+          <div class="card-b"><div class="pp-preview${pS.easy ? ' easy' : ''}">${blocksHtml(d.blocks, { easy: !!pS.easy, start: isScript })}</div></div></div>
         <div class="grid">${side}</div>
       </div>`;
     $('#pread').addEventListener('click', () => readDoc(d));
@@ -4900,6 +5012,7 @@
       <div class="pp-done hidden"><b>Конец текста</b><span>Нажми «В начало», чтобы прочитать ещё раз</span></div>
       <div class="pp-ophint hidden"></div>
       <div class="pp-panel hidden"></div>
+      <div class="pp-legend"><span><i class="pp-qm">?</i><b class="q">жёлтое</b> — вопрос</span><span><b class="cit">голубое</b> — чужие слова</span><span><b class="op">красное</b> — говоришь сам, суфлёр ждёт</span></div>
       <div class="pp-bar">
         <button data-a="close" title="Закрыть (Esc)">✕</button>
         <button data-a="start" class="pp-opt" title="В начало">⏮</button>
@@ -4911,6 +5024,7 @@
         <button data-a="panel" title="Настройки">⚙</button>
       </div>`;
     document.body.appendChild(el);
+    el.classList.toggle('easy', !!S.easy);
     document.body.classList.add('pp-open');
     const stage = $('.pp-stage', el), track = $('.pp-track', el), bar = $('.pp-bar', el), panel = $('.pp-panel', el);
     const hudProg = $('.pp-prog i', el), hudLeft = $('.pp-left', el), hudSec = $('.pp-secname', el), doneBox = $('.pp-done', el), opHint = $('.pp-ophint', el);
@@ -4920,7 +5034,9 @@
     let VS = { MW: [], MT: [], MS: [0], OP: [] }, vPend = null, N = 0, lines = [], lineOf = [], holds = new Float32Array(1), holdLeft = new Float32Array(1), secs = [], paras = [], opEnd = new Set(), opB = [], opWait = null, vPaused = false;
     function build() {
       words.length = 0;
-      track.innerHTML = blocksHtml(doc.blocks, { counter: words, hints: S.hints });
+      const qEnd = [];
+      track.classList.toggle('easy', !!S.easy);
+      track.innerHTML = blocksHtml(doc.blocks, { counter: words, hints: S.hints, easy: !!S.easy, start: doc.kind === 'script', qEnd });
       N = words.length;
       VS = pStream(doc.blocks, !S.opStop3); vPend = null;
       // паузы: «//» — всегда, перед разделом — если включено
@@ -4946,6 +5062,7 @@
           else if (it.pause && wi > 0) holds[wi - 1] += it.pause;
         }
       }
+      for (const i of qEnd) holds[i] += 0.8;   // простой вид: задал вопрос — секунда тишины, суфлёр ждёт вместе с тобой
       holdLeft = new Float32Array(N + 1);  // сумма пауз от слова i до конца — для «осталось»
       for (let i = N - 1; i >= 0; i--) holdLeft[i] = holdLeft[i + 1] + holds[i];
       secs = [...track.querySelectorAll('.pp-sec')].map(s => ({ at: +s.dataset.secAt, title: s.textContent }));
@@ -4972,9 +5089,32 @@
         const L = lines.length - 1; lines[L].n++; lineOf[i] = L;
       });
       lineH = S.size * 1.45;
+      smooth();
       seen = -1;
       paint(true);
     }
+    // простой вид: предложения с новой строки, строки разной длины — без сглаживания текст ехал бы рывками.
+    // Место на экране — среднее по соседним словам (до трёх в каждую сторону); там, где суфлёр встаёт (мнение, начало, конец), — точное
+    let yS = null;
+    function smooth() {
+      yS = null;
+      if (!S.easy || !lines.length) return;
+      const y = new Float32Array(N + 1), out = new Float32Array(N + 1), stop = new Uint8Array(N + 1);
+      for (let i = 0; i <= N; i++) y[i] = yAt(i);
+      stop[0] = stop[N] = 1;
+      for (const [a, b] of opB) stop[a] = stop[b] = 1;
+      for (let i = 0; i <= N; i++) if (i < N && holds[i] > 0) stop[i + 1] = 1;   // и где ждёт: после вопроса и перед новой темой
+      const near = new Uint8Array(N + 1);
+      for (let i = 0, d = 9; i <= N; i++) { d = stop[i] ? 0 : d + 1; near[i] = Math.min(3, d); }
+      for (let i = N, d = 9; i >= 0; i--) { d = stop[i] ? 0 : d + 1; near[i] = Math.min(near[i], d); }
+      for (let i = 0; i <= N; i++) { let sum = 0; for (let j = i - near[i]; j <= i + near[i]; j++) sum += y[j]; out[i] = sum / (2 * near[i] + 1); }
+      yS = out;
+    }
+    const yShow = x => {
+      if (!yS) return yAt(x);
+      const i = Math.max(0, Math.min(N, Math.floor(x)));
+      return i >= N ? yS[N] : yS[i] + (yS[i + 1] - yS[i]) * (x - i);
+    };
     // позиция (в пикселях дорожки) для «прочитано t слов»: плавно внутри строки
     function yAt(t) {
       if (!lines.length) return 0;
@@ -4996,7 +5136,7 @@
     let t = 0, target = 0, playing = false, hold = 0, last = 0, raf = 0, seen = -1, voiceOn = false, rec = null, hideT = 0, lock = null, closed = false, fresh = true;
     const readY = () => stage.clientHeight * 0.36;
     function paint(force) {
-      const y = yAt(t);
+      const y = yShow(t);
       track.style.transform = `translate(-50%, ${Math.round((readY() - y - lineH * 0.55) * 10) / 10}px)`;
       const idx = Math.floor(t);
       if (idx !== seen || force) {
@@ -5040,7 +5180,7 @@
       if (on) clearOpWait();
       $('.pp-play', el).textContent = on ? '⏸' : '▶';
       el.classList.toggle('playing', on);
-      if (on) { doneBox.classList.add('hidden'); hideSoon(); } else showBar();
+      if (on) { el.classList.add('started'); doneBox.classList.add('hidden'); hideSoon(); } else showBar();
     }
     // ---- мнение «своими словами»: одно понятное состояние «ждём тебя» ----
     const OP_TXT = '💬 Мнение своими словами. Сказал — пробел, педаль, → или «Дальше» на пульте';
@@ -5103,7 +5243,7 @@
       doneBox.classList.add('hidden'); clearOpWait();
     };
     const speed = d => { S.wpm = Math.max(60, Math.min(260, S.wpm + d)); pSave(S); $('[data-v="wpm"]', el).textContent = S.wpm; };
-    const restart = () => { t = target = 0; hold = 0; fresh = true; vPend = null; setPlay(false); doneBox.classList.add('hidden'); clearOpWait(); };
+    const restart = () => { t = target = 0; hold = 0; fresh = true; vPend = null; setPlay(false); el.classList.remove('started'); doneBox.classList.add('hidden'); clearOpWait(); };
     // абзац назад: сбился — к началу абзаца (если только начал его — к предыдущему); пуск не прерывается
     const backPara = () => {
       const cur = Math.floor(t);
@@ -5133,6 +5273,7 @@
         rec.onend = () => { if (voiceOn && !closed) { try { rec.start(); } catch (e) { /* уже слушает */ } } };
         setPlay(false);
         voiceOn = true; vPaused = false; target = t; vPend = null;
+        el.classList.add('started');
         $('.pp-play', el).textContent = '⏸';
         rec.start();
         $('[data-a="voice"]', el).classList.add('on');
@@ -5151,12 +5292,13 @@
       const on = v => v ? ' on' : '';
       panel.innerHTML = `
         <div class="pp-p-row"><span>Читать с начала</span><button class="pp-btn" data-p="restart">⏮ В начало</button></div>
+        <div class="pp-p-row"><span>Простой вид <small class="pp-dim">вопрос жёлтый, чужие слова голубые, каждое предложение с новой строки. Выключено — как было до 30 декабря</small></span><button class="pp-sw${on(S.easy)}" data-p="easy"></button></div>
         ${SR ? `<div class="pp-p-row"><span>Следить за голосом <small class="pp-dim">проба: текст идёт за тем, что ты читаешь вслух</small></span><button class="pp-sw${on(voiceOn)}" data-p="voice"></button></div>` : ''}
         <div class="pp-p-row"><span>Размер текста</span><span class="pp-step"><button data-p="size:-4">A−</button><b>${S.size}</b><button data-p="size:4">A+</button></span></div>
         <div class="pp-p-row"><span>Ширина строки</span><span class="pp-step"><button data-p="width:-80">−</button><b>${S.width}</b><button data-p="width:80">+</button></span></div>
         <div class="pp-p-row"><span>Зеркало (для стекла суфлёра)</span><button class="pp-sw${on(S.mirror)}" data-p="mirror"></button></div>
         <div class="pp-p-row"><span>Пауза перед разделом</span><button class="pp-sw${on(S.secHold)}" data-p="secHold"></button></div>
-        <div class="pp-p-row"><span>Показывать вставки</span><button class="pp-sw${on(S.hints)}" data-p="hints"></button></div>
+        ${S.easy ? '' : `<div class="pp-p-row"><span>Показывать вставки</span><button class="pp-sw${on(S.hints)}" data-p="hints"></button></div>`}
         <div class="pp-p-row"><span>Стоп на мнении <small class="pp-dim">суфлёр встаёт в начале «своими словами» (и с голосом тоже), дальше — пробел, педаль, → или пульт. Выключено — тезисы читаются как обычный текст</small></span><button class="pp-sw${on(S.opStop3)}" data-p="opStop3"></button></div>
         ${document.fullscreenEnabled ? `<div class="pp-p-row"><span>Во весь экран</span><button class="pp-sw${on(!!document.fullscreenElement)}" data-p="fs"></button></div>` : ''}
         <div class="pp-p-row pp-p-note"><span>Пульт с телефона: Студия на телефоне → Суфлёр → «Пульт»${remoteOn ? ' — <b>на связи</b>' : ''}.
@@ -5175,7 +5317,7 @@
       else if (k === 'fs') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else el.requestFullscreen().catch(() => {}); setTimeout(drawPanel, 300); return; }
       else if (k in S) S[k] = !S[k];
       pSave(S);
-      if (k === 'hints' || k === 'secHold' || k === 'opStop3') { const keep = t; build(); t = target = keep; } else style();
+      if (k === 'hints' || k === 'secHold' || k === 'opStop3' || k === 'easy') { const keep = t; build(); t = target = keep; el.classList.toggle('easy', !!S.easy); } else style();
       drawPanel();
     });
 

@@ -137,6 +137,36 @@ with sync_playwright() as p:
     pg.wait_for_timeout(1500)
     check(st()['playing'] and b1 <= st()['t'] < b1 + 8, f"пробел — таймер едет со следующего сюжета без отсчёта ({st()['t']:.1f})")
     check(line_ok(), 'таймер: строка чтения на месте')
+
+    # --- простой вид (30.12, задача 101): вопросы, чужие слова, прежний вид одной кнопкой ---
+    pg.evaluate("document.querySelector('.pp').prompter.close()")
+    S4 = 'Света нет с ночи. Как поднять людей из шахты без электричества? Мэр сказал: «Город полностью в блэкауте». Смотрим, что известно.'
+    DOC['blocks'] = [{'type': 'para', 'items': W(S4)}, {'type': 'opinion', 'theses': ['Сеть на пределе', 'Спроси зрителя: У вас сейчас есть свет?', 'Дальше: удар по Киеву и обмен.']},
+                     {'type': 'section', 'text': 'Киев: ракеты за часы до перемирия'}, {'type': 'para', 'items': W(S2)}]
+    pg.reload(); pg.wait_for_selector('#pread'); pg.wait_for_timeout(200)
+    check(pg.evaluate("!!document.querySelector('.pp-preview.easy .pp-qm')"), 'страница сценария показывает тот же простой вид')
+    pg.click('#pread'); pg.wait_for_selector('.pp-track .w'); pg.wait_for_timeout(300)
+    txt = lambda sel: pg.evaluate("s => [...document.querySelectorAll(s)].map(x => x.textContent.replace(/\\s+/g, ' ').trim()).join(' ')", sel)
+    check(txt('.pp-track .w.q') == 'Как поднять людей из шахты без электричества?' and pg.evaluate("document.querySelector('.pp-track .pp-qm + *').textContent.trim().startsWith('Как')"),
+          'вопрос жёлтый целиком, знак стоит перед его первым словом')
+    check(txt('.pp-track .w.cit') == '«Город полностью в блэкауте».', 'чужие слова отмечены')
+    check(txt('.pp-track .pp-op-t.ask') == 'Спроси зрителя: У вас сейчас есть свет?' and pg.evaluate("document.querySelectorAll('.pp-track .pp-op-t.next').length") == 1, 'вопрос зрителю — в своей рамке, «Дальше» отдельно')
+    check(txt('.pp-track .pp-topic').startswith('Начало · сразу с первой фразы') and 'тема 2 из 2 · прочитай название' in txt('.pp-track .pp-topic'), 'начало без приветствия, у темы — номер и «прочитай название»')
+    n = pg.evaluate("document.querySelectorAll('.pp-track .w').length"); tops = pg.evaluate("[0, 4].map(i => document.querySelector('.pp-track .w[data-i=\"' + i + '\"]').getBoundingClientRect().top)")
+    check(n == st()['N'] and tops[1] > tops[0] + 20, 'слов столько же, второе предложение — с новой строки')
+    vis = lambda sel: pg.evaluate("s => { const x = document.querySelector(s); return !!x && getComputedStyle(x).display !== 'none'; }", sel)
+    check(vis('.pp-legend'), 'до пуска видно, что значат цвета')
+    pg.evaluate("document.querySelector('.pp').prompter.seek(9)")   # до конца вопроса два слова
+    pg.keyboard.press(' '); pg.wait_for_timeout(2400 + 1150)
+    t1 = st()['t']; pg.wait_for_timeout(350); t2 = st()['t']
+    check(t1 == t2 == 11, f"после вопроса суфлёр ждёт ({t1:.2f} → {t2:.2f})")
+    pg.wait_for_timeout(900)
+    check(st()['t'] > 11.3 and not vis('.pp-legend'), f"и едет дальше сам ({st()['t']:.1f}), подпись убралась")
+    pg.keyboard.press(' '); t1 = st()['t']
+    pg.click('.pp-bar [data-a="panel"]'); pg.click('.pp-panel [data-p="easy"]'); pg.wait_for_timeout(200)
+    check(not pg.evaluate("!!document.querySelector('.pp-track .pp-s, .pp-track .pp-qm')") and st()['N'] == n and abs(st()['t'] - t1) < 0.01 and line_ok(), 'выключил — прежний вид на том же месте')
+    pg.click('.pp-panel [data-p="easy"]'); pg.wait_for_timeout(200)
+    check(pg.evaluate("!!document.querySelector('.pp-track .pp-qm')") and abs(st()['t'] - t1) < 0.01 and line_ok(), 'включил — снова простой, место то же')
     check(not errs, 'нет ошибок JS: ' + '; '.join(errs[:3]))
     b.close()
 print('ИТОГ:', 'ВСЁ ОК' if not fails else f'ошибок {len(fails)}')
