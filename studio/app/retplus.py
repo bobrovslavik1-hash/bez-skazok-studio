@@ -158,6 +158,8 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
             speech: dict | None = None, organic: list | None = None) -> dict:
     """Кривая (точки [x, r, rel, начали, бросили]) + монтажный план + речь → точки с секундами, горячие места, сюжеты, «голые»
     куски, речь на кривой, признаки выпуска. Нет длины ролика — только точки без секунд."""
+    from .ytdeep import starts
+    curve, organic = starts(curve), starts(organic) if organic else organic      # 30.12: число точки — сколько дошло до НАЧАЛА куска, а не до конца
     edl, meta, speech = edl or {}, meta or {}, speech or {}
     dur = _f(duration) or 0
     if not dur:
@@ -270,12 +272,13 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
         win = [drops[j] for j in range(max(1, k - 10), min(len(pts), k + 11)) if j != k]
         base[k] = statistics.median(win) if win else 0
     def spot(k, kind, val, extra=None):
-        p = pts[k]
-        a = pts[k - 1]['sec'] if k > 0 else 0
-        h = {'kind': kind, 'n': p['i'], 'sec': p['sec'], 't': mmss(p['sec']), 'from_sec': a, 'from_t': mmss(a), 'r': round(p['r'], 4),
-             'value': round(val, 4), **ctx(p['sec'])}
-        h['speech'] = speech_in(a, p['sec'])
-        vw = voice_in(min(a, p['sec'] - 20), p['sec'])
+        p, inside = pts[k], kind in ('stopped', 'started')      # «бросили» и «начали» — числа самого куска: от его начала до начала следующего; падение — между прошлой точкой и этой
+        a = p['sec'] if inside else pts[k - 1]['sec'] if k > 0 else 0
+        z = p['sec'] if not inside else pts[k + 1]['sec'] if k + 1 < len(pts) else int(dur)
+        h = {'kind': kind, 'n': p['i'], 'sec': z, 't': mmss(z), 'from_sec': a, 'from_t': mmss(a), 'r': round(p['r'], 4),
+             'value': round(val, 4), **ctx(z)}
+        h['speech'] = speech_in(a, z)
+        vw = voice_in(min(a, z - 20), z)
         if vw:
             h['voice'] = vw
         if extra:
@@ -375,7 +378,7 @@ def analyze(curve: list, duration, edl: dict | None = None, meta: dict | None = 
     # «голые» куски: ведущий без вставок (и без вклейки, и не под заставкой) дольше 20 с
     if ins or words:
         content_end = min(dur, words[-1][1]) if words else dur
-        covered = _union([(a, b) for a, b, _, _ in ins] + tl.gap_spans() + [(0, INTRO_S)])
+        covered = _union([(a, b) for a, b, _, _ in ins] + tl.gap_spans() + ([] if edl.get('no_intro') else [(0, INTRO_S)]))
         bare, pos = [], 0.0
         for a, b in covered + [[content_end, content_end]]:
             if a - pos > BARE_S and pos < content_end:

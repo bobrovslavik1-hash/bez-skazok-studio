@@ -179,8 +179,8 @@ check(ms._time(fair, 'd7')['v'] == 'До 18:00' and ms._open(fair, 'd7')['v'] ==
 check(ms._open(mix[:7], 'd7') is None, 'сводок меньше трёх — сравнения нет')
 from app import ytdeep  # noqa: E402
 c = [[0.01, 1.0], [0.02, .8], [0.03, .7], [0.5, .2], [1.0, .1]]
-check(ytdeep.at_second(c, 1000, 15) == .9 and ytdeep.at_second(c, 1000, 20) == .8 and ytdeep.at_second(c, 1000, 5) == 1.0 and ytdeep.at_second(c, 1000, 1500) is None and ytdeep.at_second([], 1000, 5) is None,
-      'удержание на секунде — между точками кривой', [ytdeep.at_second(c, 1000, x) for x in (15, 20, 5, 1500)])
+check(ytdeep.starts(c)[:2] == [[0.0, 1.0], [0.01, .8]] and ytdeep.starts(ytdeep.starts(c)) == ytdeep.starts(c) and ytdeep.at_second(c, 1000, 15) == .75 and ytdeep.at_second(c, 1000, 20) == .7 and ytdeep.at_second(c, 1000, 5) == .9 and ytdeep.at_second(c, 1000, 1500) is None and ytdeep.at_second([], 1000, 5) is None,
+      'удержание на секунде — между точками кривой; число точки — сколько дошло до начала куска', [ytdeep.at_second(c, 1000, x) for x in (15, 20, 5, 1500)])
 
 # ---------- месяц и подключение ----------
 m = T.strftime('%Y-%m')

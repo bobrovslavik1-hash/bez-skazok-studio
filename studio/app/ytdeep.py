@@ -177,9 +177,22 @@ def _reach(rows: list, pub: dt.date | None) -> dict | None:
 MARKS_S = (30, 60, 120, 180, 300)   # (25.12) сколько осталось на этой секунде: досмотр в процентах длины у роликов 18 и 29 минут не сравнить
 
 
+def starts(curve: list | None) -> list:
+    """Кривая удержания со временем НАЧАЛА кусков (30.12, задача 101). YouTube делит ролик на 100 кусков и пишет у каждого время КОНЦА (справка YouTube Analytics:
+    elapsedVideoTimeRatio — «exclusive end of the interval»), а в число куска входит каждый, кто его застал хоть на миг. Значит, число говорит, сколько людей дошло
+    до НАЧАЛА куска. Раньше Студия ставила его в конец — у 22-минутного выпуска на 13 секунд позже правды: «на 10-й секунде 99 из 100» вместо 86.
+    Кривую, которая уже начинается с нуля, второй раз не двигаем."""
+    c = [p for p in curve or [] if isinstance(p, (list, tuple)) and len(p) > 1 and p[0] is not None]
+    if len(c) < 2 or float(c[0][0]) <= 0:
+        return c
+    step = float(c[1][0]) - float(c[0][0])
+    return [[round(max(0.0, float(p[0]) - step), 6), *list(p)[1:]] for p in c]
+
+
 def at_second(curve: list, dur, sec: float):
     """Доля зрителей на секунде sec — между соседними точками кривой по прямой: точка кривой — 1 % ролика, это 10–18 секунд.
     Раньше бралась ближайшая: «через 30 секунд» у одного выпуска значило 23-ю, у другого — 35-ю, и у начала это 5–15 процентных пунктов."""
+    curve = starts(curve)
     if not curve or not dur or sec > dur:
         return None
     x = sec / dur
@@ -195,7 +208,7 @@ def _retention(rows: list, full: bool = False) -> dict | None:
     if not rs:
         return None
     last = rs[-1]['data']
-    c = last.get('curve') or []
+    c = starts(last.get('curve'))
     if not c:
         return None
 

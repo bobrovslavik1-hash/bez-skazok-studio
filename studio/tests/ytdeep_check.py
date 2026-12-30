@@ -138,8 +138,9 @@ db.x('DELETE FROM studio_directions WHERE id = %s', (D2,))
 db.x("INSERT INTO studio_directions (workspace_id, id, name, fx_yt_deep, fx_retention_plus) VALUES ('main', %s, 'Тест удержания', 'TRUE', 'TRUE')", (D2,))
 DUR = 1800   # 30 минут → точка каждые 18 с
 crv = []
-for i in range(1, 101):
-    r = 1.0 - 0.004 * i - (0.12 if i >= 1 else 0) - (0.04 if i >= 2 else 0) - (0.06 if i >= 35 else 0) + (0.03 if i >= 70 else 0)
+for i in range(1, 101):      # 30.12 (задача 101): число точки — сколько дошло до НАЧАЛА куска, а время у неё — конец куска, как отдаёт YouTube
+    j = i - 1
+    r = 1.0 - 0.004 * j - (0.12 if j >= 1 else 0) - (0.04 if j >= 2 else 0) - (0.06 if j >= 35 else 0) + (0.03 if j >= 70 else 0)
     st = 0.3 if i == 80 else 0.002
     sp = 0.05 if i == 55 else 0.004
     crv.append([round(i / 100, 2), round(r, 4), 0.62, st, sp])
@@ -186,18 +187,18 @@ db.x("INSERT INTO studio_speech (episode_id, direction_id, data) VALUES (%s, %s,
     'stops': {'n': 1, 'total_s': 6, 'long': 1, 'top': [{'ms': 614000, 's': 4.5, 'kind': 'cut', 'before': 'и вот', 'after': 'дальше'}]}})))
 d = ytdeep.detail(eid2)
 pts = d.get('points') or []
-check(d.get('duration') == DUR and d.get('step_s') == 18 and len(pts) == 100 and pts[0]['sec'] == 18 and pts[1]['sec'] == 36 and pts[-1]['sec'] == 1800,
-      'точки с секундами: 0:18, 0:36 … 30:00 (шаг %s с)' % d.get('step_s'))
+check(d.get('duration') == DUR and d.get('step_s') == 18 and len(pts) == 100 and pts[0]['sec'] == 0 and pts[1]['sec'] == 18 and pts[-1]['sec'] == 1782,
+      'точки с секундами: 0:00, 0:18 … 29:42 (шаг %s с)' % d.get('step_s'))
 check(pts[54].get('sp') == 0.05 and pts[79].get('st') == 0.3 and pts[0].get('org') and d['has'] == {'started': True, 'organic': True, 'rel': True},
       'в точке: начали, бросили, без рекламы')
 check([h['t'] for h in d['hook']] == ['0:36', '0:54', '1:12'] or [h['t'] for h in d['hook']] == ['0:18', '0:36', '0:54'], 'крючок — точки 1–3: %s' % d['hook'])
 hs = d.get('hotspots') or {}
 dr = hs.get('drops') or []
-check(dr and dr[0]['n'] == 34 and dr[0]['t'] == '10:30' and dr[0]['from_t'] == '10:12', 'резкое падение на 35-й точке (10:12–10:30): %s' % [(h['n'], h['t']) for h in dr])
+check(dr and dr[0]['n'] == 35 and dr[0]['t'] == '10:30' and dr[0]['from_t'] == '10:12', 'резкое падение между 10:12 и 10:30: %s' % [(h['n'], h['t']) for h in dr])
 check(dr[0].get('chapter') == 'Новая атака на Винницу' and dr[0]['speech'] == {'fillers': 1, 'stumbles': 1, 'pause_s': 4.5},
       'у падения: глава и речь (паразит, запинка, пауза 4,5 с — остановке К9 прибавлена вклейка): %s' % dr[0].get('speech'))
 check(len(dr) <= 5 and 'phrase' in dr[0] and 'insert' in dr[0], 'падений не больше 5, есть фраза и что на экране')
-check([h['n'] for h in hs.get('rises') or []][:1] == [69] and [h['n'] for h in hs.get('stopped') or []][:1] == [54]
+check([h['n'] for h in hs.get('rises') or []][:1] == [70] and [h['n'] for h in hs.get('stopped') or []][:1] == [54]
       and [h['n'] for h in hs.get('started') or []][:1] == [79], 'рост (пересмотр) на 70-й, бросают на 55-й, перематывают на 80-ю')
 check(d.get('drops_speech', {}).get('fillers', 0) >= 1, 'речь в местах резкого ухода посчитана')
 ch = d.get('chapters') or []
