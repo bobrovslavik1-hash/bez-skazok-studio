@@ -188,11 +188,26 @@ def try_state(ws: str = config.WORKSPACE) -> dict:
     return db.get_setting(TRY, None, ws) or {}
 
 
+def _start(s: dict) -> dict:
+    """Первые 40 секунд (30.12, задача 101): образец, сколько слов в первом абзаце и какие картинки после какого слова стоят."""
+    first = str((s.get('segments') or [{}])[0].get('text') or '').split('\n\n')[0]
+    by, pics, n = {str(x.get('marker')): x for x in s.get('inserts') or []}, [], 0
+    for part in re.split(r'(\[\d+\])', first):
+        m = re.fullmatch(r'\[(\d+)\]', part)
+        if m:
+            x = by.get(m.group(1)) or {}
+            src = (s.get('sources') or {}).get(str(x.get('source'))) or {}
+            pics.append({'after': n, 'kind': x.get('kind'), 'what': str(x.get('label') or x.get('quote') or x.get('number') or x.get('place') or src.get('title') or src.get('url') or '')[:110], 'seconds': x.get('seconds')})
+        n += len(re.findall(r'\w+', part)) if not m else 0
+    return {'style': s.get('open_style') or '', 'words': n, 'pics': pics}
+
+
 def _seen(item: dict) -> dict:
     """Готовый сценарий → то, что надо проверить глазами: заголовок, порядок, начало целиком, мнение первого сюжета, шортсы."""
     s = json.loads(base64.b64decode(item['json']['script_b64']).decode('utf-8'))
     text = [re.sub(r'\s*\[\d+\]', '', str(g.get('text') or '')).strip() for g in s.get('segments') or []]
     return {'title': s.get('title'), 'yt_title': s.get('yt_title'), 'day_thought': s.get('day_thought'), 'cold_open_end': s.get('cold_open_end'), 'words': item['json'].get('words'),
+            'start': _start(s), 'question': s.get('viewer_question'), 'summary': str(item['json'].get('summary') or '')[:900],
             'stories': [{'n': i, 'heading': g.get('heading'), 'words': len(t.split()), 'text': t if i == 1 else t[:260] + ('…' if len(t) > 260 else ''),
                          'opinion': (g.get('opinion') or []) if i == 1 else len(g.get('opinion') or [])} for i, (g, t) in enumerate(zip(s.get('segments') or [], text), 1)],
             'shorts': [{k: x.get(k) for k in ('title', 'start_anchor', 'end_anchor', 'opinion_of', 'main', 'main_auto') if x.get(k)} for x in s.get('shorts') or []]}

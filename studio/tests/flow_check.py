@@ -235,7 +235,9 @@ db.x("DELETE FROM studio_settings WHERE key LIKE 'key:login:%%' OR key LIKE 'flo
 
 # ---------- 1. графы = живые процессы, всё в них движок знает ----------
 DIFF = {'kp9CvIgXSqh4ADTH': 'ветка со старой Google-таблицей убрана: о молчащих источниках сообщает Студия (alerts.py)'}
-EDITS = ['k2_2612.json', 'k4_2312.json', 'k3_2312.json', 'k5_2612.json', 'tg_2612.json', 'look_2812.json', 'topic_2812.json', 'k3_2912.json', 'k3_3012.json', 'k5_3012.json', 'k6_3012.json', 'k8k_3012.json', 'k3_0401.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12, hop_2712 — 27.12
+EDITS = ['k2_2612.json', 'k4_2312.json', 'k3_2312.json', 'k5_2612.json', 'tg_2612.json', 'look_2812.json', 'topic_2812.json', 'k3_3012c.json', 'k3_0401.json']   # правки файлом, внесённые в графы кода (n8n/tools/to_flow.py --edit), а не в n8n: задача 79. k5_2312, k5_2512 и k3_2512 внесены и в n8n 25.12, hop_2712 — 27.12, k3_2912, k3_3012, k3_3012b, k5_3012, k6_3012, k6_3012b и k8k_3012 — 30.12
+# 30.12 снимки К3, К5 и К6 свежие: всё, что внесено в n8n с 25.12, в них уже есть. Поверх такого снимка кладём только то, чего в n8n нет
+IN_LIVE = {'3EI9DdyKU9o7XyfK': ('k3_2312.json', 'k3_3012c.json', 'k3_0401.json'), 'AZq1S2T4y61hvIFi': (), 'C8kXFSVvCkAlO0lt': ()}
 live = {}
 for p in glob.glob(os.path.join(ROOT, 'n8n', 'живые', '*.json')):
     g = json.loads(open(p, encoding='utf-8').read().replace(runs.OLD_HOME, config.PUBLIC_URL))      # 25.12: Студия сама ставит нынешний адрес вместо записанного в узлах
@@ -245,7 +247,7 @@ from app import n8nedit  # noqa: E402
 want = copy.deepcopy(live)
 for fn in EDITS:
     for x in json.load(open(os.path.join(HERE, '..', 'app', 'n8n_edits', fn), encoding='utf-8')).values():
-        for e in (x.get('edits') or []) if isinstance(x, dict) else []:
+        for e in (x.get('edits') or []) if isinstance(x, dict) and fn in IN_LIVE.get(x.get('id'), EDITS) else []:
             n8nedit._apply(want[x['id']], e['node'], e['field'], e['new'] if isinstance(e.get('new'), str) else json.dumps(e.get('new'), ensure_ascii=False), e.get('old') or '')
 check(set(live) - set(mine) == set(plan.LEFT) and not set(mine) - set(live), 'все процессы студии есть в коде, кроме ненужных движку (%d)' % len(mine), (set(live) ^ set(mine)))
 bad = [f.name for k, f in mine.items() if k not in DIFF and runs._norm(f.raw) != runs._norm(want[k])]
