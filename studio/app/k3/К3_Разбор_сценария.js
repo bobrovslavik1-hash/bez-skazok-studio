@@ -224,7 +224,8 @@ const words = plainTxt.join(' ').split(/\s+/).filter(Boolean).length;   // мн�
 const estMin = Math.round(words / 130 + opN * 17 / 60);  // тезис мнения ведущий раскрывает примерно за 15–20 с
 // 18.12 (Алекс): сценарий из 1 сюжета ушёл молча — теперь предупреждение первой строкой в «Сценарий готов»
 const storyN = segs.filter(x => !/^\s*итог/i.test(String((x && x.heading) || ''))).length;
-const thin = c.mode === 'sources' && (storyN < 4 || (Number(c.words) > 0 && words < Number(c.words) * 0.4));
+let leanOn = false; try { leanOn = $('Направления').all().some(x => String((x.json || {}).id) === String(c.direction_id) && String((x.json || {}).fx_no_repeat).toUpperCase() === 'TRUE'); } catch (e) { /* узла нет — как раньше */ }
+const thin = c.mode === 'sources' && (storyN < 4 || (Number(c.words) > 0 && words < Number(c.words) * (leanOn ? 0.25 : 0.4)));   // 30.12: с «Без повторов и воды» 1200 слов — норма, а не сбой отбора
 const thinNote = thin ? '⚠️ МАЛО: ' + storyN + ' сюж. и ~' + estMin + ' мин при заказанных ' + c.minutes + ' — отбор новостей сработал плохо. Пересобрать: отправь боту /news ' + c.minutes + ' ещё раз или напиши Claude.\n\n' : '';
 const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
 return [{
