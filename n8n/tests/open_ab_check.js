@@ -41,6 +41,7 @@ const cut = (S, re) => S.split('\n').filter(l => !re.test(l)).join('\n');
 const round = P({}, D({ fx_say_round: 'TRUE' })), ask = P({}, D({ fx_ask: 'TRUE' }));
 ok(cut(round.body.system, /^- ДРОБНЫЕ ЧИСЛА ВСЛУХ НЕ ЧИТАЕМ\./) === off.body.system && /«127,2 %» → «больше 127 процентов»/.test(round.body.system), 'дробные числа — одна строка, остальное то же');
 ok(cut(ask.body.system, /^- ВОПРОС ЗРИТЕЛЮ/).replace('"viewer_question":{"text":"…","story":3},', '') === off.body.system && ask.ask === true && /последний тезис opinion этого сюжета, дословно/.test(ask.body.system), 'вопрос зрителю — одна строка и одно поле, остальное то же');
+ok(/к одному из ПЕРВЫХ ПЯТИ сюжетов/.test(ask.body.system) && /Узкий не годится/.test(ask.body.system), 'вопрос — рано и такой, на который ответит почти каждый');
 ok(/Он же — последняя фраза text этого сюжета/.test(P({ delivery: 'facts' }, D({ fx_ask: 'TRUE' })).body.system) && !('ask' in P({ mode: 'topic', topic: 'т' }, D({ fx_ask: 'TRUE' }))), 'подача «только новости» — вопрос в тексте; в ролике на тему вопроса нет');
 
 // ---------- 2. Разбор ----------
@@ -68,6 +69,9 @@ r = R({ ask: true }, { segments: [S0.segments[0], ...op], viewer_question: { tex
 ok(r.s.viewer_question.text === 'Вам уже приходило такое письмо?' && r.s.viewer_question.story === 3 && r.s.segments[2].opinion.slice(-1)[0] === 'Спроси зрителя: Вам уже приходило такое письмо?' && /❓ Вопрос зрителю в сюжете 3/.test(r.sum), 'вопрос — последним тезисом, даже если модель его туда не поставила', r.s.segments[2].opinion);
 r = R({ ask: true }, { segments: [S0.segments[0], ...rest.map((x, i) => i === 1 ? Object.assign({}, x, { opinion: ['Тезис мысли', 'Спроси зрителя: Вам уже приходило такое письмо?'] }) : x)], viewer_question: { text: 'Вам уже приходило такое письмо?', story: 3 } });
 ok(r.s.segments[2].opinion.length === 2, 'уже стоит — второй раз не пишем');
+const Q1 = 'У вас сейчас есть свет?', first = op => R({ ask: true }, { segments: [Object.assign({}, S0.segments[0], { opinion: op }), ...rest], viewer_question: { text: Q1, story: 1 } }).s.segments[0].opinion;
+ok([['Тезис мысли', 'Дальше: одно, другое и третье.'], ['Тезис мысли', 'Дальше: одно, другое и третье.', 'Спроси зрителя: ' + Q1], ['Тезис мысли', 'Спроси зрителя: ' + Q1, 'Дальше: одно, другое и третье.']]
+  .every(op => JSON.stringify(first(op)) === JSON.stringify(['Тезис мысли', 'Спроси зрителя: ' + Q1, 'Дальше: одно, другое и третье.'])), 'вопрос в первом сюжете — перед «Дальше: …», где бы его ни поставила модель');
 ok(!('viewer_question' in R({ ask: true }, { viewer_question: { text: 'Подписывайтесь на канал', story: 2 } }).s) && !('viewer_question' in R({}, { viewer_question: { text: 'Вам уже приходило письмо?', story: 2 } }).s), 'не вопрос или переключатель выключен — поля нет');
 r = R({}, {});
 ok(!('open_style' in r.s) && r.file.startsWith('— ' + S0.segments[0].heading.toUpperCase()) && !/Начало [АБ]:/.test(r.sum), 'выключено — файл суфлёра и сообщение прежние');
