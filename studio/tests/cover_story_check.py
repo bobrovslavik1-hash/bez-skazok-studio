@@ -338,5 +338,11 @@ got = []
 claude.call = lambda body, purpose, eid='', timeout=600, **k: (got.append((body, purpose, eid, timeout)), {'content': [{'type': 'thinking', 'thinking': 'х'}, {'type': 'text', 'text': 'Вот: {"lines": [{"n": 1}]}'}]})[1]
 check(real_ask('cover_look', 'e', 'claude-sonnet-5-6', 'S', [{'type': 'text', 'text': 'т'}], 'medium') == {'lines': [{'n': 1}]} and got[0][1:] == ('cover_look', 'e', 90) and got[0][0]['output_config'] == {'effort': 'medium'}
       and 'output_config' not in (real_ask('cover_find', 'e', 'claude-haiku-5-5', 'S', []), got[1][0])[1], 'запрос собран как у остальных, предел — 90 секунд', got)
+# ---------- 10. 30.12 (задача 101): первый снимок сюжета стоит в выпуске с первой секунды — годится на обложку, значит он и на ней ----------
+two = lambda *a: {'lines': [{'n': 1, 'photos': [{'id': 'v2'}, {'id': 'v1'}]}]}  # noqa: E731
+pics = lambda *a: {'photos': [{'id': 'v1', 'sig': '0' * 16, 'w': 1600, 'h': 900, 'b64': 'QUJD'}, {'id': 'v2', 'sig': 'f' * 16, 'w': 1600, 'h': 900, 'b64': 'QUJD'}]}  # noqa: E731
+sc1 = {'segments': [{'heading': 'Краматорск', 'text': 'Текст'}]}
+pick = lambda sc: [x['id'] for x in C.look('e', sc, {1: ['КРАМАТОРСК БЕЗ СВЕТА']}, {1: [{'id': 'v1', 'path': '/a'}, {'id': 'v2', 'path': '/b'}]}, two, pics)[1]['photos']]  # noqa: E731
+check(pick(dict(sc1, open_style='a')) == ['v1', 'v2'] and pick(sc1) == ['v2', 'v1'], 'обложка берёт первый кадр выпуска, если Claude счёл его подходящим', (pick(dict(sc1, open_style='a')), pick(sc1)))
 print(f'\nОШИБОК: {fails}' if fails else '\nВсё ОК')
 sys.exit(1 if fails else 0)

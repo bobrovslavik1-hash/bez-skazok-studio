@@ -1212,5 +1212,10 @@ def queue_loop() -> None:
             telegram.retry_failed()
         except Exception as e:
             log.warning('повтор постов Telegram: %s', e)
+        try:   # 30.12 (задача 101): шортс, который Алекс открыл на YouTube, — ещё на Facebook и в Threads
+            from . import shortsout
+            shortsout.tick()
+        except Exception as e:
+            log.warning('открытые шортсы на Facebook и в Threads: %s', e)
         _wake.wait(60)
         _wake.clear()

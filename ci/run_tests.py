@@ -42,6 +42,7 @@ STUDIO = [
     ('comments_check', 'pg', [[PY, T + 'comments_check.py']]),
     ('competitors_check', 'pg', [[PY, T + 'competitors_check.py']]),
     ('cover_rotation_check', 'pg', [[PY, T + 'cover_rotation_check.py']]),
+    ('shortsout_check', 'pg', [[PY, T + 'shortsout_check.py']]),   # 30.12 задача 101: открытый шортс — ещё на Facebook и в Threads (shortsout.py)
     ('cover_story_check', 'pg', [[PY, T + 'cover_story_check.py']]),   # 29.12 задача 100: фото обложки — из своей новости (coverphoto.py)
     ('funnel_check', 'pg', [[PY, T + 'funnel_check.py']]),
     ('live_check', 'pg', [[PY, T + 'live_check.py']]),

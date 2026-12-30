@@ -263,7 +263,10 @@ def look(eid: str, script: dict, need: dict, cand: dict, ask, work) -> dict:
                 c = show[k][1]
                 ph.append({'id': k, 'path': c['path'], 'what': str(p.get('what') if isinstance(p, dict) else '')[:90], 'arch': bool(c.get('arch')), 'name': str(c.get('name') or '')[:60],
                            'url': str(c.get('url') or '')[:300], **{f: c[f] for f in ('marker', 'credit') if c.get(f)}})
-        out[n] = {'photos': ph[:CFG['keep']], 'why': str(x.get('why') or '')[:200]}
+        ph = ph[:CFG['keep']]
+        if n == 1 and script.get('open_style') and cand[1]:      # 30.12 (задача 101) «картинка с первой секунды»: первым кадром выпуска стоит первый снимок сюжета —
+            ph.sort(key=lambda y: y['id'] != str(cand[1][0]['id']))      # годится на обложку — он и на ней: нажал на фото, его же и увидел
+        out[n] = {'photos': ph, 'why': str(x.get('why') or '')[:200]}
     return out
 
 
