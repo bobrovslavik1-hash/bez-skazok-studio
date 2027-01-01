@@ -146,6 +146,9 @@ db.x("INSERT INTO studio_directions (workspace_id, id, name, fx_words, fx_month_
 db.x("UPDATE studio_directions SET fx_words = 'FALSE' WHERE id <> %s", (D,))
 TZ = W.TZ
 today = monthpack.today()
+if today.day < 10:      # (01.01) в первые дни месяца «в этом месяце» ещё нет трёх выпусков, и тест краснел сам по себе: считаем, что сегодня — последний день прошлого
+    today = today.replace(day=1) - dt.timedelta(days=1)
+    monthpack.today = lambda: today
 m0 = today.replace(day=1)
 pm0 = (m0 - dt.timedelta(days=1)).replace(day=1)
 TITLES = ['Почему Путин молчит? Разбор', 'Трамп и Зеленский: 20 млрд помощи', 'Что будет с Харьковом?', 'Удар по Одессе: 5 погибших',
@@ -253,7 +256,7 @@ for t in ('studio_comp_videos', 'studio_competitors'):
 from app import competitors as cp  # noqa: E402
 cp.ensure()
 db.x("INSERT INTO studio_competitors (workspace_id, direction_id, channel_id, title) VALUES ('main', %s, 'UCwtest1', 'Чужой')", (D,))
-now = dt.datetime.now(dt.timezone.utc)
+now = min(dt.datetime.now(dt.timezone.utc), dt.datetime.combine(today, dt.time(23, 59), TZ))
 for i in range(30):
     out = i < 8
     title = (f'Почему Кремль молчит про {i}?' if out and i < 6 else f'Новости дня {i}') if out else (f'Новости дня {i}' if i % 4 else f'Что дальше {i}?')

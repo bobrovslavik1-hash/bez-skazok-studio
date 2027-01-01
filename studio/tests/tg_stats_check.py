@@ -210,7 +210,7 @@ except ValueError as e:
 # 6. пакет: блок telegram и ключи tg_d7_*
 db.x("INSERT INTO studio_stats_daily (workspace_id, day, episode_id, platform, views, extra) VALUES ('main', %s, %s, 'telegram', 900, %s) "
      "ON CONFLICT DO NOTHING", ((now - dt.timedelta(days=0)).date(), E3, Jsonb({'shares': 5, 'reactions': 8})))
-pk = monthpack.build(D, dt.date.today().strftime('%Y-%m'))
+pk = monthpack.build(D, '2026-12')      # (01.01) месяц образцов графиков, а не «сегодняшний»: с 1 января тест краснел сам по себе
 check(isinstance(pk.get('telegram'), dict) and pk['telegram'].get('have'), 'месячный пакет: блок telegram')
 check('telegram' in monthpack.brief(pk), 'сводка «Месяц»: telegram')
 from app import analyst  # noqa: E402
