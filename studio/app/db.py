@@ -873,6 +873,10 @@ ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_shorts_out TEXT NOT NU
 UPDATE studio_directions SET fx_open_ab = 'TRUE', fx_say_round = 'TRUE', fx_ask = 'TRUE', fx_first40 = 'TRUE', fx_shorts_out = 'TRUE', updated_at = now(), updated_by = 'claude'
   WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_second20_2912');
 INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_second20_2912', 'true'::jsonb) ON CONFLICT DO NOTHING;
+-- 01.01 (задачи 99 и 101): «Я не хочу отчёт 3 января, хочу каждый 20-й выпуск» (Алекс 29.12). Отчёт 3-го числа сам не собирается и денег не тратит; двадцатки — «Статистика → 20 выпусков»
+UPDATE studio_directions SET fx_auto_report = 'FALSE', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'news' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:news_report_by20_0101');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:news_report_by20_0101', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- 25.12 (задача 85) «Быстрая сборка»: по два куска сразу, звук рядом с картинкой, проверки рядом с шортсами (сервер монтажа, edl.par). Вкл. у всех: ролик тот же
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_render_par TEXT NOT NULL DEFAULT 'TRUE';
 -- 27.12 (задача 91) «Перелёт»: планета вместо «Радара» — в начале выпуска и между темами (сервер монтажа, worker/hop.py). «Да» Алекса 27.12 — на длинные

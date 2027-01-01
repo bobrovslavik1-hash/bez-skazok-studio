@@ -15,7 +15,7 @@ Postgres: PGHOST / PGPORT / PGUSER (по умолчанию /tmp, 54329, postgre
 рабочую базу не трогают (запускать только на тестовом Postgres!). Итог — таблица; в GitHub — ещё и в сводке
 запуска (GITHUB_STEP_SUMMARY). Код выхода 1, если хоть один тест упал.
 
-Не здесь (проверка глазами, нужен браузер и человек): studio/tests/ui_shots.py, prompter_e2e.py, roam_check.py;
+Не здесь (проверка глазами, нужен браузер и человек): studio/tests/ui_shots.py, prompter_e2e.py, fresh_e2e.py, roam_check.py;
 n8n/tests/replay_plan.js — отчёт по записи, а не проверка.
 """
 import argparse
@@ -62,6 +62,7 @@ STUDIO = [
     ('tg_stats_check', 'pg', [[PY, T + 'tg_stats_check.py']]),
     ('tidy_check', 'pg', [[PY, T + 'tidy_check.py']]),
     ('asr_fallback_check', 'pg', [[PY, T + 'asr_fallback_check.py']]),   # 28.12 задача 96: AssemblyAI не ответил — слова распознаёт свой сервер; пределы ожидания в минутах
+    ('fresh_check', None, [['node', T + 'fresh_check.js']]),   # 01.01 задача 101: открытая вкладка Студии сама берёт новую версию, не мешая суфлёру и набору текста
     ('prompter_easy_check', None, [['node', T + 'prompter_easy_check.js']]),   # 30.12 задача 101: простой вид суфлёра — предложения, вопросы, чужие слова
     ('say_check', 'pg', [[PY, T + 'say_check.py']]),   # 29.12 задача 100: ударения у трудных имён — только на экране суфлёра
     ('ahead_check', 'pg', [[PY, T + 'ahead_check.py']]),   # 28.12 задача 96: «Перелёт» рисуется заранее, до записи
@@ -145,6 +146,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
+    'geo_cues_test',   # 30.12 задача 101: место на карте по названию, строка субтитров не висит
     'first40_test', 'head_level_test',   # 29.12 задача 101: картинка и голос с первой секунды, ровная громкость начала
     'cta_time_test',   # 29.12 задача 100: плашка «подпишись» — на третьей минуте длинного
     'file_check_test', 'keyframes_test', 'voice_test', 'word_zoom_test', 'keyguard_test', 'chunk_cache_test',
@@ -199,7 +201,7 @@ LONG = {'final_look_test': 100, 'fast_short_test': 60, 'lips_test': 65, 'long_sy
         'vertical_intro_test': 191, 'chunk_cuts_test': 189, 'progress_test': 185, 'hop_frames_test': 172, 'sceny_test': 142, 'short_look_test': 130,
         'steps_test': 96, 'live_video_test': 95, 'vertical_sync_test': 89, 'vertical_test': 72, 'vertical_tail_test': 65, 'vertical_bleep_test': 61,
         'vertical_phone_test': 56, 'vertical_sound_test': 46, 'cover_templates_test': 46, 'ins_look_test': 40, 'plan_ear_test': 37, 'corner_layout_test': 35,
-        'audio_master_test': 27, 'head_level_test': 60, 'first40_test': 40}
+        'audio_master_test': 27, 'head_level_test': 60, 'first40_test': 40, 'geo_cues_test': 3}
 
 
 def share(items, k, n):

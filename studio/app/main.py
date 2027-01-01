@@ -133,6 +133,9 @@ class McpGate:
         await self.inner(scope, receive, send)
 
 
+BUILD = config.version().get('commit') or 'dev'      # version.txt лежит внутри образа: у одного запуска Студии версия одна
+
+
 @app.middleware('http')
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
@@ -146,6 +149,7 @@ async def security_headers(request: Request, call_next):
                                                           "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
     if request.url.path.startswith('/api/'):
         resp.headers.setdefault('Cache-Control', 'no-store')
+        resp.headers.setdefault('X-Studio-Version', BUILD)      # 01.01: открытая вкладка узнаёт, что вышел новый код, и обновляется сама (app.js, freshen)
     if config.COOKIE_SECURE:   # 18.12 (задача 62): браузер ходит в Студию только по HTTPS
         resp.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
     resp.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()')

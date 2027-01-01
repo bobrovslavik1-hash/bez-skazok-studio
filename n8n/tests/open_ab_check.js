@@ -46,9 +46,9 @@ ok(/Он же — последняя фраза text этого сюжета/.te
 
 // ---------- 2. Разбор ----------
 const S0 = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'kn1_long_1812.json.gz')))).script;
-const R = (sign, over) => {
+const R = (sign, over, dirs) => {
   const s = Object.assign(JSON.parse(JSON.stringify(S0)), over || {});
-  const out = exec(cur('К3_Разбор_сценария.js'), { 'Конфиг': [conf], 'Промпт сценария': [Object.assign({ sources: {} }, sign)], 'Промпт отбора': [{}], 'Статьи для чтения': [] }, [{ content: [{ type: 'text', text: JSON.stringify(s) }] }])[0];
+  const out = exec(cur('К3_Разбор_сценария.js'), { 'Конфиг': [conf], 'Промпт сценария': [Object.assign({ sources: {} }, sign)], 'Промпт отбора': [{}], 'Статьи для чтения': [], ...(dirs ? { 'Направления': dirs } : {}) }, [{ content: [{ type: 'text', text: JSON.stringify(s) }] }])[0];
   return { s: JSON.parse(Buffer.from(out.json.script_b64, 'base64').toString('utf8')), sum: out.json.summary, file: Buffer.from(out.binary.data.data, 'base64').toString('utf8') };
 };
 const seg = (text, heading) => Object.assign({}, S0.segments[0], { text, heading: heading || 'Краматорск: город без света' });
@@ -73,6 +73,11 @@ const Q1 = 'У вас сейчас есть свет?', first = op => R({ ask: t
 ok([['Тезис мысли', 'Дальше: одно, другое и третье.'], ['Тезис мысли', 'Дальше: одно, другое и третье.', 'Спроси зрителя: ' + Q1], ['Тезис мысли', 'Спроси зрителя: ' + Q1, 'Дальше: одно, другое и третье.']]
   .every(op => JSON.stringify(first(op)) === JSON.stringify(['Тезис мысли', 'Спроси зрителя: ' + Q1, 'Дальше: одно, другое и третье.'])), 'вопрос в первом сюжете — перед «Дальше: …», где бы его ни поставила модель');
 ok(!('viewer_question' in R({ ask: true }, { viewer_question: { text: 'Подписывайтесь на канал', story: 2 } }).s) && !('viewer_question' in R({}, { viewer_question: { text: 'Вам уже приходило письмо?', story: 2 } }).s), 'не вопрос или переключатель выключен — поля нет');
+// 30.12: «Без повторов и воды» пишет ≈ 1200 слов — это норма, а не «⚠️ МАЛО: отбор сработал плохо» (порог 0,25 от заказанных 3900 вместо 0,4)
+const trim = n => { let left = n; return { segments: S0.segments.map(x => { const w = String(x.text || '').split(/\s+/).filter(Boolean), k = Math.max(4, Math.min(w.length, Math.ceil(n / S0.segments.length), left)); left -= k; return Object.assign({}, x, { text: w.slice(0, k).join(' ') }); }) }; };
+const few = (n, d) => /⚠️ МАЛО/.test(R({}, trim(n), d).sum), lean = D({ fx_no_repeat: 'TRUE' });
+ok(few(1200, D({})) && few(1200) && !few(1200, lean), '1200 слов: с «Без повторов и воды» — порядок, без неё (и если узла «Направления» нет) — «МАЛО», как раньше', [few(1200, D({})), few(1200), few(1200, lean)]);
+ok(few(600, lean) && few(600, D({})), '600 слов — «МАЛО» в любом случае');
 r = R({}, {});
 ok(!('open_style' in r.s) && r.file.startsWith('— ' + S0.segments[0].heading.toUpperCase()) && !/Начало [АБ]:/.test(r.sum), 'выключено — файл суфлёра и сообщение прежние');
 console.log(fails ? `\nОШИБОК: ${fails}` : '\nВсё ОК');

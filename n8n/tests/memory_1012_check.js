@@ -45,4 +45,12 @@ ok(m && m.told.some(t => /Medium/.test(t)) && m.told.length >= 3, 'в «уже �
 const P = a.body.messages[0].content;
 ok(/Фейковая «стенограмма»/.test(P.split('МАТЕРИАЛЫ:')[0]), 'Haiku: стенограмма 3–5.12 — в «Уже рассказали»');
 ok(P.split('\n').some(l => /#900001/.test(l) && /РАЗВИТИЕ|ПОВТОР/.test(l) && /0[345]\.12/.test(l)), 'Haiku: строка Калининграда с пометкой и датами прошлых выпусков');
+// 30.12 (Алекс: «про министра Кима мы уже рассказывали»): сюжет шёл седьмым девять дней назад, а отбор видел из старых выпусков только три главных. Теперь — все, заголовками
+const told = P.split('МАТЕРИАЛЫ:')[0], past = fx.passports.flatMap(p => p.stories.map(x => [p.date, String(x.title)])).filter(x => x[1] && !/^\s*итог/i.test(x[1]));
+const more = told.split('\n').filter(l => /^- \d\d\.\d\d, ещё рассказали: /.test(l));
+ok(more.length >= 3 && new Set(more.map(l => l.slice(2, 7))).size === more.length, 'остальные сюжеты прошлых выпусков — строка на выпуск: ' + more.map(l => l.slice(2, 7) + ' (' + l.split('; ').length + ')').join(', '));
+const lost = past.filter(x => !told.includes(x[1].slice(0, 80)));
+ok(!lost.length, 'в «Уже рассказали» — каждый сюжет прошлых выпусков (' + past.length + '), а не только главные: ' + JSON.stringify(lost.slice(0, 3)));
+ok(more.join('\n').length < 9000, 'эта добавка — ' + more.join('\n').length + ' знаков: запрос почти не дороже');
+ok(/Формальный следующий шаг по теме, о которой уже рассказали/.test(told), 'следующий шаг без новой сути — повтор');
 console.log(fails ? '\nОШИБОК: ' + fails : '\nИТОГ: всё ОК'); process.exit(fails ? 1 : 0);

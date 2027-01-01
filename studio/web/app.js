@@ -167,9 +167,34 @@
   const RUN_TONE = { success: ['ok', 'Успешно'], error: ['err', 'Ошибка'], crashed: ['err', 'Сбой'], running: ['warn live', 'Идёт'],
     waiting: ['warn', 'Ждёт'], new: ['warn', 'В очереди'], canceled: ['', 'Отменён'] };
 
-  const state = { user: null, version: null, errors24: 0, counts: {}, navEps: [], timer: null, now: { state: 'idle', ep: null }, tallyTimer: null, clockT: null, clockI: null };
+  const state = { user: null, version: null, errors24: 0, counts: {}, navEps: [], timer: null, now: { state: 'idle', ep: null }, tallyTimer: null, clockT: null, clockI: null, stale: null, sending: 0 };
 
   // ---------- связь с сервером ----------
+  // >>> сама обновляется
+  // 01.01: открытая вкладка сама берёт новую версию Студии. Раньше она жила на старом коде, пока её не закроют: 30.12 новый вид суфлёра вышел в 11:31,
+  // а Алекс весь день видел прежний. Версию сообщает каждый ответ сервера (X-Studio-Version); перезагрузка — только когда ничего не пропадёт, одна на версию
+  const FRESH_KEY = 'studio.fresh';
+  const FRESH_PAGES = ['/', '/home', '/overview', '/episodes', '/prompter', '/prompter/view', '/shorts', '/stats', '/logs', '/costs', '/month', '/versions'];   // страницы «посмотреть»: набирать тут нечего
+  function seenVersion(v) {
+    const mine = (state.version || {}).commit;
+    state.stale = v && mine && v !== mine ? v : null;
+    if (state.stale) setTimeout(() => freshen(), 50);      // не время — попробуем при следующем ответе: «живая» строка спрашивает сервер раз в несколько секунд
+  }
+  // leaving — человек сам перешёл в другой раздел: на прежней странице терять уже нечего
+  function freshen(leaving) {
+    const v = state.stale, a = document.activeElement;
+    if (!v || state.sending > 0 || document.querySelector('.pp')) return false;                       // идёт суфлёр или сохранение — ждём
+    if (!leaving) {
+      if (!FRESH_PAGES.includes((location.hash.replace(/^#/, '') || '/').split('?')[0])) return false;
+      if (document.querySelector('.drawer, .sheet, .pal') || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return false;      // открыта карточка или набирает текст
+      if ([...document.querySelectorAll('video, audio')].some(m => !m.paused)) return false;           // смотрит ролик
+    }
+    try { if (sessionStorage.getItem(FRESH_KEY) === v) return false; sessionStorage.setItem(FRESH_KEY, v); } catch (e) { return false; }
+    location.reload();
+    return true;
+  }
+  // <<< сама обновляется
+
   async function api(path, opts = {}) {
     const o = { credentials: 'same-origin', headers: { accept: 'application/json' } };
     const method = opts.method || (opts.body !== undefined ? 'POST' : 'GET');
@@ -178,7 +203,11 @@
       o.headers['x-studio'] = '1';
     }
     if (opts.body !== undefined) { o.headers['content-type'] = 'application/json'; o.body = JSON.stringify(opts.body); }
-    const r = await fetch(path, o);
+    const send = method !== 'GET' ? 1 : 0;
+    state.sending += send;
+    let r;
+    try { r = await fetch(path, o); } finally { state.sending -= send; }
+    seenVersion(r.headers.get('x-studio-version'));
     if (r.status === 401 && !opts.noAuthRedirect) { showLogin(); throw new Error('Нужно войти'); }
     let data = null;
     try { data = await r.json(); } catch (e) { /* пустой ответ */ }
@@ -376,7 +405,7 @@
     if (d && Array.isArray(d.items)) liveApply(d);
     state.liveT = setTimeout(liveLoop, ((d && d.poll) || 10) * 1000);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.user) liveLoop(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.user) { liveLoop(); freshen(); } });
   document.addEventListener('click', async ev => {
     const strip = ev.target.closest('#livebar, #livebar-m');
     if (strip) { if (strip.dataset.id) openEpisode(strip.dataset.id); return; }
@@ -7163,7 +7192,7 @@
   const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/shorts': pageShorts, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/flows': pageFlows, '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
-    if (!state.user) return;
+    if (!state.user || freshen(true)) return;
     closeDrawer();
     clearInterval(state.timer);
     const [path, qs] = (location.hash.replace(/^#/, '') || '/').split('?');

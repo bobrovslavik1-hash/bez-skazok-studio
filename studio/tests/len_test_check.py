@@ -99,6 +99,13 @@ check(n_again == 0, 'повторный проход новых меток не 
 r5 = rec(5, 4, 'long')
 monthpack.exp_list(D)
 check({m['episode_id']: m['arm'] for m in [x for x in monthpack.exp_list(D) if x['code'] == 'len1215'][0]['marks']}.get(r5) == 'base', 'обычный → база')
+# 01.01 (задача 101): начало по образцу А / Б — метки тоже ставит Студия, по script.open_style: сравнение 18.01 без ручной работы
+exp2 = monthpack.exp_save({'title': 'Начало: А или Б', 'code': 'open-ab', 'direction_id': D, 'mode': 'marks', 'status': 'running', 'started': (NOW - dt.timedelta(days=9)).date().isoformat(), 'flag': 'fx_open_ab'}, 'test')
+ra, rb, rn = rec(6, 6), rec(7, 7), rec(8, 8)
+for sid, st in ((f'{D}-s6', 'a'), (f'{D}-s7', 'b')):
+    db.x("UPDATE k_episodes SET script = script || %s WHERE id = %s", (Jsonb({'open_style': st}), sid))
+got = {m['episode_id']: m['arm'] for m in next(x for x in monthpack.exp_list(D) if x['code'] == 'open-ab')['marks']}
+check(got == {ra: 'base', rb: 'test'}, 'начало А → база, Б → вариант, выпуск без образца — без метки: %s' % got)
 check('yt_d7_watch_min' in monthpack.METRICS, 'метрика «минуты просмотра на 7-й день» есть')
 
 clean()

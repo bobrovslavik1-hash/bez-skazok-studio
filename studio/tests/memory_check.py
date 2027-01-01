@@ -88,6 +88,23 @@ except ValueError:
 html = ('<div class="tgme_widget_message" data-post="rybar/1"><span class="tgme_widget_message_views">15.2K</span></div>'
         '<div class="tgme_widget_message" data-post="rybar/2"><div>нет счётчика</div></div>')
 check(sources.tg_views(html) == {'rybar/1': 15200}, 'просмотры постов со страницы t.me/s')
+# 01.01 (задача 101): К3 сравнивает с семью последними вышедшими выпусками — и после перерыва. Было «за 10 дней»: после паузы 29.12–01.01 осталось бы четыре
+SQL = open(os.path.join(HERE, '..', '..', 'n8n', 'К3_Направления.sql'), encoding='utf-8').read()
+db.x("INSERT INTO studio_directions (workspace_id, id, name, mode, fx_memory) VALUES ('main', 'mtest', 'Память', 'sources', 'TRUE') ON CONFLICT DO NOTHING")
+
+
+def seen(ages):   # каких выпусков (сколько дней назад) видит сценарист
+    db.x("DELETE FROM studio_passports WHERE direction_id = 'mtest'")
+    for d in ages:
+        db.x("INSERT INTO studio_passports (script_id, direction_id, status, aired_at, data) VALUES (%s, 'mtest', %s, now() - %s * interval '1 day', %s)",
+             (f'{P}a{d}', 'dead' if d == 6 else 'aired', d, Jsonb({'n': d})))
+    return [x['n'] for x in next(r for r in db.q(SQL) if r['id'] == 'mtest')['memory']]
+
+
+check(seen([5, 6, 8, 9, 10.5, 11, 12, 15, 16]) == [5, 8, 9, 10.5, 11, 12, 15], 'после перерыва — семь последних вышедших, отменённые не в счёт: %s' % seen([5, 6, 8, 9, 10.5, 11, 12, 15, 16]))
+check(seen([1, 2, 3, 4, 5, 7, 8, 9]) == [1, 2, 3, 4, 5, 7, 8], 'выпуски каждый день — те же семь, что и раньше')
+check(seen([20, 22, 30]) == [20], 'старше трёх недель — уже не повтор')
+db.x("DELETE FROM studio_directions WHERE id = 'mtest'")
 db.x("DELETE FROM k_episodes WHERE id LIKE %s", (P + '%',))
 db.x("DELETE FROM studio_passports WHERE script_id LIKE %s", (P + '%',))
 print('\nОШИБОК: %d' % fails if fails else '\nВсё ОК')

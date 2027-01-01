@@ -929,6 +929,7 @@ def encode_frames(folder, n, seconds, out, transparent=False):
 
 # ---------- геокодер для карты-локатора: OpenStreetMap Nominatim (бесплатно; правила — не чаще 1 запроса в секунду, свой User-Agent) ----------
 GEO_CACHE, GEO_LOCK, GEO_LAST = {}, threading.Lock(), [0.0]
+GEO_NOT_PLACE = {'highway', 'amenity', 'shop', 'tourism', 'office', 'leisure', 'building', 'craft', 'club', 'historic'}
 GEO_UA = 'BezSkazokStudio/1.0 (locator map; github.com/bobrovslavik1-hash/bez-skazok-studio)'
 
 
@@ -945,11 +946,17 @@ def geocode(place):
         if pause > 0:
             time.sleep(pause)
         try:
+            import urllib.request      # 30.12: строка стояла ниже — внутри функции имя urllib становилось местным, и каждый запрос падал ещё до сети
             url = 'https://nominatim.openstreetmap.org/search?' + urllib.parse.urlencode(
                 {'q': q, 'format': 'jsonv2', 'limit': 1, 'accept-language': 'ru', 'namedetails': 1, 'addressdetails': 1})
-            import urllib.request
             with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': GEO_UA}), timeout=20) as r:
                 arr = json.loads(r.read().decode('utf-8'))
+            if arr and ',' not in q and float(arr[0].get('importance') or 0) < .45:      # 30.12: маленькое место без области и страны — таких названий бывает несколько; чужая точка хуже карточки
+                print('геокодер: %s — место небольшое, а область не названа: остаётся карточка' % q, flush=True)
+                arr = []
+            if arr and arr[0].get('category') in GEO_NOT_PLACE:      # «Восточный фронт, Украина» — это улица в каком-то городе, а не место на карте
+                print('геокодер: %s — нашлась улица или здание, а не место: остаётся карточка' % q, flush=True)
+                arr = []
             if arr:
                 a = arr[0]
                 nd, ad = a.get('namedetails') or {}, a.get('address') or {}
@@ -3557,6 +3564,9 @@ def wide_cues(words):
     ws = [(int(w[0]), int(w[1]), str(w[2])) for w in (words or []) if isinstance(w, (list, tuple)) and len(w) >= 3 and str(w[2]).strip()]
     cues, buf = [], []
     for w in ws:
+        if buf and w[0] - buf[-1][1] > 1200:      # 30.12: дальше пауза или слова ушли в сцену с цитатой — строка не висит до следующего слова
+            cues.append(buf)
+            buf = []
         buf.append(w)
         if len(' '.join(b[2] for b in buf)) > 38 or len(buf) >= 7 or re.search(r'[.!?…]$', w[2]) or (w[1] - buf[0][0]) > 3500:
             cues.append(buf)
