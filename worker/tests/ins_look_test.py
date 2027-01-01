@@ -121,10 +121,12 @@ check('стык фото и карточки: перенос меняется в
 app.words_to_ass_wide(cue + cue2, assf, '&H3539E5&', 1000, 5000, zn)
 sh = [x for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue')]
 check('кусок ролика: зоны сдвинуты вместе со словами', len(sh) == 4 and all(',Sub,,1,488,' in x for x in sh), sh[:2])
-long_ = [[4000, 4300, 'слово'], [6500, 6800, 'дальше.']]      # слово держится до следующего, а кадр сменился
+long_ = [[4000, 4300, 'слово'], [5400, 5700, 'дальше.']]      # слово держится до следующего, а кадр сменился
 app.words_to_ass_wide(long_, assf, '&H3539E5&', zones=zn)
 lg = [x for x in open(assf, encoding='utf-8').read().split('\n') if x.startswith('Dialogue')]
 check('кадр сменился посреди слова — строка вернулась на место, слово второй раз не прыгает', len(lg) == 3 and ',1,488,' in lg[0] and '0:00:04.80,' in lg[0] and ',Sub,,0,0,0,,' in lg[1] and 'fscx108' not in lg[1], lg)
+far = app.wide_cues([[4000, 4300, 'слово'], [6500, 6800, 'дальше.']])
+check('перерыв больше 1,2 с — строка заканчивается, а не висит до следующего слова', [len(c) for c in far] == [1, 1], far)
 app.words_to_ass_wide(cue + cue2, assf, '&H3539E5&')
 old = open(assf, encoding='utf-8').read()
 check('без новых вставок субтитры прежние до буквы', old.startswith(app.WIDE_HEAD) and 'SubL' not in old and all(',Sub,,0,0,0,,' in x for x in old.split('\n') if x.startswith('Dialogue')))
