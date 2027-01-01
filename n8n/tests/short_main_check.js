@@ -11,6 +11,7 @@ const run = (f, nodes, input) => {
   const $ = n => { if (!(n in nodes)) throw new Error('нет узла ' + n); const it = wrap(nodes[n]); return { first: () => it[0], all: () => it }; };
   return new Function('$', '$input', 'Buffer', cur(f))($, { all: () => wrap(input), first: () => wrap(input)[0] }, Buffer).map(x => x.json);
 };
+const T0 = Date.now(); Date.now = () => T0;      // 01.01: в просьбе есть число и час — сравниваем при одном и том же времени
 let fails = 0;
 const ok = (cond, msg, extra) => { console.log((cond ? 'ОК  ' : 'ОШИБКА ') + msg + (cond || extra === undefined ? '' : '  ' + JSON.stringify(extra).slice(0, 600))); if (!cond) fails++; };
 

@@ -1,0 +1,29 @@
+{
+ "about": "К3 «Сценарий» 01.01, вечер (задача 101) — ПОВЕРХ k3_0101.json: Claude знает, какое сегодня число и час и когда вышел прошлый выпуск. После перерыва говорит «в прошлом выпуске», а не «вчера рассказывали». Только вместе с «Без повторов и воды» (fx_no_repeat). Внести: n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "К3": {
+  "id": "3EI9DdyKU9o7XyfK",
+  "edits": [
+   {
+    "node": "Промпт сценария",
+    "field": "parameters.jsCode",
+    "old": "const LEAN = ONX('fx_no_repeat') && c.mode !== 'topic' && !SHORT;\n",
+    "new": "const LEAN = ONX('fx_no_repeat') && c.mode !== 'topic' && !SHORT;\n// 01.01 (задача 101): какой сегодня день и когда зритель видел прошлый выпуск. После паузы 29.12–01.01 «как мы вчера рассказывали» было бы неправдой: прошлый выпуск — 28.12\nconst NOWD = new Date(Date.now()), SOF = { timeZone: 'Europe/Sofia' };\nconst LASTD = (() => { let ps = DIRX.memory; if (typeof ps === 'string') { try { ps = JSON.parse(ps); } catch (e) { ps = []; } } return String(((Array.isArray(ps) ? ps : [])[0] || {}).date || ''); })();\nconst GAP = LEAN && /^\\d{4}-\\d\\d-\\d\\d$/.test(LASTD) ? Math.round((Date.parse(NOWD.toLocaleDateString('sv-SE', SOF)) - Date.parse(LASTD)) / 864e5) : 0;\nconst TOLDW = GAP > 1 ? 'в прошлом выпуске мы рассказывали, …' : 'как мы вчера рассказывали, …';\nconst NOWL = LEAN ? '- СЕЙЧАС ' + NOWD.toLocaleDateString('ru-RU', Object.assign({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, SOF)).replace(/\\s*г\\.$/, ' года') + ', ' + NOWD.toLocaleTimeString('ru-RU', Object.assign({ hour: '2-digit' }, SOF)).slice(0, 2) + ' ч по Киеву; зритель увидит выпуск сегодня вечером. «Сегодня», «вчера» и дни недели считай от этой даты.'\n  + (GAP > 1 ? ' Прошлый выпуск вышел ' + new Date(LASTD + 'T12:00:00Z').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' }) + ', ' + GAP + ' дн. назад: «вчера рассказывали» — неправда, говори «в прошлом выпуске» или «мы уже рассказывали».' : '') + '\\n' : '';\n",
+    "why": "дата и время для сценария; после перерыва — «в прошлом выпуске», а не «вчера»"
+   },
+   {
+    "node": "Промпт сценария",
+    "field": "parameters.jsCode",
+    "old": "пиши в прошедшем времени («ночью под землёй остались 223 горняка»).\\n'\n",
+    "new": "пиши в прошедшем времени («ночью под землёй остались 223 горняка»).\\n'\n    + NOWL\n",
+    "why": "строка «СЕЙЧАС»"
+   },
+   {
+    "node": "Промпт сценария",
+    "field": "parameters.jsCode",
+    "old": "одна короткая фраза («как мы вчера рассказывали, …») без цифр",
+    "new": "одна короткая фраза («' + TOLDW + '») без цифр",
+    "why": "после перерыва — не «вчера»"
+   }
+  ]
+ }
+}

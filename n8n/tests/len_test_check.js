@@ -15,6 +15,7 @@ const runSrc = (src, nodes, input) => {
 const cur = f => fs.readFileSync(path.join(DIR, f), 'utf8');
 const head = f => { try { return execSync('git show HEAD:n8n/' + f, { cwd: DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return null; } };
 const run = (f, nodes, input) => runSrc(cur(f), nodes, input);
+const T0 = Date.now(); Date.now = () => T0;      // 01.01: в просьбе есть число и час — сравниваем при одном и том же времени
 let fails = 0;
 const ok = (cond, msg) => { console.log((cond ? 'ОК  ' : 'ОШИБКА ') + msg); if (!cond) fails++; };
 
