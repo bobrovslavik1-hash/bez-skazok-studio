@@ -10,7 +10,8 @@
      konveyer-worker/worker.env, konveyer-secrets/*, crontab root, оба файла n8n, база n8n целиком без истории запусков (25.12: владелец и его
      пароль, ключ API, включённые процессы — на новом сервере встаёт как есть, без ручного входа), ключи и входы самой Студии (23.12: Facebook,
      Threads, Telegram-канал, Apify, входы процессов — в копии базы их нет; Студия отдаёт их зашифрованными, открывает STUDIO_SECRET
-     из studio.env этого же архива), сертификаты Caddy (25.12: на том же адресе новые не нужны) + manifest.json (размер и sha256 каждого
+     из studio.env этого же архива), сертификаты Caddy (25.12: на том же адресе новые не нужны), ключ сервера к закрытому коду на GitHub (02.01.2027,
+     только чтение) + manifest.json (размер и sha256 каждого
      файла, версия n8n, коммит, образы контейнеров с отпечатками, имя сервера) → проверка, что архив читается → Студия (`put secrets`)
      шифрует ключом копий. Ключа копий ещё нет — Студия отвечает «ключ не создан», это не сбой.
   4. Код студии целиком — `git archive` папки studio-src (секретов в репозитории нет) → Студия (`put code`) → ночью на Google Диск
@@ -280,6 +281,12 @@ def run(d: str, manual: bool = False) -> dict:
                 extra['host/crontab-root.txt'] = r.stdout
         except OSError:   # 23.12: на свежей Ubuntu cron не стоит — без этого после восстановления не делалась бы ни одна копия
             pass
+        for name in ('studio_deploy', 'studio_deploy.pub'):   # 02.01.2027: код на GitHub закрыт, этот ключ его только читает — новый сервер заберёт код сам
+            try:
+                with open(os.path.join('/root/.ssh', name), 'rb') as f:
+                    extra['host/' + name] = f.read()
+            except OSError:
+                pass
         try:
             raw, man = build_archive(d, extra, meta)
             verify_archive(raw, man)

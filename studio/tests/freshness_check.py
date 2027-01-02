@@ -60,6 +60,14 @@ r = fr.check()
 check(len(r['holes']) == 1 and r['holes'][0]['lib'] == 'pillow' and r['holes'][0]['where'] == 'сервер монтажа', 'дыра в библиотеке — видно какая и где', r['holes'])
 r = fr.check(now=xmas + dt.timedelta(days=70))
 check({'what': 'browser', 'have': '1.66.1', 'new': '1.68.0'} in r['todo'] and 'Браузер сервера монтажа 1.66.1 → 1.68.0 — нашему больше двух месяцев' in fr.message(r), 'браузер старше двух месяцев — в списке', r['todo'])
+# 02.01.2027: код закрыт — версии библиотек приносит опись сервера, на GitHub не ходим
+inv, hub = db.get_setting('host:inventory'), fr.httpx
+db.set_setting('host:inventory', {**inv, 'repo': {'locks': {'Студия': {'fastapi': '0.1'}, 'сервер монтажа': {'pillow': '9.0.0', 'playwright': '1.66.1'}}}})
+fr.httpx = type('H', (), {'get': staticmethod(lambda url, **k: 1 / 0), 'HTTPError': OSError})
+r = fr.check(now=xmas + dt.timedelta(days=70))
+check([h['lib'] for h in r['holes']] == ['pillow'] and any(t['what'] == 'browser' for t in r['todo']) and not r['errors'], 'код закрыт: версии библиотек — из описи сервера, GitHub не спрашиваем', r)
+db.set_setting('host:inventory', inv)
+fr.httpx = hub
 NET['down'] = {'pypi'}
 check(any('браузер' in e for e in fr.check(now=xmas)['errors']) and [t['what'] for t in fr.check(now=xmas)['todo']] == ['n8n'], 'PyPI не ответил — записано, остальное на месте')
 NET['down'] = set()

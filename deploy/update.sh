@@ -16,8 +16,10 @@ log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 # shellcheck source=/dev/null
 [ -f "$STATE" ] && . "$STATE"
 : "${WORKER_FROM_GIT:=0}" "${PG_SERVICE:=postgres}" "${PG_USER:=bot}" "${PG_DB:=bot_memory}" "${COMPOSE_BASE:=docker-compose.yml}" "${OVR:=docker-compose.override.yml}"
-# Открытый репозиторий забирается по https без ключа. Для закрытого нужен ключ только на чтение (Deploy key).
-[ -f /root/.ssh/studio_deploy ] && export GIT_SSH_COMMAND="ssh -i /root/.ssh/studio_deploy -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+# Код на GitHub закрыт (02.01.2027, задача 103): сервер забирает его своим ключом «только чтение» (Deploy key), сам ключ создаёт ниже, перед git fetch.
+# Чужой сервер по дороге код не подменит: номер коммита подписан Студией, поэтому новый адрес github.com запоминаем без вопросов.
+: "${DEPLOY_KEY:=/root/.ssh/studio_deploy}" "${REPO_GH:=bobrovslavik1-hash/bez-skazok-studio}"
+export GIT_SSH_COMMAND="ssh -i $DEPLOY_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 export GIT_TERMINAL_PROMPT=0
 FETCH_FAILS=$DIR/.studio-fetch-fails
 RB=$DIR/.reboot-pending   # отметка «перезагружаю после обновлений» (время в секундах)
@@ -317,17 +319,61 @@ if [ -f /var/run/reboot-required ] && [ ! -f "$RB" ] && [ "$(date +%-H)" = 4 ] &
     log "перезагрузка отложена: идёт монтаж или публикация (выпусков в работе ${RBBUSY:-?}, задач монтажа ${RBJOBS:-?})"
   fi
 fi
+# ---------- код с GitHub по своему ключу (02.01.2027, задача 103, Алекс: «закрой код, чтобы никто не видел») ----------
+# Ключ «только чтение» сервер создаёт сам; открытую половину видно в Студии (Настройки → «🚀 Выкладка») и в deploy_tool — её Алекс один раз вставляет
+# в GitHub: Settings → Deploy keys. Пока GitHub ключ не принял, код берётся как раньше, без ключа. Принял — дальше только по ключу, и код можно
+# закрывать. Три пути по очереди: ssh — github.com:22, ssh443 — тот же ключ через порт 443 (22-й закрыт у провайдера), open — без ключа.
+# Заодно забираем метки проверок refs/ci/* (их кладут tests.yml и worker.yml): у закрытого кода Студия не может спросить GitHub без ключа доступа.
+if [ ! -s "$DEPLOY_KEY" ] && command -v ssh-keygen >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$DEPLOY_KEY")" && chmod 700 "$(dirname "$DEPLOY_KEY")" &&
+    ssh-keygen -q -t ed25519 -N '' -C bez-skazok-server -f "$DEPLOY_KEY" </dev/null >>"$LOG" 2>&1 && log "создан ключ сервера к коду на GitHub (только чтение)"
+fi
 cd "$SRC" || exit 0
-if ! git fetch -q origin main 2>>"$LOG"; then
+WAYF=$DIR/.git-way; WAY=$(cat "$WAYF" 2>/dev/null || echo open); KT=$DIR/.git-key-try; AT=$(date -u +%FT%T+00:00); ERR=/tmp/studio-git-fetch.err
+way_url() { case "$1" in ssh) echo "git@github.com:$REPO_GH.git" ;; ssh443) echo "ssh://git@ssh.github.com:443/$REPO_GH.git" ;; *) git remote get-url origin ;; esac; }
+take() { timeout 180 git fetch -q --prune "$(way_url "$1")" '+refs/heads/main:refs/remotes/origin/main' '+refs/ci/*:refs/ci/*' 2>"$ERR"; }
+TRY=open
+if [ -s "$DEPLOY_KEY" ] && command -v ssh >/dev/null 2>&1; then
+  if [ "$WAY" != open ]; then TRY="$WAY ssh ssh443 open"
+  elif [ $(( $(date +%s) - $(stat -c %Y "$KT" 2>/dev/null || echo 0) )) -ge 230 ]; then touch "$KT"; TRY="ssh ssh443 open"; fi   # ключ ещё не вставили — спрашиваем раз в 4 минуты
+fi
+GOT=""
+for w in $TRY; do take "$w" && { GOT=$w; break; }; done
+if [ -z "$GOT" ]; then
   n=$(( $(cat "$FETCH_FAILS" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FETCH_FAILS"
-  log "git fetch: не получилось ($n подряд)"
+  log "git fetch: не получилось ($n подряд): $(tail -n 1 "$ERR" 2>/dev/null | cut -c1-200)"
   # 15 неудач подряд ≈ 30 минут: один раз сообщаем, дальше молчим до восстановления
-  [ "$n" -eq 15 ] && notify "⚠️ Студия: уже 30 минут не получается забрать обновления с GitHub. Работает прежняя версия. Подробности: /opt/n8n/studio-update.log"
+  [ "$n" -eq 15 ] && notify "⚠️ Студия: уже 30 минут не получается забрать обновления с GitHub. Работает прежняя версия, выпускам это не мешает. Напиши Claude «сервер не берёт код с GitHub»."
   exit 0
 fi
 if [ -f "$FETCH_FAILS" ]; then
   [ "$(cat "$FETCH_FAILS" 2>/dev/null || echo 0)" -ge 15 ] && notify "✅ Студия: связь с GitHub восстановлена, обновления снова приходят."
   rm -f "$FETCH_FAILS"
+fi
+if [ "$GOT" != "$WAY" ]; then
+  echo "$GOT" > "$WAYF"; log "код с GitHub: путь $WAY → $GOT"
+  [ "$WAY" = open ] && notify "🔑 GitHub принял ключ сервера: обновления теперь приходят по нему. Код можно закрывать."
+  WAY=$GOT
+fi
+# Открыт ли код всем: спрашиваем без ключа. Пока открыт — каждый раз (закрыли — сразу видно), закрыт — раз в час (вдруг снова открыли).
+OPF=$DIR/.git-open; OP=$(cat "$OPF" 2>/dev/null)
+if [ "$OP" != 0 ] || [ $(( $(date +%s) - $(stat -c %Y "$OPF" 2>/dev/null || echo 0) )) -ge 3600 ]; then
+  if [ "$WAY" = open ] || timeout 30 git ls-remote -q "$(way_url open)" HEAD >/dev/null 2>"$ERR"; then N=1
+  elif grep -qiE 'not found|username|authentication|does not appear|доступ|не найден|не является' "$ERR" 2>/dev/null; then N=0; else N=$OP; fi   # сеть моргнула — не вывод
+  [ "$OP" = 1 ] && [ "$N" = 0 ] && log "код на GitHub закрыт" && notify "🔒 Код Студии на GitHub закрыт: без твоего входа его больше никто не откроет. Сервер обновляется по своему ключу."
+  [ "$OP" = 0 ] && [ "$N" = 1 ] && log "код на GitHub снова открыт" && notify "⚠️ Код Студии на GitHub снова открыт всем. Если открывал не ты — смени пароль GitHub и напиши Claude «чужой в GitHub»."
+  echo "$N" > "$OPF"; OP=$N
+fi
+# что в main и чем кончились проверки — Студии: сам список только когда поменялся, время — каждый раз
+RJ=$(python3 -I "$SRC/deploy/repo_state.py" --src "$SRC" --way "$WAY" --open "$OP" --key "$DEPLOY_KEY.pub" 2>>"$LOG")
+if [ -n "$RJ" ]; then
+  RH=$(printf %s "$RJ" | sha256sum | cut -c1-16)
+  if [ "$RH" = "$(cat "$DIR/.git-repo-state" 2>/dev/null)" ] ||
+    { printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'deploy:repo', :'v'::jsonb, now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+      ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -v v="$RJ" >/dev/null 2>>"$LOG" ) && echo "$RH" > "$DIR/.git-repo-state"; }; then
+    printf "INSERT INTO studio_settings (workspace_id, key, value, updated_at) VALUES ('main', 'deploy:seen', jsonb_build_object('at', :'v'), now()) ON CONFLICT (workspace_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n" |
+      ( cd "$DIR" && docker compose exec -T "$PG_SERVICE" psql -q -U "$PG_USER" -d "$PG_DB" -v v="$AT" >/dev/null 2>>"$LOG" ) || true
+  fi
 fi
 # ---------- подпись (25.12, задача 84, «да» Алекса): сервер берёт с GitHub только подписанный код ----------
 # Подпись ставит Студия (studio/app/release.py) на номер коммита, когда его тесты зелёные; проверяет deploy/signed.py — из кода, который уже

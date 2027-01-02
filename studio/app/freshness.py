@@ -70,10 +70,26 @@ def newest() -> dict:
     return out
 
 
+def pins(ws: str = config.WORKSPACE) -> dict:
+    """{'Студия': {библиотека: версия}, 'сервер монтажа': {…}} — из описи сервера. Код на GitHub закрыт (02.01.2027); описи с версиями ещё нет — как раньше,
+    из открытого репозитория."""
+    got = ((db.get_setting('host:inventory', None, ws) or {}).get('repo') or {}).get('locks') or {}
+    if any(got.values()):
+        return got
+    for where, path in LOCKS.items():
+        try:
+            r = httpx.get(f'{RAW}/{path}', timeout=40, follow_redirects=True)
+        except httpx.HTTPError as e:
+            log.info('список библиотек (%s): %s', where, type(e).__name__)
+            continue
+        if r.status_code == 200:
+            got[where] = dict(RX_PIN.findall(r.text))
+    return got
+
+
 def browser(now: dt.datetime) -> dict | None:
     """Браузер, которым сервер монтажа снимает сайты: старше BROWSER_DAYS и вышел новее → строка для todo."""
-    r = httpx.get(f"{RAW}/{LOCKS['сервер монтажа']}", timeout=40, follow_redirects=True)
-    have = dict(RX_PIN.findall(r.text)).get('playwright') if r.status_code == 200 else None
+    have = (pins().get('сервер монтажа') or {}).get('playwright')
     if not have:
         return None
     d = _json('https://pypi.org/pypi/playwright/json')
@@ -83,24 +99,18 @@ def browser(now: dt.datetime) -> dict | None:
 
 def holes() -> list:
     """Известные уязвимости в закреплённых библиотеках → [{lib, version, where, ids, fixed}]."""
-    pins = {}
-    for where, path in LOCKS.items():
-        try:
-            r = httpx.get(f'{RAW}/{path}', timeout=40, follow_redirects=True)
-        except httpx.HTTPError as e:
-            log.info('список библиотек (%s): %s', where, type(e).__name__)
-            continue
-        if r.status_code == 200:
-            for n, v in RX_PIN.findall(r.text):
-                pins.setdefault((n.lower(), v), []).append(where)
-    if not pins:
+    have = {}
+    for where, libs in pins().items():
+        for n, v in libs.items():
+            have.setdefault((n.lower(), v), []).append(where)
+    if not have:
         return []
-    keys, out = sorted(pins), []
+    keys, out = sorted(have), []
     res = _json('https://api.osv.dev/v1/querybatch', {'queries': [{'package': {'name': n, 'ecosystem': 'PyPI'}, 'version': v} for n, v in keys]}).get('results') or []
     for (n, v), r in zip(keys, res):
         ids = [x['id'] for x in (r or {}).get('vulns') or []]
         if ids:
-            out.append({'lib': n, 'version': v, 'where': ', '.join(pins[(n, v)]), 'ids': ids[:5]})
+            out.append({'lib': n, 'version': v, 'where': ', '.join(have[(n, v)]), 'ids': ids[:5]})
     return out
 
 

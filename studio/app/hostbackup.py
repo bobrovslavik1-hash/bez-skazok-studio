@@ -45,6 +45,7 @@ KEY = 'backup:key'            # {recipient, identity_age_b64, created_at, create
 RUN = 'host:backup_run'       # отчёт хоста о последнем запуске (deploy/hostbackup.py)
 WANT = 'backup:want'          # «сделай копию сейчас» (25.12): ставят create_key и want(), снимает update.sh, когда начинает
 KINDS = ('workflows', 'secrets')   # уходят в Telegram и на Google Диск
+RUNBOOK = 'docs/Восстановление_студии.pdf'      # инструкция «сервер умер» внутри копии кода
 DRIVE_KINDS = KINDS + ('code',)    # на Google Диск — ещё и код (22.12)
 KEEP_CODE = 2                      # кода в базе — две последние копии (по 12 МБ), остальное — на Диске
 KEEP_DAYS = 3                 # в базе держим 3 дня; навсегда — в Telegram, поколениями 7/4/6 — на Google Диске (gdrive.py)
@@ -325,6 +326,14 @@ def file(item: str, ws: str = config.WORKSPACE) -> tuple:
     if item == 'key':
         return KEY_FILE, key_file(ws)
     ensure()
+    if item in ('code', 'runbook'):      # 02.01.2027: код на GitHub закрыт — субботняя копия в Марио берёт код и инструкцию отсюда, из свежей копии кода
+        r = db.q1("SELECT name, data FROM studio_host_backups WHERE workspace_id = %s AND kind = 'code' ORDER BY created_at DESC LIMIT 1", (ws,))
+        if not r:
+            raise CopyError('копии кода ещё нет')
+        if item == 'code':
+            return r['name'], bytes(r['data'])
+        with tarfile.open(fileobj=io.BytesIO(bytes(r['data'])), mode='r:gz') as tf:
+            return 'runbook.pdf', tf.extractfile(RUNBOOK).read()
     r = db.q1('SELECT name, data FROM studio_host_backups WHERE workspace_id = %s AND id = %s', (ws, int(item)))
     if not r:
         raise CopyError('копии нет')

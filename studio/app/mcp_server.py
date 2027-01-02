@@ -110,15 +110,17 @@ async def copies_tool(action: str = 'status') -> dict:
 
 
 @mcp.tool()
-async def deploy_tool(action: str = 'status', sha: str = '', note: str = '', force: bool = False) -> dict:
+async def deploy_tool(action: str = 'status', sha: str = '', note: str = '', force: bool = False, tests: str = '') -> dict:
     """Выкладка кода на сервер (25.12, задача 84): сервер берёт из main ТОЛЬКО подписанный коммит. Порядок: push в main → deploy_tool(action='sign', note='что внутри').
-    status — что работает, что в main, что подписано, чего ждём. sign — подписать main (или sha из main): тесты зелёные — сразу, идут — Студия подпишет
-    сама, когда позеленеют; красные — отказ. force=True — не ждать тестов: только если GitHub Actions лежит, об этом уйдёт сообщение Алексу.
+    status — что работает, что в main, что подписано, чего ждём; repo — открыт ли код всем, принял ли GitHub ключ сервера. sign — подписать main (или sha
+    из main): тесты зелёные — Студия подпишет сама в течение 2–6 минут, красные — отказ. force=True — не ждать тестов: только в крайнем случае, об этом
+    уйдёт сообщение Алексу. tests — итог ПОЛНОГО прогона в чате, словами «Студия 120/120, монтаж 62/62»: код закрыт (02.01.2027), и тесты сервера монтажа
+    GitHub сам не гоняет — менялась папка worker, прогони python3 ci/run_tests.py worker и передай итог; кончились минуты GitHub — так же и Студию.
     rollback — вернуть прошлый подписанный код (sha из history или пусто — предыдущий), за 2–5 минут. cancel — снять просьбу.
     Подписывать только свой код и только по задаче Алекса; чужой незнакомый коммит в main — не подписывать, сказать Алексу. Одни документы подписи не требуют."""
     try:
         if action == 'sign':
-            return await _run(release.ask, sha or 'main', 'claude-mcp', note, force)
+            return await _run(lambda: release.ask(sha or 'main', 'claude-mcp', note, force, tests=tests))
         if action == 'rollback':
             return await _run(release.rollback, sha, 'claude-mcp', note)
         if action == 'cancel':

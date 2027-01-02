@@ -123,6 +123,9 @@ code = host.code_archive(ROOT)
 cc = [hb.put('code', code, {'host': 'test'}) for _ in range(3)][-1]
 check(cc['files'] > 300 and len(cc['commit']) == 12, f"копия кода принята: файлов {cc['files']}, коммит {cc['commit']}")
 check(db.q1("SELECT count(*) AS n FROM studio_host_backups WHERE kind = 'code'")['n'] == hb.KEEP_CODE, 'кода в базе — только две последние копии')
+n_, body = hb.file('code')
+pdf = hb.file('runbook')[1]
+check(n_.startswith('bez-skazok-code_') and body == code and pdf.startswith(b'%PDF') and pdf == open(os.path.join(ROOT, 'docs', 'Восстановление_студии.pdf'), 'rb').read(), 'код и инструкция для субботней копии — из Студии: GitHub закрыт')
 check(raises(lambda: hb.put('code', arch), 'нет:') and raises(lambda: hb.put('code', code[:len(code) // 2]), 'не читается'), 'чужой или обрезанный архив вместо кода не принят')
 
 # 3) план, отправка, файлы

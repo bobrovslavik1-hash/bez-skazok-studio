@@ -1,14 +1,17 @@
-# Автопроверка сервера монтажа (ffmpeg, кадры, куски, мультикамера, обложки): только когда правился worker/,
-# потому что настоящий монтаж в тестах идёт 5–8 минут. Можно запустить и вручную: Actions → «Тесты сервера монтажа» → Run workflow.
-# Локально то же самое: python3 ci/run_tests.py worker
+# Автопроверка сервера монтажа (ffmpeg, кадры, куски, мультикамера, обложки): настоящий монтаж в тестах — около часа машинного времени на восьми машинах.
+# 02.01.2027 (задача 103): код закрыт, у закрытого 2000 минут в месяц на всё, поэтому при каждом push GitHub её больше не гоняет:
+#   • менялась папка worker — тесты гоняет Claude у себя в чате (python3 ci/run_tests.py worker) и передаёт итог: deploy_tool(action='sign', tests='монтаж 62/62');
+#   • раз в неделю, в воскресенье утром, — весь набор здесь, сам;
+#   • когда нужно — кнопкой: Actions → «Тесты сервера монтажа» → Run workflow.
+# Пока репозиторий открыт, всё как раньше: при каждой правке worker/. Итог — метка refs/ci/montazh-ok|montazh-bad/<отпечаток папки worker> (ci/mark.sh).
 name: Тесты сервера монтажа
 
 on:
   push:
-    branches: [main]
-    paths: ['worker/**', 'ci/**', '.github/workflows/worker.yml']
-  pull_request:
-    paths: ['worker/**']
+    branches: [main, 'proba**']
+    paths: ['worker/**', '.github/workflows/worker.yml']
+  schedule:
+    - cron: '41 4 * * 0'   # воскресенье, 06:41 по Софии зимой
   workflow_dispatch:
     inputs:
       only:
@@ -25,6 +28,7 @@ permissions:
 
 jobs:
   worker:
+    if: ${{ github.event_name != 'push' || !github.event.repository.private }}
     # 28.12: восемь машин сразу, у каждой своя доля тестов (ci/run_tests.py --part) — 6–9 минут вместо 25–36. Набор тестов тот же;
     # Студия подписывает код, только когда зелёные все восемь
     name: Сервер монтажа ${{ matrix.part }}/8
@@ -59,3 +63,16 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: python ci/run_tests.py worker --jobs 2 --part ${{ matrix.part }}/8 ${ONLY:+--only "$ONLY"}
+
+  itog:
+    name: Итог монтажа
+    needs: worker
+    if: ${{ !cancelled() && needs.worker.result != 'skipped' && !inputs.only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write   # только ради метки refs/ci/…
+    steps:
+      - uses: actions/checkout@v5
+      - name: Итог — метка для сервера
+        run: bash ci/mark.sh ${{ needs.worker.result == 'success' && 'montazh-ok' || 'montazh-bad' }} "$(git rev-parse HEAD:worker)"

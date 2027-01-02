@@ -4,6 +4,8 @@
 Б) НАСТОЯЩИЙ deploy/update.sh на настоящих репозиториях git и настоящей Postgres (вместо Docker — подставная команда): неподписанный код не берётся и не
    исполняется, даже если в нём новый update.sh; подписанный берётся; поддельная подпись, чужой STUDIO_SECRET, подмена номера — нет; поверх подписанного
    лежит чужой — берётся подписанный; документы — без подписи; откат; запасной ход .deploy-allow; Студии уходит, что ждёт подписи.
+В) Закрытый код (02.01.2027, задача 103): сервер сам создаёт ключ «только чтение», пока GitHub его не принял — берёт код без ключа, принял — по ключу, хоть через
+   порт 443; код закрыли — сервер обновляется дальше, Алексу одно сообщение; снова открыли — предупреждение; Студия подписывает по меткам проверок, GitHub не спрашивая.
 Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=ci_release_check python3 studio/tests/release_check.py"""
 import datetime as dt
 import json
@@ -115,9 +117,14 @@ C[MAIN[0]]['checks'] = [(JOB, 'completed', 'success'), ('Репетиция во
 check(release.ci(MAIN[0])['state'] == 'ok', 'красный сторож или репетиция подписать не мешают: сервер лежит — починку выложить можно')
 C[MAIN[0]]['checks'] = [(JOB, 'completed', 'failure')]
 wf = os.path.join(ROOT, '.github', 'workflows')
-timed = [t for t in (open(os.path.join(wf, f), encoding='utf-8').read() for f in sorted(os.listdir(wf))) if '\n  schedule:' in t]
+flows = {f: open(os.path.join(wf, f), encoding='utf-8').read() for f in sorted(os.listdir(wf))}
+timed = [t for t in flows.values() if '\n  schedule:' in t and 'ci/mark.sh' not in t]      # сервер монтажа по воскресеньям — как раз про код: его итог — метка
 jobs = [n for t in timed for n in re.findall(r'^    name: (.+)$', t.split('\njobs:')[1], re.M)]
 check(timed and len(jobs) == len(timed) and set(jobs) <= release.ASIDE, f'проверки по расписанию не решают судьбу выкладки: {", ".join(jobs)}')
+check(all(k in flows['tests.yml'] for k in ("'ok' || 'bad'", 'github.sha', '!cancelled()')) and all(k in flows['worker.yml'] for k in ("'montazh-ok' || 'montazh-bad'", 'HEAD:worker', '!inputs.only')),
+      'итог проверок уходит меткой: Студия — по коммиту, монтаж — по отпечатку папки и только после полного набора')
+check('!github.event.repository.private' in flows['worker.yml'].split('steps:')[0] and '!github.event.repository.private' in flows['secrets.yml'].split('steps:')[0],
+      'на закрытом коде GitHub не гоняет на каждый push то, что съело бы 2000 минут')
 C[c]['checks'] = [(JOB, 'queued', None)]
 release.ask(by='claude')
 C[c]['checks'] = [(JOB, 'completed', 'failure')]
@@ -146,13 +153,67 @@ check(release.status()['waiting'] and release.tick() == 'alerted' and 'без п
 db.set_setting(release.HOST, {'head': d, 'main': e, 'waiting': True, 'since': since.isoformat()})
 check(not release.status()['waiting'] and release.tick() is None, 'после отката main новее сервера, но подписан — тревоги нет')
 
+# ---------- В1) закрытый код: Студия судит по тому, что приносит сервер ----------
+clean()
+asked_gh = []
+release._gh = lambda path: asked_gh.append(path) or {}
+K = ['ssh-ed25519 AAAAоткрытая bez-skazok-server']
+
+
+def server(commits, head, at=None, **kw):
+    """Как deploy/repo_state.py: commits — новые сверху: (буква, код, ci, worker)."""
+    rows = [{'sha': ch * 40, 'subject': 'код ' + ch, 'author': 'Claude', 'at': '2027-01-02T12:00:00+02:00', 'code': list(code), 'ci': ci, 'worker': w} for ch, code, ci, w in commits]
+    db.set_setting(release.REPO_ST, {'way': 'ssh', 'open': False, 'key': K[0], 'key_ok': True, 'head': {'sha': head[0] * 40, 'code': list(head[1])}, 'commits': rows, **kw})
+    db.set_setting(release.REPO_AT, {'at': release._iso(at or release._now() + dt.timedelta(seconds=5))})
+
+
+OLD, ST, MO = ('s1', 'w1', 'd1'), ('s2', 'w1', 'd1'), ('s2', 'w2', 'd1')
+server([('a', OLD, 'ok', None)], ('a', OLD), at=release._now() - dt.timedelta(seconds=90))
+r = release.ask(by='claude', note='новое')
+check(r['state'] == 'waiting' and '2 минуты' in r['text'] and release.tick() == 'waiting', 'выложил только что, сервер ещё не видел — ждём, а не подписываем прошлое')
+server([('b', ST, None, None), ('a', OLD, 'ok', None)], ('a', OLD))
+check(release.tick() == 'waiting' and release.status()['asked']['sha'] == 'b' * 40, 'сервер увидел новый код — дальше ждём именно его')
+server([('c', MO, 'ok', 'ok'), ('b', ST, 'ok', None), ('a', OLD, 'ok', None)], ('a', OLD))
+check(release.tick() == 'signed' and release.status()['permit']['sha'] == 'b' * 40, 'метка «ok» от GitHub — подписан тот, что просили, а не чужой поверх него')
+server([('d', MO, None, None), ('b', ST, 'ok', None)], ('b', ST))
+r = release.ask('d' * 7, 'claude')
+check(r['state'] == 'waiting', 'нет метки — ждём')
+server([('d', MO, 'bad', None), ('b', ST, 'ok', None)], ('b', ST))
+n0 = len(outbox())
+check(release.tick() == 'refused' and 'не пошёл' in outbox()[n0], 'метка «bad» — не подписали и сказали')
+check(says(lambda: release.ask('d' * 7, 'claude'), 'не прошли'), 'красный не подписать и просьбой')
+server([('d', MO, 'ok', None), ('b', ST, 'ok', None)], ('b', ST))
+r = release.ask('d' * 7, 'claude')
+check(r['state'] == 'waiting' and 'монтажа' in r['text'] and 'tests' in r['text'], 'менялся сервер монтажа, а его тестов нет — ждём и говорим, что сделать')
+check(says(lambda: release.ask('d' * 7, 'claude', tests='монтаж 61/62'), 'прошли не все'), 'итог из чата «61 из 62» не подходит')
+r = release.ask('d' * 7, 'claude', tests='монтаж 62/62')
+check(r['state'] == 'signed' and '62/62 в чате' in r['ci'] and not any('без проверки' in t for t in outbox()), 'итог из чата закрывает то, чего GitHub не проверял, — без тревоги Алексу')
+server([('e', ('s3', 'w2', 'd1'), None, None), ('d', MO, 'ok', None)], ('d', MO))
+r = release.ask('e' * 7, 'claude', note='правка экрана. Студия 120/120')
+check(r['state'] == 'signed' and '120/120' in r['ci'], 'кончились минуты GitHub: итог Студии из чата, из заметки — тоже видно')
+server([('f', ('s3', 'w2', 'd1'), None, None), ('e', ('s3', 'w2', 'd1'), 'ok', None)], ('d', MO))
+check(release.ask('f' * 7, 'claude')['state'] == 'signed', 'поверх проверенного — только документы: итог прошлого коммита')
+server([('1', ('s4', 'w3', 'd1'), 'ok', 'bad')], ('d', MO))
+check(says(lambda: release.ask('1' * 7, 'claude', tests='монтаж 62/62'), 'сервер монтажа'), 'GitHub нашёл ошибку в монтаже — итог из чата её не перебьёт')
+release.ask(by='claude')
+server([('1', ('s4', 'w3', 'd1'), None, None)], ('d', MO), at=release._now() + dt.timedelta(minutes=50))
+check(release.tick(now=release._now() + dt.timedelta(minutes=46)) == 'refused', 'тесты не появились за 45 минут — просьба снята')
+r = release.ask('9' * 7, 'claude')
+check(r['state'] == 'waiting' and release.tick(now=release._now() + dt.timedelta(minutes=11)) == 'refused', 'номера, которого нет в main, ждём 10 минут — и говорим')
+st = release.status()
+check(st['repo'] == {'at': st['repo']['at'], 'way': 'ssh', 'open': False, 'key': K[0], 'key_ok': True} and not asked_gh, 'в сводке — открыт ли код и ключ сервера; GitHub напрямую не спрашивали ни разу')
+db.set_setting(release.REPO_AT, {'at': release._iso(release._now() - dt.timedelta(hours=1))})
+check(release.repo() is None and release.status()['repo'] is None, 'сервер молчит час — его списку не верим')
+release._gh = gh
+
 # ---------- Б) настоящий update.sh ----------
 if os.geteuid() != 0:
     print('ПРОПУСК update.sh: нужен root (в CI — sudo)')
 W = tempfile.mkdtemp(prefix='rel-')
 DIR, HUB, DEV, BIN = (os.path.join(W, x) for x in ('opt', 'hub.git', 'dev', 'bin'))
+# без GIT_* из окружения: в чате Claude git подменяет ssh-адреса GitHub на свои, и тест ходил бы в настоящий репозиторий
 os.makedirs(DIR), os.makedirs(BIN)
-ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': os.path.join(W, 'gitconfig'), 'GIT_CONFIG_SYSTEM': '/dev/null', 'PATH': BIN + ':' + os.environ['PATH'], 'LC_ALL': 'C.UTF-8'}
+ENV = {**{k: v for k, v in os.environ.items() if not k.startswith('GIT_')}, 'GIT_CONFIG_GLOBAL': os.path.join(W, 'gitconfig'), 'GIT_CONFIG_SYSTEM': '/dev/null', 'PATH': BIN + ':' + os.environ['PATH'], 'LC_ALL': 'C.UTF-8'}
 open(ENV['GIT_CONFIG_GLOBAL'], 'w').write('[user]\nname = Claude\nemail = c@x\n[init]\ndefaultBranch = main\n[safe]\ndirectory = *\n[core]\nhooksPath = /dev/null\n')
 
 
@@ -176,6 +237,14 @@ case "$1" in
 esac
 exit 0
 ''')
+# GitHub по ssh: принимает ключ, когда «Алекс его вставил» (файл key-ok); порт 22 можно «закрыть» (файл no22)
+open(os.path.join(BIN, 'ssh'), 'w').write(f'''#!/usr/bin/env bash
+echo "ssh $*" >> {W}/ssh.log
+case "$*" in *ssh.github.com*) ;; *) [ -f {W}/no22 ] && {{ echo "ssh: connect to host github.com port 22: Connection timed out" >&2; exit 255; }} ;; esac
+[ -f {W}/key-ok ] || {{ echo "git@github.com: Permission denied (publickey)." >&2; exit 255; }}
+exec git-upload-pack "$(cat {W}/hub-now)"
+''')
+open(W + '/hub-now', 'w').write(HUB)
 for name in ('systemctl', 'apt-get', 'ufw', 'fail2ban-client', 'journalctl', 'crontab', 'reboot'):
     open(os.path.join(BIN, name), 'w').write('#!/bin/sh\nexit 0\n')
 for name in os.listdir(BIN):
@@ -186,7 +255,7 @@ for rel, body in (('studio/app/main.py', 'v1'), ('studio/app/version.txt', ''), 
     os.makedirs(os.path.dirname(os.path.join(DEV, rel)), exist_ok=True)
     open(os.path.join(DEV, rel), 'w').write(body)
 os.makedirs(os.path.join(DEV, 'deploy'))
-for f_ in ('update.sh', 'signed.py', 'docker-compose.override.tmpl'):
+for f_ in ('update.sh', 'signed.py', 'repo_state.py', 'docker-compose.override.tmpl'):
     shutil.copy(os.path.join(ROOT, 'deploy', f_), os.path.join(DEV, 'deploy', f_))
 git(DEV, 'remote', 'add', 'origin', HUB)
 
@@ -208,7 +277,8 @@ open(os.path.join(DIR, 'studio.env'), 'w').write(f'PGHOST=postgres\nSTUDIO_SECRE
 open(os.path.join(DIR, '.env'), 'w').write('N8N_ENCRYPTION_KEY=k\n')
 os.chmod(os.path.join(DIR, '.env'), 0o644)
 open(os.path.join(DIR, 'docker-compose.yml'), 'w').write('services: {}\n')
-open(os.path.join(DIR, '.studio-state'), 'w').write('WORKER_FROM_GIT=1\nPG_SERVICE=postgres\nPG_USER=bot\nPG_DB=bot_memory\n')
+KEY = os.path.join(W, 'ssh-dir', 'studio_deploy')
+open(os.path.join(DIR, '.studio-state'), 'w').write(f'WORKER_FROM_GIT=1\nPG_SERVICE=postgres\nPG_USER=bot\nPG_DB=bot_memory\nDEPLOY_KEY={KEY}\n')
 for flag in ('.host-security-v1', '.host-security-v2', '.host-firewall-v1', '.builder-prune-at', '.host-storage-at'):
     open(os.path.join(DIR, flag), 'w').write('')
 clean()
@@ -305,8 +375,77 @@ if os.geteuid() == 0:
     git(DEV, 'commit', '-q', '-m', 'переписал историю')
     git(DEV, 'push', '-q', '-f', 'origin', 'HEAD:main')
     check(update()[1] == d3, 'историю main переписали — сервер остаётся на своём коде')
+    # ---------- В2) код закрыли ----------
+    clean()
+    git(DEV, 'push', '-q', '-f', 'origin', f'{d3}:main')
+    git(DEV, 'checkout', '-q', '-B', 'main', d3)
+    again = lambda *names: [os.path.exists(os.path.join(DIR, n)) and os.remove(os.path.join(DIR, n)) for n in names]  # noqa: E731
+    again('.git-key-try')
+    sign(d3)
+    _, now = update()
+    g = release.repo()
+    pub = open(KEY + '.pub').read().strip()
+    check(now == d3 and g['way'] == 'open' and g['open'] is True and not g['key_ok'] and g['key'] == pub, 'ключ создан, GitHub его ещё не знает — код берётся без ключа, открытая половина ушла в Студию')
+    check(oct(os.stat(KEY).st_mode & 0o777) == '0o600' and not outbox(), 'закрытую половину читает только root; сообщений нет')
+    check([c['sha'] for c in g['commits']][0] == d3 and g['commits'][0]['code'][1] == git(SRC, 'rev-parse', 'HEAD:worker') and g['head']['sha'] == d3, 'в Студию ушло, что лежит в main и что работает')
+    open(W + '/key-ok', 'w').close()
+    n_ssh = open(W + '/ssh.log').read().count('\n')
+    update()
+    check(open(W + '/ssh.log').read().count('\n') == n_ssh, 'не принял — спрашиваем раз в 4 минуты, а не каждый раз')
+    again('.git-key-try')
+    update()
+    g = release.repo()
+    check(g['way'] == 'ssh' and g['key_ok'] and g['open'] is True and [t for t in outbox() if 'GitHub принял ключ' in t], 'ключ вставили — код по ключу, Алексу сказали, что можно закрывать')
+    # Алекс нажал «Private»: без ключа репозитория больше нет
+    SECRET_HUB = os.path.join(W, 'closed.git')
+    os.rename(HUB, SECRET_HUB)
+    open(W + '/hub-now', 'w').write(SECRET_HUB)
+    git(DEV, 'remote', 'set-url', 'origin', SECRET_HUB)
+    c5 = push({'studio/app/main.py': 'v5'}, 'код после закрытия')
+    mark = lambda kind, what: subprocess.run(['bash', os.path.join(ROOT, 'ci', 'mark.sh'), kind, what], cwd=DEV, env=ENV, capture_output=True, text=True)  # noqa: E731
+    hub_marks = lambda: {x.split('\t')[1] for x in git(DEV, 'ls-remote', 'origin', 'refs/ci/*').splitlines()}  # noqa: E731
+    old_c = subprocess.run(['git', '-C', DEV, 'commit-tree', 'HEAD^{tree}', '-m', 'давний'], env={**ENV, 'GIT_COMMITTER_DATE': '2026-11-01T00:00:00Z'}, capture_output=True, text=True).stdout.strip()
+    git(DEV, 'push', '-q', 'origin', f'{old_c}:refs/ci/ok/{old_c}')
+    mark('ok', c5)      # GitHub Actions: тесты зелёные
+    check(hub_marks() == {f'refs/ci/ok/{c5}'}, 'метка легла, давняя убрана')
+    check(mark('что-то', c5).returncode == 2, 'чужого итога скрипт не знает')
+    _, now = update()
+    g, box = release.repo(), outbox()
+    check(now == d3 and g['open'] is False and g['commits'][0]['sha'] == c5 and g['commits'][0]['ci'] == 'ok' and sum('код студии на github закрыт' in t.lower() for t in box) == 1,
+          'код закрыт — сервер видит новый коммит и метку проверки, Алексу одно сообщение')
+    r = release.ask(c5, 'claude')
+    _, now = update()
+    check(r['state'] == 'signed' and now == c5, 'подписано по метке, без единого вопроса GitHub, и взято сервером')
+    open(W + '/no22', 'w').close()
+    c6 = push({'studio/app/main.py': 'v6'}, 'порт 22 закрыт')
+    update()
+    check(release.repo()['way'] == 'ssh443' and release.repo()['commits'][0]['sha'] == c6, 'порт 22 закрыт — тот же ключ через 443')
+    os.remove(W + '/no22')
+    mark('bad', c6)
+    mark('montazh-ok', git(DEV, 'rev-parse', 'HEAD:worker'))
+    update()
+    hub_says = lambda ts: [t for t in ts if 'GitHub' in t]  # noqa: E731
+    check(release.repo()['commits'][0]['ci'] == 'bad' and hub_says(outbox()) == hub_says(box), 'красная метка дошла; про GitHub больше ничего не пишем')
+    check(release.repo()['commits'][0]['worker'] == 'ok', 'метка сервера монтажа — по отпечатку папки')
+    mark('ok', c6)
+    update()
+    check(release.repo()['commits'][0]['ci'] == 'ok' and f'refs/ci/bad/{c6}' not in hub_marks(), 'перезапустили, позеленело — красная метка убрана')
+    os.remove(W + '/key-ok')
+    r, now = update()
+    check(r.returncode == 0 and now == c5 and open(os.path.join(DIR, '.studio-fetch-fails')).read().strip() == '1', 'ключ отозвали — сервер стоит на своём коде и считает неудачи')
+    open(os.path.join(DIR, '.studio-fetch-fails'), 'w').write('14')
+    update()
+    check('30 минут' in outbox()[-1], 'полчаса без кода — одно сообщение')
+    open(W + '/key-ok', 'w').close()
+    os.rename(SECRET_HUB, HUB)
+    open(W + '/hub-now', 'w').write(HUB)
+    os.utime(os.path.join(DIR, '.git-open'), (0, 0))
+    update()
+    check(any('снова открыт всем' in t for t in outbox()) and release.repo()['open'] is True, 'код снова открыли — предупреждение')
+    priv = [x for x in open(KEY).read().splitlines() if len(x) > 30]
     out = open(os.path.join(DIR, 'studio-update.log'), encoding='utf-8').read()
     check(SECRET not in out and 'sig' not in out, 'секрета и подписи в журнале обновлений нет')
+    check(not any(x in out or x in json.dumps(release.repo()) for x in priv), 'закрытой половины ключа нет ни в журнале, ни в Студии')
 shutil.rmtree(W, ignore_errors=True)
 db.close()
 print('\nИТОГ:', 'всё прошло' if not fails else f'ошибок {fails}')

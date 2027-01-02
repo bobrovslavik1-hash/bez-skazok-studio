@@ -904,7 +904,10 @@ def sec_files(a, ctx):
     rc3, br = run(['git', '-C', src, 'rev-parse', '--abbrev-ref', 'HEAD'], 15)
     p = g.strip().split('|', 2)
     out['repo'] = {'path': src, 'commit': p[0] if p else None, 'date': p[1] if len(p) > 1 else None, 'subject': p[2][:160] if len(p) > 2 else None,
-                   'remote': scrub(url.strip()) if rc2 == 0 else None, 'branch': br.strip() if rc3 == 0 else None}
+                   'remote': scrub(url.strip()) if rc2 == 0 else None, 'branch': br.strip() if rc3 == 0 else None,
+                   # 02.01.2027 (код закрыт): версии библиотек для проверки «не устарели ли» (studio/app/freshness.py) — с GitHub без ключа их больше не прочитать
+                   'locks': {w: dict(re.findall(r'^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s\\]+)', _read(os.path.join(src, f)) or '', re.M))
+                             for w, f in (('Студия', 'studio/requirements.lock'), ('сервер монтажа', 'worker/requirements.lock'))}}
     state = {}
     for ln in (_read(os.path.join(a.dir, '.studio-state')) or '').splitlines():
         k, _, v = ln.partition('=')

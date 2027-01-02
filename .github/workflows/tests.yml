@@ -1,13 +1,15 @@
-# Автопроверка (CI): при каждом push в main и при запросе на слияние GitHub сам гоняет тесты Студии и узлов n8n.
+# Автопроверка (CI): при каждом push в main GitHub сам гоняет тесты Студии и узлов n8n.
 # Итог — зелёная галочка / красный крестик у коммита; таблица тестов — в сводке запуска (вкладка Actions).
 # Правка только документов (docs/, *.md) проверку не запускает. Локально то же самое: python3 ci/run_tests.py lint studio n8n
+#
+# 02.01.2027 (задача 103): код закрыт, и проверки у закрытого кода — 2000 минут в месяц на всё. Поэтому здесь одна машина вместо трёх (поиск ключей и
+# сборка образа — шагами в ней же), а в main кладём только то, что идёт на сервер: промежуточное — в ветку, её GitHub не проверяет.
+# Последний шаг кладёт итог меткой refs/ci/ok|bad/<коммит>: её забирает сервер вместе с кодом, и Студия подписывает выкладку без ключа доступа к GitHub.
 name: Тесты Студии и n8n
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ['docs/**', '**/*.md']
-  pull_request:
+    branches: [main, 'proba**']   # proba-… — проверить саму проверку
     paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
 
@@ -16,13 +18,13 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write   # только ради метки refs/ci/… в последнем шаге
 
 jobs:
   studio:
     name: Студия, n8n, pyflakes
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -38,6 +40,11 @@ jobs:
       PGUSER: postgres
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # поиску ключей нужен прошлый коммит, уборке меток — история
+      - name: Поиск ключей в добавленных строках
+        if: github.event.before && github.event.before != '0000000000000000000000000000000000000000'
+        run: python3 ci/secret_scan.py --diff "${{ github.event.before }}" "${{ github.sha }}"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -54,17 +61,10 @@ jobs:
         run: pip install -q --require-hashes -r studio/requirements.lock && pip install -q pyflakes numpy   # numpy — plan_parity_test (worker/plan.py)
       - name: Тесты
         run: python ci/run_tests.py lint studio n8n
-
-  image:   # 23.12: сервер собирает Студию сам, из этого же файла, — пусть сборка ломается здесь, а не там
-    name: Образ Студии собирается, Node внутри работает
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - name: Сборка
-        run: docker build -q -t studio-ci studio
-      - name: Код узла исполняется в образе
+      # 23.12: сервер собирает Студию сам, из этого же файла, — пусть сборка ломается здесь, а не там
+      - name: Образ Студии собирается, Node внутри работает
         run: |
+          docker build -q -t studio-ci studio
           docker run --rm --memory 1g -e STUDIO_DB_DSN=host=none -e STUDIO_SECRET=ci studio-ci python -c "
           from app.flow import box, runs
           print('Node', box.node_ok(), '· графов', len(runs.flows()))
@@ -74,3 +74,6 @@ jobs:
           assert r['out'][0]['json']['sum'] == 2 and box.node_ok().startswith('v26.'), r
           import app.main
           "
+      - name: Итог — метка для сервера
+        if: ${{ !cancelled() }}
+        run: bash ci/mark.sh ${{ job.status == 'success' && 'ok' || 'bad' }} "${{ github.sha }}"

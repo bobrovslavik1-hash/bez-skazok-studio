@@ -6651,17 +6651,25 @@
     if (!box) return;
     let r = ready;
     if (!r) { try { r = await api('/api/release'); } catch (e) { box.innerHTML = `<div class="card-h"><h2>🚀 Выкладка</h2></div><div class="card-b">${esc(e.message)}</div>`; return; } }
-    const h = r.host || {}, p = r.permit, a = r.asked, prev = (r.history || []).find(x => p && x.sha !== p.sha);
+    const h = r.host || {}, p = r.permit, a = r.asked, g = r.repo, prev = (r.history || []).find(x => p && x.sha !== p.sha);
     const first = !p && !a;      // подпись ещё ни разу не ставили: сервер пока берёт всё, что в main (deploy/update.sh)
     const state = a ? badge('ждём тесты', 'info') : first ? badge('не включена', 'warn') : r.waiting ? badge('ждёт подписи', 'warn') : badge('всё подписано', 'ok');
     box.innerHTML = `<div class="card-h"><h2>🚀 Выкладка</h2>${state}</div><div class="card-b">
       <p style="margin-top:0">${first ? 'Сейчас сервер ставит всё, что лежит на GitHub. Включи подпись — будет ставить только код, который подписала Студия, и только после зелёных тестов. Чужой, вошедший в GitHub, подписать не сможет.'
     : 'Сервер берёт с GitHub только подписанный код. Подпись Студия ставит, когда тесты зелёные. Чужой, вошедший в GitHub, подписать не сможет.'}</p>
       <dl class="kv">${p ? `<dt>Подписан</dt><dd><span class="mono">${esc(p.sha.slice(0, 7))}</span> ${esc(p.subject || '')}<br><span class="muted">${when(p.at)} · ${p.mode === 'rollback' ? 'откат' : 'тесты: ' + esc(p.ci || '—')}</span></dd>` : '<dt>Подпись</dt><dd class="muted">ещё не было</dd>'}
-        ${a ? `<dt>На очереди</dt><dd><span class="mono">${esc(a.sha.slice(0, 7))}</span> ${esc(a.subject || '')}<br><span class="muted">тесты ${esc(a.ci || '')}</span></dd>`
-    : r.waiting ? `<dt>Без подписи</dt><dd><span class="mono">${esc((h.main || '').slice(0, 7))}</span> ${esc(h.subject || '')}<br><span class="muted">${esc(h.author || '')} · ${when(h.committed_at)}</span></dd>` : ''}</dl>
+        ${a ? `<dt>На очереди</dt><dd>${a.sha ? `<span class="mono">${esc(a.sha.slice(0, 7))}</span> ${esc(a.subject || '')}` : 'новый код'}<br><span class="muted">${esc(a.ci || '')}</span></dd>`
+    : r.waiting ? `<dt>Без подписи</dt><dd><span class="mono">${esc((h.main || '').slice(0, 7))}</span> ${esc(h.subject || '')}<br><span class="muted">${esc(h.author || '')} · ${when(h.committed_at)}</span></dd>` : ''}
+        ${g ? `<dt>Код на GitHub</dt><dd>${g.open === false ? 'закрыт: видишь только ты' : g.open ? '<span class="errtxt">открыт: может прочитать любой</span>' : 'не узнал'}</dd><dt>Ключ сервера</dt><dd>${g.key_ok ? 'GitHub его принял' : 'ещё не добавлен в GitHub'}</dd>` : ''}</dl>
+      ${g && owner && !g.key_ok && g.key ? `<details class="fold" style="margin-top:12px"><summary>Как закрыть код</summary><ol class="steps">
+          <li>Скопируй ключ сервера: <button class="btn small" type="button" data-relkey>Скопировать ключ</button><br>Это открытая половина: по ней можно только читать код, и только с нашего сервера.</li>
+          <li>На компьютере открой github.com, войди и открой репозиторий <b>bez-skazok-studio</b> → <b>Settings</b> → слева <b>Deploy keys</b> → <b>Add deploy key</b>. В Title напиши «сервер», в Key вставь ключ. Галочку <b>Allow write access</b> не ставь. Нажми <b>Add key</b>.</li>
+          <li>Подожди до пяти минут: бот напишет «GitHub принял ключ сервера». Закрывать раньше нельзя — сервер останется без обновлений.</li>
+          <li>Там же слева <b>General</b>, в самом низу — <b>Change visibility</b> → <b>Change to private</b> и подтверди.</li></ol></details>` : g && g.key_ok && g.open ? '<p class="note" style="margin-top:12px">Ключ работает, код можно закрывать. GitHub → репозиторий bez-skazok-studio → Settings → General, в самом низу Change visibility → Change to private.</p>' : ''}
       ${owner ? `<div class="actions" style="margin-top:12px">${first ? '<button class="btn small primary" data-rel="sign">Включить подпись</button>' : r.waiting && !a ? '<button class="btn small primary" data-rel="sign">Подписать и выложить</button>' : ''}${a ? '<button class="btn small" data-rel="cancel">Не выкладывать</button>' : ''}
         ${prev ? '<button class="btn small" data-rel="rollback">Вернуть прошлый код</button>' : ''}</div>` : ''}</div>`;
+    const rk = box.querySelector('[data-relkey]');
+    if (rk) rk.addEventListener('click', () => copyText(g.key));
     box.querySelectorAll('[data-rel]').forEach(b => b.addEventListener('click', async () => {
       const act = b.dataset.rel;
       if (act === 'rollback' && !confirm(`Вернуть прошлый код?\n\n${prev.sha.slice(0, 7)} «${prev.subject || ''}»\n\nСтудия и монтаж перейдут на него за 2–5 минут. База, выпуски и процессы n8n не меняются.`)) return;

@@ -8,6 +8,7 @@
 #   bez-skazok-db_ДАТА.json.gz           — база студии
 #
 # Запуск от root на чистой Ubuntu 24.04:
+#   код закрыт: сначала открыть его на время (RUNBOOK.md, раздел 2, шаг 4) или распаковать копию кода в /root/bz
 #   git clone https://github.com/bobrovslavik1-hash/bez-skazok-studio.git /root/bz
 #   bash /root/bz/deploy/restore.sh --key ключ.age --secrets копия.tar.gz.age --db база.json.gz [--ip НОВЫЙ_IP] [--stand]
 #     --b2     три файла скачать из Backblaze B2 самому (спросит keyID и applicationKey) — тогда --key, --secrets, --db не нужны; --day 2026-12-25 — за этот день
@@ -140,10 +141,26 @@ if [ -n "$DRY" ]; then
 fi
 
 [ -n "$OLDTZ" ] && timedatectl set-timezone "$OLDTZ" 2>/dev/null   # ночные работы сервера идут по его часам
+# ключ старого сервера к закрытому коду (02.01.2027, задача 103): только чтение. На стенде берём на один раз, на новом сервере — остаётся: им живёт автообновление
+DK="$W/s/host/studio_deploy"
+if [ -s "$DK" ] && [ "$STAND" != 1 ] && [ ! -e /root/.ssh/studio_deploy ]; then
+  install -d -m 700 /root/.ssh && install -m 600 "$DK" /root/.ssh/studio_deploy && install -m 644 "$DK.pub" /root/.ssh/studio_deploy.pub 2>/dev/null
+fi
+clone_by_key() {  # по ключу из копии: порт 22, не вышло — 443
+  local u
+  [ -s "$DK" ] && [ -z "${RESTORE_REPO:-}" ] || return 1
+  for u in "git@github.com:bobrovslavik1-hash/bez-skazok-studio.git" "ssh://git@ssh.github.com:443/bobrovslavik1-hash/bez-skazok-studio.git"; do
+    rm -rf "$DIR/studio-src"
+    GIT_SSH_COMMAND="ssh -i $DK -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15" git clone -q "$u" "$DIR/studio-src" 2>/dev/null &&
+      git -C "$DIR/studio-src" remote set-url origin "$REPO" && return 0
+  done
+  return 1
+}
 if [ -n "$CODE" ]; then step "4. Код из копии"; code_from_copy
 else
   step "4. Код с GitHub"
-  git clone -q "$REPO" "$DIR/studio-src" || fail "git clone не вышел (GitHub недоступен — запусти с --code копия_кода.tar.gz)"
+  clone_by_key || { rm -rf "$DIR/studio-src"; GIT_TERMINAL_PROMPT=0 git clone -q "$REPO" "$DIR/studio-src"; } ||
+    fail "код с GitHub не забрался: он закрыт, а ключа в копии нет или GitHub его не принял. Открой код на время (RUNBOOK.md, раздел 2, шаг 4) или запусти с --code копия_кода.tar.gz"
   if [ "$USEMAIN" = 1 ] || [ -z "$REPO_HEAD" ]; then echo "   код: свежий main, $(git -C "$DIR/studio-src" log -1 --format='%h %s' | cut -c1-90)"
   elif git -C "$DIR/studio-src" merge-base --is-ancestor "$REPO_HEAD" origin/main 2>/dev/null; then
     git -C "$DIR/studio-src" reset -q --hard "$REPO_HEAD"

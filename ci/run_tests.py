@@ -192,9 +192,9 @@ WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
 ]
 
 LINT = [
-    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', 'deploy/inventory.py', 'deploy/hostbackup.py', 'deploy/security_watch.py', 'deploy/signed.py', 'deploy/ssh_keys.py', 'deploy/b2_get.py', 'deploy/stack.py', 'deploy/tests/rehearsal.py', 'deploy/logins_move.py', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
+    ('pyflakes', None, [[PY, '-m', 'pyflakes', 'studio/app', 'deploy/inventory.py', 'deploy/hostbackup.py', 'deploy/security_watch.py', 'deploy/signed.py', 'deploy/repo_state.py', 'deploy/ssh_keys.py', 'deploy/b2_get.py', 'deploy/stack.py', 'deploy/tests/rehearsal.py', 'deploy/logins_move.py', *sorted('worker/' + f for f in os.listdir(os.path.join(ROOT, 'worker')) if f.endswith('.py'))]]),
     # 18.12: скрипты сервера — синтаксис (сломанный update.sh остановил бы автообновление)
-    ('bash -n deploy', None, [['bash', '-n', 'deploy/update.sh'], ['bash', '-n', 'deploy/install.sh'], ['bash', '-n', 'deploy/restore.sh'], ['bash', '-n', 'deploy/verify.sh']]),
+    ('bash -n deploy', None, [['bash', '-n', 'deploy/update.sh'], ['bash', '-n', 'deploy/install.sh'], ['bash', '-n', 'deploy/restore.sh'], ['bash', '-n', 'deploy/verify.sh'], ['bash', '-n', 'ci/mark.sh']]),
     ('node --check app.js', None, [['node', '--check', 'studio/web/app.js']]),
     ('runbook_pdf_check', None, [[PY, 'ci/runbook_pdf_check.py']]),   # 25.12 задача 85: PDF инструкции не старше RUNBOOK.md, команды копируются целиком
 ]
@@ -334,6 +334,11 @@ def main():
                 f.write(f'\n<details><summary>❌ {name}</summary>\n\n```\n{tail}\n```\n</details>\n')
             f.write('\n')
     print(f'\nИТОГ: {"всё прошло" if not bad else "упало " + ", ".join(b[0] for b in bad)} ({len(results) - len(bad)}/{len(results)})')
+    if not (os.environ.get('CI') or a.part):      # 02.01.2027: код закрыт, сервер монтажа GitHub сам не проверяет — итог из чата идёт в подпись выкладки
+        told = [w for w, need in (('Студия', {'lint', 'studio', 'n8n'}), ('монтаж', {'worker'})) if need <= set(names)]
+        if told and not bad:
+            n = {w: sum(1 for it in items for k in need if it in SETS[k]) for w, need in (('Студия', ('lint', 'studio', 'n8n')), ('монтаж', ('worker',)))}
+            print("для подписи: deploy_tool(action='sign', tests='" + ', '.join(f'{w} {n[w]}/{n[w]}' for w in told) + "')" + ('   — это не весь набор (--only)' if a.only else ''))
     sys.exit(1 if bad else 0)
 
 
