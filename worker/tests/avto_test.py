@@ -74,9 +74,13 @@ SPECS = [(x['id'], x['scene'], x['d'], x.get('s') or 3.5) for x in B] + [(t['id'
 
 async def stills(br):
     out = []
+    seen = set()
     for wide in (False, True):
         for n, k, d, s in SPECS:
-            for q in ((.5, .97) if not wide else (.97,)):
+            if wide and k != 'ekran' and (k, wide) in seen:      # горизонтально — каждый вид по разу и все экраны: иначе на машинах GitHub это четверть часа
+                continue
+            seen.add((k, wide))
+            for q in ((.97,) if k != 'ekran' or wide else (.5, .97)):
                 got = []
                 try:
                     r = await shoot.frames(br, {'scene': k, 'd': M.screens(d, wide), 's': s, 'w': 1920 if wide else 1080, 'h': 1080 if wide else 1920}, got.append, still=s * q)

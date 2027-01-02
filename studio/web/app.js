@@ -3945,7 +3945,7 @@
       <div class="actions">${x.can ? `<button class="btn primary" data-avreply>Ответить</button>` : ''}<button class="btn" data-avcopy>Скопировать</button>${x.url ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener">Открыть</a>` : ''}<button class="btn" data-avhide>Убрать</button></div></div></section>`).join('')}</div>`;
   }
   function avPosts(d) {
-    const K = [['under', 'Под чужие посты', 'То, что уже сработало: один такой комментарий увидели 9,8 тысячи человек. Найди свежий популярный пост на эту тему и ответь первым. Без ссылок — со ссылками показывают реже.'], ['own', 'Свои посты', 'Ставь между роликами. В конце — вопрос: Threads сильнее всего показывает то, на что отвечают.'], ['answer', 'Ответы на комментарии', 'Чтобы не терять тех, кто уже спросил.']];
+    const K = [['under', 'Под чужие посты', 'То, что уже сработало: один такой комментарий увидели 9,8 тысячи человек. Ответ в Threads показывают как отдельный пост — даже тем, кто не подписан ни на тебя, ни на автора. Найди свежий популярный пост на эту тему и ответь одним из первых. Без ссылок.'], ['own', 'Свои посты', 'Ставь между роликами. В конце — вопрос: Threads сильнее всего показывает то, на что отвечают.'], ['answer', 'Ответы на комментарии', 'Чтобы не терять тех, кто уже спросил.']];
     return `<div class="sh-today av">${K.map(([k, t, s]) => `<section class="card"><div class="card-h"><h2>${t}</h2></div><div class="card-b"><p class="faint">${s}</p><div class="av-posts">${(d.posts || []).filter(p => p.k === k).map(p => `<article><b>${esc(p.when)}</b><p data-txt>${esc(p.text)}</p><button class="btn small" data-avcp>Скопировать</button></article>`).join('')}</div></div></section>`).join('')}</div>`;
   }
   function avBase(d) {

@@ -201,7 +201,7 @@ LINT = [
 
 SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}
 # сколько секунд идёт тест на GitHub (28.12) — чтобы разложить сервер монтажа по машинам поровну (--part 2/8); новых здесь нет — считаем за 20
-LONG = {'avto_test': 200, 'final_look_test': 100, 'fast_short_test': 60, 'lips_test': 65, 'long_sync_test': 545, 'multicam_test + multicam_render_test': 357, 'hop_test': 323, 'chunk_jobs_test': 304, 'scene_times_test': 265,
+LONG = {'avto_test': 500, 'final_look_test': 100, 'fast_short_test': 60, 'lips_test': 65, 'long_sync_test': 545, 'multicam_test + multicam_render_test': 357, 'hop_test': 323, 'chunk_jobs_test': 304, 'scene_times_test': 265,
         'vertical_intro_test': 191, 'chunk_cuts_test': 189, 'progress_test': 185, 'hop_frames_test': 172, 'sceny_test': 142, 'short_look_test': 130,
         'steps_test': 96, 'live_video_test': 95, 'vertical_sync_test': 89, 'vertical_test': 72, 'vertical_tail_test': 65, 'vertical_bleep_test': 61,
         'vertical_phone_test': 56, 'vertical_sound_test': 46, 'cover_templates_test': 46, 'ins_look_test': 40, 'plan_ear_test': 37, 'corner_layout_test': 35,

@@ -608,28 +608,29 @@ async def quick_short(action: str = 'status', again: bool = False) -> dict:
     return await _run(_go)
 
 
+def _avto_do(a: str, episode_id: str = '', data: str = '', wide: bool = False) -> dict:
+    try:
+        if a == 'topic':
+            return avto.topic(episode_id.strip()) or {'error': 'нет такой темы'}
+        if a == 'add':
+            return avto.add_topics(json.loads(data), 'claude-mcp')
+        if a == 'check':
+            return avto.check(data.strip(), wide)
+        if a == 'redo':
+            return avto.redo(episode_id.strip(), actor='claude-mcp')
+        v = avto.view()
+        return {k: v[k] for k in ('on', 'ready', 'folder', 'folder_url', 'to', 'yt_private', 'clips')} | {'episodes': v['episodes'][:12], 'hot': len(v['hot']['items']), 'topics': [[t['id'], t['status'], t['title']] for t in v['topics']]}
+    except (ValueError, LookupError, RuntimeError) as e:
+        return {'error': str(e)[:400]}
+
+
 @mcp.tool()
 async def avto_tool(action: str = 'status', episode_id: str = '', data: str = '', wide: bool = False) -> dict:
     """«Автоматизация» — ролики с телефона (02.01.2027, avto.py; docs/карта/АВТОМАТИЗАЦИЯ.md). action: status — включено ли, папка, ролики с ходом и причинами сбоев, темы
     и сколько их осталось; topic — сценарий темы целиком (episode_id = id темы); add — добавить темы, которые придумал Claude в чате: data = JSON-список в виде
     studio/app/avto_data/topics.json (бесплатно, в отличие от кнопки «Придумать ещё»); check — нарисовать на сервере монтажа по кадру каждого вида вставок и каждого
     экрана базы: что не рисуется (data = id одной вставки — вернуть её кадр jpg); redo — собрать ролик заново. Публикует только Алекс, кнопкой."""
-    def _go():
-        a = action.strip()
-        try:
-            if a == 'topic':
-                return avto.topic(episode_id.strip()) or {'error': 'нет такой темы'}
-            if a == 'add':
-                return avto.add_topics(json.loads(data), 'claude-mcp')
-            if a == 'check':
-                return avto.check(data.strip(), wide)
-            if a == 'redo':
-                return avto.redo(episode_id.strip(), actor='claude-mcp')
-            v = avto.view()
-            return {k: v[k] for k in ('on', 'ready', 'folder', 'folder_url', 'to', 'yt_private', 'clips')} | {'episodes': v['episodes'][:12], 'hot': len(v['hot']['items']), 'topics': [[t['id'], t['status'], t['title']] for t in v['topics']]}
-        except (ValueError, LookupError, RuntimeError) as e:
-            return {'error': str(e)[:400]}
-    return await _run(_go)
+    return await _run(_avto_do, action.strip(), episode_id, data, wide)
 
 
 @mcp.tool()
@@ -637,6 +638,8 @@ async def scenes_tool(action: str = 'status', episode_id: str = '') -> dict:
     """Живые сцены сценария (28.12, scenedir.py, «Режиссёр сцен» — fx_scene_dir у направления). episode_id — номер СЦЕНАРИЯ (длинного или короткого).
     suggest — предложить сцены, ничего не меняя: что, где, проходит ли пробу на сервере монтажа (один запрос Claude, ≈ 5 центов); apply — предложить и поставить
     (слова текста не меняются); undo — убрать всё, что поставил режиссёр; status — что стоит и что не прошло. После записи не работает."""
+    if action.startswith('avto'):      # 02.01: чат, открытый до выкладки, нового инструмента не видит — «Автоматизация» (avto, avto_check, avto_topic…) и отсюда
+        return await _run(_avto_do, action[5:] or 'status', episode_id, episode_id)
     def _go():
         eid = episode_id.strip()
         try:
