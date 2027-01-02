@@ -345,7 +345,11 @@ def _fail(eid: str, why: str, ws: str) -> None:
 def scan(ws: str = config.WORKSPACE) -> str | None:
     """Новые файлы в папке → новая съёмка. Берём сразу всё новое: второй телефон и клипы лежат рядом."""
     seen = db.get_setting('avto:seen', {}, ws) or {}
-    files = [f for f in _w('/drive/list', {'folder_id': cfg(ws)['folder']}).get('files') or [] if (str(f.get('mimeType') or '').startswith('video/') or VIDEO.search(str(f.get('name') or ''))) and int(f.get('size') or 0) > 200_000]
+    found = _w('/drive/list', {'folder_id': cfg(ws)['folder']}).get('files') or []
+    sub = sorted((f for f in found if f.get('mimeType') == 'application/vnd.google-apps.folder' and not str(f.get('name') or '').startswith('_')), key=lambda f: str(f.get('createdTime') or ''), reverse=True)
+    for d in sub[:5]:      # положил оба телефона в подпапку, как для ноутбука с телефоном, — тоже берём
+        found += _w('/drive/list', {'folder_id': d['id']}).get('files') or []
+    files = [f for f in found if (str(f.get('mimeType') or '').startswith('video/') or VIDEO.search(str(f.get('name') or ''))) and int(f.get('size') or 0) > 200_000]
     new = [f for f in files if f['id'] not in seen]
     db.set_setting('avto:folder', {'at': _now().isoformat(), 'files': len(files), 'new': len(new)}, ws)
     if not new:

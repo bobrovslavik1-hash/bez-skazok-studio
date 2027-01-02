@@ -86,7 +86,7 @@ from app import directions  # noqa: E402
 check('fx_avto' in directions.FLAGS, 'переключатель — в «Направлениях»')
 
 # ---------- подставной сервер монтажа ----------
-W = {'files': [], 'calls': [], 'jobs': {}, 'n': 0, 'down': False}
+W = {'files': [], 'sub': [], 'calls': [], 'jobs': {}, 'n': 0, 'down': False}
 tidy._features = lambda: {'avto'}
 
 
@@ -95,7 +95,7 @@ def fake_w(path, body=None, timeout=90):
     if W['down']:
         raise RuntimeError('сервер монтажа ответил 502')
     if path == '/drive/list':
-        return {'files': W['files']}
+        return {'files': W['sub'] if body['folder_id'] == 'podpapka' else W['files']}
     if path in ('/avto/take', '/avto/build'):
         W['n'] += 1
         jid = 'j%d' % W['n']
@@ -259,8 +259,9 @@ A.tick()
 done(r3['id'], BUILT)
 A.tick()
 
-# ---------- Claude не ответил; записи без речи; две съёмки сразу ----------
-W['files'] += [vid('f5', 'IMG_5.mov', 400), vid('f6', 'IMG_6.mov', 300)]
+# ---------- Claude не ответил; записи без речи; две съёмки сразу, одна — в подпапке ----------
+W['files'] += [{'id': 'podpapka', 'name': 'Вечер', 'mimeType': 'application/vnd.google-apps.folder', 'createdTime': at(500)}, {'id': 'x', 'name': '_тест', 'mimeType': 'application/vnd.google-apps.folder', 'createdTime': at(500)}, vid('f5', 'IMG_5.mov', 400)]
+W['sub'] = [vid('f6', 'IMG_6.mov', 300)]
 A.tick()
 r5 = last()
 two = did('/avto/take')[-1]['ids'][0]
