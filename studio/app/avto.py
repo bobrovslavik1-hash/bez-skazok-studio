@@ -730,6 +730,7 @@ def _answer(t: str) -> str:
 
 
 ASKS = {'every_s': 1800, 'days': 14, 'mine': 25, 'told_s': 3 * 3600}
+ABOUT = re.compile(r'студи|автоматиз|автоматич|монтаж|монтир|нейросет|claude|клод|\bкод|n8n|мсп|\bmcp|\bcrm|таргет|реклам|суфл[её]р|субтитр|шортс|под ключ|заявк|воронк|соц\s?сет|програм|ролик|оговор|\bии\b|\bai\b', re.I)      # о деле, а не спор о новостях
 
 
 def _th_list(path: str, fields: str, token: str, since: dt.datetime, pages: int = 3) -> list:
@@ -757,6 +758,7 @@ def asks(ws: str = config.WORKSPACE) -> dict:
     old, since = db.get_setting('avto:asks', {}, ws) or {}, _now() - dt.timedelta(days=ASKS['days'])
     out, errs, seen, mine_n = {}, [], set(), 0
     for did in (DIR, M.MAIN_DIR):
+        me = ''
         try:
             th = M.conn('threads', did, ws)
             token, me = (vault.unseal(th['enc']) if th.get('enc') else ''), str(th.get('username') or '').lower()
@@ -767,6 +769,8 @@ def asks(ws: str = config.WORKSPACE) -> dict:
             mine = _th_list('me/replies', 'id,text,timestamp,has_replies,root_post{id},replied_to{id}', token, since)
             done = {str((x.get('replied_to') or {}).get('id') or '') for x in mine}
             under = [x for x in mine if (x.get('root_post') or {}).get('id') and str(x['root_post']['id']) not in own]      # свои цепочки новостей — не здесь: их комментарии собирает comments.py
+            about = {str(x['root_post']['id']) for x in under if ABOUT.search(str(x.get('text') or ''))}      # ветки, где Алекс пишет о Студии и рекламе; споры о новостях — мимо
+            under = [x for x in under if str(x['root_post']['id']) in about]
             mine_n += len(under)
             for m in [x for x in under if x.get('has_replies')][:ASKS['mine']]:
                 for c in _th_list(f"{m['id']}/replies", 'id,text,username,timestamp,permalink', token, since):
@@ -776,7 +780,8 @@ def asks(ws: str = config.WORKSPACE) -> dict:
                         out['threads:%s' % c['id']] = {'author': who, 'text': t[:500], 'at': at.astimezone(dt.timezone.utc).isoformat() if at else '', 'url': str(c.get('permalink') or ''),
                                                        'under': re.sub(r'\s+', ' ', str(m.get('text') or '')).strip()[:90], 'dir': did}
         except Exception as e:   # noqa — Threads не ответил или нет права: остальное работает
-            errs.append(str(e)[:200])
+            bad = 'ermission' in str(e) or 'scope' in str(e)
+            errs.append('Threads %s: %s' % (me or did, 'не даёт читать ответы. Студия → «Подключения» → Threads у этого аккаунта → переподключить' if bad else str(e)[:200]))
             out.update({k: v for k, v in (old.get('items') or {}).items() if v.get('dir') == did})
     out = dict(sorted(out.items(), key=lambda q: q[1]['at'], reverse=True)[:60])
     told, gone = old.get('told') or [], db.get_setting('avto:hot', {}, ws) or {}
@@ -800,11 +805,11 @@ def _asks_due(ws: str) -> None:
 
 def hot(ws: str = config.WORKSPACE) -> dict:
     """Кто просит, спрашивает цену или как сделано: под роликами «Автоматизации» и под ответами Алекса в Threads (asks). Отвеченные и убранные — не показываем."""
-    gone = db.get_setting('avto:hot', {}, ws) or {}
+    gone, got = db.get_setting('avto:hot', {}, ws) or {}, db.get_setting('avto:asks', {}, ws) or {}
     th = [{'key': k, 'platform': 'threads', 'author': a['author'], 'text': a['text'], 'at': a['at'] or None, 'title': '', 'under': a['under'], 'answer': _answer(a['text']) if WANT.search(a['text']) else '',
-           'url': a['url'], 'can': False} for k, a in ((db.get_setting('avto:asks', {}, ws) or {}).get('items') or {}).items() if k not in gone]
+           'url': a['url'], 'can': False} for k, a in (got.get('items') or {}).items() if k not in gone]
     if not db.table_exists('studio_comments'):
-        return {'items': th, 'all': len(th)}
+        return {'items': th, 'all': len(th), 'err': got.get('err') or ''}
     rows = db.q("""SELECT c.platform, c.id, c.episode_id, c.author, c.text, c.at, c.likes, c.replies, coalesce(e.script->>'title', e.id) AS title, e.meta->>'threads_url' AS th_url, e.meta->>'fb_url' AS fb_url, e.youtube_id
                    FROM studio_comments c JOIN k_episodes e ON e.id = c.episode_id WHERE c.workspace_id = %s AND e.direction_id = %s AND NOT c.own AND coalesce(c.tone, '') <> 'spam'
                    AND c.created_at > now() - interval '45 days' ORDER BY c.at DESC NULLS LAST LIMIT 400""", (ws, DIR))
@@ -815,7 +820,7 @@ def hot(ws: str = config.WORKSPACE) -> dict:
             out.append({'key': k, 'platform': r['platform'], 'author': r['author'], 'text': (r['text'] or '')[:500], 'at': r['at'].isoformat() if r['at'] else None, 'title': r['title'], 'answer': _answer(r['text'] or ''),
                         'url': {'threads': r['th_url'], 'facebook': r['fb_url'], 'youtube': ('https://youtu.be/%s?lc=%s' % (r['youtube_id'], r['id'])) if r['youtube_id'] else ''}.get(r['platform']) or '',
                         'can': r['platform'] in ('threads', 'facebook')})
-    return {'items': (th + out)[:80], 'all': len(rows) + len(th)}
+    return {'items': (th + out)[:80], 'all': len(rows) + len(th), 'err': got.get('err') or ''}
 
 
 def reply(key: str, text: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:

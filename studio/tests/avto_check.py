@@ -350,6 +350,7 @@ TH = {'me/threads': [{'id': 'root-moy', 'timestamp': now_}],
       'me/replies': [{'id': 'm1', 'text': 'Сделал себе студию', 'timestamp': now_, 'has_replies': True, 'root_post': {'id': 'chuzhoy'}, 'replied_to': {'id': 'chuzhoy'}},
                      {'id': 'm2', 'text': 'Вторая часть новости', 'timestamp': now_, 'has_replies': True, 'root_post': {'id': 'root-moy'}, 'replied_to': {'id': 'root-moy'}},
                      {'id': 'm3', 'text': 'Отвечаю', 'timestamp': now_, 'has_replies': False, 'root_post': {'id': 'chuzhoy'}, 'replied_to': {'id': 'q2'}},
+                     {'id': 'm5', 'text': 'Это неправда, читай источники', 'timestamp': now_, 'has_replies': True, 'root_post': {'id': 'spor'}, 'replied_to': {'id': 'spor'}},
                      {'id': 'm4', 'text': 'Старый ответ', 'timestamp': '2020-01-01T10:00:00+0000', 'has_replies': True, 'root_post': {'id': 'chuzhoy'}, 'replied_to': {'id': 'chuzhoy'}}],
       'm1/replies': [{'id': 'q%d' % i, 'text': t_, 'username': u_, 'timestamp': now_, 'permalink': 'https://threads/q%d' % i} for i, (t_, u_) in enumerate([('Можно приобрести?', 'anna'), ('И для чего тебе он?', 'oleg'), ('Мне такое надо', 'otvechen'), ('Круто', 'ira'), ('Хочу', 'Gnosis')])],
       'm2/replies': [{'id': 'n1', 'text': 'Сколько стоит?', 'username': 'zritel', 'timestamp': now_}]}
@@ -369,12 +370,12 @@ A.asks()
 h = {x['key']: x for x in A.hot()['items']}
 check(set(h) == {'threads:q0', 'threads:q1', 'youtube:av-2'} and h['threads:q0']['answer'] == A.ANSWERS['price'] and h['threads:q0']['under'] == 'Сделал себе студию' and h['threads:q1']['answer'] == '' and h['threads:q0']['url'],
       'спрашивают под ответом Алекса в чужой ветке — в списке; отвеченный, похвала, свои и новости — нет', h)
-check(calls.count('me/replies') == 1 and 'm2/replies' not in calls and 'm4/replies' not in calls, 'один аккаунт — один проход, свои новости и старое не читаем', calls)
+check(calls.count('me/replies') == 1 and 'm2/replies' not in calls and 'm4/replies' not in calls and 'm5/replies' not in calls, 'один аккаунт — один проход; свои новости, старое и споры не о Студии не читаем', calls)
 check(len(told()) == 1 and 'новых: 2' in told()[0] and '@anna' in told()[0], 'одно сообщение обо всех новых', told())
 A.asks()
 TH['down'] = True
 A.asks()
-check(len(told()) == 1 and {x['key'] for x in A.hot()['items']} == set(h) and 'лежит' in db.get_setting('avto:asks', {})['err'], 'второй раз не пишем; Threads не ответил — список остаётся')
+check(len(told()) == 1 and {x['key'] for x in A.hot()['items']} == set(h) and 'gnosis: Threads лежит' in A.hot()['err'], 'второй раз не пишем; Threads не ответил — список остаётся')
 try:
     A.reply('threads:q0', 'Могу')
     check(False, 'в чужую ветку Студия сама не пишет')
