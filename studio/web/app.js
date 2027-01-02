@@ -3906,7 +3906,7 @@
   const avRow = t => `<li><button type="button" data-read="s:avto:${esc(t.id)}"><span class="ms-t">${esc(t.title)}</span><span class="faint">${esc(avMeta(t))}</span></button>${t.status === 'new' ? `<button class="btn small icon av-x" type="button" data-avtopic="${esc(t.id)}" data-to="skip" title="Убрать из списка" aria-label="Убрать из списка: ${esc(t.title)}">${AV_NO}</button>`
     : `<button class="btn small av-x" type="button" data-avtopic="${esc(t.id)}" data-to="new">${t.status === 'shot' ? 'Снять ещё раз' : 'Вернуть'}</button>`}</li>`;
   async function pageAvto(view, params, quiet) {
-    const tab = params.get('tab') || '', sub = { '': 'Ролики с телефона. Ты снимаешь — монтаж, тексты и выкладку делает Студия', want: 'Кто под твоими роликами просит, спрашивает цену или «как»', posts: 'Готовые тексты для Threads: под чужие посты, свои и ответы', base: 'Что Студия умеет показать поверх твоих слов' }[tab] || '';
+    const tab = params.get('tab') || '', sub = { '': 'Ролики с телефона. Ты снимаешь — монтаж, тексты и выкладку делает Студия', want: 'Кто просит, спрашивает цену или «как» — под роликами и под ответами в Threads', posts: 'Готовые тексты для Threads: под чужие посты, свои и ответы', base: 'Что Студия умеет показать поверх твоих слов' }[tab] || '';
     if (!quiet) view.innerHTML = head('Автоматизация', sub, avTabs(tab, 0)) + loading();
     let d;
     try { d = await api('/api/avto'); } catch (e) { if (!quiet) view.lastElementChild.outerHTML = failBox(e.message); return; }

@@ -26,6 +26,7 @@ def check(cond, msg):
 
 UTC = dt.timezone.utc
 NOW = dt.datetime.now(UTC).replace(second=0, microsecond=0)
+peers._now = lambda: NOW      # минута не переключится посреди теста: 02.01.2027 на GitHub возраст вышел 101 вместо 100
 # (19.12, задача 68) ночью (00–07 по Софии) алерты копятся до утра и «срочно» честно не уходит — тест краснел по времени суток.
 # Тишину ночью проверяет alerts_check; здесь её выключаем (часы 0–0), правила роста и провала — как днём
 db.set_setting('alerts:cfg', {**(db.get_setting('alerts:cfg', {}) or {}), 'quiet_from': 0, 'quiet_to': 0})
