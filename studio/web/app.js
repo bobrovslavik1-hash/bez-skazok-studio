@@ -33,6 +33,7 @@
   const plural = (n, a, b, c) => { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; };
 
   const I = {
+    bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 13.5h6L10.5 21 19 10.5h-6L13 3z"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg>',
     plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3"/><path d="M6 7h12v4a6 6 0 0 1-12 0V7z"/><path d="M12 17v4"/></svg>',
     fb: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 8h3V4h-3c-2.8 0-4.5 1.8-4.5 4.6V11H7v4h2.5v8h4v-8h3l.5-4h-3.5V8.8c0-.5.3-.8.5-.8z"/></svg>',
@@ -79,7 +80,7 @@
   };
 
   const NAV = [
-    ['#/', 'Пульт', I.home], ['#/episodes', 'Длинные новости', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/shorts', 'Короткие новости', I.phone], ['#/logs', 'Журнал', I.log],
+    ['#/', 'Пульт', I.home], ['#/episodes', 'Длинные новости', I.film], ['#/prompter', 'Суфлёр', I.prompter], ['#/shorts', 'Короткие новости', I.phone], ['#/avto', 'Автоматизация', I.bolt], ['#/logs', 'Журнал', I.log],
     ['#/costs', 'Расходы', I.coin], ['#/directions', 'Направления', I.dirs], ['#/connections', 'Подключения', I.plug], ['#/sources', 'Источники', I.rss],
     ['#/stats', 'Статистика', I.stats], ['#/month', 'Месяц · отчёт', I.cal], ['#/versions', 'Версии', I.layers], ['#/settings', 'Общие настройки', I.gear],
   ];
@@ -548,7 +549,7 @@
   // ---------- каркас ----------
   // меню (25.12, Алекс): Пульт, Длинные новости, Суфлёр, Короткие новости, ниже — Статистика и Месяц; всё, что настраивают раз в неделю,
   // — одной строкой «Настройки» (внутри вкладки HUB). «Выпуски» отдельно не нужны: длинные — в «Длинных», короткие — в «Коротких»; адреса страниц прежние
-  const MAIN = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats', '#/month', '#/hub'];
+  const MAIN = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/avto', '#/stats', '#/month', '#/hub'];
   const NAV_GAP = ['#/stats', '#/hub'];   // перед ними в меню — черта
   const HUB = [['#/directions', 'Направления'], ['#/sources', 'Источники'], ['#/connections', 'Подключения'], ['#/costs', 'Расходы'],
     ['#/logs', 'Журнал'], ['#/flows', 'Процессы'], ['#/versions', 'Версии'], ['#/settings', 'Общие']];
@@ -556,9 +557,9 @@
   const inHub = h => HUB_PATHS.some(x => h === x || h.startsWith(x + '/'));
   // счётчик у пункта меню: новые выпуски на проверке и новые сценарии на запись (янтарь) — с тех пор, как ты открыл раздел;
   // открыл раздел или сам выпуск — цифра гаснет (Студия помнит это по логину, на всех устройствах). Ошибки (красный) — пока не разобраны.
-  const NAV_CNT = { '#/episodes': 'review_new', '#/shorts': 'review_short_new', '#/prompter': 'script_new', '#/hub': 'errors', '#/logs': 'errors' };
-  const NAV_CNT_T = { review_new: 'новые выпуски на проверке', review_short_new: 'новые короткие на проверке', script_new: 'новые сценарии ждут записи', errors: 'ошибки не разобраны' };
-  const NAV_SEEN = { '#/episodes': 'review', '#/shorts': 'review_short', '#/prompter': 'script' };
+  const NAV_CNT = { '#/episodes': 'review_new', '#/shorts': 'review_short_new', '#/avto': 'review_avto_new', '#/prompter': 'script_new', '#/hub': 'errors', '#/logs': 'errors' };
+  const NAV_CNT_T = { review_new: 'новые выпуски на проверке', review_short_new: 'новые короткие на проверке', review_avto_new: 'новые ролики на проверке', script_new: 'новые сценарии ждут записи', errors: 'ошибки не разобраны' };
+  const NAV_SEEN = { '#/episodes': 'review', '#/shorts': 'review_short', '#/avto': 'review_avto', '#/prompter': 'script' };
   const REVIEW_ST = ['preview_ready', 'partial'], SCRIPT_ST = ['script_ready', 'inserts_ready'];
   // отметить «видел»: весь раздел (id пустой) или один выпуск; цифра гаснет сразу, Студия запоминает
   function navSeen(stage, id) {
@@ -796,7 +797,7 @@
   // «Ещё» на телефоне: остальные разделы, тема и выход — листом снизу
   function openMore() {
     closeDrawer();
-    const rest = ['#/month', ...HUB.map(([x]) => x)].map(x => NAV.find(n => n[0] === x)).filter(Boolean);
+    const rest = ['#/avto', '#/month', ...HUB.map(([x]) => x)].map(x => NAV.find(n => n[0] === x)).filter(Boolean);
     const shade = document.createElement('div');
     shade.className = 'shade';
     const s = document.createElement('div');
@@ -1177,7 +1178,7 @@
     let d;
     try { d = await api('/api/episodes?limit=100' + (kind ? '&kind=' + kind : '') + (dir ? '&direction=' + encodeURIComponent(dir) : '')); }
     catch (e) { view.lastElementChild.outerHTML = failBox(e.message); return; }
-    const list = (d.episodes || []).filter(e => all || !isV(e));
+    const list = (d.episodes || []).filter(e => all || !(isV(e) || e.mode === 'arec'));   // ролики с телефона — в «Автоматизации»
     const vert = new Set((d.episodes || []).filter(isV).map(e => e.direction));
     const dirs = (d.directions || []).filter(x => all || !(x.format === 'vertical' || vert.has(x.id)));
     const many = dirs.length > 1 && !dir;
@@ -1947,6 +1948,7 @@
   }
 
   async function openEpisode(id) {
+    if (/^auto-\d/.test(id)) { closeDrawer(); if (location.hash !== '#/avto') location.hash = '#/avto'; return; }   // ролик с телефона — на своей странице (02.01, задача 102)
     const d0 = drawer('Выпуск', esc(id), loading());
     let e;
     try { e = await api('/api/episodes/' + encodeURIComponent(id)); } catch (err) { d0.querySelector('.d-b').innerHTML = failBox(err.message); return; }
@@ -3864,6 +3866,133 @@
       catch (e) { toast(e.message, true); b.disabled = false; }
     }));
   }
+  // ---------- «Автоматизация» (02.01.2027, задача 102): темы со сценариями, ролики с телефона, «Хотят такую же», тексты, вставки ----------
+  const avI = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`, AV_OK = avI('<path d="m5 12.5 4.6 4.6L19.5 7"/>'), AV_NO = avI('<path d="M7 7l10 10M17 7 7 17"/>');
+  const AV_TABS = [['', 'Снимать'], ['want', 'Хотят такую же'], ['posts', 'Тексты'], ['base', 'Вставки']];
+  const avTabs = (cur, n) => `<nav class="seg-tabs sh-tabs av-tabs" aria-label="Автоматизация">${AV_TABS.map(([k, t]) => `<a href="#/avto${k ? '?tab=' + k : ''}" class="${k === cur ? 'on' : ''}"${k === cur ? ' aria-current="page"' : ''}>${t}${k === 'want' && n ? `<b class="av-n">${n}</b>` : ''}</a>`).join('')}</nav>`;
+  const AV_BUSY = ['recording', 'rendering', 'publish_requested', 'publishing', 'redo'];
+  const avSec = s => s == null ? '' : s < 90 ? Math.round(s) + '\u00a0с' : mmss(Math.round(s));
+  const avGrp = n => `${n}\u00a0${plural(n, 'вставка', 'вставки', 'вставок')}`;
+  function avLinks(e) {
+    return (e.links || []).length ? `<ul class="av-out">${e.links.map(l => `<li class="${l.ok ? 'ok' : 'err'}">${l.ok ? AV_OK : AV_NO}${l.ok && l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.t)}</a>` : `<span>${esc(l.t)}</span>`}${l.error ? `<em>${esc(l.error)}</em>` : ''}</li>`).join('')}</ul>` : '';
+  }
+  // ролик, который сейчас в работе, ждёт проверки или вышел сегодня
+  function avCard(e, d) {
+    const busy = AV_BUSY.includes(e.status), pub = ['publish_requested', 'publishing'].includes(e.status), left = (e.links || []).some(l => !l.ok);
+    const st = e.status === 'error' ? ['Не собрался', 'err'] : pub ? ['Публикуется', 'info'] : busy ? ['Собираю', 'info'] : e.status === 'published' ? [left ? 'Вышло не везде' : 'Опубликовано', left ? 'warn' : 'ok'] : (e.stop || []).length ? ['Проверь ролик', 'err'] : ['Готов — посмотри', 'warn'];
+    const facts = [avSec(e.duration), e.phones === 2 ? 'два телефона' : e.phones ? 'один телефон' : '', (e.inserts || []).length ? avGrp(e.inserts.length) : '', e.retakes ? `оговорок вырезано: ${e.retakes}` : ''].filter(Boolean).join(' · ');
+    const can = ['preview_ready', 'partial'].includes(e.status) || (e.status === 'published' && left);
+    const more = e.status === 'preview_ready' || e.status === 'error' ? `<details class="av-more"><summary>Что-то не так?</summary><div class="actions">
+        <button class="btn small" data-avredo="${esc(e.id)}">Собрать заново</button>${e.files > 1 && !e.one ? `<button class="btn small" data-avredo="${esc(e.id)}" data-one="1">С одного телефона</button>` : ''}${e.one ? `<button class="btn small" data-avredo="${esc(e.id)}" data-one="0">С двух телефонов</button>` : ''}
+        ${e.topic ? `<button class="btn small" data-avredo="${esc(e.id)}" data-topic="">Это не по сценарию</button>` : ''}<button class="btn small" data-avcancel="${esc(e.id)}">Убрать ролик</button></div>
+        ${e.note ? `<p class="faint">Монтаж отметил: ${esc(e.note)}</p>` : ''}</details>` : '';
+    const text = e.status === 'error' ? e.fail || 'Причина не записана.' : pub ? 'Уходит на площадки по очереди, итог придёт в бот.' : busy ? 'Обычно 3–8 минут. Страницу можно закрыть — напишу в бот.' : (e.stop || []).length ? 'Сервер посмотрел готовый ролик: ' + e.stop.join('; ') + '.' : facts;
+    return `<section class="card sh-now av-ep" data-st="${esc(e.status)}"><div class="card-b${e.preview_url && !busy ? ' av-two' : ''}">
+      ${e.preview_url && !busy ? `<div class="av-vid${e.format === 'horizontal' ? ' wide' : ''}"><video src="${esc(e.preview_url)}"${e.cover_url ? ` poster="${esc(e.cover_url)}"` : ''} controls playsinline preload="none"></video></div>` : ''}
+      <div class="av-info"><div class="sh-now-h">${badge(st[0], st[1])}<span class="faint">${esc(dt(e.created_at))}</span></div><h2>${esc(e.title)}</h2><p>${esc(text)}</p>${avLinks(e)}</div>
+      <div class="av-act">${busy && !pub ? `<div data-live-for="${esc(e.id)}"></div>` : ''}<div class="actions sh-now-a">${can ? `<button class="btn primary" data-avpub="${esc(e.id)}" data-stop="${esc((e.stop || []).join('; '))}">${e.status === 'published' ? 'Опубликовать остальное' : '🚀 Опубликовать везде'}</button>` : ''}${e.status === 'error' ? `<button class="btn primary" data-avredo="${esc(e.id)}">Собрать заново</button>` : ''}
+        ${e.preview_url && !pub && e.status !== 'published' ? `<button class="btn" data-avtx="${esc(e.id)}" aria-expanded="false">Тексты</button><a class="btn" href="${esc(e.preview_url)}" target="_blank" rel="noopener">На весь экран</a>` : ''}</div>
+      ${can && d ? `<div class="faint sh-to">Уйдёт сюда: ${esc((d.to || []).join(' → ') || 'ни одна площадка не подключена')}${d.yt_private ? '. На YouTube загрузится закрытым — так стоит в «Направлениях»' : ''}</div>` : ''}
+      <div class="sh-tx" data-avtxbox="${esc(e.id)}" hidden></div>${more}</div></div></section>`;
+  }
+  const avHook = t => `<div class="av-hook" aria-hidden="true">${(t.hook || []).map((h, i, a) => `<span${i === a.length - 1 && a.length > 1 ? ' class="hot"' : ''}>${esc(h)}</span>`).join('')}</div>`;
+  const avMeta = t => `${t.format === 'horizontal' ? 'горизонтально' : 'вертикально'} · ≈\u00a0${avSec(t.secs)} · ${avGrp(t.inserts)}`;
+  function avNext(t) {
+    return `<section class="card av-next"><div class="card-b av-two"><div class="av-phone${t.format === 'horizontal' ? ' wide' : ''}">${avHook(t)}</div><div class="av-info">
+      <div class="sh-now-h">${badge('Сними следующим', 'warn')}</div><h2>${esc(t.title)}</h2><p>${esc(t.why)}</p><p class="faint av-meta">${esc(avMeta(t))}</p></div><div class="av-act">
+      ${t.shoot ? `<p class="av-shoot">${I.phone}<span>${esc(t.shoot)}</span></p>` : ''}
+      <div class="actions sh-now-a"><button class="btn primary" type="button" data-read="s:avto:${esc(t.id)}">${I.prompter}Открыть суфлёр</button><button class="btn" type="button" data-avtopic="${esc(t.id)}" data-to="skip">Не хочу эту</button></div></div></div></section>`;
+  }
+  const avRow = t => `<li><button type="button" data-read="s:avto:${esc(t.id)}"><span class="ms-t">${esc(t.title)}</span><span class="faint">${esc(avMeta(t))}</span></button>${t.status === 'new' ? `<button class="btn small icon av-x" type="button" data-avtopic="${esc(t.id)}" data-to="skip" title="Убрать из списка" aria-label="Убрать из списка: ${esc(t.title)}">${AV_NO}</button>`
+    : `<button class="btn small av-x" type="button" data-avtopic="${esc(t.id)}" data-to="new">${t.status === 'shot' ? 'Снять ещё раз' : 'Вернуть'}</button>`}</li>`;
+  async function pageAvto(view, params, quiet) {
+    const tab = params.get('tab') || '', sub = { '': 'Ролики с телефона. Ты снимаешь — монтаж, тексты и выкладку делает Студия', want: 'Кто под твоими роликами просит, спрашивает цену или «как»', posts: 'Готовые тексты для Threads: под чужие посты, свои и ответы', base: 'Что Студия умеет показать поверх твоих слов' }[tab] || '';
+    if (!quiet) view.innerHTML = head('Автоматизация', sub, avTabs(tab, 0)) + loading();
+    let d;
+    try { d = await api('/api/avto'); } catch (e) { if (!quiet) view.lastElementChild.outerHTML = failBox(e.message); return; }
+    if (!view.lastElementChild) return;
+    const tb = view.querySelector('.av-tabs');
+    if (tb) tb.outerHTML = avTabs(tab, (d.hot.items || []).length);
+    const cur = view.querySelector('.av-tabs .on');
+    if (cur && !quiet) cur.parentElement.scrollLeft = cur.offsetLeft - 24;   // на телефоне вкладки листаются — выбранная видна
+    view.lastElementChild.outerHTML = ({ want: avWant, posts: avPosts, base: avBase }[tab] || avShoot)(d);
+    liveMount(view);
+    avBind(view, params, d);
+    if (!tab && (d.episodes || []).some(e => AV_BUSY.includes(e.status))) {
+      clearInterval(state.timer);
+      state.timer = setInterval(() => { if (!document.hidden && !document.querySelector('.drawer') && !view.querySelector('.sh-tx:not([hidden])') && ![...view.querySelectorAll('video')].some(v => !v.paused)) pageAvto(view, params, true); }, 30000);
+    }
+  }
+  function avShoot(d) {
+    const h = e => (Date.now() - new Date(e.created_at)) / 36e5, eps = d.episodes || [];
+    const now = eps.filter(e => AV_BUSY.includes(e.status) || ['preview_ready', 'partial', 'error'].includes(e.status) || (e.status === 'published' && (h(e) < 20 || ((e.links || []).some(l => !l.ok) && h(e) < 72)))).slice(0, 4);
+    const rest = eps.filter(e => !now.includes(e)).slice(0, 20), tps = d.topics || [], fresh = tps.filter(t => t.status === 'new'), next = fresh.find(t => t.format !== 'horizontal') || fresh[0];
+    const groups = (d.groups || []).map(g => [g, fresh.filter(t => t.group === g.id && t !== next)]).filter(x => x[1].length), old = tps.filter(t => t.status !== 'new');
+    const warn = !d.on ? 'Папку сейчас никто не смотрит: «Ролики с телефона» выключены в «Направления → Автоматизация и уроки».' : !d.ready ? 'Сервер монтажа обновляется — ролики начнёт собирать через пару минут.' : '';
+    return `<div class="sh-today av">${warn ? `<div class="note">${esc(warn)}</div>` : ''}${now.map(e => avCard(e, d)).join('')}${next ? avNext(next) : `<section class="card"><div class="empty"><b>Темы кончились</b>Нажми «Придумать ещё» — Claude напишет пять новых сценариев.</div></section>`}
+      <section class="card av-how"><div class="card-b"><h2>Как снять</h2><ol><li>Телефон на уровне глаз, свет в лицо, суфлёр рядом с камерой.</li><li>Есть второй телефон — поставь сбоку и чуть ближе, включи запись на обоих. Хлопать не нужно.</li><li>Сбился — повтори фразу с начала и говори дальше.</li><li>Файлы — в папку. Один, два, хоть вечером: второй ракурс можно положить позже.</li></ol>
+        <div class="actions"><a class="btn primary" href="${esc(d.folder_url)}" target="_blank" rel="noopener">${I.folder}Открыть папку</a><a class="btn" href="#/remote">${I.phone}Пульт суфлёра</a></div>
+        <p class="faint">Можно и без сценария: расскажи своими словами, вставки и тексты подберу по сказанному (2–4 цента).</p></div></section>
+      <section class="card"><div class="card-h"><h2>Ещё темы</h2><button class="btn small" type="button" data-avmore>${I.plus}Придумать ещё</button></div><div class="card-b">${groups.map(([g, xs]) => `<h3 class="av-g">${esc(g.t)}</h3><ul class="ms-list sh-rest">${xs.map(avRow).join('')}</ul>`).join('') || '<p class="faint">Здесь появятся новые темы.</p>'}
+        ${old.length ? `<details class="fold av-old"><summary>Снятые и убранные <span class="faint">${old.length}</span></summary><ul class="ms-list sh-rest">${old.map(avRow).join('')}</ul></details>` : ''}</div></section>
+      ${rest.length ? `<section class="card"><div class="card-h"><h2>Вышедшие ролики</h2><a href="#/stats?dir=avtomatizaciya-i-uroki">Числа</a></div><div class="card-b"><ul class="ms-list">${rest.map(e => `<li><div class="av-old-e"><span class="ms-t">${esc(e.title)}</span><span class="faint">${esc(dt(e.created_at))}${e.duration ? ' · ' + avSec(e.duration) : ''}</span>${avLinks(e)}</div></li>`).join('')}</ul></div></section>` : ''}</div>`;
+  }
+  function avWant(d) {
+    const xs = d.hot.items || [], pl = { threads: 'Threads', facebook: 'Facebook', youtube: 'YouTube' };
+    if (!xs.length) return `<div class="sh-today av"><section class="card"><div class="empty"><b>Пока никто не просит</b>Здесь появятся комментарии под роликами «Автоматизации», где пишут «хочу такую же», спрашивают цену или «как ты это сделал». Ответ будет готов — останется нажать.${d.hot.all ? ` Всего комментариев: ${d.hot.all}.` : ''}</div></section></div>`;
+    return `<div class="sh-today av">${xs.map(x => `<section class="card av-hot" data-key="${esc(x.key)}"><div class="card-b"><div class="sh-now-h"><b>${esc(x.author || 'Без имени')}</b><span class="faint">${esc(pl[x.platform] || x.platform)}${x.at ? ' · ' + esc(dt(x.at)) : ''}</span></div>
+      <blockquote>${esc(x.text)}</blockquote><div class="faint">Под роликом «${esc(x.title)}»</div><textarea class="input area" rows="4" aria-label="Ответ">${esc(x.answer)}</textarea>
+      <div class="actions">${x.can ? `<button class="btn primary" data-avreply>Ответить</button>` : ''}<button class="btn" data-avcopy>Скопировать</button>${x.url ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener">Открыть</a>` : ''}<button class="btn" data-avhide>Убрать</button></div></div></section>`).join('')}</div>`;
+  }
+  function avPosts(d) {
+    const K = [['under', 'Под чужие посты', 'То, что уже сработало: один такой комментарий увидели 9,8 тысячи человек. Найди свежий популярный пост на эту тему и ответь первым. Без ссылок — со ссылками показывают реже.'], ['own', 'Свои посты', 'Ставь между роликами. В конце — вопрос: Threads сильнее всего показывает то, на что отвечают.'], ['answer', 'Ответы на комментарии', 'Чтобы не терять тех, кто уже спросил.']];
+    return `<div class="sh-today av">${K.map(([k, t, s]) => `<section class="card"><div class="card-h"><h2>${t}</h2></div><div class="card-b"><p class="faint">${s}</p><div class="av-posts">${(d.posts || []).filter(p => p.k === k).map(p => `<article><b>${esc(p.when)}</b><p data-txt>${esc(p.text)}</p><button class="btn small" data-avcp>Скопировать</button></article>`).join('')}</div></div></section>`).join('')}</div>`;
+  }
+  function avBase(d) {
+    return `<div class="sh-today av av-wide"><section class="card"><div class="card-h"><h2>Вставки Студии</h2><span class="faint">${(d.base || []).length}</span></div><div class="card-b"><p class="faint">Говоришь слово — на нём появляется картинка. Если снимал по сценарию, вставки уже расставлены; своими словами — Студия выберет сама.</p>
+      <div class="av-base">${(d.base || []).map(b => `<figure><img src="/static/avto/${esc(b.id)}.webp" alt="" loading="lazy"><figcaption>${esc(b.t)}<span class="faint">${b.words.slice(0, 3).map(w => '«' + esc(w) + '…»').join(', ')}</span></figcaption></figure>`).join('')}</div></div></section>
+      <section class="card"><div class="card-h"><h2>Мои клипы</h2><span class="faint">${(d.clips || []).length}</span></div><div class="card-b"><p>Положи в ту же папку видео без голоса и назови его словом, на котором его показать: «расходы.mov», «телеграм канал.mov». Студия запомнит клип и будет ставить его сама — вместо своей вставки.</p>
+        ${(d.clips || []).length ? `<ul class="ms-list">${d.clips.map(c => `<li><div class="av-old-e"><span class="ms-t">${esc(c.name)}</span><span class="faint">${avSec(c.dur)}</span></div></li>`).join('')}</ul>` : ''}
+        <div class="actions"><a class="btn" href="${esc(d.folder_url)}" target="_blank" rel="noopener">${I.folder}Открыть папку</a></div></div></section></div>`;
+  }
+  async function avTexts(box, id) {
+    box.innerHTML = loading();
+    let t; try { t = await api('/api/avto/ep/' + encodeURIComponent(id) + '/texts'); } catch (e) { box.innerHTML = failBox(e.message); return; }
+    const f = (k, l, rows, lim) => `<label class="sh-tx-f"><span class="sh-tx-h"><b>${l}</b></span>${rows ? `<textarea class="input area" rows="${rows}" data-k="${k}"${lim ? ` maxlength="${lim}"` : ''}>${esc(t[k])}</textarea>` : `<input class="input" data-k="${k}" value="${esc(t[k])}"${lim ? ` maxlength="${lim}"` : ''}>`}</label>`;
+    box.innerHTML = f('title', 'Заголовок', 0, 95) + f('youtube', 'YouTube — описание', 5) + f('youtube_tags', 'YouTube — хэштеги, до 3', 0) + f('threads', 'Threads', 5, 500) + f('instagram', 'Instagram', 4) + f('instagram_tags', 'Instagram — хэштеги, до 5', 0)
+      + f('facebook', 'Facebook', 4) + f('facebook_tags', 'Facebook — хэштеги', 0) + f('telegram', 'Telegram', 4, 900) + '<div class="actions"><button class="btn primary" data-save>Сохранить тексты</button></div>';
+    box.querySelector('[data-save]').addEventListener('click', async ev => {
+      const body = {}; box.querySelectorAll('[data-k]').forEach(x => { body[x.dataset.k] = x.value; });
+      ev.target.disabled = true;
+      try { await api('/api/avto/ep/' + encodeURIComponent(id) + '/texts', { method: 'PUT', body }); toast('Тексты сохранены'); } catch (e) { toast(e.message, true); }
+      ev.target.disabled = false;
+    });
+  }
+  function avBind(view, params, d) {
+    const again = () => pageAvto(view, params, true);
+    const act = (sel, fn) => view.querySelectorAll(sel).forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { if (await fn(b) !== false) await again(); } catch (e) { toast(e.message, true); }
+      if (b.isConnected) b.disabled = false;
+    }));
+    const ep = (id, a, body = {}) => api('/api/avto/ep/' + encodeURIComponent(id) + '/' + a, { body });
+    view.querySelectorAll('[data-read]').forEach(b => b.addEventListener('click', () => readNow(b.dataset.read)));
+    view.querySelectorAll('[data-avtx]').forEach(b => b.addEventListener('click', () => { const box = view.querySelector(`[data-avtxbox="${CSS.escape(b.dataset.avtx)}"]`); box.hidden = !box.hidden; b.setAttribute('aria-expanded', String(!box.hidden)); if (!box.hidden) avTexts(box, b.dataset.avtx); }));
+    act('[data-avtopic]', async b => { await api('/api/avto/topic', { body: { id: b.dataset.avtopic, status: b.dataset.to } }); });
+    act('[data-avmore]', async () => { toast('Пишу пять новых сценариев — около минуты'); const r = await api('/api/avto/more', { body: {} }); toast(`Готово: новых тем ${r.n}`); });
+    act('[data-avpub]', async b => {
+      if (!confirm(stopAsk(b.dataset.stop ? [b.dataset.stop] : []) + `Опубликовать ролик: ${(d.to || []).join(', ')}?\n\nПодписи и хэштеги готовы — они в «Текстах». ${d.yt_private ? 'На YouTube загрузится закрытым, в остальных местах' : 'Везде'} выйдет сразу, для всех.`)) return false;
+      await ep(b.dataset.avpub, 'publish'); toast('Отправил — итог придёт в бот');
+    });
+    act('[data-avredo]', async b => { const x = {}; if (b.dataset.one != null) x.one = b.dataset.one === '1'; if (b.dataset.topic != null) x.topic = b.dataset.topic; await ep(b.dataset.avredo, 'redo', x); toast('Собираю заново'); });
+    act('[data-avcancel]', async b => { if (!confirm('Убрать этот ролик? Запись на Диске останется, тема вернётся в список.')) return false; await ep(b.dataset.avcancel, 'cancel'); toast('Убрал'); });
+    const hot = b => b.closest('.av-hot');
+    act('[data-avreply]', async b => { const c = hot(b), text = c.querySelector('textarea').value; if (!confirm('Отправить этот ответ?\n\n' + text)) return false; await api('/api/avto/reply', { body: { key: c.dataset.key, text } }); toast('Ответ отправлен'); });
+    act('[data-avhide]', async b => { await api('/api/avto/hide', { body: { key: hot(b).dataset.key } }); });
+    view.querySelectorAll('[data-avcopy]').forEach(b => b.addEventListener('click', () => copyText(hot(b).querySelector('textarea').value)));
+    view.querySelectorAll('[data-avcp]').forEach(b => b.addEventListener('click', () => copyText(b.parentElement.querySelector('[data-txt]').textContent)));
+  }
+
   async function pageShorts(view, params) {
     const tab = params.get('tab') || '';
     if (tab === 'stats') return pageShortsStats(view);
@@ -4403,6 +4532,7 @@
         ${row('Сцены по словам', sw('fx_scenes', v.fx_scenes === true), 'карта, цифра, цитата и выноска с числом — живой сценой на весь экран, и всё в ней происходит на твоих словах: сказал «Киев» — камера долетела до Киева, «165 сбиты» — число досчитало. Фото, видео и скрины из источников остаются. Не нарисовалась — на месте прежняя карточка')}
         ${row('Режиссёр сцен', sw('fx_scene_dir', v.fx_scene_dir === true), 'сценарий готов — Студия сама читает его и ставит до шести живых сцен, сначала в первый сюжет: хроника, схема, сравнение, проценты, точки на карте; на «Дальше в выпуске» — картинки будущих тем. Данные — только из текста, слова не меняются; каждая сцена проверяется до записи. Один запрос Claude, около 5 центов. Нужны «Сцены по словам»')}
         ${row('Ноутбук + телефон', sw('fx_multicam', v.fx_multicam === true), 'запись экрана ноутбука и запись экрана телефона — в одном ролике. Кидай обе в одну подпапку выпуска на Диске (папки на «_» не берутся): сервер сам совместит их по звуку (хлопок, голос), телефон покажет как есть — сбоку, а на «смотрим на телефон» — крупно в центре, ноутбук под ним размоется. Одна запись в подпапке — ждёт телефон 30 минут, потом собирает без него. Выключи — подпапки не смотрим, только файлы в самой папке')}
+        ${v.id === 'avtomatizaciya-i-uroki' ? row('Ролики с телефона', sw('fx_avto', v.fx_avto === true), 'Студия раз в минуту смотрит папку «Автоматизация — ролики»: положил видео с одного или двух телефонов — через несколько минут готовый ролик на странице «Автоматизация», сообщение — в бот. Публикуешь сам, кнопкой. Выключено — папку никто не смотрит, «Ноутбук + телефон» работает как раньше') : ''}
         ${row('Замазывать ключи', sw('fx_keyguard', v.fx_keyguard === true), 'запись экрана ноутбука: сервер читает текст на кадрах (Tesseract, бесплатно) и замазывает мозаикой то, что похоже на ключи и токены — sk-…, ghp_…, AIza…, токен бота, JWT, «Bearer …», длинные случайные строки. Номера рекламных кабинетов и ссылки не трогает. Запись телефона не трогает. Нашёл — пишет в «Ходе выпуска», проверь превью глазами. Лучше всё равно снимать с демо-аккаунтами')}
         ${row('Уборка после публикации', sw('fx_tidy', v.fx_tidy !== false), 'выпуск опубликован — сервер сам убирает запись (4K, лёгкая копия, звук) и куски пересборки, а заменённые пересборки той же записи — целиком: ~10 ГБ освобождаются сразу, а не через 7 дней. Готовое видео, версия для Facebook и шортсы остаются 7 дней. Google Диск не трогается. Выключи — запись убирается только у опубликованного выпуска, остальное — через 7 дней')}
         ${row('Ход выпуска в Студии', sw('fx_live', v.fx_live !== false), 'сверху Студии и в «Выпусках» видно, что сервер делает с выпуском прямо сейчас: скачивание с Диска и лёгкая копия (проценты, скорость), расшифровка, монтаж по кускам, шортсы, проверка кадров; у сценария — сколько вставок готово и проверено до записи. Сбой — сразу, с подсказкой и «Пересобрать». Только показывает, монтаж не трогает. Выключи — выпуски направления там не показываются')}
@@ -7189,7 +7319,7 @@
   }
   document.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); toggleDemo(); } });
 
-  const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/shorts': pageShorts, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/flows': pageFlows, '/versions': pageVersions, '/settings': pageSettings };
+  const PAGES = { '/month': (view, params) => pageMonth(view, params), '/home': pageHome, '/': pagePult, '/overview': pageOverview, '/episodes': pageEpisodes, '/prompter': pagePrompter, '/prompter/view': pagePrompterView, '/prompter/edit': pagePrompterEdit, '/remote': pageRemote, '/logs': pageLogs, '/costs': pageCosts, '/sources': pageSources, '/directions': pageDirections, '/shorts': pageShorts, '/avto': pageAvto, '/directions/edit': pageDirectionEdit, '/connections': pageConnections, '/stats': pageStats, '/flows': pageFlows, '/versions': pageVersions, '/settings': pageSettings };
 
   function route() {
     if (!state.user || freshen(true)) return;

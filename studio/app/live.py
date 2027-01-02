@@ -405,6 +405,38 @@ def _rec_item(r: dict, w: dict | None, ins: dict, typ: dict, now: float) -> dict
                 warn=warn[-6:], acts=acts, note=worker_note, t_done=t_prev, t_err=_ts(r.get('updated_at')) if state == 'err' else None)
 
 
+# ---------- «Автоматизация»: ролик с телефона собирает сама Студия (02.01, задача 102, avto.py) ----------
+def _avto_item(r: dict, w: dict | None, now: float) -> dict:
+    a, st = r.get('avto') if isinstance(r.get('avto'), dict) else {}, r['status']
+    jobs, step = [j for j in ((w or {}).get('jobs') or []) if j.get('ep') == r['id']], a.get('step') or 'take'
+    busy = (w or {}).get('busy') or {}
+    note = 'сервер монтажа занят другим выпуском — ролик следующий' if busy.get('ep') and busy.get('ep') != r['id'] else ''
+    names, order = {'take': 'Скачиваю с Диска и слушаю', 'plan': 'Подбираю вставки', 'build': 'Монтаж'}, ['take', 'plan', 'build']
+    S = [{'k': 'found', 't': 'Запись получена', 'st': 'done', 'at': _iso(_ts(r['created_at'])), 'note': r.get('file_name') or ''}]
+    done = st in ('preview_ready', 'partial')
+    for k in order:
+        s = {'k': 'fetch' if k == 'take' else 'transcribe' if k == 'plan' else 'render', 't': names[k], 'st': 'wait'}
+        if done or order.index(k) < (order.index(step) if step in order else 3):
+            s['st'] = 'done'
+        elif k == step and st != 'error':
+            j = next((x for x in reversed(jobs) if x.get('jid') == a.get('job') or x.get('kind') == ('atake' if k == 'take' else 'abuild')), None) if k != 'plan' else None
+            s.update(_job_stage(j, now, note) if j and j.get('status') != 'done' else {'st': 'run', 'label': note or 'минуту'})
+        S.append(s)
+    err = None
+    if st == 'error':
+        i = next((n for n, s in enumerate(S) if s['st'] != 'done'), len(S) - 1) if a.get('files') else 1
+        S[i].update(st='err', err=str(r.get('fail') or 'не собрался')[:300])
+        for s in S[i + 1:]:
+            s['st'] = 'skip'
+        err = {'stage': 'render', 'text': S[i]['err'], 'hint': 'Открой «Автоматизацию» — там кнопка «Собрать заново».'}
+    S.append({'k': 'preview', 't': 'Готово', 'st': 'done' if done else 'skip' if err else 'wait'})
+    cur = next((s for s in S if s['st'] == 'run'), None)
+    t = _ts(r.get('updated_at')) or now
+    return {'id': r['id'], 'title': r.get('title') or r['id'], 'dir': r['direction_id'], 'since': a.get('since') or _iso(_ts(r['created_at'])), 'kind': 'rec', 'state': 'err' if err else 'done' if done else 'run',
+            'head': 'Ролик не собрался' if err else 'Ролик готов — посмотри в «Автоматизации»' if done else (cur or {}).get('label') or 'жду очереди', 'pct': 100.0 if done else (cur or {}).get('pct'), 'eta': (cur or {}).get('eta'),
+            'stages': S, 'err': err, 'warn': [], 'acts': ['hide'] if err or done else [], 'note': '' if w else 'сервер монтажа не ответил — проценты не видны', 't_done': t if done else None, 't_err': t if err else None}
+
+
 # ---------- сценарий коротких: вставки готовит КН2, в k_inserts их нет (22.12, задача 73) ----------
 def _short_item(r: dict, now: float) -> dict:
     """Раньше короткий сценарий считался как длинный: «Фабрика делает вставки: 0 из 16», а через час — «Сбой», хотя всё готово. Вставки 9:16
@@ -537,7 +569,7 @@ def _build() -> dict:
     if not db.table_exists('k_episodes'):
         return {'items': [], 'poll': 30, 'now': _iso(now)}
     dirs = _dirs()
-    recs = db.q("""SELECT e.id, e.direction_id, e.status, e.created_at, e.updated_at, e.drive_file_id,
+    recs = db.q("""SELECT e.id, e.direction_id, e.status, e.created_at, e.updated_at, e.drive_file_id, e.mode, e.meta->'avto' AS avto,
             e.meta->'timeline' AS tl, e.meta->>'fail' AS fail, e.meta->'montage_job' AS mjob, e.meta->>'file_name' AS file_name, e.meta->'resume' AS resume,
             e.meta->>'live_hide' AS hide,
             coalesce(e.script->>'yt_title', e.script->>'title', s.script->>'yt_title', s.script->>'title') AS title
@@ -580,7 +612,7 @@ def _build() -> dict:
     items = []
     for r in recs:
         try:
-            it = _rec_item(r, w, ins, typ, now)
+            it = _avto_item(r, w, now) if r.get('mode') == 'arec' else _rec_item(r, w, ins, typ, now)
         except Exception as e:  # один выпуск не должен ронять весь ход
             log.warning('ход выпуска %s: %s', r['id'], e)
             continue

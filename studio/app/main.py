@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import ahead, alerts, analyst, apify, auth, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, cuts, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, say, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox, whatworks
+from . import ahead, alerts, analyst, apify, auth, avto, b2, backup, catalog, factory, gdrive, hostbackup, loginwatch, config, connections, content, costs, cover, cuts, db, directions, feeds, freshness, hostwatch, live, livevideo, loginhealth, logs, look, mainstats, memory, meta, montage, monthpack, n8n, n8nprune, prompter, peers, pubtexts, release, remote, say, scenedir, schedule, services, sources, speech, stats, storage, telegram, tidy, vault, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, insfix, shorts, steps, scriptwork, claude, quickshort, outbox, whatworks
 from .flow import runs as flow
 from .mcp_server import mcp
 
@@ -82,6 +82,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=words.loop, name='words', daemon=True).start()   # слова и упаковка: метки раз в час, эмоция Haiku раз в сутки (11.12, Аналитик шаг 9, fx_words)
     threading.Thread(target=funnel.loop, name='funnel-bot', daemon=True).start()   # метки «Старт», заявки и вступления по ссылкам (11.12, шаг 7)
     threading.Thread(target=video_review.loop, name='video-review', daemon=True).start()   # разбор видео по смыслу: кадры горячих мест → Gemini (11.12, Аналитик шаг 5, fx_video_review)   # месячный отчёт сам 3-го числа (10.12, Аналитик шаг 3, fx_auto_report)
+    threading.Thread(target=avto.loop, name='avto', daemon=True).start()   # «Автоматизация»: папка с телефона → монтаж → превью (02.01, задача 102, fx_avto)
     threading.Thread(target=b2.loop, name='b2-copy', daemon=True).start()   # копия под замком в Backblaze B2 раз в сутки (25.12, задача 84)
     threading.Thread(target=release.loop, name='release', daemon=True).start()   # подпись выкладки: ждёт зелёных тестов (25.12, задача 84)
     threading.Thread(target=n8nprune.loop, name='n8n-prune', daemon=True).start()   # пустые запуски n8n — вон через 6 часов (25.12, задача 84)
@@ -1818,6 +1819,82 @@ def _preset_errors(fn, *a, **kw):
 def shorts_overview(user=Depends(auth.current_user)):
     """Раздел «Короткие новости»: вертикальные направления, пресеты кадра с версиями, выпуски, шаги плана."""
     return shorts.overview(user['workspace_id'])
+
+
+# ---------- «Автоматизация» (02.01.2027, задача 102): темы, ролики с телефона, тексты, «Хотят такую же» ----------
+async def _avto(fn, *a):
+    try:
+        return await run_in_threadpool(fn, *a)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except (ValueError, claude.ClaudeError, meta.MetaError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get('/api/avto')
+async def avto_view(user=Depends(auth.current_user)):
+    return await _avto(avto.view, user['workspace_id'])
+
+
+@app.post('/api/avto/topic')
+async def avto_topic(request: Request, user=Depends(auth.current_user)):
+    """Тема: skip — пропустить, new — вернуть в список, shot — уже снято."""
+    auth.require_write(request)
+    b = await _body(request)
+    return await _avto(avto.set_topic, str(b.get('id') or ''), str(b.get('status') or ''), user['login'], user['workspace_id'])
+
+
+@app.post('/api/avto/more')
+async def avto_more(request: Request, user=Depends(auth.current_user)):
+    """«Придумать ещё»: новые темы со сценариями пишет Claude (≈ 5–8 центов)."""
+    auth.require_write(request)
+    return await _avto(avto.more, 5, user['login'], user['workspace_id'])
+
+
+@app.post('/api/avto/ep/{eid}/publish')
+async def avto_publish(eid: str, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    return await _avto(avto.go, eid, user['login'], user['workspace_id'])
+
+
+@app.post('/api/avto/ep/{eid}/redo')
+async def avto_redo(eid: str, request: Request, user=Depends(auth.current_user)):
+    """Собрать заново. one — с одного телефона (true) или с двух (false); topic — номер темы, пусто — как говорил, без сценария."""
+    auth.require_write(request)
+    b = await _body(request)
+    return await _avto(avto.redo, eid, b.get('one') if isinstance(b.get('one'), bool) else None, str(b['topic']) if b.get('topic') is not None else None, user['login'], user['workspace_id'])
+
+
+@app.post('/api/avto/ep/{eid}/cancel')
+async def avto_cancel(eid: str, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    return await _avto(avto.cancel, eid, user['login'], user['workspace_id'])
+
+
+@app.get('/api/avto/ep/{eid}/texts')
+async def avto_texts(eid: str, user=Depends(auth.current_user)):
+    return await _avto(avto.texts, eid)
+
+
+@app.put('/api/avto/ep/{eid}/texts')
+async def avto_texts_save(eid: str, request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    return await _avto(avto.save_texts, eid, await _body(request), user['login'], user['workspace_id'])
+
+
+@app.post('/api/avto/reply')
+async def avto_reply(request: Request, user=Depends(auth.current_user)):
+    """Ответить на комментарий текстом, который Алекс видит и нажал «Ответить» (Threads, Facebook)."""
+    auth.require_write(request)
+    b = await _body(request)
+    return await _avto(avto.reply, str(b.get('key') or ''), str(b.get('text') or ''), user['login'], user['workspace_id'])
+
+
+@app.post('/api/avto/hide')
+async def avto_hide(request: Request, user=Depends(auth.current_user)):
+    auth.require_write(request)
+    b = await _body(request)
+    return await _avto(avto.done_with, str(b.get('key') or ''), 'hidden', user['login'], user['workspace_id'])
 
 
 # ---------- короткий без длинного (26.12, задача 89) ----------

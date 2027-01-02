@@ -357,6 +357,9 @@ def _shoot(r: dict, ws: str = 'main') -> dict:
 
 
 def script(eid: str) -> dict | None:
+    if str(eid).startswith('avto:'):      # 02.01 (задача 102): сценарий темы «Автоматизации» — у него нет выпуска, пока не снято
+        from . import avto
+        return avto.prompter_doc(str(eid)[5:])
     if not db.table_exists('k_episodes'):
         return None
     r = db.q1("SELECT id, direction_id, mode, minutes, status, created_at, script, meta FROM k_episodes WHERE id = %s AND mode = ANY(%s)",

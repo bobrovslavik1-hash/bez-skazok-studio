@@ -67,7 +67,7 @@ check(d['news']['format'] == 'horizontal' and d['short_day']['format'] == 'verti
 o = {e['id']: e for e in shorts.overview()['episodes']}
 check(o['short-s']['rehearsal'] is False and o['short-r']['views'] is None and 'pct' in o['short-r'], '«Короткие новости»: сегодняшний сценарий есть, чисел ещё нет — пусто, не ноль', o)
 app_js = (pathlib.Path(HERE).parent / 'web' / 'app.js').read_text('utf-8')
-check("const MAIN = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/stats', '#/month', '#/hub'];" in app_js and "['#/episodes', 'Длинные новости'" in app_js, 'меню: Пульт, Длинные, Суфлёр, Короткие, Статистика, Месяц, Настройки')
+check("const MAIN = ['#/', '#/episodes', '#/prompter', '#/shorts', '#/avto', '#/stats', '#/month', '#/hub'];" in app_js and "['#/episodes', 'Длинные новости'" in app_js, 'меню: Пульт, Длинные, Суфлёр, Короткие, Автоматизация, Статистика, Месяц, Настройки')
 db.x('DELETE FROM k_episodes')
 print('ИТОГ:', 'ошибок %d' % fails if fails else 'всё ок')
 sys.exit(1 if fails else 0)

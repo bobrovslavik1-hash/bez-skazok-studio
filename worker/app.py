@@ -66,6 +66,11 @@ except Exception:  # noqa
 else:
     vertical.EARS = lambda: ears_state()                  # 28.12: готовую дорожку коротких слушает та же модель, что и запись
     vertical.HOP_CACHE = lambda: cache_dir('hop', 1)      # 28.12: «Перелёт» рисуется заранее, до записи (/hop/ahead) — короткие берут его оттуда же
+try:  # 02.01.2027 (задача 102) «Автоматизация»: ролики с одного-двух телефонов, вставки по теме (avto/); нет модуля — новости как раньше, /avto/* отвечают «нет модуля»
+    from avto import montage as avto
+except Exception as e:  # noqa
+    print('«Автоматизация»: нет модуля —', e, flush=True)
+    avto = None
 
 KEY = os.environ.get('WORKER_KEY', '')
 MEDIA = os.environ.get('MEDIA_DIR', '/data/media')
@@ -7331,7 +7336,7 @@ def do_cleanup(days, raw_days):
     now, freed = time.time(), 0
     for name in os.listdir(MEDIA):
         p = os.path.join(MEDIA, name)
-        if not os.path.isdir(p) or name == LIBRARY:
+        if not os.path.isdir(p) or name in (LIBRARY, AVTO_CLIPS):      # свои клипы «Автоматизации» (02.01) лежат, пока Алекс их не уберёт
             continue
         times = [os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs] or [os.path.getmtime(p)]
         if now - max(times) > days * 86400:
@@ -7358,6 +7363,9 @@ def do_cleanup(days, raw_days):
 async def cleanup(req: Request):
     b = await req.json()
     return await bg(do_cleanup, float(b.get('days') or 7), float(b.get('raw_days') or 2), pool=HEAVY)
+
+
+AVTO_CLIPS = 'avto_clips'
 
 
 # ---------- короткие новости 9:16 (18.12, задача 68; docs/КОРОТКИЕ_НОВОСТИ/00_ПЛАН.md, шаги 3–4) ----------
@@ -7610,6 +7618,161 @@ def do_vertical_mockups(ep, host_png=''):
     return {k: pub(v) for k, v in res.items()}
 
 
+# ---------- «Автоматизация» (02.01.2027, задача 102; avto/montage.py — как собирается ролик, studio/app/avto.py — кто это зовёт) ----------
+def _avto_words(ep, src):
+    """Слова записи — свой распознаватель (GigaAM, бесплатно); второй раз ту же запись не слушаем: avto_words.json."""
+    d, keep = epdir(ep), os.path.join(epdir(ep), 'avto_words.json')
+    was, size = _read_json(keep), os.path.getsize(src)
+    if was.get('size') == size and was.get('words'):
+        return was['words']
+    mp3 = os.path.join(d, 'audio.mp3')
+    sh(['ffmpeg', '-y', '-v', 'error', '-i', src] + vertical.audio_map(src) + ['-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', mp3], timeout=1800)
+    got = {}
+    for _ in range(45):       # распознаватель один на сервер: занят другой записью или памяти мало — ждём до 15 минут
+        got = la_start(d, mp3)
+        if got.get('status') not in ('busy', 'low_memory'):
+            break
+        time.sleep(20)
+    st = la_wait(d, 900) if got.get('status') in ('started', 'running', 'done') else got
+    if st.get('status') != 'done':
+        raise RuntimeError('речь не распозналась: %s' % str(st.get('error') or st.get('note') or st.get('status'))[:200])
+    try:
+        sil, _ = silence_map(mp3)
+    except Exception:  # noqa — без карты тишины: метки как есть
+        sil = None
+    words = asr_local.alone(st.get('words') or [], sil)
+    with open(keep + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump({'size': size, 'words': words}, f, ensure_ascii=False)
+    os.replace(keep + '.tmp', keep)
+    return words
+
+
+def do_avto_take(ep, b):
+    """Файлы из папки «Автоматизации» → съёмки: скачать, понять, где один телефон, где два, где клип без голоса, и что сказано.
+    ids — номера выпусков наготове (в папке может лежать несколько съёмок); near — съёмки, которые ещё не вышли: второй ракурс иногда приходит позже."""
+    if avto is None:
+        raise RuntimeError('на сервере монтажа нет модуля avto')
+    src, fl, got = epdir(ep, 'src'), [f for f in b.get('files') or [] if f.get('id')], []
+    for i, f in enumerate(fl):
+        ext = os.path.splitext(str(f.get('name') or ''))[1].lower()
+        p = os.path.join(src, clean(f['id'], 120) + (ext if re.fullmatch(r'\.\w{2,4}', ext) else '.mov'))
+        if not os.path.isfile(p):
+            prog(label='Скачиваю с Диска: %d из %d' % (i + 1, len(fl)), expect=['dl'], rule='min', bars=[])
+            drive_download('https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true' % clean(f['id'], 120), gtoken(), p, jid=cur_job())
+        q = probe(p)
+        if not q['video']:
+            raise RuntimeError('«%s» — не видео' % str(f.get('name') or f['id'])[:80])
+        got.append({'id': str(f['id']), 'name': str(f.get('name') or ''), 'path': p})
+    prog(label='Слушаю: один телефон или два', pct=70, bars=[], expect=None, rule=None)
+    takes, clips = avto.group(got, log=lambda x: print(x, flush=True))
+    join = []
+    for n in b.get('near') or []:
+        try:
+            first = _vpath(n['ep'], n.get('path'))
+            t = next((t for t in takes if len(t) == 1 and os.path.isfile(first)), None)
+            s = avto.sync(first, t[0]['path']) if t else {}
+            if s.get('ok'):
+                to = os.path.join(epdir(n['ep'], 'src'), os.path.basename(t[0]['path']))
+                os.replace(t[0]['path'], to)
+                join.append({'ep': n['ep'], 'file': dict(t[0], path=to, sync=s)})
+                takes.remove(t)
+        except Exception as e:  # noqa — не сверилось: это новая съёмка
+            print('второй ракурс к %s не сверился: %s' % (n.get('ep'), str(e)[:200]), flush=True)
+    out, ids = [], [ep] + [clean(x) for x in b.get('ids') or []]
+    for i, t in enumerate(takes):
+        if i >= len(ids):
+            break
+        e = ids[i]
+        for f in t:
+            to = os.path.join(epdir(e, 'src'), os.path.basename(f['path']))
+            if to != f['path']:
+                os.replace(f['path'], to)
+                f['path'] = to
+        prog(label='Слушаю запись %d из %d: что сказано' % (i + 1, len(takes)), pct=round(75 + 20.0 * i / len(takes)))
+        try:
+            ws, err = _avto_words(e, t[0]['path']), ''
+        except Exception as x:  # noqa — одна съёмка без слов не мешает остальным
+            ws, err = [], str(x)[-300:]
+        out.append({'ep': e, 'files': t, 'words': len(ws), 'text': ' '.join(str(w.get('text') or '') for w in ws)[:20000], 'error': err})
+    keep = epdir(AVTO_CLIPS) if clips else ''
+    for c in clips:
+        to = os.path.join(keep, clean(c['id'], 120) + os.path.splitext(c['path'])[1])
+        os.replace(c['path'], to)
+        c['path'] = to
+    return {'takes': out, 'clips': clips, 'join': join}
+
+
+def do_avto_build(ep, b, loop):
+    """Одна съёмка → готовый ролик: out/final.mp4, cover.jpg, subs.srt, final_tg.mp4."""
+    if avto is None:
+        raise RuntimeError('на сервере монтажа нет модуля avto')
+    job = json.loads(json.dumps(b.get('job') or {}))
+    job['files'] = [dict(f, path=_vpath(ep, f.get('path'))) for f in job.get('files') or []]
+    job['clips'] = [dict(c, path=q) for c in job.get('clips') or [] for q in [_vpath(ep, c.get('path'))] if os.path.isfile(q)]
+    if not job['files'] or not os.path.isfile(job['files'][0]['path']):
+        raise RuntimeError('записи уже нет на сервере — положи её в папку ещё раз')
+    was = _read_json(os.path.join(epdir(ep), 'avto_words.json'))
+    if was.get('size') == os.path.getsize(job['files'][0]['path']):
+        job['words'] = was.get('words')
+
+    def run(fn):
+        async def go():
+            async with SHOT:
+                return await fn(await browser())
+        return asyncio.run_coroutine_threadsafe(go(), loop).result(timeout=900)
+    out = os.path.join(epdir(ep, 'out'), 'final.mp4')
+    res = avto.build(job, epdir(ep, 'avto'), out, run, lambda p: _avto_words(ep, p), lambda p: sdr_chain(probe(p)), lambda pct, label: prog(label=label, pct=round(float(pct), 1)))
+    try:
+        vertical.tg_version(out, os.path.join(epdir(ep, 'out'), 'final_tg.mp4'))
+    except Exception as e:  # noqa — Telegram получит обычный файл, если влезет
+        res['notes'].append('версия для Telegram не вышла: ' + str(e)[:120])
+    shutil.rmtree(os.path.join(epdir(ep, 'avto'), 'ins'), ignore_errors=True)
+    res.update(url=pub(out), cover_url=pub(os.path.join(epdir(ep, 'out'), 'cover.jpg')), at=int(time.time()))
+    return res
+
+
+def do_avto_tidy(ep):
+    """Вышло или не понадобится: записи и рабочие файлы — вон, готовый ролик остаётся."""
+    was = sum(size_of(os.path.join(epdir(ep), d)) for d in ('src', 'avto') if os.path.isdir(os.path.join(epdir(ep), d)))
+    for d in ('src', 'avto'):
+        shutil.rmtree(os.path.join(epdir(ep), d), ignore_errors=True)
+    return {'ok': True, 'freed_mb': round(was / 1048576)}
+
+
+@app.post('/avto/take')
+async def avto_take(req: Request):
+    b = await req.json()
+    return submit(do_avto_take, b.get('episode_id'), b, ep=b.get('episode_id'), kind='atake')
+
+
+@app.post('/avto/build')
+async def avto_build(req: Request):
+    b = await req.json()
+    return submit(do_avto_build, b.get('episode_id'), b, asyncio.get_running_loop(), ep=b.get('episode_id'), kind='abuild')
+
+
+@app.post('/avto/tidy')
+async def avto_tidy(req: Request):
+    b = await req.json()
+    return await bg(do_avto_tidy, b.get('episode_id'))
+
+
+@app.post('/avto/still')
+async def avto_still(req: Request):
+    """Кадр вставки — посмотреть, что она рисуется на этом сервере: {scene, d, s, at, wide} → {jpg, warn}. Ничего не хранит."""
+    if avto is None:
+        return JSONResponse({'error': 'нет модуля avto'}, status_code=501)
+    b = await req.json()
+    got, wide = [], bool(b.get('wide'))
+    try:
+        sp = {'scene': str(b.get('scene') or ''), 'd': avto.screens(b.get('d') or {}, wide), 'b': b.get('b') or [], 's': float(b.get('s') or 3.5), 'w': 1920 if wide else 1080, 'h': 1080 if wide else 1920}
+        async with SHOT:
+            r = await avto.shoot.frames(await browser(), sp, got.append, still=float(b['at']) if b.get('at') is not None else sp['s'] * .97)
+    except Exception as e:  # noqa
+        return JSONResponse({'error': str(e)[-300:]}, status_code=400)
+    return {'ok': True, 'warn': r['warn'], 'jpg': base64.b64encode(got[0]).decode()}
+
+
 @app.post('/vertical/fetch')
 async def vertical_fetch(req: Request):
     b = await req.json()
@@ -7736,6 +7899,7 @@ FEATURES = ('chunked', 'tg_card', 'card_hold', 'cover', 'cover_templates', 'cove
            (('plan_py',) if mplan is not None else ('plan_py_missing',)) + (('steps',) if STEPS_ON else ('steps_off',)) + \
            (('ear',) if EAR_ON else ('ear_off',)) + \
            (('vertical', 'vertical_kn2', 'map916', 'v_intro_cover', 'v_tidy', 'v_look3', 'v_script_cuts', 'v_rehearse', 'v_sync', 'v_takes', 'v_route') if vertical is not None else ('vertical_missing',)) + \
+           (('avto',) if avto is not None else ('avto_missing',)) + \
            (('live_video',) if mlive is not None else ('live_video_missing',))   # 18.12 задача 68: короткие новости 9:16   # 14.12 задача 47, 15.12 задачи 50, 52 — видно в studio_overview, что выложено
 
 

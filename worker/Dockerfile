@@ -11,6 +11,8 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY app.py gfx.py stinger.py hop.py places.py mix.py sceny.py multicam.py keyguard.py asr_local.py vertical.py plan.py steps.py ear.py ear_lab.py rehearse.py live.py subfix.py takes.py mat.py lips.py icons.json ./
 # короткие новости 9:16 (18.12): пресет по умолчанию
 COPY vertical_assets/ ./vertical_assets/
+# «Автоматизация» (02.01.2027, задача 102): сцены-вставки, экраны Студии, сборка ролика с двух телефонов
+COPY avto/ ./avto/
 COPY data/ ./data/
 # 27.12 (задача 91): «Перелёт» и сцены — свои программы на C и готовая планета. Собираются здесь, на этом же сервере (под его процессор);
 # компилятор ставится на время сборки и убирается ровно то, что было поставлено; в образе остаётся только итог (≈ 17 МБ)

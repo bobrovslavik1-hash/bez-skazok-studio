@@ -1,11 +1,12 @@
 """MCP-вход Студии: через него Claude сам читает журнал, выпуски и расходы (и делает разрешённые действия)."""
 import base64
+import json
 
 import anyio
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import alerts, analyst, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, scenedir, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox, scriptwork, say as say_marks
+from . import alerts, analyst, avto, b2, backup, hostbackup, claudelog, content, costs, cover, db, directions, feeds, livevideo, localasr, loginhealth, logs, mainstats, memory, monthpack, n8n, n8nedit, peers, release, services, scenedir, shorts, sources, stats, storage, versions, video_review, ytdeep, comments, tgdeep, funnel, competitors, words, voice, botstats, inventory, steps, quickshort, outbox, scriptwork, say as say_marks
 
 mcp = FastMCP(
     'bez-skazok-studio',
@@ -604,6 +605,30 @@ async def quick_short(action: str = 'status', again: bool = False) -> dict:
             except quickshort.QuickError as e:
                 return {'error': str(e)}
         return {**quickshort.view(), 'last': quickshort.state()}
+    return await _run(_go)
+
+
+@mcp.tool()
+async def avto_tool(action: str = 'status', episode_id: str = '', data: str = '', wide: bool = False) -> dict:
+    """«Автоматизация» — ролики с телефона (02.01.2027, avto.py; docs/карта/АВТОМАТИЗАЦИЯ.md). action: status — включено ли, папка, ролики с ходом и причинами сбоев, темы
+    и сколько их осталось; topic — сценарий темы целиком (episode_id = id темы); add — добавить темы, которые придумал Claude в чате: data = JSON-список в виде
+    studio/app/avto_data/topics.json (бесплатно, в отличие от кнопки «Придумать ещё»); check — нарисовать на сервере монтажа по кадру каждого вида вставок и каждого
+    экрана базы: что не рисуется (data = id одной вставки — вернуть её кадр jpg); redo — собрать ролик заново. Публикует только Алекс, кнопкой."""
+    def _go():
+        a = action.strip()
+        try:
+            if a == 'topic':
+                return avto.topic(episode_id.strip()) or {'error': 'нет такой темы'}
+            if a == 'add':
+                return avto.add_topics(json.loads(data), 'claude-mcp')
+            if a == 'check':
+                return avto.check(data.strip(), wide)
+            if a == 'redo':
+                return avto.redo(episode_id.strip(), actor='claude-mcp')
+            v = avto.view()
+            return {k: v[k] for k in ('on', 'ready', 'folder', 'folder_url', 'to', 'yt_private', 'clips')} | {'episodes': v['episodes'][:12], 'hot': len(v['hot']['items']), 'topics': [[t['id'], t['status'], t['title']] for t in v['topics']]}
+        except (ValueError, LookupError, RuntimeError) as e:
+            return {'error': str(e)[:400]}
     return await _run(_go)
 
 

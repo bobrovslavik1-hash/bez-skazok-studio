@@ -187,7 +187,7 @@ def alone(G, silences=None):
         if out and s < out[-1]['end']:      # соседи сошлись — граница посередине между метками
             m = max(out[-1]['start'] + 40, min(int(g['start']), (out[-1]['end'] + s) // 2))
             out[-1]['end'], s = m, m
-        out.append({'text': g['text'], 'start': s, 'end': max(e, s + 40), 'confidence': g.get('confidence'), 'src': 'g'})
+        out.append({'text': g['text'], 'start': s, 'end': max(e, s + 40), 'confidence': g.get('confidence'), 'src': 'g', **({'cont': True} if g.get('cont') else {})})
     return out
 
 
@@ -402,7 +402,7 @@ def seg_words(seg):
         if t.startswith(' ') or cur is None or st - cur['e'] > GAP_S:   # пауза между токенами — новое слово, даже без пробела
             if cur:
                 words.append(cur)
-            cur = {'text': t.strip(), 's': st, 'e': en, 'lp': [p] if p is not None else []}
+            cur = {'text': t.strip(), 's': st, 'e': en, 'lp': [p] if p is not None else [], 'cont': cur is not None and not t.startswith(' ')}
         else:
             cur['text'] += t
             cur['e'] = max(cur['e'], en)
@@ -418,7 +418,7 @@ def seg_words(seg):
             continue
         conf = math.exp(sum(w['lp']) / len(w['lp'])) if w['lp'] else None
         res.append({'text': w['text'], 'start': int(round(w['s'] * 1000)), 'end': int(round(w['e'] * 1000)),
-                    'confidence': round(min(1.0, conf), 3) if conf is not None else None})
+                    'confidence': round(min(1.0, conf), 3) if conf is not None else None, **({'cont': True} if w.get('cont') else {})})      # cont — продолжение того же слова после паузы (02.01)
     return res
 
 

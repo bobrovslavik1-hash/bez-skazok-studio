@@ -1,0 +1,30 @@
+/* Сцены «Автоматизации»: палитра и шрифты — как у самой Студии (светлая «Ex Libris»), чтобы нарисованное и настоящие экраны смотрелись одним целым */
+:root{--bg:#f4efe4;--bg2:#ebe2d0;--ink:#211f1a;--mut:#6b6355;--line:#dcd2c0;--card:#fffdf8;--ac:#b8711f;--ac2:#e39a3c;--on:#fff9ee;--ok:#0f7b66;--okb:#dff1ea;--bad:#b4361f;--badb:#f8e3dc;--dark:#1b1712;--u:1px}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:var(--bg)}
+body{font-family:'Onest','Noto Sans',sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+#bg{position:absolute;inset:0;background:radial-gradient(120% 70% at 12% 0%,rgba(227,154,60,.26),transparent 60%),radial-gradient(90% 60% at 100% 100%,rgba(31,122,109,.13),transparent 62%),linear-gradient(170deg,#f8f3e9,#efe6d5)}
+#bg:after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(90,64,28,.055) 2px,transparent 2px),linear-gradient(90deg,rgba(90,64,28,.055) 2px,transparent 2px);background-size:90px 90px;-webkit-mask-image:radial-gradient(75% 60% at 50% 42%,#000,transparent)}
+.night #bg{background:radial-gradient(110% 62% at 50% 0%,rgba(227,154,60,.30),transparent 62%),radial-gradient(90% 60% at 100% 100%,rgba(31,122,109,.20),transparent 62%),linear-gradient(170deg,#241d15,#14110d)}
+.night #bg:after{background-image:linear-gradient(rgba(255,226,180,.045) 2px,transparent 2px),linear-gradient(90deg,rgba(255,226,180,.045) 2px,transparent 2px)}
+.night{--ink:#fbf3e4;--mut:#c3b59d;--card:#2a221a;--line:#463a2c;--okb:#173b33;--badb:#4a2319;--bg:#1b1712}
+/* рабочее поле: в 9:16 — без верха (интерфейс площадок) и без низа (субтитры), справа снизу — кнопки площадок */
+#safe{position:absolute;left:70px;right:70px;top:290px;bottom:540px;display:flex;flex-direction:column;justify-content:center;align-items:stretch}
+.wide #safe{left:110px;right:110px;top:80px;bottom:170px}
+.bub #safe{bottom:900px}            /* в углу — окошко ведущего */
+.ttl{font-family:'Literata',Georgia,serif;font-style:italic;font-weight:600;letter-spacing:-.02em;line-height:1.06;font-size:84px;margin-bottom:46px}
+.wide .ttl{font-size:80px;margin-bottom:40px}
+.mono{font-family:'JetBrains Mono',monospace}
+.card{background:var(--card);border:2px solid var(--line);border-radius:34px;box-shadow:0 34px 70px -44px rgba(70,46,14,.55),0 2px 0 rgba(255,255,255,.55) inset}
+.night .card{box-shadow:0 34px 70px -34px #000,0 2px 0 rgba(255,255,255,.05) inset}
+.ic{display:grid;place-items:center;border-radius:28px;background:#f1e5cf;color:var(--ac);flex:none}
+.night .ic{background:#3a2d1d;color:var(--ac2)}
+.ic svg{width:58%;height:58%;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.on>.ic,.ic.on{background:linear-gradient(160deg,#dc9136,#a8610f);color:#fff9ee;box-shadow:0 14px 34px -14px rgba(184,113,31,.9)}
+.tick{width:58px;height:58px;border-radius:50%;background:var(--ok);display:grid;place-items:center;flex:none}
+.tick svg{width:34px;height:34px;fill:none;stroke:#fff;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
+.cross{background:var(--bad)}
+.cur{position:absolute;width:96px;height:96px;z-index:50;filter:drop-shadow(0 10px 14px rgba(30,20,5,.35));transform-origin:12% 8%}
+.rip{position:absolute;width:150px;height:150px;border-radius:50%;border:9px solid var(--ac2);z-index:49;pointer-events:none}
+.pill{display:inline-flex;align-items:center;gap:14px;border-radius:99px;padding:14px 28px;font-weight:700;font-size:34px;background:var(--card);border:2px solid var(--line)}
+.abs{position:absolute}

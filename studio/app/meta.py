@@ -959,9 +959,12 @@ def _cover_url(eid: str, meta: dict) -> str:
 
 
 def publish(eid: str, ws: str = config.WORKSPACE) -> dict:
-    ep = db.q1('SELECT id, direction_id, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
+    ep = db.q1('SELECT id, direction_id, script, meta, youtube_id, mode FROM k_episodes WHERE id = %s', (eid,))
     if not ep:
         raise LookupError('Нет такого выпуска')
+    if ep.get('mode') == 'arec':      # 02.01 (задача 102): ролик «Автоматизации» — сам файл на каждую площадку, со своим текстом
+        from . import avto
+        return avto.publish(eid, targets(eid, ws), ws)
     d = db.q1('SELECT name, publish_facebook, publish_threads, publish_youtube, youtube_privacy, '
               "COALESCE(to_jsonb(studio_directions)->>'fx_threads_hook', 'FALSE') AS fx_threads_hook "
               'FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, ep['direction_id'])) or {}
@@ -1175,7 +1178,7 @@ def _run(eid: str) -> None:
     if r['n'] >= MAX_TRIES:  # три раза начинали и не закончили (Студию перезапускали посреди загрузки) — больше не пробуем
         ep = db.q1('SELECT meta FROM k_episodes WHERE id = %s', (eid,)) or {}
         m = ep.get('meta') or {}
-        done = {'facebook': m.get('fb_video_id'), 'threads': m.get('threads_post_id'), 'telegram': (m.get('tg_post') or {}).get('message_id')}
+        done = {'facebook': m.get('fb_video_id'), 'threads': m.get('threads_post_id'), 'instagram': m.get('ig_reels'), 'telegram': (m.get('tg_post') or {}).get('message_id')}
         soc = dict(m.get('social') or {})
         for k in targets(eid):
             if not done[k]:

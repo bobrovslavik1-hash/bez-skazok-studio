@@ -123,7 +123,7 @@ def due(ws: str = config.WORKSPACE, days: int | None = None) -> list:
     if not dirs:
         return []
     days = int(days or cfg(ws)['days'])
-    return db.q("""SELECT id FROM k_episodes WHERE coalesce(direction_id, 'news') = ANY(%s) AND coalesce(mode, '') NOT IN ('sources', 'topic')
+    return db.q("""SELECT id FROM k_episodes WHERE coalesce(direction_id, 'news') = ANY(%s) AND coalesce(mode, '') NOT IN ('sources', 'topic', 'arec')
                    AND status IN ('published', 'partial', 'publishing', 'publish_requested', 'preview_ready')
                    AND created_at > now() - %s::interval
                    AND (meta->'voice' IS NULL OR (meta->'voice'->>'error' IS NOT NULL AND coalesce((meta->'voice'->>'tries')::int, 0) < 3))

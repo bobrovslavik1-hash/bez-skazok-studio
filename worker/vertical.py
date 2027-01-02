@@ -35,8 +35,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, 'vertical_assets')
-W, H, FPS = 1080, 1920, 30
-PROXY_W, PROXY_H = 1440, 2560
+WIDE = __name__.endswith('_wide')     # 02.01 (задача 102, «Автоматизация»): тот же движок для ролика 16:9 — второй экземпляр модуля, его поднимает wide()
+W, H, FPS = (1920, 1080, 30) if WIDE else (1080, 1920, 30)
+PROXY_W, PROXY_H = (2560, 1440) if WIDE else (1440, 2560)
 LAYOUTS = ('host', 'close', 'split', 'window', 'voice', 'card')
 HOST_SEEN = ('host', 'close', 'split', 'window')      # шаблоны, где лицо ведущего в кадре (card — если у неё окно)
 VENC = ['-c:v', 'libx264', '-preset', os.environ.get('VERTICAL_PRESET', 'veryfast'), '-crf', os.environ.get('VERTICAL_CRF', '20'),
@@ -56,6 +57,19 @@ LOOK = os.environ.get('FINAL_LOOK', '1') != '0'      # 28.12 (задача 96): 
 
 class VerticalError(RuntimeError):
     pass
+
+
+def wide():
+    """Этот же модуль, но с кадром 1920×1080 (горизонтальные ролики «Автоматизации»). Новости его не зовут."""
+    import importlib.util
+    import sys
+    name = 'vertical_wide'
+    if name not in sys.modules:
+        sp = importlib.util.spec_from_file_location(name, os.path.abspath(__file__))
+        m = importlib.util.module_from_spec(sp)
+        sys.modules[name] = m
+        sp.loader.exec_module(m)
+    return sys.modules[name]
 
 
 # ---------- пресет ----------
@@ -237,10 +251,11 @@ def proxy_cmd(inp, info, amap, out, vf_pre='', box=None, skip=()):
     if box:
         pre = f"crop={box['w']}:{box['h']}:{box['x']}:0,{pre}"      # сначала вырезать: перевод HDR считает втрое меньше точек
     head, fps = ['ffmpeg', '-y', '-v', 'error', *skip, *inp], f'fps={FPS}:start_time=0'
-    if box or info['w'] * 16 == info['h'] * 9 or abs(info['w'] / max(1, info['h']) - 9 / 16) < 0.01:
+    if box or info['w'] * H == info['h'] * W or abs(info['w'] / max(1, info['h']) - W / H) < 0.01:
         cmd = head + ['-vf', f'{fps},{pre}scale={PROXY_W}:{PROXY_H}:flags=bicubic,setsar=1', '-map', '0:v:0'] + amap
     else:
-        fc = (f'[0:v]{fps},{pre}split=2[a][b];[a]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=12:2,scale={PROXY_W}:{PROXY_H}[bg];'
+        bw, bh = (640, 360) if WIDE else (360, 640)
+        fc = (f'[0:v]{fps},{pre}split=2[a][b];[a]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},boxblur=12:2,scale={PROXY_W}:{PROXY_H}[bg];'
               f'[b]scale={PROXY_W}:{PROXY_H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]')
         cmd = head + ['-filter_complex', fc, '-map', '[v]'] + amap
     return cmd + VMID + ['-g', '30', '-c:a', 'aac', '-b:a', '192k', '-ar', str(SR), '-movflags', '+faststart', out]
@@ -280,8 +295,8 @@ def prepare(src, work, vf_pre='', made=None):
 def turned_box(src, info):
     """Запись шире 9:16 — окно 9:16 во всю высоту, лицо по центру: {w, h, x}. Не шире или лица нет — None (прежний вид: размытый фон)."""
     w, h = int(info.get('w') or 0), int(info.get('h') or 0)
-    cw = int(h * 9 / 16 / 2) * 2
-    if not h or w / h < 9 / 16 + 0.01 or cw < 2:
+    cw = int(h * W / H / 2) * 2
+    if not h or w / h < W / H + 0.01 or cw < 2:
         return None
     try:
         f = detect_face(src, size=(960, max(2, int(960 * h / w / 2) * 2)))
@@ -292,7 +307,7 @@ def turned_box(src, info):
     return {'w': cw, 'h': h, 'x': int(min(max(0, f['cx'] * w - cw / 2), w - cw) / 2) * 2}
 
 
-def detect_face(path, n=7, size=(540, 960)):
+def detect_face(path, n=7, size=(960, 540) if WIDE else (540, 960)):
     """Где лицо ведущего на записи: медиана по n кадрам (YuNet, OpenCV). Нет OpenCV или лица — None (кадр по умолчанию)."""
     try:
         import cv2
@@ -1227,7 +1242,7 @@ def ass_head(preset):
             'Style: Box,{f},{z},{ink},{hl},{boxc},{bc},0,0,0,0,100,100,0,0,3,14,0,2,60,60,60,1\n\n[Events]\n'
             'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n').format(
         W, H, f=(st.get('font') or 'Montserrat ExtraBold'), z=size, ink=ass_color(st.get('ink') or '#FFFFFF'), hl=ass_color(st.get('hilite') or '#FFC83D'),
-        oc=ass_color('#000000'), bc=ass_color('#000000', 0x60), ol=int(s.get('outline') or 5), boxc=ass_color('#0B0B0B', 0x50))
+        oc=ass_color(st.get('edge') or '#000000'), bc=ass_color(st.get('edge') or '#000000', 0x60), ol=int(s.get('outline') or 5), boxc=ass_color('#0B0B0B', 0x50))
 
 
 def _bgr(c, default='#FFFFFF'):
@@ -1252,6 +1267,8 @@ def seg_ass(path, preset, layout, all_cues, t0, t1, hl=True):
     s = lay.get('subs') or {}
     an = {'bottom': 2, 'center': 5, 'top': 8}.get(s.get('anchor'), 2)
     y = int(s.get('y') or 1236)
+    if any(s.get(k) for k in ('ink', 'hilite', 'edge')):       # 02.01 (задача 102): на светлой вставке — тёмные буквы со светлым краем
+        preset = dict(preset, style=dict(preset.get('style') or {}, **{k: s[k] for k in ('ink', 'hilite', 'edge') if s.get(k)}))
     st = preset.get('style') or {}
     hl_c, ink = st.get('hilite') or '#FFC83D', st.get('ink') or '#FFFFFF'
     upper = bool((preset.get('subs') or {}).get('upper'))
@@ -1349,7 +1366,8 @@ def _cover(w, h):
 
 def _blur_bg(w=W, h=H):
     # размытие на уменьшенном кадре — в десятки раз дешевле, чем на полном (план, раздел 4)
-    return f'scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=14:2,scale={w}:{h}:flags=bilinear,eq=brightness=-0.10:saturation=0.85,setsar=1'
+    a, b = (480, 270) if WIDE else (270, 480)
+    return f'scale={a}:{b}:force_original_aspect_ratio=increase,crop={a}:{b},boxblur=14:2,scale={w}:{h}:flags=bilinear,eq=brightness=-0.10:saturation=0.85,setsar=1'
 
 
 def _insert_input(ins, L, info):
@@ -1396,9 +1414,10 @@ def seg_cmd(seg, ctx, L, out, enc=None):
     if need_host:
         # на 5 мс раньше: «0,6667» после округления позже самого кадра 0,66667 — и план начинался со следующего
         P = host_pieces(ctx['host_map'][1], frames(t0), frames(L) + 3) if ctx.get('host_map') else []
+        two = ctx.get('cam2') if seg.get('cam') == 2 and P else None      # 02.01 (задача 102): второй телефон — копия с тем же временем, кадры те же по счёту
         if P:
             for m, (f_, n_) in enumerate(P):
-                inputs += ['-ss', '%.4f' % max(0.0, f_ / FPS - 0.005), '-t', '%.4f' % (n_ / FPS + 0.2), '-i', ctx['host_map'][0]]
+                inputs += ['-ss', '%.4f' % max(0.0, f_ / FPS - 0.005), '-t', '%.4f' % (n_ / FPS + 0.2), '-i', two['proxy'] if two else ctx['host_map'][0]]
                 chains.append(f'[{idx}:v]fps={FPS},trim=end_frame={n_},setpts=PTS-STARTPTS[hc{m}]')
                 idx += 1
             if len(P) > 1:
@@ -1411,7 +1430,7 @@ def seg_cmd(seg, ctx, L, out, enc=None):
         info = ctx['infos'].get(ins['path']) or {}
         inputs += _insert_input(ins, Li, info)
         ii, idx = idx, idx + 1
-    face = seg.get('face') or ctx['face']
+    face = seg.get('face') or (ctx['cam2'].get('face') if need_host and seg.get('cam') == 2 and ctx.get('cam2') and ctx.get('host_map') else ctx['face'])
     sw, shh = ctx.get('size') or (PROXY_W, PROXY_H)
     if lay_key in ('host', 'close'):
         v = host_view(face, lay.get('zoom', 1.0), lay.get('eye_y', 700), sw, shh)
@@ -1432,7 +1451,7 @@ def seg_cmd(seg, ctx, L, out, enc=None):
         if landscape:   # 16:9 и квадрат — по ширине на размытом фоне; вертикальное — на весь экран
             fh = int(round(W * ih / max(1, iw) / 2) * 2)
             fh = min(fh, H)
-            cy = 960
+            cy = H // 2
             chains.append(f"[{ii}:v]{_insert_chain(ins, info, W, fh, L, ctx['motion'])},split=2[ia][ib]")
             chains.append(f'[ia]{_blur_bg()}[bg]')
             chains.append(f'[bg][ib]overlay=0:{int(cy - fh / 2)}[b0]')
@@ -1595,8 +1614,14 @@ def overlays_fn(plan, preset, assets, plates_on=True):
     def in_plate(t):
         return t < i_end or any(s['t0'] - 1e-6 <= t < s['t0'] + story_s for s in plated)
 
+    tops = plan.get('tops') or []      # 02.01 (задача 102): готовые надписи поверх кадра — {png, t0, t1, x, y, fade, slide} в секундах ролика
+
+    def over(t0, L):
+        return [{'png': o['png'], 'x': int(o.get('x') or 0), 'y': int(o.get('y') or 0), 'a': float(o['t0']) - t0, 'b': float(o['t1']) - t0, 'fade': bool(o.get('fade')),
+                 'slide': bool(o.get('slide')) and float(o['t0']) >= t0 - 1e-6} for o in tops if float(o['t1']) > t0 + 1e-6 and float(o['t0']) < t0 + L - 1e-6]
+
     def fn(seg, L):
-        out = []
+        out = over(float(seg['t0']), L)
         t0, lay = float(seg['t0']), seg['layout']
         src = str((seg.get('insert') or {}).get('source') or '').strip()
         if src in assets['sources']:
@@ -1627,6 +1652,8 @@ def overlays_fn(plan, preset, assets, plates_on=True):
                     out.append({'png': st['plate'], 'x': sx, 'y': sty, 'a': a, 'b': b, 'fade': True})
         if intro and t0 < i_end:   # плашка дня (заставка overlay): въезд слева в первом сегменте, уход растворением
             out.append({'png': intro['png'], 'x': sx, 'y': sty, 'a': -t0, 'b': i_end - t0, 'fade': True, 'slide': t0 < 0.05})
+        if (preset.get('plates') or {}).get('chip') is False:      # «Автоматизация»: без значка канала в углу
+            return out
         # значок: куски сегмента между началами сюжетов и концами плашек
         cuts = sorted({0.0, L} | {x for st in stories for x in (st['t0'] - t0, st['t0'] + story_s - t0) if 0 < x < L}
                       | ({i_end - t0} if 0 < i_end - t0 < L else set()))
@@ -1851,6 +1878,7 @@ def _pic_sig(plan):
     except Exception:  # noqa
         mask_mat = str
     see = {k: plan.get(k) for k in ('segments', 'stories', 'preset', 'facts', 'keep', 'cover_lines', 'look', 'face')}
+    see.update({k: plan[k] for k in ('tops', 'cam2') if plan.get(k)})
     see['words'] = [[w[0], w[1], mask_mat(w[2])] for w in plan.get('words') or [] if len(w) >= 3]
     see['flags'] = {k: v for k, v in (plan.get('flags') or {}).items() if k not in ('fx_bleep', 'fx_smart_sound')}
     return hashlib.sha1(json.dumps(see, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
@@ -1889,7 +1917,7 @@ def final_look(out, segs, hmap, add, busy, ear_job):
     t0, res = time.time(), {'stop': [], 'warn': []}
     if hmap:
         spans = [(a / FPS + add, f / FPS, n / FPS) for a, f, n in hmap[1]]
-        free = [q for s in segs if s['layout'] in ('host', 'close') and not s.get('insert') for q in lips.inside(spans, float(s['t0']) + add, float(s['t1']) + add)]
+        free = [q for s in segs if s['layout'] in ('host', 'close') and not s.get('insert') and s.get('cam') != 2 for q in lips.inside(spans, float(s['t0']) + add, float(s['t1']) + add)]
         P = lips.lips(out, hmap[0], lips.choose(lips.subtract(free, busy), 8), (lips.small(W, H), lips.small(PROXY_W, PROXY_H)), box=(.08, .2, .92, .6))
         base = 0
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError), open(os.path.join(os.path.dirname(hmap[0]), 'copy_lips.json'), encoding='utf-8') as f:
@@ -2031,7 +2059,7 @@ def render(plan, work, out, vf_pre='', progress=None):
             said = [[w[0], w[1], mat.mask_mat(w[2])] + list(w[3:]) for w in said]
         except Exception as e:  # noqa — не вышло: ролик без писка, но собран
             print('мат не запикался:', str(e)[:300], flush=True)
-    ctx = {'preset': preset, 'host': host, 'host_map': hmap, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
+    ctx = {'preset': preset, 'host': host, 'host_map': hmap, 'cam2': plan.get('cam2') or None, 'face': face if on('fx_v_face') else None, 'infos': infos, 'work': work, 'assets': assets,
            'size': (infos[host]['w'], infos[host]['h']) if plan.get('wide') and infos[host].get('w') else None, 'ass_full': plan.get('ass'), 'ass_by': plan.get('ass_by') or {},
            'words': said, 'bleeps': bleeps,
            'cues': cues(said, **_cue_args(preset)),

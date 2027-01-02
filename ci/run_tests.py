@@ -38,6 +38,7 @@ K5 = 'n8n/К5_Монтажный_план.js'
 # для тестов, которые сами всё стирают (STUDIO_TEST_DSN), None — без базы.
 STUDIO = [
     ('alerts_check', 'pg', [[PY, T + 'alerts_check.py']]),
+    ('avto_check', 'pg', [[PY, T + 'avto_check.py']]),   # 02.01.27 задача 102: «Автоматизация» — от файла в папке до публикации, сценарии, база вставок и экранов
     ('backup_check', 'pg', [[PY, T + 'backup_check.py']]),   # сам создаёт bk_src и bk_dst
     ('comments_check', 'pg', [[PY, T + 'comments_check.py']]),
     ('competitors_check', 'pg', [[PY, T + 'competitors_check.py']]),
@@ -148,6 +149,7 @@ N8N = [(n, None, [['node', N + n + '.js']]) for n in (
 ]
 
 WORKER = [(n, None, [[PY, W + n + '.py']]) for n in (
+    'avto_test',   # 02.01.27 задача 102: «Автоматизация» — два телефона, вставки на словах, все сцены и экраны рисуются, настоящая сборка 9:16 и 16:9
     'geo_cues_test',   # 30.12 задача 101: место на карте по названию, строка субтитров не висит
     'first40_test', 'head_level_test',   # 29.12 задача 101: картинка и голос с первой секунды, ровная громкость начала
     'cta_time_test',   # 29.12 задача 100: плашка «подпишись» — на третьей минуте длинного
@@ -199,7 +201,7 @@ LINT = [
 
 SETS = {'lint': LINT, 'studio': STUDIO, 'n8n': N8N, 'worker': WORKER}
 # сколько секунд идёт тест на GitHub (28.12) — чтобы разложить сервер монтажа по машинам поровну (--part 2/8); новых здесь нет — считаем за 20
-LONG = {'final_look_test': 100, 'fast_short_test': 60, 'lips_test': 65, 'long_sync_test': 545, 'multicam_test + multicam_render_test': 357, 'hop_test': 323, 'chunk_jobs_test': 304, 'scene_times_test': 265,
+LONG = {'avto_test': 200, 'final_look_test': 100, 'fast_short_test': 60, 'lips_test': 65, 'long_sync_test': 545, 'multicam_test + multicam_render_test': 357, 'hop_test': 323, 'chunk_jobs_test': 304, 'scene_times_test': 265,
         'vertical_intro_test': 191, 'chunk_cuts_test': 189, 'progress_test': 185, 'hop_frames_test': 172, 'sceny_test': 142, 'short_look_test': 130,
         'steps_test': 96, 'live_video_test': 95, 'vertical_sync_test': 89, 'vertical_test': 72, 'vertical_tail_test': 65, 'vertical_bleep_test': 61,
         'vertical_phone_test': 56, 'vertical_sound_test': 46, 'cover_templates_test': 46, 'ins_look_test': 40, 'plan_ear_test': 37, 'corner_layout_test': 35,

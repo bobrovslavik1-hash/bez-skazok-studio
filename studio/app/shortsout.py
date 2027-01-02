@@ -82,7 +82,8 @@ def _threads(eid: str, name: str, t: dict, did: str, ws: str) -> dict:
     if not config.MEDIA_PUBLIC_BASE:
         raise meta.MetaError('нет адреса медиасервера')
     base = meta.THREADS + f"/v1.0/{th['user_id']}"
-    c = meta._call('POST', base + '/threads', data={'media_type': 'VIDEO', 'video_url': f'{config.MEDIA_PUBLIC_BASE}/{eid}/out/{name}.mp4', 'text': t['threads'], 'access_token': token}, timeout=60)
+    c = meta._call('POST', base + '/threads', data={'media_type': 'VIDEO', 'video_url': f'{config.MEDIA_PUBLIC_BASE}/{eid}/out/{name}.mp4', 'text': t['threads'], 'access_token': token,
+                                                         **({'topic_tag': t['tag']} if t.get('tag') else {})}, timeout=60)      # tag — тема поста (02.01, «Автоматизация»)
     for n in range(30):
         time.sleep(10)
         st = meta._call('GET', meta.THREADS + f"/v1.0/{c['id']}", {'fields': 'status,error_message', 'access_token': token})

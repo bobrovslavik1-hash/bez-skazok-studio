@@ -113,7 +113,7 @@ def mix_on(d: dict) -> bool:
 
 
 def _ep(eid: str) -> dict:
-    r = db.q1('SELECT id, direction_id, created_at, status, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
+    r = db.q1('SELECT id, direction_id, mode, created_at, status, script, meta, youtube_id FROM k_episodes WHERE id = %s', (eid,))
     if not r:
         raise LookupError('Нет такого выпуска')
     return r
@@ -133,6 +133,8 @@ def _dir(r: dict, ws: str) -> dict:
 
 
 def enabled(r: dict, ws: str = config.WORKSPACE) -> bool:
+    if r.get('mode') == 'arec':      # «Автоматизация» (02.01): обложка — кадр самого ролика, её делает монтаж; у вертикальных YouTube свою обложку не берёт
+        return (((r.get('meta') or {}).get('avto') or {}).get('result') or {}).get('format') == 'horizontal'
     d = _dir(r, ws)
     return str(d.get('fx_cover') if d.get('fx_cover') is not None else 'TRUE').upper() == 'TRUE'
 
@@ -914,7 +916,7 @@ def loop() -> None:
         try:
             if db.table_exists('k_episodes'):
                 rows = db.q("SELECT id, meta FROM k_episodes WHERE meta ? 'final_url' AND meta ? 'pub' AND NOT (meta ? 'cover') "
-                            "AND status = 'preview_ready' AND COALESCE((meta->>'cover_tries')::int, 0) < 2 ORDER BY updated_at DESC LIMIT 3")
+                            "AND status = 'preview_ready' AND mode IS DISTINCT FROM 'arec' AND COALESCE((meta->>'cover_tries')::int, 0) < 2 ORDER BY updated_at DESC LIMIT 3")
                 for x in rows:
                     n = int((x.get('meta') or {}).get('cover_tries') or 0) + 1
                     db.x("UPDATE k_episodes SET meta = meta || jsonb_build_object('cover_tries', %s::int) WHERE id = %s", (n, x['id']))

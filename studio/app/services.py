@@ -198,15 +198,16 @@ def nav_counts() -> dict:
 NAV_SEEN_KEY = 'nav_seen:'
 NAV_SEEN_STAGES = {k: sts for k, _, sts in STAGES if k in ('review', 'script')}
 NAV_SEEN_STAGES['review_short'] = NAV_SEEN_STAGES['review']     # 25.12: короткие на проверке — своя цифра у «Коротких новостей»
+NAV_SEEN_STAGES['review_avto'] = NAV_SEEN_STAGES['review']      # 02.01: ролики с телефона — у «Автоматизации»
 
 
 def _stage_ids(stage: str) -> list:
     if not _k_ready() or stage not in NAV_SEEN_STAGES:
         return []
-    rows = db.q('SELECT id, direction_id FROM k_episodes WHERE status = ANY(%s) ORDER BY updated_at DESC LIMIT 300', (list(NAV_SEEN_STAGES[stage]),))
-    if stage != 'script':      # превью: длинные — в «Длинных новостях», короткие — в «Коротких»; суфлёр общий
+    rows = db.q('SELECT id, direction_id, mode FROM k_episodes WHERE status = ANY(%s) ORDER BY updated_at DESC LIMIT 300', (list(NAV_SEEN_STAGES[stage]),))
+    if stage != 'script':      # превью: длинные — в «Длинных новостях», короткие — в «Коротких», ролики с телефона — в «Автоматизации»; суфлёр общий
         fmts = dir_formats()
-        rows = [r for r in rows if (fmts.get(r['direction_id']) == 'vertical') == (stage == 'review_short')]
+        rows = [r for r in rows if stage == ('review_avto' if r['mode'] == 'arec' else 'review_short' if fmts.get(r['direction_id']) == 'vertical' else 'review')]
     return [r['id'] for r in rows]
 
 
@@ -547,6 +548,10 @@ def episode_action(eid: str, action: str, actor: str = 'owner') -> dict:
         raise LookupError('Нет такого выпуска')
     if action not in allowed_actions(r):
         raise ValueError(f"Сейчас этого сделать нельзя: выпуск в статусе «{STATUS.get(r['status'], r['status'])}». Обнови страницу.")
+    if r['mode'] == 'arec' and action in ('redo', 'cancel'):      # 02.01 (задача 102): ролик с телефона пересобирает сама Студия, не К5
+        from . import avto
+        (avto.redo if action == 'redo' else avto.cancel)(eid, actor=actor)
+        return episode(eid)
     if action == 'publish' and is_vertical(eid):   # 22.12 (задача 74): короткий уходит в КН4, а не в К6 — путь длинных
         from . import shorts
         shorts.request_publish(eid, actor)

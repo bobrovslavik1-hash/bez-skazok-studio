@@ -902,6 +902,13 @@ INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:smar
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_scenes TEXT NOT NULL DEFAULT 'FALSE';
 -- 28.12 (задача 94) «Режиссёр сцен» (scenedir.py): после сценария Студия сама предлагает и ставит живые сцены — хроника, схема, сравнение, опрос, точки на карте
 ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_scene_dir TEXT NOT NULL DEFAULT 'FALSE';
+-- 02.01 (задача 102) «Автоматизация»: ролики с телефона — своя папка, монтаж с двух телефонов, темы и сценарии (studio/app/avto.py, worker/avto/). Включено один раз
+-- у «Автоматизации и уроков»; «Опубликовать везде» там теперь правда везде и для всех: до 02.01 все площадки у направления стояли выключенными, а YouTube — закрытым
+ALTER TABLE studio_directions ADD COLUMN IF NOT EXISTS fx_avto TEXT NOT NULL DEFAULT 'FALSE';
+UPDATE studio_directions SET fx_avto = 'TRUE', fx_comments = 'TRUE', publish_youtube = 'TRUE', publish_facebook = 'TRUE', publish_threads = 'TRUE', publish_instagram = 'TRUE',
+    publish_telegram = 'TRUE', youtube_privacy = 'public', updated_at = now(), updated_by = 'claude'
+  WHERE id = 'avtomatizaciya-i-uroki' AND NOT EXISTS (SELECT 1 FROM studio_settings WHERE key = 'mig:avto_0201');
+INSERT INTO studio_settings (workspace_id, key, value) VALUES ('main', 'mig:avto_0201', 'true'::jsonb) ON CONFLICT DO NOTHING;
 -- направление «Короткие новости — главное за день» создаёт Студия при старте один раз (shorts.ensure, отметка mig:short_day_1812):
 -- не здесь, чтобы восстановление копии на новом сервере не встречало «лишнюю» строку
 """

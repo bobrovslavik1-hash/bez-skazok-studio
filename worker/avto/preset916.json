@@ -1,0 +1,164 @@
+{
+ "name": "avto916",
+ "title": "Автоматизация 9:16",
+ "canvas": [
+  1080,
+  1920
+ ],
+ "fps": 30,
+ "safe": {
+  "top": 250,
+  "bottom": 330,
+  "side": 70,
+  "right": 170
+ },
+ "style": {
+  "font": "Onest ExtraBold",
+  "accent": "#b8711f",
+  "hilite": "#FFB547",
+  "bg": "#1b1712",
+  "ink": "#FFFFFF",
+  "edge": "#14100a",
+  "logo": ""
+ },
+ "subs": {
+  "line_px": 92,
+  "max_lines": 2,
+  "max_chars": 20,
+  "max_cue_s": 2.4,
+  "outline": 6,
+  "box": false,
+  "word_hl": true,
+  "upper": false
+ },
+ "layouts": {
+  "host": {
+   "title": "Ведущий",
+   "zoom": 1.0,
+   "eye_y": 740,
+   "subs": {
+    "anchor": "bottom",
+    "y": 1600,
+    "x": 505,
+    "box": false
+   }
+  },
+  "close": {
+   "title": "Ведущий крупно",
+   "zoom": 1.24,
+   "eye_y": 700,
+   "subs": {
+    "anchor": "bottom",
+    "y": 1600,
+    "x": 505,
+    "box": false
+   }
+  },
+  "split": {
+   "title": "Сплит",
+   "insert": {
+    "y": 250,
+    "h": 760,
+    "fit": "width"
+   },
+   "host": {
+    "face_y": [
+     1060,
+     1330
+    ]
+   },
+   "subs": {
+    "anchor": "center",
+    "y": 1010,
+    "box": false
+   }
+  },
+  "window": {
+   "title": "Сцена + окно ведущего",
+   "insert": {
+    "fit": "native"
+   },
+   "window": {
+    "x": 70,
+    "y": 1040,
+    "d": 340,
+    "ring": 10
+   },
+   "subs": {
+    "anchor": "bottom",
+    "y": 1600,
+    "x": 505,
+    "ink": "#211f1a",
+    "hilite": "#b8711f",
+    "edge": "#fffaf0",
+    "box": false
+   }
+  },
+  "voice": {
+   "title": "Сцена + голос",
+   "insert": {
+    "fit": "native"
+   },
+   "max_s": 60,
+   "subs": {
+    "anchor": "bottom",
+    "y": 1600,
+    "x": 505,
+    "ink": "#211f1a",
+    "hilite": "#b8711f",
+    "edge": "#fffaf0",
+    "box": false
+   }
+  },
+  "card": {
+   "title": "Экран Студии",
+   "insert": {
+    "fit": "native"
+   },
+   "window": null,
+   "subs": {
+    "anchor": "bottom",
+    "y": 1600,
+    "x": 505,
+    "box": false,
+    "ink": "#FFFFFF",
+    "hilite": "#FFB547",
+    "edge": "#14100a"
+   }
+  }
+ },
+ "plates": {
+  "story_s": 2.6,
+  "story_y": 300,
+  "counter": false,
+  "logo": false,
+  "chip": false,
+  "source_prefix": "",
+  "style": "dark",
+  "rotate": [
+   "dark"
+  ]
+ },
+ "cards": {
+  "theme": "dark"
+ },
+ "transitions": {
+  "insert_in": "cut",
+  "d": 0.2
+ },
+ "intro": {
+  "style": "none"
+ },
+ "rules": {
+  "min_shot_s": 1.2,
+  "max_shot_s": 6.5,
+  "max_same_s": 9.0,
+  "max_foreign_video_s": 60.0,
+  "min_host_share": 0.0,
+  "foreign_db": -20,
+  "lufs": -14,
+  "target_s": 45,
+  "tolerance_s": 600,
+  "max_total_s": 3600
+ }
+}
