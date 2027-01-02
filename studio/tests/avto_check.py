@@ -344,6 +344,48 @@ A.reply('threads:av-0', 'Могу. Чем занимаешься?')
 A.done_with('facebook:av-1')
 check(posted == [('Могу. Чем занимаешься?', 'av-0')] and [x['key'] for x in A.hot()['items']] == ['youtube:av-2'], 'ответ уходит под тот же комментарий, отвеченное и убранное исчезают', (posted, A.hot()))
 
+# вопросы под ответами Алекса в чужих ветках Threads
+now_, calls = '2099-01-01T10:00:00+0000', []
+TH = {'me/threads': [{'id': 'root-moy', 'timestamp': now_}],
+      'me/replies': [{'id': 'm1', 'text': 'Сделал себе студию', 'timestamp': now_, 'has_replies': True, 'root_post': {'id': 'chuzhoy'}, 'replied_to': {'id': 'chuzhoy'}},
+                     {'id': 'm2', 'text': 'Вторая часть новости', 'timestamp': now_, 'has_replies': True, 'root_post': {'id': 'root-moy'}, 'replied_to': {'id': 'root-moy'}},
+                     {'id': 'm3', 'text': 'Отвечаю', 'timestamp': now_, 'has_replies': False, 'root_post': {'id': 'chuzhoy'}, 'replied_to': {'id': 'q2'}},
+                     {'id': 'm4', 'text': 'Старый ответ', 'timestamp': '2020-01-01T10:00:00+0000', 'has_replies': True, 'root_post': {'id': 'chuzhoy'}, 'replied_to': {'id': 'chuzhoy'}}],
+      'm1/replies': [{'id': 'q%d' % i, 'text': t_, 'username': u_, 'timestamp': now_, 'permalink': 'https://threads/q%d' % i} for i, (t_, u_) in enumerate([('Можно приобрести?', 'anna'), ('И для чего тебе он?', 'oleg'), ('Мне такое надо', 'otvechen'), ('Круто', 'ira'), ('Хочу', 'Gnosis')])],
+      'm2/replies': [{'id': 'n1', 'text': 'Сколько стоит?', 'username': 'zritel', 'timestamp': now_}]}
+
+
+def th_call(method, url, params=None, **k):
+    calls.append(url.split('/v1.0/')[1])
+    if TH.get('down'):
+        raise meta.MetaError('Threads лежит')
+    return {'data': TH[calls[-1]]}
+
+
+meta._call = th_call
+meta.conn = lambda k, d=None, ws='main': {'enc': 'x', 'user_id': '1', 'username': 'gnosis'}
+told = lambda: [x for x in notes if 'под твоими ответами' in x]  # noqa: E731
+A.asks()
+h = {x['key']: x for x in A.hot()['items']}
+check(set(h) == {'threads:q0', 'threads:q1', 'youtube:av-2'} and h['threads:q0']['answer'] == A.ANSWERS['price'] and h['threads:q0']['under'] == 'Сделал себе студию' and h['threads:q1']['answer'] == '' and h['threads:q0']['url'],
+      'спрашивают под ответом Алекса в чужой ветке — в списке; отвеченный, похвала, свои и новости — нет', h)
+check(calls.count('me/replies') == 1 and 'm2/replies' not in calls and 'm4/replies' not in calls, 'один аккаунт — один проход, свои новости и старое не читаем', calls)
+check(len(told()) == 1 and 'новых: 2' in told()[0] and '@anna' in told()[0], 'одно сообщение обо всех новых', told())
+A.asks()
+TH['down'] = True
+A.asks()
+check(len(told()) == 1 and {x['key'] for x in A.hot()['items']} == set(h) and 'лежит' in db.get_setting('avto:asks', {})['err'], 'второй раз не пишем; Threads не ответил — список остаётся')
+try:
+    A.reply('threads:q0', 'Могу')
+    check(False, 'в чужую ветку Студия сама не пишет')
+except A.AvtoError as e:
+    check('Скопировать' in str(e) and len(posted) == 1, 'в чужую ветку Студия сама не пишет — говорит, как ответить')
+A.done_with('threads:q0')
+check({x['key'] for x in A.hot()['items']} == {'threads:q1', 'youtube:av-2'}, 'убранный вопрос из чужой ветки исчезает')
+n_ = len(calls)
+A._asks_due('main')
+check(len(calls) == n_, 'чаще раза в полчаса Threads не спрашиваем')
+
 # ---------- уборка ----------
 db.x("UPDATE k_episodes SET updated_at = now() - interval '30 hours' WHERE id = ANY(%s)", ([r['id'], r5['id']],))
 A._tidy('main')
@@ -353,6 +395,7 @@ check(len(did('/avto/tidy')) == 2, 'второй раз не убираем')
 
 db.x("DELETE FROM k_episodes WHERE id = 'av-news' OR mode = 'arec'")
 db.x("DELETE FROM studio_comments WHERE id LIKE 'av-%%'")
+db.x("DELETE FROM studio_settings WHERE key IN ('avto:asks', 'avto:hot')")
 print('\n' + ('ВСЁ ОК' if not fails else 'ОШИБОК: %d' % fails))
 db.close()
 sys.exit(1 if fails else 0)

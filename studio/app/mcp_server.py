@@ -618,8 +618,8 @@ def _avto_do(a: str, episode_id: str = '', data: str = '', wide: bool = False) -
             return avto.check(data.strip(), wide)
         if a == 'redo':
             return avto.redo(episode_id.strip(), actor='claude-mcp')
-        v = avto.view()
-        return {k: v[k] for k in ('on', 'ready', 'folder', 'folder_url', 'to', 'yt_private', 'clips')} | {'episodes': v['episodes'][:12], 'hot': len(v['hot']['items']), 'topics': [[t['id'], t['status'], t['title']] for t in v['topics']]}
+        v, q = avto.view(), db.get_setting('avto:asks', {}) or {}
+        return {k: v[k] for k in ('on', 'ready', 'folder', 'folder_url', 'to', 'yt_private', 'clips')} | {'episodes': v['episodes'][:12], 'hot': len(v['hot']['items']), 'threads_asks': {'n': len(q.get('items') or {}), 'mine': q.get('mine'), 'err': q.get('err'), 'ts': q.get('ts')}, 'topics': [[t['id'], t['status'], t['title']] for t in v['topics']]}
     except (ValueError, LookupError, RuntimeError) as e:
         return {'error': str(e)[:400]}
 

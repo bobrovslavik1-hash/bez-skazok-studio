@@ -491,6 +491,7 @@ def tick(ws: str = config.WORKSPACE, call=None) -> None:
     except (httpx.HTTPError, RuntimeError) as e:      # сервер монтажа обновляется — папку посмотрим через минуту
         log.info('«Автоматизация»: папка не открылась: %s', e)
     _tidy(ws)
+    _asks_due(ws)
 
 
 def _again(r: dict, ws: str) -> None:
@@ -728,11 +729,82 @@ def _answer(t: str) -> str:
     return ANSWERS['price' if re.search(r'сколько|цена|стоит|поч[её]м|прайс|купить|приобр|заказ', t, re.I) else 'how' if re.search(r'\bкак\b|расскаж|научи|подел|что за', t, re.I) else 'want']
 
 
+ASKS = {'every_s': 1800, 'days': 14, 'mine': 25, 'told_s': 3 * 3600}
+
+
+def _th_list(path: str, fields: str, token: str, since: dt.datetime, pages: int = 3) -> list:
+    """Список из Threads, новые сверху, не старше since."""
+    from . import comments
+    from . import meta as M
+    out, after = [], None
+    for _ in range(pages):
+        r = M._call('GET', M.THREADS + '/v1.0/' + path, {'fields': fields, 'limit': 100, 'access_token': token, **({'after': after} if after else {})})
+        xs = [x for x in r.get('data') or [] if x.get('id')]
+        ok = [x for x in xs if (comments._ts(x.get('timestamp')) or since) >= since]
+        out += ok
+        pg = r.get('paging') or {}
+        after = (pg.get('cursors') or {}).get('after') if pg.get('next') else None
+        if not after or len(ok) < len(xs):
+            break
+    return out
+
+
+def asks(ws: str = config.WORKSPACE) -> dict:
+    """Кто спрашивает под ответами Алекса в ЧУЖИХ ветках Threads: комментарий увидели 9,8 тыс. человек, спросили двенадцать, а под роликами их нет.
+    Аккаунты — «Автоматизации» и новостей. Только читаем: отвечает Алекс сам в Threads, отвеченный уходит из списка. Не открылось — прошлый список остаётся."""
+    from . import comments, vault
+    from . import meta as M
+    old, since = db.get_setting('avto:asks', {}, ws) or {}, _now() - dt.timedelta(days=ASKS['days'])
+    out, errs, seen, mine_n = {}, [], set(), 0
+    for did in (DIR, M.MAIN_DIR):
+        try:
+            th = M.conn('threads', did, ws)
+            token, me = (vault.unseal(th['enc']) if th.get('enc') else ''), str(th.get('username') or '').lower()
+            if not token or me in seen:
+                continue
+            seen.add(me)
+            own = {str(x['id']) for x in _th_list('me/threads', 'id,timestamp', token, since - dt.timedelta(days=2))}
+            mine = _th_list('me/replies', 'id,text,timestamp,has_replies,root_post{id},replied_to{id}', token, since)
+            done = {str((x.get('replied_to') or {}).get('id') or '') for x in mine}
+            under = [x for x in mine if (x.get('root_post') or {}).get('id') and str(x['root_post']['id']) not in own]      # свои цепочки новостей — не здесь: их комментарии собирает comments.py
+            mine_n += len(under)
+            for m in [x for x in under if x.get('has_replies')][:ASKS['mine']]:
+                for c in _th_list(f"{m['id']}/replies", 'id,text,username,timestamp,permalink', token, since):
+                    t, who = re.sub(r'\s+', ' ', str(c.get('text') or '')).strip(), str(c.get('username') or '')
+                    if t and who.lower() != me and str(c['id']) not in done and (WANT.search(t) or '?' in t):
+                        at = comments._ts(c.get('timestamp'))
+                        out['threads:%s' % c['id']] = {'author': who, 'text': t[:500], 'at': at.astimezone(dt.timezone.utc).isoformat() if at else '', 'url': str(c.get('permalink') or ''),
+                                                       'under': re.sub(r'\s+', ' ', str(m.get('text') or '')).strip()[:90], 'dir': did}
+        except Exception as e:   # noqa — Threads не ответил или нет права: остальное работает
+            errs.append(str(e)[:200])
+            out.update({k: v for k, v in (old.get('items') or {}).items() if v.get('dir') == did})
+    out = dict(sorted(out.items(), key=lambda q: q[1]['at'], reverse=True)[:60])
+    told, gone = old.get('told') or [], db.get_setting('avto:hot', {}, ws) or {}
+    fresh, told_at = [k for k in out if k not in told and k not in gone], float(old.get('told_at') or 0)
+    if fresh and time.time() - told_at > ASKS['told_s']:
+        a = out[fresh[0]]
+        db.notify('💬 В Threads спрашивают под твоими ответами, новых: %d.\n@%s: «%s»\nСтудия → «Автоматизация» → «Хотят такую же»: там ответ к каждому.' % (len(fresh), a['author'], a['text'][:150]), 'meta', ws)
+        told, told_at = (fresh + told)[:300], time.time()
+    v = {'ts': time.time(), 'items': out, 'err': '; '.join(errs)[:400], 'mine': mine_n, 'told': told, 'told_at': told_at}
+    db.set_setting('avto:asks', v, ws)
+    return v
+
+
+def _asks_due(ws: str) -> None:
+    try:
+        if on(ws) and time.time() - float((db.get_setting('avto:asks', {}, ws) or {}).get('ts') or 0) > ASKS['every_s']:
+            asks(ws)
+    except Exception as e:   # noqa — вопросы из Threads не должны мешать роликам
+        log.warning('«Автоматизация»: вопросы из Threads: %s', e)
+
+
 def hot(ws: str = config.WORKSPACE) -> dict:
-    """Комментарии под роликами «Автоматизации», где просят, спрашивают цену или как сделано. Отвеченные и убранные — не показываем."""
-    if not db.table_exists('studio_comments'):
-        return {'items': [], 'all': 0}
+    """Кто просит, спрашивает цену или как сделано: под роликами «Автоматизации» и под ответами Алекса в Threads (asks). Отвеченные и убранные — не показываем."""
     gone = db.get_setting('avto:hot', {}, ws) or {}
+    th = [{'key': k, 'platform': 'threads', 'author': a['author'], 'text': a['text'], 'at': a['at'] or None, 'title': '', 'under': a['under'], 'answer': _answer(a['text']) if WANT.search(a['text']) else '',
+           'url': a['url'], 'can': False} for k, a in ((db.get_setting('avto:asks', {}, ws) or {}).get('items') or {}).items() if k not in gone]
+    if not db.table_exists('studio_comments'):
+        return {'items': th, 'all': len(th)}
     rows = db.q("""SELECT c.platform, c.id, c.episode_id, c.author, c.text, c.at, c.likes, c.replies, coalesce(e.script->>'title', e.id) AS title, e.meta->>'threads_url' AS th_url, e.meta->>'fb_url' AS fb_url, e.youtube_id
                    FROM studio_comments c JOIN k_episodes e ON e.id = c.episode_id WHERE c.workspace_id = %s AND e.direction_id = %s AND NOT c.own AND coalesce(c.tone, '') <> 'spam'
                    AND c.created_at > now() - interval '45 days' ORDER BY c.at DESC NULLS LAST LIMIT 400""", (ws, DIR))
@@ -743,7 +815,7 @@ def hot(ws: str = config.WORKSPACE) -> dict:
             out.append({'key': k, 'platform': r['platform'], 'author': r['author'], 'text': (r['text'] or '')[:500], 'at': r['at'].isoformat() if r['at'] else None, 'title': r['title'], 'answer': _answer(r['text'] or ''),
                         'url': {'threads': r['th_url'], 'facebook': r['fb_url'], 'youtube': ('https://youtu.be/%s?lc=%s' % (r['youtube_id'], r['id'])) if r['youtube_id'] else ''}.get(r['platform']) or '',
                         'can': r['platform'] in ('threads', 'facebook')})
-    return {'items': out[:60], 'all': len(rows)}
+    return {'items': (th + out)[:80], 'all': len(rows) + len(th)}
 
 
 def reply(key: str, text: str, actor: str = 'owner', ws: str = config.WORKSPACE) -> dict:
@@ -754,6 +826,8 @@ def reply(key: str, text: str, actor: str = 'owner', ws: str = config.WORKSPACE)
     text = str(text or '').strip()[:480]
     if not text:
         raise AvtoError('Пустой ответ')
+    if str(key) in ((db.get_setting('avto:asks', {}, ws) or {}).get('items') or {}):
+        raise AvtoError('В чужой ветке Threads ответь сам: «Скопировать», потом «Открыть»')
     if not db.q1('SELECT 1 AS x FROM studio_comments WHERE workspace_id = %s AND platform = %s AND id = %s', (ws, plat, cid)):
         raise LookupError('Нет такого комментария')
     if plat == 'threads':

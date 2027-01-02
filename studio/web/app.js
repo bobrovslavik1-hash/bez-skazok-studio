@@ -3939,9 +3939,9 @@
   }
   function avWant(d) {
     const xs = d.hot.items || [], pl = { threads: 'Threads', facebook: 'Facebook', youtube: 'YouTube' };
-    if (!xs.length) return `<div class="sh-today av"><section class="card"><div class="empty"><b>Пока никто не просит</b>Здесь появятся комментарии под роликами «Автоматизации», где пишут «хочу такую же», спрашивают цену или «как ты это сделал». Ответ будет готов — останется нажать.${d.hot.all ? ` Всего комментариев: ${d.hot.all}.` : ''}</div></section></div>`;
+    if (!xs.length) return `<div class="sh-today av"><section class="card"><div class="empty"><b>Пока никто не просит</b>Здесь появятся те, кто под роликами «Автоматизации» и под твоими ответами в Threads пишет «хочу такую же», спрашивает цену или «как ты это сделал». Ответ будет готов.${d.hot.all ? ` Всего комментариев: ${d.hot.all}.` : ''}</div></section></div>`;
     return `<div class="sh-today av">${xs.map(x => `<section class="card av-hot" data-key="${esc(x.key)}"><div class="card-b"><div class="sh-now-h"><b>${esc(x.author || 'Без имени')}</b><span class="faint">${esc(pl[x.platform] || x.platform)}${x.at ? ' · ' + esc(dt(x.at)) : ''}</span></div>
-      <blockquote>${esc(x.text)}</blockquote><div class="faint">Под роликом «${esc(x.title)}»</div><textarea class="input area" rows="4" aria-label="Ответ">${esc(x.answer)}</textarea>
+      <blockquote>${esc(x.text)}</blockquote><div class="faint">${x.under ? `Под твоим ответом «${esc(x.under)}»` : `Под роликом «${esc(x.title)}»`}</div><textarea class="input area" rows="4" aria-label="Ответ" placeholder="Ответь своими словами">${esc(x.answer)}</textarea>
       <div class="actions">${x.can ? `<button class="btn primary" data-avreply>Ответить</button>` : ''}<button class="btn" data-avcopy>Скопировать</button>${x.url ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener">Открыть</a>` : ''}<button class="btn" data-avhide>Убрать</button></div></div></section>`).join('')}</div>`;
   }
   function avPosts(d) {
