@@ -185,6 +185,14 @@ try {
         }
         shortsNote += '\n✂️ Первый шортс — о главной новости дня' + (s.shorts[0].main_auto ? ' (кусок выбрал сам: в сценарии его не было)' : '') + '. Тест на 20 выпусков';
       }
+      // 02.01.27 (задача 101): первый абзац нового начала кончается обещанием («Смотрим, куда пришёлся удар и что ответил Киев»), и нарезка о главной новости обрывалась на нём. Из шортсов
+      // в длинный не переходят (переходов ноль) — обещанного зритель не увидит. Заканчиваем фразой раньше: там обычно вопрос
+      const sh = s.shorts[0], a = fast && sh && sh.main && !(Number(sh.opinion_of) >= 1) ? seek(nw(sh.start_anchor), 0) : -1, B = a >= 0 ? nw(sh.end_anchor) : [], p = B.length ? seek(B, a) : -1;
+      if (p >= 0) {
+        const e = p + B.length - 1; let st = e; while (st > a && !isEnd(st - 1)) st--;
+        const say = flat.slice(st, st + 4).join(' ').replace(/^((а|и|ну|сейчас|теперь|поэтому) )+/, '');
+        if (st - a >= 28 && /^(смотрим|посмотрим|разберем|разбираем|разложу|разложим|давайте|расскажу|покажу|объясню|дальше)/.test(say)) { sh.end_anchor = verb(Math.max(a, st - 6), st - 1); sh.end_promise = true; }
+      }
     } catch (e) { s.shorts = was; shortsNote = noteWas; }
   }
 } catch (e) { shortsNote = ''; }
