@@ -43,6 +43,7 @@ sc, at = M.marks({'segments': [{'heading': '', 'text': 'Раз два. [1] Во�
 check(sc['segments'][0]['text'] == 'Раз два. Вот моя кнопка здесь. Дальше ещё три слова.' and at == {'1': [2, 5], '2': [7, 8]}, 'метки и пометки в речь не попадают, место вставки — точное', (sc, at))
 w = M.words_of([{'text': 'Youтubе', 'start': 0, 'end': 400}, {'text': 'Т', 'start': 500, 'end': 560}, {'text': 'ут', 'start': 900, 'end': 1100, 'cont': True}, {'text': 'клод', 'start': 1200, 'end': 1500}], {'клод': 'Claude'})
 check([x[2] for x in w] == ['YouTube', 'Тут', 'Claude'], 'бренды — буквами бренда, разорванное слово — одно, поправки Студии применяются', w)
+check([M.brand(x) for x in ('Yтуbe', 'Yoтуbe', 'Youтубе', 'Телеgram', 'facebook', 'Инстаgram', 'монтаж', 'Кот')] == ['YouTube', 'YouTube', 'YouTube', 'Telegram', 'Facebook', 'Instagram', None, None], 'смешанные буквы распознавателя — снова названия, русские слова не тронуты', [M.brand(x) for x in ('Yтуbe', 'Yoтуbe', 'Youтубе', 'Телеgram', 'facebook', 'Инстаgram', 'монтаж', 'Кот')])
 check(M.find(say('Нажал кнопку опубликовать'), 'кнопк опубликов') == (1, 2) and M.find(say('раз два'), 'три') is None, 'слова находятся в любом падеже')
 
 # ---------- вставки по словам ----------

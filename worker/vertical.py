@@ -1482,8 +1482,8 @@ def seg_cmd(seg, ctx, L, out, enc=None):
         oi, idx = idx, idx + 1
         fade = ''
         if ov.get('fade'):   # плашка сюжета: появляется и уходит растворением 0,2 с
-            fade += f",fade=t=in:st={ov['a']:.3f}:d=0.2:alpha=1" if ov['a'] >= 0 else ''
-            fade += f",fade=t=out:st={max(0.0, ov['b'] - 0.2):.3f}:d=0.2:alpha=1" if ov['b'] < L else ''
+            fade += f",fade=t=in:st={ov['a']:.3f}:d=0.2:alpha=1" if ov['a'] >= 0 and ov['fade'] != 'out' else ''
+            fade += f",fade=t=out:st={max(0.0, ov['b'] - 0.2):.3f}:d=0.2:alpha=1" if ov['b'] < L and ov['fade'] != 'in' else ''
         en = f":enable='between(t,{max(0.0, ov['a']):.3f},{min(L, ov['b']):.3f})'"
         ox = ov['x']
         if ov.get('slide'):   # заставка overlay: въезд слева за 0,3 с (плавно), потом стоит
@@ -1614,10 +1614,10 @@ def overlays_fn(plan, preset, assets, plates_on=True):
     def in_plate(t):
         return t < i_end or any(s['t0'] - 1e-6 <= t < s['t0'] + story_s for s in plated)
 
-    tops = plan.get('tops') or []      # 02.01 (задача 102): готовые надписи поверх кадра — {png, t0, t1, x, y, fade, slide} в секундах ролика
+    tops = plan.get('tops') or []      # 02.01 (задача 102): готовые надписи поверх кадра — {png, t0, t1, x, y, fade (True, 'in', 'out'), slide} в секундах ролика
 
     def over(t0, L):
-        return [{'png': o['png'], 'x': int(o.get('x') or 0), 'y': int(o.get('y') or 0), 'a': float(o['t0']) - t0, 'b': float(o['t1']) - t0, 'fade': bool(o.get('fade')),
+        return [{'png': o['png'], 'x': int(o.get('x') or 0), 'y': int(o.get('y') or 0), 'a': float(o['t0']) - t0, 'b': float(o['t1']) - t0, 'fade': o.get('fade') or False,
                  'slide': bool(o.get('slide')) and float(o['t0']) >= t0 - 1e-6} for o in tops if float(o['t1']) > t0 + 1e-6 and float(o['t0']) < t0 + L - 1e-6]
 
     def fn(seg, L):

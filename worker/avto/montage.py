@@ -13,6 +13,7 @@
   • 9:16 и 16:9 — по тому, как держали телефон.
 Ничего из этого не вышло — ролик соберётся проще: без второго ракурса, без вставки, без надписи; причина — в notes."""
 import asyncio
+import difflib
 import json
 import os
 import re
@@ -30,7 +31,6 @@ PAUSE_CUT, PAUSE_KEEP = 0.36, 0.08       # короткому ролику па�
 INS_MIN, INS_MAX = 2.2, 8.0              # вставка: короче не разглядеть, длиннее — уже не говорящая голова
 SHARE = 0.58                             # вставки — не больше этой доли ролика (лицо держит доверие), если лицо вообще есть
 HOOK_S, CTA_S = 2.8, 4.0
-LAYOUT = {'ekran': 'card'}               # под экраном Студии субтитры — на тёмной подложке, под сценами — тёмные по светлому
 
 
 # ---------- мелочи ----------
@@ -319,6 +319,9 @@ def from_script(script, at, words, V, base):
         if not x:
             continue
         x = dict(base.get(x.get('base')) or {}, **{q: v for q, v in x.items() if v is not None})
+        if not x.get('scene'):
+            fails.append({'marker': k, 'why': 'в базе нет вставки «%s»' % x.get('base')})
+            continue
         i0 = next((good[t] for t in range(t0, min(len(toks), t0 + 6)) if t in good), None)
         if i0 is None:
             fails.append({'marker': k, 'why': 'эти слова не прозвучали'})
@@ -347,6 +350,9 @@ def from_plan(plan, words, base):
             fails.append({'marker': str(n + 1), 'why': 'нет слов «%s»' % str(x.get('from'))[:40]})
             continue
         x = dict(base.get(x.get('base')) or {}, **{k: v for k, v in x.items() if v is not None})
+        if not x.get('scene'):
+            fails.append({'marker': str(n + 1), 'why': 'в базе нет вставки «%s»' % x.get('base')})
+            continue
         a = float(words[q[0]][0]) - .06
         r = find(words, x.get('to') or '', q[0]) if x.get('to') else None
         b = float(words[r[1]][1]) + .12 if r and float(words[r[1]][1]) - a <= INS_MAX else _end(words, q[1], a + max(INS_MIN, float(x.get('s') or 3.2) - .6), a + INS_MAX)
@@ -455,15 +461,26 @@ def shots(total, words, bounds, ins, cam2, hook, last, face, wide):
                 segs.append({'t0': t0, 't1': t1, 'layout': lay if face else 'host', 'cam': cam if face else 1})
         if i // 2 < len(ins):
             x = ins[i // 2]
-            segs.append({'t0': x['a'], 't1': x['b'], 'layout': 'window' if x.get('bubble') and face and x.get('scene') != 'ekran' else LAYOUT.get(x.get('scene'), 'voice'),
+            segs.append({'t0': x['a'], 't1': x['b'], 'layout': 'window' if x.get('bubble') and face and x.get('scene') != 'ekran' else 'voice',
                          'window': bool(x.get('bubble') and face), 'insert': {'path': x['path'], 'kind': 'video', 'own': True, 'marker': x['marker'], 'scene': x.get('scene') or 'clip', 'mute': bool(x.get('mute')),
                                                                              'audio_db': x.get('audio_db', -20), 'ss': float(x.get('ss') or 0)}, 'trans': 'cut'})
     return segs
 
 
 # ---------- всё вместе ----------
-LOOK = dict(zip('теоарснухкмвби', 'teoapchyxkmbbu'))
 BRAND = {x.lower(): x for x in ('YouTube', 'Facebook', 'Instagram', 'Threads', 'Telegram', 'Claude', 'TikTok', 'ChatGPT', 'Google', 'iPhone', 'Meta', 'WhatsApp')}
+SOUND = dict(zip('абвгдезийклмнопрстуфхыэ', 'abvgdeziiklmnoprstufhie'), ё='e', ю='u', ч='ch', ш='sh')      # как слышится — латиницей
+
+
+def brand(core):
+    """Распознаватель мешает буквы: «Yтуbe», «Телеgram» → YouTube, Telegram. Чисто русские слова не трогаем."""
+    if not re.search(r'[a-z]', core, re.I):
+        return None
+    if not re.search(r'[а-яё]', core, re.I):
+        return BRAND.get(core.lower())
+    lat = ''.join(SOUND.get(c, c) for c in core.lower())
+    q, name = max((difflib.SequenceMatcher(None, lat, k).ratio(), v) for k, v in BRAND.items())
+    return name if q >= .72 else None
 
 
 def words_of(tr, fix=None):
@@ -480,9 +497,7 @@ def words_of(tr, fix=None):
     for w in ws:
         core = re.sub(r'^\W+|\W+$', '', w[2])
         new = fix.get(norm(core))
-        if new is None and re.search(r'[a-z]', core, re.I):
-            lat = ''.join(LOOK.get(c, c) for c in core.lower())
-            new = BRAND.get(lat)
+        new = brand(core) if new is None else new
         if new:
             w[2] = w[2].replace(core, new)
     return ws
@@ -582,7 +597,9 @@ def build(job, work, out, run, words_fn, vf=lambda p: '', step=lambda pct, label
     i_last = (sents[-2] + 1 if len(sents) > 1 and sents[-1] >= len(words) - 1 else sents[-1] + 1 if sents and sents[-1] < len(words) - 1 else max(0, len(words) - 8))
     last = max(total * .55, min(float(words[min(i_last, len(words) - 1)][0]) - .05, total - 1.6), total - 7.0)
     hook_l = [str(x) for x in ((job.get('hook') or script.get('hook') or [])) if str(x).strip()][:3]
-    hook = min(HOOK_S, total * .2) if face else min(1.2, total * .1)
+    hook = min(HOOK_S if face else 2.2, total * .2)
+    if not face:      # показывать в конце нечего — вставки идут почти до вопроса
+        last = max(last, total - CTA_S)
     ins, fails = [], []
     if not free and at:
         ins, fails = from_script(script, at, words, V, base)
@@ -625,11 +642,11 @@ def build(job, work, out, run, words_fn, vf=lambda p: '', step=lambda pct, label
         if hook_l:
             png = os.path.join(work, 'hook.png')
             r = run(lambda br: shoot.label(br, hook_l, png, spec_wh, 'hook'))
-            tops.append({'png': png, 't0': 0.0, 't1': min(max(hook, 2.2), first, total - .5), 'x': r[0], 'y': off_face(V, face, r, preset['layouts']['host']), 'fade': True})
+            tops.append({'png': png, 't0': 0.0, 't1': min(max(hook, 2.2), first, total - .5), 'x': r[0], 'y': off_face(V, face, r, preset['layouts']['host']), 'fade': 'out'})      # с первого же кадра: по нему ролик выбирают в ленте
         if cta:
             png = os.path.join(work, 'cta.png')
             r = run(lambda br: shoot.label(br, [cta], png, spec_wh, 'cta'))
-            tops.append({'png': png, 't0': max(last, total - CTA_S), 't1': total, 'x': r[0], 'y': r[1], 'fade': True, 'slide': True})
+            tops.append({'png': png, 't0': max(last, total - CTA_S), 't1': total + 1, 'x': r[0], 'y': r[1], 'fade': 'in', 'slide': True})      # висит до последнего кадра
     except Exception as e:  # noqa
         notes.append('надпись не вышла: ' + str(e)[:160])
     segs = shots(total, words, bounds, ins, cam2, hook, last, bool(face), wide)
