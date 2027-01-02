@@ -109,6 +109,13 @@ check(pulse(sofia(21, 17, 3)) == 1 and 'не опубликован' in outbox()
 check(pulse(sofia(21, 17, 30)) == 0 and len(outbox()) == 1, 'и только один раз')
 clean()
 
+# ---------- 28.12 превью стало готово в 17:19, а «не опубликован» пришло в 17:20: человек его ещё не посмотрел ----------
+ep('s28', 'sources', 'used', sofia(28, 13, 0), title='Сценарий 28')
+ep('r28', 'rec', 'preview_ready', sofia(28, 16, 34), meta={'script_id': P + 's28', 'timeline': [{'s': 'preview_ready', 'at': sofia(28, 17, 19).isoformat()}]})
+check(pulse(sofia(28, 17, 20)) == 0 and pulse(sofia(28, 18, 0)) == 0 and outbox() == [], 'превью только что готово — не торопим')
+check(pulse(sofia(28, 18, 5)) == 1 and 'готово с 17:19' in outbox()[0], 'через 45 минут всё ещё не опубликовано — одно напоминание', outbox())
+clean()
+
 # ---------- опубликовано до 17:00 — тишина ----------
 ep('s22', 'sources', 'used', sofia(22, 13, 0))
 ep('r22', 'rec', 'published', sofia(22, 15, 0), meta={'script_id': P + 's22'})

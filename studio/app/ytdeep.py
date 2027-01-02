@@ -360,6 +360,7 @@ def detail(eid: str, ws: str = config.WORKSPACE, main_video: str = '') -> dict |
         vids[r['video_id']] = vids.get(r['video_id'], 0) + 1
     if not vids:
         return None
+    main_video = main_video or video_of(eid, ws)
     vid = main_video if main_video in vids else max(vids, key=vids.get)
     return _detail(eid, [r for r in rows if r['video_id'] == vid])
 
@@ -372,10 +373,21 @@ def hotspots(eid: str, ws: str = config.WORKSPACE, main_video: str = '') -> list
     return sorted((h for k in ('drops', 'rises', 'stopped', 'started') for h in hs.get(k) or []), key=lambda h: h.get('sec') or 0)
 
 
+def video_of(eid: str, ws: str = config.WORKSPACE) -> str:
+    """Сам выпуск на YouTube (не нарезка): из архива статистики, иначе из выпуска. Не знаем — пусто."""
+    for table, sql, args in (('studio_stats_eps', "SELECT dests->'youtube'->>'id' AS v FROM studio_stats_eps WHERE workspace_id = %s AND episode_id = %s", (ws, eid)),
+                             ('k_episodes', "SELECT coalesce(nullif(meta->>'yt_main', ''), youtube_id) AS v FROM k_episodes WHERE id = %s", (eid,))):
+        v = (db.q1(sql, args) or {}).get('v') if db.table_exists(table) else ''
+        if v:
+            return v
+    return ''
+
+
 def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video: str = '', plus: bool = False) -> dict:
     """Всё «глубокое» по выпуску: CTR (всего и за первую неделю), удержание (точки, где уходят), трафик, снимки на 1/7/30 день, метки.
     full — для страницы «YouTube подробно»: кривая удержания целиком и все источники трафика. main_video — id самого выпуска на
-    YouTube (иначе главный — ролик с большим числом показов: шортсы бывают «громче»)."""
+    YouTube; пусто — найдём сами (02.01.27: без него главным становился ролик с большим числом показов, и у выпуска 23.12 это была нарезка)."""
+    main_video = main_video or video_of(eid, ws)
     rows = db.q('SELECT video_id, kind, day, data FROM studio_stats_yt WHERE workspace_id = %s AND episode_id = %s ORDER BY day',
                 (ws, eid)) if db.table_exists('studio_stats_yt') else []
     pub = _pub_day(eid, ws)
@@ -383,9 +395,8 @@ def summary(eid: str, ws: str = config.WORKSPACE, full: bool = False, main_video
     for r in rows:   # главный ролик — тот, у которого больше всего показов/записей (шортсы — отдельно)
         main[r['video_id']] = main.get(r['video_id'], 0) + (int(r['data'].get('impressions') or 0) if r['kind'] == 'reach' else 1)
     vids = sorted(main, key=lambda v: -main[v])
-    if main_video and main_video in vids:
-        vids.remove(main_video)
-        vids.insert(0, main_video)
+    if main_video and vids:   # о самом выпуске данных ещё нет — так и будет «нет данных», а не числа нарезки
+        vids = [main_video] + [v for v in vids if v != main_video]
     out = {'published': pub.isoformat() if pub else None, 'labels': labels(eid, ws), 'snapshots': snapshots(eid, pub, ws)}
     if vids:
         top = [r for r in rows if r['video_id'] == vids[0]]

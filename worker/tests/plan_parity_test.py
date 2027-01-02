@@ -185,6 +185,12 @@ def spoil(rnd, words, script):
     for ch in sc.get('chapters') or []:
         if rnd.random() < .06:
             ch['anchor'] = rnd.choice(['', 'Итог.', ' '.join(w[2] for w in W[:3])])
+    if rnd.random() < .3 and len(sc['segments']) > 1:   # 02.01: сюжет (чаще итог) начинается теми же словами, что первая новость
+        k = rnd.choice([len(sc['segments']) - 1, rnd.randint(1, len(sc['segments']) - 1)])
+        head = ' '.join(re.sub(r'\[\d+\]', ' ', sc['segments'][0].get('text') or '').split()[:rnd.randint(2, 6)])
+        sc['segments'][k]['text'] = head + ' ' + str(sc['segments'][k].get('text') or '')
+        if len(sc.get('chapters') or []) == len(sc['segments']):
+            sc['chapters'][k]['anchor'] = ' '.join(sc['segments'][k]['text'].split()[:rnd.randint(3, 8)])
     if rnd.random() < .05:
         sc.pop(rnd.choice(['chapters', 'shorts', 'title', 'inserts']), None)
     return W, sc, SIL

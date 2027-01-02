@@ -90,6 +90,17 @@ check(rt.get('at10') and rt['at10'] > rt['at50'] > rt['at90'] and abs(rt['steepe
       'удержание: убывает, сильнее всего уходят на 30 %% (≈ %s мин)' % rt.get('steepest_min'))
 check(sm.get('traffic', {}).get('share', {}).get('RELATED_VIDEO') == 0.5, 'трафик: доли источников')
 check(set(sm.get('other_videos') or {}) == {'VIDSHORT'}, 'шортс — отдельно')
+# 02.01.27: у выпуска 23.12 нарезку показали чаще, чем сам выпуск, и история статистики брала её обложку (10,6 % вместо 2,8 %) и «удержания нет»
+db.x("INSERT INTO k_episodes (id, direction_id, mode, status, youtube_id, meta, created_at) VALUES (%s, 'news', 'rec', 'published', 'VIDLONG2', %s, '2026-12-23 13:00+00')",
+     (P + 'loud', Jsonb({'yt_shorts': {'short_1': 'VIDLOUD'}})))
+ytdeep.ingest({'kind': 'reach', 'video_id': 'VIDLOUD', 'day': '2026-12-23', 'impressions': 9000, 'ctr': 0.106})
+s2 = ytdeep.summary(P + 'loud')
+check(s2.get('video_id') == 'VIDLONG2' and s2['reach'] is None and s2['retention'] is None and set(s2['other_videos']) == {'VIDLOUD'}, 'о самом выпуске данных нет — «нет данных», а не числа нарезки: %s' % s2.get('reach'))
+ytdeep.ingest({'kind': 'reach', 'video_id': 'VIDLONG2', 'day': '2026-12-23', 'impressions': 4000, 'ctr': 0.028})
+s2 = ytdeep.summary(P + 'loud')
+check(s2['video_id'] == 'VIDLONG2' and s2['reach']['ctr'] == .028 and ytdeep.video_of(P + 'loud') == 'VIDLONG2' and ytdeep.video_of('такого-нет') == '', 'главный ролик — сам выпуск, даже если нарезку показали чаще: %s' % s2['reach'])
+db.x('DELETE FROM k_episodes WHERE id = %s', (P + 'loud',))
+db.x("DELETE FROM studio_stats_yt WHERE video_id IN ('VIDLOUD', 'VIDLONG2')")
 lb = sm.get('labels') or {}
 check(lb.get('cover_template') == 'quote' and lb.get('cover_color') == 'yellow' and lb.get('recorded_hour') == 15 and lb.get('minutes') == 17.6,
       'метки: обложка, час записи, длина: %s' % {k: lb.get(k) for k in ('cover_template', 'cover_color', 'recorded_hour', 'minutes')})

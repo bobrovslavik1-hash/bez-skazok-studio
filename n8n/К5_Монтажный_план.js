@@ -464,7 +464,11 @@ const STING = FXN('fx_stinger');
 const F40 = FXN('fx_first40');
 const segPlain = segs.map(sg => norm(String(sg.text || '').replace(/\[\d+\]/g, ' ')).join(' '));
 // сюжет по якорю — тот, что с него начинается (28.12: «The New York…» есть и внутри чужого сюжета), иначе — где эти слова есть
-const segIdxOf = (anchor) => { const a = norm(anchor).slice(0, 3).join(' '); if (!a) return -1; const i = segPlain.findIndex(x => (x + ' ').startsWith(a + ' ')); return i >= 0 ? i : segPlain.findIndex(x => x.includes(a)); };
+// 02.01.27 (задача 101): сначала самое длинное совпадение с началом сюжета, потом короче, до трёх слов. Итог начинается как первая новость («Сегодня в 23:01 по Киеву…» —
+// «Сегодня в 23:01 должно начаться…»): по трём словам он принимался за первый сюжет, и шортс о главной новости пропадал
+const segIdxOf = (anchor) => { const A = norm(anchor); if (!A.length) return -1;
+  for (let n = A.length; n >= Math.min(3, A.length); n--) { const a = A.slice(0, n).join(' ') + ' ', i = segPlain.findIndex(x => (x + ' ').startsWith(a)); if (i >= 0) return i; }
+  const a = A.slice(0, 3).join(' '); return segPlain.findIndex(x => x.includes(a)); };
 const gone = (i) => cuts.some(([a, b]) => a <= W[i].s && W[i].s < b);   // слово записи вырезано (дубль, твой вырез)
 // Тема начинается там, где ведущий начал читать вслух её заголовок (28.12, задача 96): «Фица в Кремле. Пятая встреча с Путиным. Премьер Словакии…».
 // Поиск фразы ждёт первое слово, а его расшифровка и путает («Фицо» — «Фица», NYT — «Ньют», «Одесщина» — «отдащина»): переход с названием темы
@@ -1044,13 +1048,39 @@ const spanWords = (sa, ea) => {   // сколько слов в сценарии
 const sentEnd = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (/[.!?…]$/.test(W[k].t)) return k; return p; };
 const sentStart = (p) => { for (let k = p; k < Math.min(W.length, p + 14); k++) if (k > 0 && /[.!?…]$/.test(W[k - 1].t)) return k; return p; };
 const opShorts = new Set();   // шортсы из мнения: в мета — сказанный текст (для текстов публикации)
+// 02.01.27 (задача 101): за декабрь молча пропали 7 нарезок из 57, чаще всего — мнение, которого ведущий к этому сюжету не сказал. Теперь такая нарезка собирается
+// из фактов того же сюжета (shorts_facts), а если не вышло совсем — номер и причина видны в «Превью» (shorts_missed)
+let shortsMissed = []; const shortsFacts = [], again = [];
+const putShort = (i, sh, a, bEnd, opr) => {   // слова a…bEnd → шортс; пусто — вышел, иначе почему нет
+  const gapB = a > 0 ? W[a].s - W[a - 1].e : 1000, gapA = W[bEnd + 1] ? W[bEnd + 1].s - W[bEnd].e : 1000;   // запас тишины, не залезая в соседнее слово
+  const s0 = W[a].s - Math.min(150, Math.max(0, gapB - 40)), s1 = W[bEnd].e + Math.min(350, Math.max(0, gapA - 40));
+  const ranges = keep.filter(k => (k[2] || 1) === 1).map(([x, y]) => [Math.max(x, s0), Math.min(y, s1)]).filter(([x, y]) => y - x > 150);
+  const dur = ranges.reduce((s, [x, y]) => s + (y - x), 0);
+  if (dur < 8000 || dur > 180000) return dur < 8000 ? 'короче 8 секунд' : 'длиннее 3 минут';
+  const loc = (t) => { let acc = 0; for (const [x, y] of ranges) { if (t < x) return acc; if (t <= y) return acc + (t - x); acc += y - x; } return acc; };
+  const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y) && heard(loc(w.e) - loc(w.s), w)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));
+  if (opr) opShorts.add('short_' + (i + 1));
+  shorts.push({ name: 'short_' + (i + 1), title: sh.title || ('Шортс ' + (i + 1)), ranges: ranges.map(([x, y]) => ({ in_ms: Math.round(x), out_ms: Math.round(y) })), words: sw, dur_ms: dur });
+  return '';
+};
+const shortFacts = (si) => {   // факты сюжета: от первых слов текста до мнения, следующей темы или конца фразы не позже 60-й секунды
+  if (!segStart.has(si)) return null;
+  const a = segStart.get(si), o = OPR.find(x => x.seg === si); let k = -1;
+  for (let q = si + 1; q < segs.length; q++) if (segStart.has(q) && segStart.get(q) > a) { k = q; break; }
+  let b = (o ? o.a : k >= 0 ? headline(k, segStart.get(k)) : W.length) - 1;
+  while (b > a + 8 && !(/[.!?…]$/.test(W[b].t) && W[b].e - W[a].s <= 60000)) b--;
+  if (b <= a + 8) return null;
+  const both = shorts.reduce((z, x) => z + x.ranges.reduce((y, r) => y + Math.max(0, Math.min(W[b].e, r.out_ms) - Math.max(W[a].s, r.in_ms)), 0), 0);
+  return both > (W[b].e - W[a].s) * 0.4 ? null : [a, b];   // это уже есть в другом шортсе
+};
 (Array.isArray(script.shorts) && !(dir.shorts !== undefined && dir.shorts !== null && dir.shorts !== '' && Number(dir.shorts) === 0) ? script.shorts : []).forEach((sh, i) => {   // 06.12: «Шортсов» = 0 у направления — шортсов нет
   // шортс из мнения (opinion_of — номер сюжета): весь блок мнения, от конца фактов до начала следующего сюжета;
   // хвост-связку к следующему сюжету отрезаем по концу фразы; длиннее ~3 мин — тоже по концу фразы
   const ok = Number(sh.opinion_of) >= 1 ? Math.round(Number(sh.opinion_of)) : 0;
-  if (SKIP && UNREAD.has(ok ? ok - 1 : segOfPhrase(sh.start_anchor || ''))) return;   // шортс из пропущенного сюжета
+  const lost = (why, si) => { shortsMissed.push({ n: i + 1, title: String(sh.title || ('Шортс ' + (i + 1))).slice(0, 120), why }); if (si >= 0) again.push([i, sh, si]); };   // si — сюжет, из фактов которого можно собрать вместо мнения
+  if (SKIP && UNREAD.has(ok ? ok - 1 : segOfPhrase(sh.start_anchor || ''))) return lost('его сюжет не прочитан');   // шортс из пропущенного сюжета
   const opr = ok ? OPR.find(x => x.seg === ok - 1) : null;
-  if (ok && !opr) return;
+  if (ok && !opr) return lost('мнения к этому сюжету в записи нет', ok - 1);
   let opEnd = -1;
   if (opr) {
     opEnd = opr.b - 1;
@@ -1063,18 +1093,16 @@ const opShorts = new Set();   // шортсы из мнения: в мета —
   let b = opr ? { end: opEnd } : a ? findAnchor(sh.end_anchor || '', a.p, Math.min(WS.length, Math.max(r1, a.p + n * 2))) : findAnchor(sh.end_anchor || '', r0, r1);
   if (!a && b && n) a = { p: sentStart(Math.max(r0, b.end - n)) };
   if (a && !b && n) b = { end: Math.min(W.length - 1, a.p + n) };
-  if (!a || !b || b.end <= a.p) return;
+  if (!a || !b || b.end <= a.p) return lost('его первых или последних слов в записи не нашлось');
   const bEnd = opr ? b.end : sentEnd(b.end);
-  const gapB = a.p > 0 ? W[a.p].s - W[a.p - 1].e : 1000, gapA = W[bEnd + 1] ? W[bEnd + 1].s - W[bEnd].e : 1000;   // запас тишины, не залезая в соседнее слово
-  const s0 = W[a.p].s - Math.min(150, Math.max(0, gapB - 40)), s1 = W[bEnd].e + Math.min(350, Math.max(0, gapA - 40));
-  const ranges = keep.filter(k => (k[2] || 1) === 1).map(([x, y]) => [Math.max(x, s0), Math.min(y, s1)]).filter(([x, y]) => y - x > 150);
-  const dur = ranges.reduce((s, [x, y]) => s + (y - x), 0);
-  if (dur < 8000 || dur > 180000) return;
-  const loc = (t) => { let acc = 0; for (const [x, y] of ranges) { if (t < x) return acc; if (t <= y) return acc + (t - x); acc += y - x; } return acc; };
-  const sw = W.filter(w => w.s >= s0 && w.e <= s1 && ranges.some(([x, y]) => w.s >= x && w.s <= y) && heard(loc(w.e) - loc(w.s), w)).map(w => ({ w: w.t, s: Math.round(loc(w.s)), e: Math.round(loc(w.e)) }));
-  if (opr) opShorts.add('short_' + (i + 1));
-  shorts.push({ name: 'short_' + (i + 1), title: sh.title || ('Шортс ' + (i + 1)), ranges: ranges.map(([x, y]) => ({ in_ms: Math.round(x), out_ms: Math.round(y) })), words: sw, dur_ms: dur });
+  const why = putShort(i, sh, a.p, bEnd, opr);
+  if (why) lost(why, opr && why.startsWith('короче') ? ok - 1 : -1);
 });
+for (const [i, sh, si] of again) {
+  const f = shortFacts(si);
+  if (f && !putShort(i, sh, f[0], f[1], null)) { shortsFacts.push(i + 1); shortsMissed = shortsMissed.filter(x => x.n !== i + 1); }
+}
+shorts.sort((x, y) => Number(x.name.slice(6)) - Number(y.name.slice(6)));
 // --- главы для описания YouTube ---
 const mmss = (ms) => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const chapters = [];
@@ -1129,6 +1157,8 @@ if (SALIGN) stats.script_align = SA ? { jumps: SA.jumps, found: saFound.length, 
 stats.local_asr = (() => { try { const l = tr.local_asr; if (!l) return null; return { status: l.status, model: l.model, asr_s: l.asr_s, waited_s: l.waited_s, speed_x: l.speed_x, retimed: l.retimed_n, inserted: l.inserted_n, suspect: l.suspect || null, error: l.error ? String(l.error).slice(0, 200) : null, inserted_at: (l.inserted || []).slice(0, 20).map(x => ({ at_ms: Math.round(toOut(x.at)), text: x.text, why: x.why })) }; } catch (e) { return null; } })();
 if (EAR) stats.ear = EAR.stats || null;   // 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
 if (SKIP) stats.skipped = [...UNREAD].sort((a, b) => a - b).map(i => ({ n: i + 1, title: String(segs[i].heading || '').slice(0, 120) }));   // 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков
+if (shortsMissed.length) stats.shorts_missed = shortsMissed;
+if (shortsFacts.length) stats.shorts_facts = shortsFacts;
 if (F40) stats.first40 = inserts.filter(p => p.at_ms < 40000 && !['chapter', 'stinger', 'lower', 'callout'].includes(p.kind)).length;   // 29.12: картинок в первые 40 секунд
 stats.host_fills = fills.length;   // 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
 stats.stingers = inserts.filter(p => p.kind === 'stinger').length; stats.stinger_gaps = GAPS.length;   // 05.12: сколько «Радаров» встало между темами
@@ -1136,7 +1166,7 @@ stats.repeats = repeats.map(r => ({ at_ms: Math.round(toOut(r.at)), kind: r.kind
 if (OPS.length) { stats.opinion = OPR.map(r => ({ seg: r.seg + 1, from_ms: Math.round(r.a_ms), to_ms: Math.round(r.b_ms) })); stats.opinion_missed = OPS.length - OPR.length; }
 const credits = [...new Set(ins.filter(r => inserts.some(p => p.marker === String(r.marker))).map(r => r.note).filter(Boolean))];
 const meta = { stats, chapters_text: chaptersText, credits, shorts: shorts.map(x => Object.assign({ name: x.name, title: x.title },
-  opShorts.has(x.name) ? { opinion: true, text: x.words.map(w => w.w).join(' ').slice(0, 1500) } : {})) };
+  opShorts.has(x.name) ? { opinion: true, text: x.words.map(w => w.w).join(' ').slice(0, 1500) } : shortsFacts.includes(Number(x.name.slice(6))) ? { text: x.words.map(w => w.w).join(' ').slice(0, 1500) } : {})) };
 if (PY) try {   // 22.12 сверка с планом на Python: stats.plan_py = {same, diff}; на монтаж не влияет
   const J = (o) => JSON.parse(JSON.stringify(o)), bad = [];
   const cmp = (a, b, at) => {

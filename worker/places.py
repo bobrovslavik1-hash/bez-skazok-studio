@@ -198,7 +198,10 @@ def topics(script):
     segs = script.get('segments') or []; norm = lambda t: re.sub(r'[^а-яa-z0-9 ]+', ' ', re.sub(r'\[\d+\]', ' ', str(t or '')).lower().replace('ё', 'е')).split(); T = [' '.join(norm(g.get('text'))) for g in segs]; out, prev = [], None
     heads = [(str(c.get('heading') or ''), str(c.get('anchor') or '')) for c in script.get('chapters') or [] if c.get('anchor')]
     for n, (h, a) in enumerate(heads):
-        q = ' '.join(norm(a)[:3]); si = next((i for i, t in enumerate(T) if q and q in t), -1); g = segs[si] if si >= 0 else {}; mk = set(re.findall(r'\[(\d+)\]', str(g.get('text') or '')))
+        # сюжет — тот, что начинается со слов якоря: самое длинное совпадение, потом короче (02.01.27: итог начинается как первая новость, «Сегодня в 23:01…»)
+        A = norm(a); si = next((i for k in range(len(A), min(3, len(A)) - 1, -1) for i, t in enumerate(T) if A and (t + ' ').startswith(' '.join(A[:k]) + ' ')), -1)
+        if si < 0: si = next((i for i, t in enumerate(T) if A and ' '.join(A[:3]) in t), -1)
+        g = segs[si] if si >= 0 else {}; mk = set(re.findall(r'\[(\d+)\]', str(g.get('text') or '')))
         kind = 'final' if re.match(r'\s*(итог|главное|что в итоге|вывод)', h, re.I) and n >= len(heads) - 2 else 'brief' if g.get('rubric') == 'brief' or re.match(r'\s*коротко', h, re.I) else 'topic'
         r = None if kind != 'topic' else find([h, g.get('heading')], g.get('text'), [x for x in script.get('inserts') or [] if str(x.get('marker')) in mk and x.get('kind') == 'map'], prev)
         out.append({'title': h or str(g.get('heading') or ''), 'anchor': a, 'text': T[si] if si >= 0 else '', 'kind': kind, 'place': r}); prev = (r or {}).get('label') or prev

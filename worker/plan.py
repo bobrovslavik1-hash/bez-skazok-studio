@@ -23,7 +23,7 @@ from functools import lru_cache
 
 import numpy as np
 
-VERSION = 'p6'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
+VERSION = 'p7'   # меняется вместе с правилами плана: старый готовый план (чекпоинт) тогда не подходит
 
 # ---------- мелочи языка: те же правила, что у JS (иначе план разойдётся с узлом n8n) ----------
 _WS = '\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'   # что JS считает пробелом (\s)
@@ -1107,11 +1107,17 @@ class Plan:
     # 05.12 «Радар» без паузы (fx_stinger_gap): паузы перед темой нет — на границе темы в ленту вклеивается 1,7 с (чёрное + тишина),
     # поверх — «Радар». Речь не режется и не накрывается, ролик на 1,7 с длиннее на каждом переходе. Все времена ниже — с вклейками.
     def seg_idx(self, anchor):
-        a = ' '.join(self.norm(anchor)[:3])
-        if not a:
+        A = self.norm(anchor)
+        if not A:
             return -1
-        i = next((k for k, x in enumerate(self.seg_plain) if (x + ' ').startswith(a + ' ')), -1)   # 28.12: «The New York…» есть и внутри чужого сюжета
-        return i if i >= 0 else next((k for k, x in enumerate(self.seg_plain) if a in x), -1)
+        # 02.01.27 (задача 101): сначала самое длинное совпадение с началом сюжета, потом короче, до трёх слов. Итог начинается как первая новость («Сегодня
+        # в 23:01 по Киеву…» — «Сегодня в 23:01 должно начаться…»): по трём словам он принимался за первый сюжет, и шортс о главной новости пропадал
+        for n in range(len(A), min(3, len(A)) - 1, -1):
+            a = ' '.join(A[:n]) + ' '
+            i = next((k for k, x in enumerate(self.seg_plain) if (x + ' ').startswith(a)), -1)   # 28.12: «The New York…» есть и внутри чужого сюжета
+            if i >= 0:
+                return i
+        return next((k for k, x in enumerate(self.seg_plain) if ' '.join(A[:3]) in x), -1)
 
     def gone(self, i):
         """Слово записи вырезано (дубль, твой вырез)."""
@@ -1999,6 +2005,9 @@ class Plan:
     def make_shorts(self):
         t, s, e, N, segs, norm = self.t, self.s, self.e, self.n, self.segs, self.norm
         self.shorts, self.op_shorts = [], set()   # op_shorts — шортсы из мнения: в мета — сказанный текст (для текстов публикации)
+        # 02.01.27 (задача 101): за декабрь молча пропали 7 нарезок из 57, чаще всего — мнение, которого ведущий к этому сюжету не сказал. Теперь такая нарезка
+        # собирается из фактов того же сюжета (shorts_facts), а если не вышло совсем — номер и причина видны в «Превью» (shorts_missed)
+        self.shorts_missed, self.shorts_facts = [], []
         off = self.dir.get('shorts')
         if not isinstance(self.script.get('shorts'), list) or (off is not None and off != '' and js_num(off) == 0):   # 06.12: «Шортсов» = 0 у направления — шортсов нет
             return
@@ -2027,6 +2036,53 @@ class Plan:
 
         def ends(k):
             return bool(_END.search(js_str(t[k])))
+
+        def lost(i, sh, why, si=-1):   # si — сюжет, из фактов которого можно собрать вместо мнения
+            self.shorts_missed.append({'n': i + 1, 'title': _cut(js_str(_or(sh.get('title'), 'Шортс %d' % (i + 1))), 120), 'why': why})
+            if si >= 0:
+                again.append((i, sh, si))
+
+        def put(i, sh, a, b_end, opr):   # слова a…b_end → шортс; пусто — вышел, иначе почему нет
+            gap_b = s[a] - e[a - 1] if a > 0 else 1000   # запас тишины, не залезая в соседнее слово
+            gap_a = s[b_end + 1] - e[b_end] if b_end + 1 < N else 1000
+            s0, s1 = s[a] - min(150, max(0, gap_b - 40)), e[b_end] + min(350, max(0, gap_a - 40))
+            rng = [(max(x, s0), min(y, s1)) for x, y, sp in self.keep if sp == 1]
+            rng = [(x, y) for x, y in rng if y - x > 150]
+            dur = _add(y - x for x, y in rng)
+            if dur < 8000 or dur > 180000:
+                return 'короче 8 секунд' if dur < 8000 else 'длиннее 3 минут'
+
+            def loc(tt):
+                acc = 0
+                for x, y in rng:
+                    if tt < x:
+                        return acc
+                    if tt <= y:
+                        return acc + (tt - x)
+                    acc += y - x
+                return acc
+            sw = [{'w': t[k], 's': jround(loc(s[k])), 'e': jround(loc(e[k]))} for k in range(N) if s[k] >= s0 and e[k] <= s1 and any(x <= s[k] <= y for x, y in rng) and self.heard(loc(e[k]) - loc(s[k]), k)]
+            name = 'short_%d' % (i + 1)
+            if opr:
+                self.op_shorts.add(name)
+            self.shorts.append({'name': name, 'title': _or(sh.get('title'), 'Шортс %d' % (i + 1)),
+                                'ranges': [{'in_ms': jround(x), 'out_ms': jround(y)} for x, y in rng], 'words': sw, 'dur_ms': dur})
+            return ''
+
+        def facts(si):   # факты сюжета: от первых слов текста до мнения, следующей темы или конца фразы не позже 60-й секунды
+            if si not in starts:
+                return None
+            a, o = starts[si], next((x for x in self.OPR if x['seg'] == si), None)
+            k = next((k for k in range(si + 1, len(segs)) if k in starts and starts[k] > a), -1)
+            b = (o['a'] if o else self.headline(k, starts[k]) if k >= 0 else N) - 1
+            while b > a + 8 and not (ends(b) and e[b] - s[a] <= 60000):
+                b -= 1
+            if b <= a + 8:
+                return None
+            both = _add(max(0, min(e[b], r['out_ms']) - max(s[a], r['in_ms'])) for x in self.shorts for r in x['ranges'])
+            return None if both > (e[b] - s[a]) * 0.4 else (a, b)   # это уже есть в другом шортсе
+
+        again = []
         for i, sh in enumerate(self.script['shorts']):
             # шортс из мнения (opinion_of — номер сюжета): весь блок мнения, от конца фактов до начала следующего сюжета;
             # хвост-связку к следующему сюжету отрезаем по концу фразы; длиннее ~3 мин — тоже по концу фразы
@@ -2035,9 +2091,11 @@ class Plan:
             if self.SKIP:   # шортс из пропущенного сюжета
                 a0 = ' '.join(norm(_or(sh.get('start_anchor'), '')))
                 if (ok - 1 if ok else next((k for k, x in enumerate(self.seg_plain) if a0 in x), -1) if a0 else -1) in self.UNREAD:
+                    lost(i, sh, 'его сюжет не прочитан')
                     continue
             opr = next((x for x in self.OPR if x['seg'] == ok - 1), None) if ok else None
             if ok and not opr:
+                lost(i, sh, 'мнения к этому сюжету в записи нет', ok - 1)
                 continue
             sa, ea = _or(sh.get('start_anchor'), ''), _or(sh.get('end_anchor'), '')
             if opr:
@@ -2061,34 +2119,21 @@ class Plan:
                 if a is not None and b is None and n:
                     b = min(N - 1, a + n)
                 if a is None or b is None or b <= a:
+                    lost(i, sh, 'его первых или последних слов в записи не нашлось')
                     continue
                 b_end = next((k for k in range(b, min(N, b + 14)) if ends(k)), b)
             if b_end <= a:
+                lost(i, sh, 'его первых или последних слов в записи не нашлось')
                 continue
-            gap_b = s[a] - e[a - 1] if a > 0 else 1000   # запас тишины, не залезая в соседнее слово
-            gap_a = s[b_end + 1] - e[b_end] if b_end + 1 < N else 1000
-            s0, s1 = s[a] - min(150, max(0, gap_b - 40)), e[b_end] + min(350, max(0, gap_a - 40))
-            rng = [(max(x, s0), min(y, s1)) for x, y, sp in self.keep if sp == 1]
-            rng = [(x, y) for x, y in rng if y - x > 150]
-            dur = _add(y - x for x, y in rng)
-            if dur < 8000 or dur > 180000:
-                continue
-
-            def loc(tt):
-                acc = 0
-                for x, y in rng:
-                    if tt < x:
-                        return acc
-                    if tt <= y:
-                        return acc + (tt - x)
-                    acc += y - x
-                return acc
-            sw = [{'w': t[k], 's': jround(loc(s[k])), 'e': jround(loc(e[k]))} for k in range(N) if s[k] >= s0 and e[k] <= s1 and any(x <= s[k] <= y for x, y in rng) and self.heard(loc(e[k]) - loc(s[k]), k)]
-            name = 'short_%d' % (i + 1)
-            if opr:
-                self.op_shorts.add(name)
-            self.shorts.append({'name': name, 'title': _or(sh.get('title'), 'Шортс %d' % (i + 1)),
-                                'ranges': [{'in_ms': jround(x), 'out_ms': jround(y)} for x, y in rng], 'words': sw, 'dur_ms': dur})
+            why = put(i, sh, a, b_end, opr)
+            if why:
+                lost(i, sh, why, ok - 1 if opr and why.startswith('короче') else -1)
+        for i, sh, si in again:
+            f = facts(si)
+            if f and not put(i, sh, f[0], f[1], None):
+                self.shorts_facts.append(i + 1)
+                self.shorts_missed = [x for x in self.shorts_missed if x['n'] != i + 1]
+        self.shorts.sort(key=lambda x: int(x['name'][6:]))
 
     # ================= главы для описания YouTube =================
     def chapters_list(self):
@@ -2206,6 +2251,10 @@ class Plan:
             stats['ear'] = _or(self.EAR.get('stats'), None)   # 22.12: сколько склеек чистых, что вырезано и возвращено по звуку
         if self.SKIP:   # 25.12: сюжеты, которых в записи нет — для «Превью» и памяти выпусков
             stats['skipped'] = [{'n': i + 1, 'title': _cut(_t(self.segs[i], 'heading'), 120)} for i in sorted(self.UNREAD)]
+        if self.shorts_missed:
+            stats['shorts_missed'] = self.shorts_missed
+        if self.shorts_facts:
+            stats['shorts_facts'] = self.shorts_facts
         if self.F40:   # 29.12: картинок в первые 40 секунд
             stats['first40'] = sum(1 for p in self.inserts if p['at_ms'] < 40000 and p['kind'] not in ('chapter', 'stinger', 'lower', 'callout'))
         stats['host_fills'] = len(self.fills)   # 05.12: сколько раз сработало «не дольше 30 с одному в кадре»
@@ -2219,7 +2268,8 @@ class Plan:
         credits = list(dict.fromkeys(r['note'] for r in self.ins if _s(r, 'marker') in shown and _or(r.get('note'), None) is not None))
         meta = {'stats': stats, 'chapters_text': self.chapters_text, 'credits': credits,
                 'shorts': [dict({'name': x['name'], 'title': x['title']},
-                                **({'opinion': True, 'text': _cut(' '.join(js_str(w['w']) for w in x['words']), 1500)} if x['name'] in self.op_shorts else {})) for x in self.shorts]}
+                                **({'opinion': True, 'text': _cut(' '.join(js_str(w['w']) for w in x['words']), 1500)} if x['name'] in self.op_shorts else
+                                   {'text': _cut(' '.join(js_str(w['w']) for w in x['words']), 1500)} if int(x['name'][6:]) in self.shorts_facts else {})) for x in self.shorts]}
         return _clean_num({'episode_id': ep.get('id'), 'edl': edl, 'chapters_text': self.chapters_text, 'stats': stats, 'meta': meta})
 
     def run(self):

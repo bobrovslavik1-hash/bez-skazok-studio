@@ -8,6 +8,8 @@
 меньше MIN_N выпусков в любом из двух отрезков — число есть, сравнения нет. Нет данных — так и написано, ноль не подставляем."""
 import datetime as dt
 import logging
+import math
+import random
 import time
 
 from . import config, db, monthpack
@@ -15,6 +17,7 @@ from .monthpack import _med
 
 log = logging.getLogger('studio.mainstats')
 MIN_N = 3
+SURE, MAYBE = .05, .2            # как часто такая разница выходит случайно: реже — говорим прямо; до 0,2 — «похоже»; чаще — молчим
 WINDOWS = (7, 30)
 CACHE_S = 600
 EVENING = monthpack.EVENING       # «днём» — до 18:00, «вечером» — после
@@ -179,40 +182,67 @@ def _short(cur: list, prev: list, d0: dt.date, d1: dt.date, age: str, long_rows:
     return out + [_days(cur, d0, d1, 'short')]
 
 
+def _chance(groups: list, n: int = 2000) -> tuple:
+    """Две стороны внутри каждой группы (groups — [(значения одной стороны, значения другой)]) → (во сколько раз первая больше второй, как часто такая же
+    разница выходит случайно, когда стороны раздают наугад внутри той же группы). «Во сколько раз» — по медианам; случайность — по местам (1-й, 2-й…):
+    просмотры прыгают в десятки раз, и один выстреливший выпуск не должен решать за всех."""
+    from .whatworks import _ranks
+    G, lx, ly = [], [], []
+    for x, y in groups:
+        mid = _med([math.log(max(1, v)) for v in (*x, *y)])
+        lx += [math.log(max(1, v)) - mid for v in x]
+        ly += [math.log(max(1, v)) - mid for v in y]
+        G.append((_ranks([*x, *y]), len(x)))
+    diff = lambda q: sum(sum(r[:k]) - k * (len(r) - 1) / 2 for r, k in q)      # noqa: E731 — места считаются с нуля
+    real, rnd, hit = diff(G), random.Random('chance|%d' % len(lx + ly)), 0
+    for _ in range(n):
+        q = []
+        for r, k in G:
+            z = list(r)
+            rnd.shuffle(z)
+            q.append((z, k))
+        hit += abs(diff(q)) >= abs(real) - 1e-9
+    return math.exp(_med(lx) - _med(ly)), (hit + 1) / (n + 1)
+
+
 def _open(rows: list, age: str) -> dict | None:
-    """Чем открыт выпуск (25.12): событие с последствиями против сводки ударов и погибших. Медианы YouTube, по MIN_N выпусков с каждой стороны."""
+    """Чем открыт выпуск (25.12): событие с последствиями против сводки ударов и погибших. Медианы YouTube, по MIN_N выпусков с каждой стороны.
+    02.01.27: рядом — насколько верить (p): разница в 2,5 раза на семи выпусках против одиннадцати бывает и случайной."""
     st, ev = ([e[age].get('youtube') for e in rows if e.get('open') == k and e[age].get('youtube') is not None] for k in monthpack.OPEN_KINDS)
     if len(st) < MIN_N or len(ev) < MIN_N:
         return None
     a, b = _med(ev), _med(st)
     best, x = (True, a / b if b else 0) if a >= b else (False, b / a if a else 0)
-    return {'event': a, 'strike': b, 'x': x, 'best_event': best, 'n': len(st) + len(ev), 'v': ('С события' if best else 'Со сводки ударов') if x >= 1.3 else 'Без разницы',
+    p = _chance([(ev, st)])[1]
+    what = 'с события' if best else 'со сводки ударов'
+    return {'event': a, 'strike': b, 'x': x, 'p': round(p, 3), 'best_event': best, 'n': len(st) + len(ev),
+            'v': 'Без разницы' if x < 1.3 else what[:1].upper() + what[1:] if p <= SURE else 'Похоже, ' + what if p <= MAYBE else 'Пока непонятно',
             'sub': f'событие — {_fmt(a)}, сводка ударов — {_fmt(b)}'}
 
 
-def _mixed(rows: list, age: str) -> bool:
-    """Днём и вечером выходили разные выпуски? В декабре днём события, вечером сводки: «днём втрое больше» говорило не о времени.
-    Внутри одного вида есть по MIN_N с каждой стороны — сравнение честное, иначе смотрим, на сколько отличается доля событий."""
-    have = [e for e in rows if e['hour'] is not None and e.get('open') and e[age].get('youtube') is not None]
-    half = lambda k, b: [e for e in have if e['open'] == k and (e['hour'] < EVENING) == b]      # noqa: E731
-    if any(len(half(k, True)) >= MIN_N and len(half(k, False)) >= MIN_N for k in monthpack.OPEN_KINDS):
-        return False
-    share = [len(half(monthpack.OPEN_KINDS[1], b)) / max(1, sum(len(half(k, b)) for k in monthpack.OPEN_KINDS)) for b in (True, False)]
-    return bool(have) and abs(share[0] - share[1]) >= .4
-
-
 def _time(rows: list, age: str) -> dict | None:
-    """Днём (до 18:00) против вечера: медианы YouTube, по MIN_N выпусков в каждой половине."""
-    day, eve = ([e[age].get('youtube') for e in rows if e['hour'] is not None and (e['hour'] < EVENING) == b and e[age].get('youtube') is not None] for b in (True, False))
+    """Днём (до 18:00) против вечера. 02.01.27 (задача 101): сравниваем только внутри одного вида выпуска (событие с событиями, сводка со сводками) и только
+    там, где по MIN_N выпусков с каждой стороны. Раньше проверялось, что такой вид есть, а сравнивалось всё подряд — и экран писал «до 18:00 набирают в
+    3,1 раза больше»: днём выходили события, вечером сводки. Внутри сводок вечер был даже сильнее (428 против 219). Случайная разница — «пока непонятно»."""
+    have = [(e.get('open') or '', e['hour'] < EVENING, e[age].get('youtube')) for e in rows if e['hour'] is not None and e[age].get('youtube') is not None]
+    side = lambda b, k=None: [v for o, d, v in have if d == b and (k is None or o == k)]      # noqa: E731
+    day, eve = side(True), side(False)
     if len(day) < MIN_N or len(eve) < MIN_N:
         return None
-    a, b = _med(day), _med(eve)
-    best, x = (True, a / b if b else 0) if a >= b else (False, b / a if a else 0)
-    if _mixed(rows, age):
-        return {'day': a, 'eve': b, 'x': 0, 'best_day': best, 'n': len(day) + len(eve), 'v': 'Пока непонятно',
-                'sub': f'{_fmt(a)} днём, {_fmt(b)} вечером, но темы в это время были разные'}
-    return {'day': a, 'eve': b, 'x': x, 'best_day': best, 'n': len(day) + len(eve), 'v': f"{'До' if best else 'После'} {EVENING}:00" if x >= 1.3 else 'Без разницы',
-            'sub': f'{_fmt(a)} днём, {_fmt(b)} вечером'}
+    fair = [k for k in sorted({o for o, _d, _v in have}) if min(len(side(True, k)), len(side(False, k))) >= MIN_N]
+    out = {'day': _med(day), 'eve': _med(eve), 'n': len(have), 'x': 0, 'p': 1, 'best_day': _med(day) >= _med(eve), 'v': 'Пока непонятно'}
+    if not fair:
+        return dict(out, sub=f"{_fmt(out['day'])} днём, {_fmt(out['eve'])} вечером, но темы в это время были разные")
+    r, p = _chance([(side(True, k), side(False, k)) for k in fair])
+    d, v = (_med([x for k in fair for x in side(b, k)]) for b in (True, False))
+    best, x = r >= 1, max(r, 1 / r)
+    only = f'{fair[0]}: ' if len(fair) == 1 and fair[0] else ''
+    out.update(day=d, eve=v, p=round(p, 3), best_day=best, sub=f'{only}{_fmt(d)} днём, {_fmt(v)} вечером')
+    if x < 1.3:
+        return dict(out, v='Без разницы')
+    if p > SURE:
+        return dict(out, sub=out['sub'] + ' — может быть случайность')
+    return dict(out, x=x, v=f"{'До' if best else 'После'} {EVENING}:00")
 
 
 # ---------- выводы словами: не больше трёх, только из чисел выше ----------
@@ -225,8 +255,9 @@ def _say(vert: bool, cur: list, prev: list, ms: dict, age: str, miss: int, total
             out.append(f"Просмотры {'выросли' if v['chg'] > 0 else 'упали'} {_times(r)}: {_fmt(v['v'])} против {_fmt(v['was'])}.")
     if not vert:
         k = _open(cur + prev, age)
-        if k and k['x'] >= 1.5:
-            out.append(f"Выпуски, которые открывает {'событие' if k['best_event'] else 'сводка ударов'}, набирают {_times(k['x'])} больше: {k['sub']}.")
+        if k and k['x'] >= 1.5 and k['p'] <= MAYBE:
+            out.append(('' if k['p'] <= SURE else 'Похоже, но пока не точно: ') + f"{'В' if k['p'] <= SURE else 'в'}ыпуски, которые открывает {'событие' if k['best_event'] else 'сводка ударов'}, "
+                       f"набирают {_times(k['x'])} больше: {k['sub']}.")
         t = _time(cur + prev, age)
         if t and t['x'] >= 1.5:
             out.append(f"Выпуски, вышедшие {'до' if t['best_day'] else 'после'} {EVENING}:00, набирают {_times(t['x'])} больше: {t['sub']}.")

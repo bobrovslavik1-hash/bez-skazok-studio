@@ -19,7 +19,7 @@ let msg = (fc && (fc.stop || []).length ? '⛔ <b>Файл с ошибкой —
   + '⏱ ' + mm(st.total_ms) + ' (вырезано ' + mm(st.cut_ms) + ': паузы и дубли) · вставок: ' + st.inserts_placed + '\n';
 if (fc && fc.error) msg += '⚠️ Проверка файла не сработала — посмотри ролик сам.\n';
 else if (fc && (fc.warn || []).length) msg += '🔎 Проверь файл: ' + esc(fc.warn.join('; ')) + '\n';
-else if (fc && !(fc.stop || []).length) msg += '✅ Файл в порядке' + (fc.info && fc.info.lufs != null ? ' (громкость ' + fc.info.lufs + ' LUFS)' : '') + '\n';
+else if (fc && !(fc.stop || []).length) msg += '✅ Файл в порядке' + (fc.info && fc.info.lufs != null ? ' (громкость ' + fc.info.lufs + ' LUFS)' : '') + (((fc.look || {}).lips || {}).ok >= 3 ? ', губы с голосом сошлись' : '') + '\n';
 if (chk.mismatch) msg += 'ℹ️ Запись не совпала со сценарием ' + esc(e.script_id) + ' (' + chk.coverage + '%) — смонтировано как ролик без сценария.\n';
 else if (e.has_script) msg += '📝 По сценарию ' + esc(e.script_id) + ' (совпало ' + chk.coverage + '% предложений).\n';
 // 04.12: понятный список «не встали N из M»: номер (№), вид вставки, о чём она и почему. Раньше «Не встали: 28 (…); 44 (…)» читалось как «28 штук».
@@ -60,6 +60,7 @@ if (!er && (st.hidden_cuts || []).length) msg += '✂️ Вырезал запи
 if (st.manual_cuts) msg += '✂️ По твоим таймкодам вырезано кусков: ' + st.manual_cuts + '\n';
 // 15.12 (задача 50): точные слова — второй распознаватель GigaAM на сервере монтажа рядом с AssemblyAI
 const la = st.local_asr;
+if (la && la.status === 'alone') msg += '📝 AssemblyAI не ответил — слова распознал сам, глянь субтитры (и баланс AssemblyAI).\n';
 if (la && la.status === 'ok') msg += '🎯 Точные слова (GigaAM): ' + (la.inserted ? 'нашёл скрытых слов: ' + la.inserted + ' (второй заход, обрыв, повтор) — ' + (la.inserted_at || []).slice(0, 8).map(x => mm(x.at_ms)).join(', ') : 'скрытых заходов нет') + (la.retimed ? '; время уточнено у ' + la.retimed + ' сл.' : '') + (la.waited_s > 20 ? ' · ждал ' + Math.round(la.waited_s) + ' с' : '') + '\n';
 else if (la && la.status && la.status !== 'off') msg += 'ℹ️ Точные слова не сработали (' + esc(la.status === 'suspect' ? 'не сошлись: ' + (la.suspect || '') : la.status) + ') — монтаж по словам AssemblyAI, как раньше.\n';
 if ((st.opinion || []).length) msg += '💬 Мнение своими словами: ' + st.opinion.length + ' бл., ' + mm(st.opinion.reduce((s, x) => s + (x.to_ms - x.from_ms), 0)) + ' — там ты в кадре, без вставок' + (st.opinion_missed ? '; у ' + st.opinion_missed + ' бл. границы не нашлись' : '') + '\n';
@@ -85,7 +86,10 @@ try {
 // 1–3 минуты вместо всего выпуска. Нет нарезки (выключена, мест нет, не собралась) — строки нет.
 if (r.review && r.review.url) msg += '\n🎞 <b><a href="' + esc(r.review.url) + '">Нарезка мест для проверки</a></b> — ' + r.review.n + ' ' + (r.review.n % 10 === 1 && r.review.n % 100 !== 11 ? 'место' : [2, 3, 4].includes(r.review.n % 10) && ![12, 13, 14].includes(r.review.n % 100) ? 'места' : 'мест') + ', ' + mm(r.review.duration_ms || 0) + ' вместо всего выпуска';
 msg += '\n▶️ <a href="' + esc(r.final_url) + '">Смотреть выпуск</a>';
-(r.shorts || []).forEach((s, i) => { msg += '\n📱 <a href="' + esc(s.url) + '">Шортс ' + (i + 1) + '</a>'; });
+// 02.01.27: номер — из имени файла (пропал второй — третий остаётся третьим); собран из фактов вместо мнения или не собрался — так и сказано
+(r.shorts || []).forEach((s, i) => { const n = Number((/(\d+)$/.exec(String(s.name || '')) || [])[1]) || i + 1;
+  msg += '\n📱 <a href="' + esc(s.url) + '">Шортс ' + n + '</a>' + ((st.shorts_facts || []).includes(n) ? ' — из фактов: мнения к этому сюжету в записи нет' : ''); });
+(st.shorts_missed || []).forEach(x => { msg += '\n⚠️ Шортс ' + x.n + ' «' + esc(x.title) + '» не собрался: ' + esc(x.why); });
 if (r.srt_url) msg += '\n💬 <a href="' + esc(r.srt_url) + '">Субтитры (SRT)</a>';
 msg += '\n\n<b>Заголовок:</b> ' + esc(script.yt_title || script.title || '');
 if (script.yt_description) msg += '\n<b>Описание:</b> ' + esc(String(script.yt_description).slice(0, 400));

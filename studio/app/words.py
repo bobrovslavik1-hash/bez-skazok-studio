@@ -362,7 +362,7 @@ EMO_SYSTEM = """Ты размечаешь эмоцию коротких текс
 def _haiku(model: str, texts: list) -> list:
     user = 'Тексты:\n' + '\n'.join(f'{i}. {t}' for i, t in enumerate(texts, 1))
     body = {'episode_id': 'words-emotion', 'purpose': 'words_emotion',
-            'body': {'model': model, 'max_tokens': 4000, 'system': EMO_SYSTEM, 'messages': [{'role': 'user', 'content': user}],
+            'body': {'model': model, 'max_tokens': 8000, 'system': EMO_SYSTEM, 'messages': [{'role': 'user', 'content': user}],
                      'tools': [EMO_TOOL], 'tool_choice': {'type': 'auto'}}}
     r = flow.post(WEBHOOK, body, 300)
     if r.status_code != 200:

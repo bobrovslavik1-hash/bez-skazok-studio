@@ -1,10 +1,11 @@
 """Карточка «кто это» (23.12, задача 78; studio/app/whois.py) — на Postgres; Claude, Викиданные и сервер монтажа — подставные, люди выдуманы.
 Проверяем: место у слова, где ведущий один (соседние вставки не трогаем); метка и вставка — по месту в тексте; однофамилец и умерший не проходят;
 число не из фактов — строки нет; известных за 10 дней не повторяем; плашка сценариста получает фото и строку; метка пропагандиста; репетиция ничего
-не меняет; сценарий успели изменить — ничего не трогаем; переключатель выключен — не запускается; ошибка — выпуск как был.
+не меняет; сценарий успели изменить — те же карточки встают в новый, успели записать — ничего не трогаем; переключатель выключен — не запускается; ошибка — выпуск как был.
 Запуск: PGHOST=/tmp PGPORT=54329 PGUSER=postgres PGDATABASE=studio python3 studio/tests/whois_check.py"""
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -153,9 +154,40 @@ def slow(path, body, timeout=0):
     return worker(path, body)
 
 
+n_ask = len(ASKED)
 r = whois.run('e4', ask, slow, None)
-check(r['cards'] == [] and 'изменить' in r.get('why', '') and db.q1("SELECT count(*) AS n FROM k_inserts WHERE episode_id = 'e4'")['n'] == 5 and '[6]' not in json.dumps(db.q1("SELECT script FROM k_episodes WHERE id = 'e4'")['script']),
-      'сценарий успели изменить — ничего не трогаем', r)
+sc4 = db.q1("SELECT script FROM k_episodes WHERE id = 'e4'")['script']
+check([c['name'] for c in r['cards']][:1] == ['Виталий Гоголь'] and sc4['title'] == 'Другой' and re.search(r'Сам Гоголь \[\d+\] говорит:', sc4['segments'][0]['text']) and len(ASKED) - n_ask == 2,
+      'сценарий успели изменить (02.01) — те же карточки встали в новый, Claude второй раз не спрашивали', (r, len(ASKED) - n_ask))
+db.set_setting('whois:shown', {}, ws)
+fresh('e4')
+
+
+def director(path, body, timeout=0):   # «Режиссёр сцен» за это время поставил сцену на место карточки и заменил плашку
+    e4 = db.q1("SELECT script FROM k_episodes WHERE id = 'e4'")['script']
+    if '[201]' not in e4['segments'][0]['text']:
+        e4['segments'][0]['text'] = e4['segments'][0]['text'].replace('Сам Гоголь говорит: движение', 'Сам Гоголь говорит: [201] движение')
+        e4['inserts'] = [dict(i, kind='scene') if str(i['marker']) == '5' else i for i in e4['inserts']] + [{'marker': '201', 'kind': 'scene'}]
+        db.x("UPDATE k_episodes SET script = %s WHERE id = 'e4'", (Jsonb(e4),))
+    return worker(path, body)
+
+
+r = whois.run('e4', ask, director, None)
+sc4 = db.q1("SELECT script FROM k_episodes WHERE id = 'e4'")['script']
+check(not any(c['name'] in ('Виталий Гоголь', 'Дмитрий Носов') for c in r['cards']) and '[201]' in sc4['segments'][0]['text'] and db.q1("SELECT path FROM k_inserts WHERE episode_id = 'e4' AND marker = '5'")['path'] == '/m/5.x',
+      'место заняла сцена, плашку заменили — карточки поверх них не ставим', r)
+db.set_setting('whois:shown', {}, ws)
+fresh('e4')
+
+
+def filmed(path, body, timeout=0):
+    db.x("UPDATE k_episodes SET status = 'used' WHERE id = 'e4'")
+    return worker(path, body)
+
+
+r = whois.run('e4', ask, filmed, None)
+check(r['cards'] == [] and 'записан' in r.get('why', '') and db.q1("SELECT count(*) AS n FROM k_inserts WHERE episode_id = 'e4'")['n'] == 5 and db.q1("SELECT script = %s AS s FROM k_episodes WHERE id = 'e4'", (Jsonb(SCRIPT),))['s'],
+      'сценарий успели записать — ничего не трогаем', r)
 fresh('e5')
 r = whois.run('e5', lambda *a: (_ for _ in ()).throw(RuntimeError('нет связи')), worker, None)
 check(r['state'] == 'error' and r['tries'] == 1 and db.q1("SELECT script = %s AS s FROM k_episodes WHERE id = 'e5'", (Jsonb(SCRIPT),))['s'], 'ошибка — выпуск как был, есть ещё попытка', r)

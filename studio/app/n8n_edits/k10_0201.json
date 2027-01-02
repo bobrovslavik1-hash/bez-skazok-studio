@@ -1,0 +1,15 @@
+{
+ "about": "К10 «Аналитик» 02.01.27 (задача 101): у Haiku 5.5 выключены размышления — эмоции чужих заголовков каждую ночь упирались в потолок токенов и не записывались (226 штук ждали). Внести: n8n_edit_batch, сначала dry_run. Откат — n8n_undo.",
+ "К10": {
+  "id": "yj3T1Kerls8bZCoN",
+  "edits": [
+   {
+    "node": "Запрос",
+    "field": "parameters.jsCode",
+    "old": "  body: { model, max_tokens, system, messages, tools, tool_choice: { type: 'auto' } }\n",
+    "new": "  // 02.01.27 (задача 101): Haiku 5.5 по умолчанию размышляет, и размышления входят в потолок: эмоции заголовков каждую ночь съедали его целиком, и ответа не было. Разметке размышления не нужны\n  body: Object.assign({ model, max_tokens, system, messages, tools, tool_choice: { type: 'auto' } }, model === 'claude-haiku-5-5' ? { thinking: { type: 'disabled' } } : {})\n",
+    "why": "прогон 187593 01.01 23:25: 4000 токенов ушли на размышления, ответа нет"
+   }
+  ]
+ }
+}

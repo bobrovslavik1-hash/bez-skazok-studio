@@ -20,7 +20,8 @@ fire(rule, key, text, urgent) — одно правило по одному кл
      Сомнительные места отдельно не шлём: их число уже есть в сообщении превью К5 (у новостей обычно 5–10 — был бы спам).
   15 pulse_preview / pulse_publish — «пульс» выпуска (18.12, Главный план 3, переключатель fx_pulse, вкл. у новостей):
                       сегодня есть сценарий или запись, а превью нет к 16:00 — «стоит на шаге X»; превью есть, но не опубликовано
-                      к 17:00 (или монтаж всё ещё идёт) — второе сообщение. Монтаж меньше часа без ошибки — норма, ждём.
+                      к 17:00 (или монтаж всё ещё идёт) — второе сообщение. Монтаж меньше часа без ошибки — норма, ждём; превью готово
+                      меньше 45 минут (pulse_look_min) — тоже ждём.
                       Каждое — раз в день; часы и «норма» — 'alerts:cfg' pulse_*_h, pulse_grace_min.
   16 copies         — копии сервера (18.12, Главный план 4.2, hostbackup.py): копии процессов n8n или секретов нет больше 30 ч
                       (секретов — только когда ключ копий создан) или она не ушла в Telegram за 6 ч. Ночью копится до утра.
@@ -55,6 +56,7 @@ DEFAULTS = {
     'missed_share': 0.2, 'missed_min_total': 5,
     'pulse_preview_h': 16, 'pulse_publish_h': 17, 'pulse_until_h': 22,   # «пульс»: часы по Софии; позже pulse_until_h не шлём
     'pulse_grace_min': 60,   # запись монтируется меньше часа и без ошибки — это норма, «пульс» ждёт, а не шлёт
+    'pulse_look_min': 45,    # 02.01.27: превью готово меньше 45 минут назад — человек его ещё смотрит (28.12 «не опубликован» пришло через минуту после превью)
     'copies_stale_h': 30, 'copies_unsent_h': 6,   # 16 копии сервера (18.12, Главный план 4.2)
 }
 PLAT_NAME = {'youtube': 'YouTube', 'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram', 'telegram': 'Telegram'}
@@ -481,6 +483,8 @@ def rule_pulse(dirs: set, now: dt.datetime, c: dict, ws: str) -> int:
             if prev:
                 r = prev[0]
                 t_p = _t_status(r.get('meta') or {}, ('preview_ready', 'partial')) or _ts(r.get('created_at'))
+                if t_p and now - t_p < dt.timedelta(minutes=int(c['pulse_look_min'])):
+                    continue
                 txt = (f"⏰ {h_pub}:00 — выпуск не опубликован: превью «{r['title']}» готово с {_hm(t_p)}.\n"
                        "Студия → выпуск → «🚀 Опубликовать везде»." + _link(r['id']))
             elif last and not busy:

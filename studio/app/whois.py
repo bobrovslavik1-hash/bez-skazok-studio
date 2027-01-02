@@ -287,47 +287,72 @@ def foreign_cards(eid: str, script: dict, brand: dict, worker, dry: bool = False
     return out
 
 
+def _put(script: dict, cards: list, again: bool) -> list:
+    """Поставить нарисованные карточки в сценарий → [(метка, карточка, метка была)]. again — сценарий уже другой: место ищем заново, по тем же словам."""
+    lay, kinds, spots, out = layout(script), {str(i.get('marker')): i.get('kind') for i in script.get('inserts') or [] if isinstance(i, dict)}, [], []
+    for c in cards:
+        if c.get('marker'):
+            if not again or kinds.get(c['marker']) == 'lower':      # плашку сценариста за это время могли заменить сценой
+                out.append((c['marker'], c, True))
+            continue
+        s, wi = c['at']
+        if again:
+            s, wi = next(((k, w) for k in dict.fromkeys([s, *range(len(lay))]) if 0 <= k < len(lay) for w in [spot(lay[k], c['name'].split()[-1])] if w >= 0), (0, -1))
+        if wi >= 0:
+            spots.append((s, wi, c))
+    for s, wi, c in sorted(spots, key=lambda x: x[:2], reverse=True):   # с конца: номера слов не сдвигаются
+        mk = add_marker(script, s, wi, {'kind': 'lower', 'label': c['name'], 'sub': c['role'], 'kicker': '', 'person': c['name'], 'role': 'кто',
+                                        'anchor': ' '.join(lay[s]['words'][max(0, wi - 4):wi + 1]), 'seconds': CFG['seconds'], 'source_name': '', 'who': True})
+        out.append((mk, c, False))
+    return out
+
+
 def build(eid: str, ask, worker, dry: bool = False, ws: str = config.WORKSPACE) -> dict:
-    """Карточки выпуска: найти, нарисовать, поставить. dry — только нарисовать и показать, что вышло бы."""
+    """Карточки выпуска: найти, нарисовать, поставить. dry — только нарисовать и показать, что вышло бы.
+    02.01.27: пока Claude выбирает людей (около минуты), сценарий успевает поменять «Режиссёр сцен» — 30.12 карточки из-за этого пропали. Теперь те же
+    карточки ставятся в новый сценарий, места ищутся заново; второй раз Claude не спрашиваем и людей не перебираем."""
     e = db.q1('SELECT direction_id, status, script FROM k_episodes WHERE id = %s', (eid,)) or {}
     if not isinstance((e.get('script') or {}).get('segments'), list):
         return {'cards': [], 'why': 'нет сценария'}
     d = db.q1('SELECT name, brand_color, accent_color, logo_url FROM studio_directions WHERE workspace_id = %s AND id = %s', (ws, e.get('direction_id') or '')) or {}
     brand = {'brand_color': d.get('brand_color') or '#111111', 'accent_color': d.get('accent_color') or '#E53935', 'logo_url': d.get('logo_url') or '', 'channel': d.get('name') or ''}
-    script, old = json.loads(json.dumps(e['script'])), e['script']
     try:
-        ru = foreign_cards(eid, script, brand, worker, dry)
+        ru = foreign_cards(eid, e['script'], brand, worker, dry)
     except Exception as ex:  # noqa — карточка источника остаётся как была
         log.info('карточка с заголовком не по-русски %s: %s', eid, ex)
         ru = []
-    res, rows = [], []
-    for n, c in enumerate(sorted(find(eid, script, ask, ws), key=lambda c: c.get('at') or (99, 0), reverse=True)):   # с конца: номера слов не сдвигаются
+    cards = []
+    for n, c in enumerate(sorted(find(eid, e['script'], ask, ws), key=lambda c: c.get('at') or (99, 0), reverse=True)):
         g = worker('/graphic', {'episode_id': eid, 'name': f'who_{n}' + ('_try' if dry else ''), 'kind': 'lower', 'brand': brand, 'seconds': CFG['seconds'],
                                 'data': {'label': c['name'], 'sub': c['role'], 'bio': c['bio'], 'tag': c['tag'], 'photo_url': c['photo']}})
-        if not g.get('path'):
-            continue
-        sg = layout(script)[c['at'][0]] if c.get('at') else None
-        mk = c.get('marker') or add_marker(script, *c['at'], {'kind': 'lower', 'label': c['name'], 'sub': c['role'], 'kicker': '', 'person': c['name'], 'role': 'кто',
-                                                              'anchor': ' '.join(sg['words'][max(0, c['at'][1] - 4):c['at'][1] + 1]), 'seconds': CFG['seconds'], 'source_name': '', 'who': True})
-        rows.append((mk, g['path'], c, bool(c.get('marker'))))
-        res.append({'marker': mk, 'name': c['name'], 'role': c['role'], 'bio': c['bio'], 'tag': c['tag'], 'photo': bool(g.get('photo')), 'path': g['path'], 'q': c['q']})
-    if dry or not rows:
-        return {'cards': res[::-1], 'ru': ru}
-    with db.pool.connection() as conn, conn.transaction():
-        if any(not ex for *_, ex in rows):
-            n = conn.execute("UPDATE k_episodes SET script = %s WHERE id = %s AND status = 'inserts_ready' AND script = %s", (Jsonb(script), eid, Jsonb(old))).rowcount
-            if not n:
-                return {'cards': [], 'ru': ru, 'why': 'сценарий успели изменить — карточки не ставлю'}
-        for mk, path, c, ex in rows:
-            spec = Jsonb({'who': {k: c[k] for k in ('name', 'role', 'bio', 'tag', 'q')}, 'credit': 'Фото: Wikimedia Commons' if c['photo'] else '', 'precheck': 'ok', 'precheck_path': path})
-            if ex:
-                conn.execute("UPDATE k_inserts SET path = %s, status = 'ok', spec = coalesce(spec, '{}'::jsonb) || %s WHERE episode_id = %s AND marker = %s", (path, spec, eid, mk))
-            else:
-                conn.execute("INSERT INTO k_inserts (episode_id, marker, kind, spec, path, status, note) VALUES (%s, %s, 'lower', %s, %s, 'ok', %s)",
-                             (eid, mk, spec, path, 'Кто это: ' + c['name'][:80]))
+        if g.get('path'):
+            cards.append(dict(c, path=g['path'], drawn=bool(g.get('photo'))))
+    show = lambda rows: [{'marker': mk, 'name': c['name'], 'role': c['role'], 'bio': c['bio'], 'tag': c['tag'], 'photo': c['drawn'], 'path': c['path'], 'q': c['q']} for mk, c, _was in reversed(rows)]  # noqa: E731
+    old = e['script']
+    for again in (False, True, True):
+        script = json.loads(json.dumps(old))
+        rows = _put(script, cards, again)
+        if dry or not rows:
+            return {'cards': show(rows), 'ru': ru}
+        with db.pool.connection() as conn, conn.transaction():
+            if all(was for *_, was in rows) or conn.execute("UPDATE k_episodes SET script = %s WHERE id = %s AND status = 'inserts_ready' AND script = %s", (Jsonb(script), eid, Jsonb(old))).rowcount:
+                for mk, c, was in rows:
+                    spec = Jsonb({'who': {k: c[k] for k in ('name', 'role', 'bio', 'tag', 'q')}, 'credit': 'Фото: Wikimedia Commons' if c['photo'] else '', 'precheck': 'ok', 'precheck_path': c['path']})
+                    if was:
+                        conn.execute("UPDATE k_inserts SET path = %s, status = 'ok', spec = coalesce(spec, '{}'::jsonb) || %s WHERE episode_id = %s AND marker = %s", (c['path'], spec, eid, mk))
+                    else:
+                        conn.execute("INSERT INTO k_inserts (episode_id, marker, kind, spec, path, status, note) VALUES (%s, %s, 'lower', %s, %s, 'ok', %s)",
+                                     (eid, mk, spec, c['path'], 'Кто это: ' + c['name'][:80]))
+                break
+        e = db.q1("SELECT script FROM k_episodes WHERE id = %s AND status = 'inserts_ready'", (eid,)) or {}
+        if not isinstance((e.get('script') or {}).get('segments'), list):
+            return {'cards': [], 'ru': ru, 'why': 'сценарий уже записан — карточки не ставлю'}
+        old = e['script']
+    else:
+        return {'cards': [], 'ru': ru, 'why': 'сценарий всё время меняется — карточки не ставлю'}
     keep = {k: v for k, v in shown(ws).items() if v > (_now() - dt.timedelta(days=40)).isoformat()}
-    db.set_setting('whois:shown', dict(keep, **{people.norm(c['name']): _now().isoformat() for *_, c, _ in rows}), ws)
-    return {'cards': res[::-1], 'ru': ru}
+    db.set_setting('whois:shown', dict(keep, **{people.norm(c['name']): _now().isoformat() for _mk, c, _was in rows}), ws)
+    return {'cards': show(rows), 'ru': ru}
 
 
 def run(eid: str, ask, worker, was: dict | None = None, dry: bool = False, ws: str = config.WORKSPACE) -> dict:
